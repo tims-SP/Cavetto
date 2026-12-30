@@ -445,7 +445,7 @@ impl Scene {
             candidate.prune_motion(&detached_names);
         }
         if candidate.next_motion_seq != self.data.next_motion_seq && !candidate.clip_requests.is_empty() {
-            candidate.project_clip_declarations(batch);
+            candidate.project_clip_declarations(batch, &self.data);
         }
         candidate.revision += 1;
         if needs_diag_recompute {

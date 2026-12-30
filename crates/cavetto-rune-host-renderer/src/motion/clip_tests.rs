@@ -231,3 +231,43 @@ fn a_late_cancel_does_not_remove_the_new_clip_declaration() {
         .unwrap();
     assert!(!scene.motion_tracks().contains_key("grow"));
 }
+
+#[test]
+fn a_projected_clip_cannot_control_the_old_width_without_admission() {
+    for supported in [false, true] {
+        let mut scene = panels();
+        let mut domain = domain();
+        let mut stream = Stream::default();
+        let epoch = Instant::now();
+        scene.apply_batch(&[submit(2, "grow", "width")]).unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        let mut handoff = vec![
+            submit(3, "grow", "clip_rect"),
+            json!(["attr", 2, "id", "retired"]),
+            json!(["attr", 3, "id", "hero"]),
+        ];
+        if !supported {
+            handoff.push(json!(["attr", 3, "overflow", "scroll"]));
+        }
+        scene.apply_batch(&handoff).unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        let (owner, retired) = if supported { (3, 2) } else { (2, 3) };
+        assert_eq!(domain.scene_owner("hero"), Some(owner));
+        scene
+            .apply_batch(&[control(retired, "cancel"), control(owner, "pause")])
+            .unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        scene.apply_batch(&[json!(["remove", 1, retired])]).unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        assert_eq!(domain.tracks["grow"].state, TrackState::Paused);
+        assert_eq!(domain.scene_owner("hero"), Some(owner));
+        if supported {
+            assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
+        } else {
+            assert_eq!(
+                domain.tracks["grow"].descriptor.channel,
+                MotionPropertyChannel::Width
+            );
+        }
+    }
+}

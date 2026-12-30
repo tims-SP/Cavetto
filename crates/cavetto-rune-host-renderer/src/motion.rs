@@ -367,10 +367,12 @@ impl Stream {
                 // Scene records a requested replacement before the adapter
                 // can reject it. Only the accepted node or an unbound host
                 // control may change the surviving track.
-                if let (Some(node), Some(owner)) = (node, self.clip_owners.get(&track_id)) {
-                    if node != *owner {
-                        return;
-                    }
+                let owner = self.clip_owners.get(&track_id).copied().or_else(|| {
+                    let track = domain.tracks.get(&track_id)?;
+                    domain.scene_owner(&track.descriptor.identity.element_id)
+                });
+                if node.zip(owner).is_some_and(|(node, owner)| node != owner) {
+                    return;
                 }
                 let _ = domain.control_track(&track_id, action);
             }

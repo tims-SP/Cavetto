@@ -179,9 +179,27 @@ impl SceneData {
             MotionOp::ControlTrack { track_id, action } => {
                 let cancel = *action == cavetto_motion::TrackControlOp::Cancel;
                 if let Some(node) = id {
-                    let owner = self.motion_tracks.get(track_id).and_then(|t| t.0);
+                    let declaration = self.motion_tracks.get(track_id);
+                    let owner = declaration.and_then(|t| t.0);
+                    let registered = declaration
+                        .filter(|(_, track)| {
+                            track.channel == cavetto_motion::MotionPropertyChannel::ClipRect
+                        })
+                        .and_then(|(_, track)| self.motion_elements.get(&track.identity.element_id))
+                        .copied()
+                        .flatten();
+                    if registered == id && owner != id {
+                        // The projected replacement may have failed admission.
+                        // Only the renderer can control the surviving ordinary
+                        // track. A late cancel must not erase the projection.
+                        self.push_motion_log(id, command.clone());
+                        return Ok(());
+                    }
                     let candidate = self.clip_requests.contains_key(&(node, track_id.clone()));
-                    if owner != id && candidate {
+                    if candidate && (owner != id || registered.is_some_and(|old| old != node)) {
+                        if cancel && owner == id {
+                            self.motion_tracks.remove(track_id);
+                        }
                         // A conditional cancel cannot erase another declaration.
                         // Retain the request for owner-checked teardown: a
                         // completed fill survives even a successful cancel.
@@ -210,8 +228,8 @@ impl SceneData {
 
     // A clip submitted before an ID change or an old node's cleanup must
     // still have a declaration in the final Scene. This view never grants
-    // admission. Keep ordinary declarations until their own retirement.
-    pub(super) fn project_clip_declarations(&mut self, batch: &[super::Mutation]) {
+    // admission. The old registration still routes conditional controls.
+    pub(super) fn project_clip_declarations(&mut self, batch: &[super::Mutation], previous: &Self) {
         use cavetto_motion::{MotionPropertyChannel::ClipRect, TrackControlOp::Cancel};
         let mut cancelled = BTreeSet::new();
         let mut selected = BTreeSet::new();
@@ -237,24 +255,46 @@ impl SceneData {
                     let Some(node) = *id else { continue };
                     let name = &track.identity.element_id;
                     let key = &track.track_id;
+                    let request = (node, key.clone());
+                    if !matches(node, name) {
+                        // A new, mismatched name cannot have been admitted.
+                        // Repeated misses must not accumulate cleanup targets.
+                        if !previous
+                            .clip_requests
+                            .get(&request)
+                            .is_some_and(|names| names.contains(name))
+                        {
+                            if let Some(names) = self.clip_requests.get_mut(&request) {
+                                names.remove(name);
+                            }
+                        }
+                        continue;
+                    }
                     if selected.contains(key)
                         || cancelled.contains(&(*id, key))
                         || cancelled.contains(&(None, key))
-                        || !matches(node, name)
                         || !self
                             .clip_requests
-                            .get(&(node, key.clone()))
+                            .get(&request)
                             .is_some_and(|names| names.contains(name))
                     {
                         continue;
                     }
                     if self.motion_tracks.get(key).is_some_and(|(prior, old)| {
-                        old.channel != ClipRect
-                            || prior.is_some_and(|previous| {
-                                previous != node
-                                    && old.identity.element_id == *name
-                                    && matches(previous, name)
-                            })
+                        if old.channel != ClipRect {
+                            return prior.is_none()
+                                || *prior == *id
+                                || old.identity.element_id != *name
+                                || self
+                                    .nodes
+                                    .keys()
+                                    .any(|&other| other != node && matches(other, name));
+                        }
+                        prior.is_some_and(|previous| {
+                            previous != node
+                                && old.identity.element_id == *name
+                                && matches(previous, name)
+                        })
                     }) {
                         continue;
                     }
