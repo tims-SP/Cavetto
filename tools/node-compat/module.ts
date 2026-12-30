@@ -171,13 +171,20 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
     aliases.delete(alias);
   }
   const resolution=resolveRequest(id,file,false,undefined,false,importer);
-  if(resolution.url.startsWith("node:"))return loadRequest(resolution);
-  const filename=resolvedName(id,resolution.url);
+  // Node permits an explicit local cache entry to shadow a bare builtin.
+  // A node: request, a redirected hook or an unregistered name never gets
+  // that shortcut. The host's builtin registry is independent of this cache.
+  const builtin=resolution.url.startsWith("node:");
+  if(builtin && (id.startsWith("node:") || resolution.url!=="node:"+id || !isBuiltin(id) || !Object.hasOwn(cache,id))){
+    return loadRequest(resolution);
+  }
+  const filename=builtin?id:resolvedName(id,resolution.url);
   const existing=cache[filename];
   if(existing){
     if(!parent.children.includes(existing))parent.children.push(existing);
     return existing.exports;
   }
+  if(builtin)return loadRequest(resolution);
   const mod=new Module(filename,parent);
   cache[filename]=mod;
   aliases.set(alias,filename);
