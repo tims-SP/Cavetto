@@ -385,3 +385,9 @@ export CAVETTO_HIVE_PROVIDER=codex
 
 - **后续四笔已推至 PR**。`4050534b` 让测试在模拟替换失败前显式解锁，保留全部断言。`d9a3bf4b`、`39d77b25`、[`cf557229`](https://github.com/tims-SP/Cavetto/commit/cf5572292e0eb1708d670f6f06bb1a5a8d4854b3) 让 Linux 保存、日志和私有目录在操作结束时解锁，显式解锁错误向上传递，析构仅遇中断才重试。并发 fork 可能延长持锁时间，导致用例未进入替换阶段。原因和改动效果仍待验证。
 - **证据与监工**。上述四笔增量架构检查无错误或复核提示。`cf557229` 的 Foundation Host 和 Feeds 通过 `--all-targets` 编译检查，启用 `node-compat` 的 Linux 桌面已链接并核对摘要。第五轮 `h196-watche` 七席中四席同意继续、两席要求修改、一席指出缺证。已补记失败，保留 `Domain.run` 在回调抛错时退出当前域的逻辑。未另跑手动实测或验收。
+
+### 23:02 UTC 保存锁复查与文本编码
+
+`cf557229` 的 [Linux 自动作业](https://github.com/tims-SP/Cavetto/actions/runs/52856681588/job/163627795052)中，Activity 与远端日志锁用例均通过，所在组 172 项通过、34 项忽略。Rune 再次通过 270/270。新推送后作业取消，锁故障根因仍待确认。
+
+Linux 和启用 Node 的 Web Preview 共用的文本编码层已推送三笔，对照 Node 24.24.0。`08c0fe53` 让 `encodeInto` 按目标视图的实际字节范围写入。`f5803548` 和 [`125019ea`](https://github.com/tims-SP/Cavetto/commit/125019ea398108af9d4f002d29a9a9321e16ea9c) 让单字节解码跳过 `stream` 读取，按序读取构造选项并保留取值异常。
