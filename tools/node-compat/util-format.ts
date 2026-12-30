@@ -513,7 +513,7 @@ export function display(value:unknown, options:InspectOptions, context?:InspectC
     if (elements.length === value.length && objectKeys(value).length === value.length &&
         elements.every(item=>item && typeof item === "object" && custom in item)) {
       const opts = {...options,depth:options.depth == null ? options.depth : options.depth-1};
-      const fields = elements.map(item=>display(item,opts));
+      const fields = elements.map(item=>display(item,opts,context));
       const inline = "[ " + fields.join(", ") + " ]";
       if (!inline.includes("\n") && inline.length <= (options.breakLength ?? 80)) return inline;
       return "[\n  " + fields.join(",\n").replaceAll("\n","\n  ") + "\n]";
