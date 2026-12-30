@@ -356,6 +356,7 @@ class ClientRequest extends OutgoingMessage {
  }
  #sendChunk(chunk,cb){
   const socket=this.socket;
+  if(this.destroyed||socket&&socket._httpMessage!==this)return cb();
   if(!socket||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   socket.write(chunk.length.toString(16)+'\r\n');
   // net.Socket sends one bounded native slice at a time and retains the
@@ -397,7 +398,11 @@ class ClientRequest extends OutgoingMessage {
   if(!this.#dispatch&&this.hasHeader('trailer')&&!this.hasHeader('content-length'))this._implicitHeader();
   if(this.#chunked){
     if(this.#framed){this.#framed=undefined;cb();return}
-    this.#dispatch.then(()=>this.socket.write(this.#tail(),'latin1',cb),cb);return
+    this.#dispatch.then(()=>{
+     const socket=this.socket;
+     if(this.destroyed||socket?._httpMessage!==this)return cb();
+     socket.write(this.#tail(),'latin1',cb);
+    },cb);return
   }
   (this.#dispatch??=this.start()).then(()=>cb(),e=>{this.destroy(e);cb()})}
  abort(){
@@ -472,7 +477,8 @@ class ClientRequest extends OutgoingMessage {
      }
    }
    const pooled=!proxy&&!this.options.createConnection&&this.agent?.addRequest;
-   const earlyError=e=>this.destroy(e);
+   let earlySocketError=false;
+   const earlyError=e=>{earlySocketError=true;this.destroy(e)};
    let socket;
    if(pooled){
      socket=await new Promise((resolve,reject)=>{
@@ -491,7 +497,17 @@ class ClientRequest extends OutgoingMessage {
        if(value)resolve(value);
      });
    }else socket=secure?tls.connect(target):net.createConnection(target);
-   if(this.destroyed){socket.destroy();return}
+   if(this.destroyed){
+     if(pooled&&this.reusedSocket&&!earlySocketError&&!socket.errored&&!socket.destroyed&&socket.writable){
+       socket.removeListener('error',earlyError);
+       if(this.socket===socket)this.socket=null;
+       socket.emit('free');
+     }else{
+       if(pooled)socket.once('close',()=>socket.removeListener('error',earlyError));
+       socket.destroy();
+     }
+     return;
+   }
    this.socket=socket;
    // The native bridge restores the socket scope for reads, writes and
    // close events. A newly assigned request can belong to another ALS run.
