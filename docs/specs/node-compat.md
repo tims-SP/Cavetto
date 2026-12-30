@@ -184,7 +184,7 @@ npm run test:node:engine
 - [转移信号](../../tools/node-compat/signal-transfer.ts)须由 `util.transferableAbortController()` 创建或经 `util.transferableAbortSignal()` 标记，并在转移列表中显式列出。克隆后源信号的真实中止会通知接收端。手动派发名为 `abort` 的事件不会中止副本。转移列表还支持可转移的 ArrayBuffer，未实现通用端口转移。
 - [克隆前检查](../../tools/node-compat/clone-policy.ts)沿数据属性收集宿主对象，避免重复调用源对象的 getter。仅由访问器临时产生且没有其他可见引用的嵌套宿主对象可能失去原类型。这里的支持不扩大 Worker 消息允许传递的类型。
 - 在普通对象、数组、Map 和 Set 中，如果已识别的宿主值带有可枚举的扩展属性，[克隆适配器](../../tools/node-compat/clone-projection.ts)以私有状态恢复宿主值，不复制其附加方法。若原生 Error 的 `cause` 是对象，或图中含有 AggregateError，则沿用引擎的克隆路径，以保留原有错误语义和引用。此时附加的不可克隆值仍可能令序列化失败。
-- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 16 个原生专用入口，Web 构建允许导入 38 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
+- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 15 个原生专用入口，Web 构建允许导入 39 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
 ### 回归入口
 
@@ -329,6 +329,7 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - `node:test/reporters` 的五个公开名称均可加载。双端冒烟用合成事件检查 JUnit 嵌套和转义、Spec 缩进与诊断、LCOV 多文件覆盖率输出。未接入 Node CLI 加载报告器和重定向输出的流程，因此未将上游 CLI 测试计为通过。TAP 仍为简化实现，Spec 覆盖率表、颜色和错误堆栈尚未对齐。
 - 原生 `node:perf_hooks` 支持手动记录资源计时，含网络阶段、响应体属性、缓冲区溢出事件与观察者。Linux 的全局 [fetch 计时](../../tools/node-compat/fetch-timing.ts)按首次请求的 URL 登记，去掉用户名、密码和片段。重定向沿用同一条记录，取最终响应状态和接收时间。解析器报告编码体积，未观测的解码体积保持未定义。未收到最终响应头时不登记。事件循环利用率按当前应用进入宿主事件循环后等待下一次输入的时长计算，应用内同步操作计为活跃时间。未接入 fetch 自动采集。常量表用于读取参考数值，不采集 V8 垃圾回收事件。
 - 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。同一应用实例内单独或嵌套克隆直方图时共享测量数据，副本不获得事件循环监视器的定时器。未覆盖跨 Worker 传递。
+- **Web Preview 的 `node:repl`**。[交互接口](../../tools/node-compat/repl.ts)要求应用提供可读的 `input`、可写的 `output` 与 `eval` 回调，支持行编辑、补全、上下文重置、自定义命令与内存历史。Web 不提供默认脚本求值、宿主标准流、`.load` 或 `.save`。调用 `setupHistory` 时回调异步收到 `ENOTSUP`，`isValidSyntax` 在 Web 同步抛出此错误。
 - 原生 `node:repl` 的 `isValidSyntax` 通过 Rust 绑定解析并直接释放 SpiderMonkey stencil，不实例化、缓存或执行输入。顶层 await 的支持仍受脚本解析语境限制。编辑模式支持补全共同前缀。额外运行的 `test-repl-custom-eval.js` 在 SpiderMonkey 通过，参考 Node 超时。
 - 原生 `node:repl` 支持自定义求值回调、上下文重置、点命令、历史文件及退出事件。终端模式支持回显、退格与行首 Ctrl+D。默认脚本求值依赖引擎上下文，仍不可用。测试套件支持通过 `concurrency` 并行调度子用例。
 - 原生 [`node:wasi`](../../tools/node-compat/wasi.ts) 的 preview1 和 unstable 均提供 Node 24.24.0 的 46 个导入名。支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。参数和环境先检查字符串区和指针区，再写入来宾内存。应用 CSP 保持不变。Web 不注册此模块。

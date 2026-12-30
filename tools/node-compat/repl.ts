@@ -3,13 +3,19 @@ import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
 import {Interface} from "./readline.ts";
 
+declare const __CAVETTO_WEB__: boolean;
 declare const __cavettoNodeSyntax: (source: string) => boolean;
-const parses = __cavettoNodeSyntax;
-Reflect.deleteProperty(globalThis,"__cavettoNodeSyntax");
+const parses = __CAVETTO_WEB__ ? undefined : __cavettoNodeSyntax;
+if (!__CAVETTO_WEB__) Reflect.deleteProperty(globalThis, "__cavettoNodeSyntax");
+
+function unsupported(message: string) {
+  return Object.assign(new Error(message), {code: "ENOTSUP"});
+}
 
 // The native parser drops its stencil immediately. No evaluation or access
 // to the REPL's context is needed, even for anonymous function expressions.
 export function isValidSyntax(input: unknown) {
+  if (!parses) throw unsupported("REPL syntax checks require the native parser");
   let source: string;
   try { source = String(input); } catch { return false; }
   if (parses(source) || parses("_=" + source)) return true;
@@ -58,13 +64,28 @@ export class REPLServer extends Interface {
 
   constructor(options: Options | string = {}) {
     const opts = typeof options === "string" ? {prompt: options} : options;
-    if (opts.eval && opts.breakEvalOnSigint) {
+    const evaluate = opts.eval;
+    if (evaluate && opts.breakEvalOnSigint) {
       throw Object.assign(new TypeError("Cannot specify both 'breakEvalOnSigint' and 'eval'"),
         {code:"ERR_INVALID_REPL_EVAL_CONFIG"});
     }
-    const output = opts.output ?? process.stdout;
+    if (__CAVETTO_WEB__ && typeof evaluate !== "function") {
+      throw unsupported("Web REPL requires an application evaluator");
+    }
+    // Reject a missing endpoint before readline attaches listeners. Web
+    // applications supply both streams, even if they set fields on process.
+    const input = opts.input ?? (__CAVETTO_WEB__ ? undefined : process.stdin);
+    const output = opts.output ?? (__CAVETTO_WEB__ ? undefined : process.stdout);
+    if (!input || !output || (__CAVETTO_WEB__ && (
+      typeof input.on !== "function" || typeof input.removeListener !== "function" ||
+      typeof input.resume !== "function" || typeof input.pause !== "function" ||
+      typeof output.write !== "function"
+    ))) {
+      throw Object.assign(new TypeError("REPL requires readable input and writable output"),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
     const tty = "isTTY" in output && !!output.isTTY;
-    super({input: opts.input ?? process.stdin, output, terminal: opts.terminal ?? tty, prompt:opts.prompt ?? "> "});
+    super({input, output, terminal: opts.terminal ?? tty, prompt:opts.prompt ?? "> "});
     this.useGlobal = opts.useGlobal ?? false;
     this.useColors = opts.useColors ?? (this.terminal && tty);
     this.ignoreUndefined = opts.ignoreUndefined ?? false;
@@ -72,8 +93,8 @@ export class REPLServer extends Interface {
     this.historySize = opts.historySize ?? 30;
     this.context = this.#prepareContext();
     this.writer = opts.writer ?? (value => inspect(value, {colors:this.useColors}));
-    this.eval = opts.eval ?? ((_code, _ctx, _filename, done) => done(Object.assign(
-      new Error("This runtime requires a custom REPL evaluator"), {code:"ENOTSUP"})));
+    this.eval = evaluate ?? ((_code, _ctx, _filename, done) =>
+      done(unsupported("This runtime requires a custom REPL evaluator")));
     this.defineCommand("break", {help:"Sometimes you get stuck, this gets you out", action(){
       this.clearBufferedCommand(); this.displayPrompt();
     }});
@@ -102,19 +123,21 @@ export class REPLServer extends Interface {
       this.output?.write("\nPress Ctrl+C to abort current expression, Ctrl+D to exit the REPL\n");
       this.displayPrompt();
     }});
-    this.defineCommand("save", {help:"Save all evaluated commands in this REPL session to a file", action(path){
-      const fs = process.getBuiltinModule("fs");
-      fs.writeFileSync(path, this.history.slice(1).reverse().join("\n") + "\n");
-      this.displayPrompt();
-    }});
-    this.defineCommand("load", {help:"Load JS from a file into the REPL session", action(path){
-      const contents = process.getBuiltinModule("fs").readFileSync(path,"utf8");
-      this.#evaluate(contents.replace(/\n$/, ""));
-    }});
     this.once("close", () => this.emit("exit"));
-    this.on("history", () => {
-      if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
-    });
+    if (!__CAVETTO_WEB__) {
+      this.defineCommand("save", {help:"Save all evaluated commands in this REPL session to a file", action(path){
+        const fs = process.getBuiltinModule("fs");
+        fs.writeFileSync(path, this.history.slice(1).reverse().join("\n") + "\n");
+        this.displayPrompt();
+      }});
+      this.defineCommand("load", {help:"Load JS from a file into the REPL session", action(path){
+        const contents = process.getBuiltinModule("fs").readFileSync(path,"utf8");
+        this.#evaluate(contents.replace(/\n$/, ""));
+      }});
+      this.on("history", () => {
+        if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
+      });
+    }
     this.on("line", (line:string) => {
       if (!this.terminal && this.historySize > 0 && line.trim() && line !== this.history[0]) {
         this.history.unshift(line);
@@ -162,7 +185,11 @@ export class REPLServer extends Interface {
   }
 
   setupHistory(path: string, callback: (error: Error | null, server: this) => void) {
+    if (typeof callback !== "function") {
+      throw Object.assign(new TypeError("History callback must be a function"), {code:"ERR_INVALID_ARG_TYPE"});
+    }
     process.nextTick(() => {
+      if (__CAVETTO_WEB__) return callback(unsupported("Web REPL has no file history"), this);
       try {
         const fs = process.getBuiltinModule("fs");
         if (!fs.existsSync(path)) fs.writeFileSync(path,"");

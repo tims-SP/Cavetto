@@ -156,6 +156,7 @@ const modules = {
   zlib: __CAVETTO_WEB__ ? require("./zlib.cjs") : require("./zlib-native.cjs"),
   perf_hooks: perf, querystring: require("./querystring.cjs"),
   console: globalThis.console, readline, "readline/promises": readline.promises,
+  repl: {...require("./repl.ts")},
   "node:test": require("./test-runner.ts").runner,
   "node:test/reporters": require("./test-reporters.ts"),
   module: Object.assign(require("./module.ts").Module,require("./module.ts")),
@@ -180,7 +181,6 @@ if (__CAVETTO_WEB__) {
     net: require("./net.cjs"), tls: require("./tls.cjs"),
     fs, "fs/promises": fs.promises,
     http: require("./http.cjs"), https: require("./https.cjs"), http2: require("./http2.ts"),
-    repl: {...require("./repl.ts")},
     wasi: require("./wasi.ts"),
     child_process: require("./child-process.ts"),
     cluster: require("./cluster.ts").cluster,
@@ -194,6 +194,11 @@ if (__CAVETTO_WEB__) {
   const defaults = modules.tls.DEFAULT_CIPHERS;
   if(crypto.constants) crypto.constants = Object.freeze({...crypto.constants,defaultCoreCipherList:defaults});
   globalThis.WebSocket=modules.http.WebSocket;
+  const {MessageChannel,MessagePort}=modules.worker_threads;
+  const fetch=require("./fetch-timing.ts").observe(require("node-fetch/lib/index.js"),perf.performance);
+  Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
+}
+{
   let replBuiltins = modules.module.builtinModules.filter(name=>!name.startsWith("node:")).sort();
   for (const [key,code] of [["builtinModules","DEP0191"],["_builtinLibs","DEP0142"]]) {
     let warned = false;
@@ -209,9 +214,6 @@ if (__CAVETTO_WEB__) {
       set(value){ replBuiltins = value; },
     });
   }
-  const {MessageChannel,MessagePort}=modules.worker_threads;
-  const fetch=require("./fetch-timing.ts").observe(require("node-fetch/lib/index.js"),perf.performance);
-  Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
 }
 modules.constants = Object.assign({}, __CAVETTO_WEB__ ? fileCodes : modules.fs.constants,
   os.errno, os.signals, os.dlopen, os.priority, extra);
