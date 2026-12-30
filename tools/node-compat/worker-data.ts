@@ -71,7 +71,12 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
 // A caller's object with the same properties remains an ordinary object.
 function restoreStartup(data:Startup,buffers:unknown[],keys:object[],used?:Set<unknown>) {
   if (buffers.length !== data.startup+1) fail();
-  return restoreWorkerGraph(buffers[data.startup] as WorkerGraph,[...buffers.slice(0,data.startup),...keys],used);
+  const graph = buffers[data.startup] as WorkerGraph & {queueErrors?:WorkerError[]};
+  if (!graph) fail();
+  const records = Object.hasOwn(graph,"queueErrors") ? graph.queueErrors : [];
+  if (!Array.isArray(records) ||
+      (records.length && !Array.isArray((graph.value as {portQueues?:unknown})?.portQueues))) fail();
+  return restoreWorkerGraph(graph,[...buffers.slice(0,data.startup),...keys],used,records);
 }
 
 const errorTypes = {

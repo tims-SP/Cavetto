@@ -145,6 +145,7 @@ export function validateWorkerBuffers(buffers:readonly ArrayBuffer[], startup=fa
 type StartupPolicy = {
   slots:number; bytes:number; metadata:number; environment:Map<unknown,unknown>;
   portQueues:unknown[][]|undefined;
+  queueErrors:WorkerError[]|undefined;
   lease(value:object):object|undefined;
 };
 
@@ -158,7 +159,7 @@ export function packWorkerStartup(
   for (const handle of transfers) markers.set(handle,{});
   const ids:number[]=[];
   const policy:StartupPolicy = {
-    slots:transfers.length, bytes:0, metadata:0, environment, portQueues,
+    slots:transfers.length, bytes:0, metadata:0, environment, portQueues, queueErrors:undefined,
     lease(value) {
       const ticket=markers.get(value);
       if (ticket) return ticket;
@@ -173,7 +174,8 @@ export function packWorkerStartup(
   };
   const value=prepareWorkerMessage(input,65_536,policy);
   const data:Startup={startup:transfers.length,metadata:policy.metadata};
-  return {data,ids,buffers:[...transfers,{value,markers:[...markers.values()]}]};
+  const graph = {value,markers:[...markers.values()],...(policy.queueErrors ? {queueErrors:policy.queueErrors} : {})};
+  return {data,ids,buffers:[...transfers,graph]};
 }
 
 // Runtime port offers use ordinary message policy. In particular the
@@ -282,6 +284,7 @@ function prepareWorkerMessage(
       if (message !== undefined) chargeString(message);
       if (stack !== undefined) chargeString(stack);
       const record:WorkerError = {name,message,stack,hasCause:!!cause,cause:undefined,errors:undefined};
+      if (startup) for (const key of Object.keys(record)) charge(JSON.stringify(key).length + 4);
       seen.set(value,record);
       records.push(record);
       if (cause) record.cause = visit(cause.value,depth+1);
@@ -394,9 +397,15 @@ function prepareWorkerMessage(
   const environment=visit(startup.environment,0);
   copyingEnvironment=false;
   const value=visit(input,0);
-  // Pending messages go through the same graph walk and native packet.
-  // Their views, backing bytes and metadata consume the same startup limits.
+  // Enable Error records only after the environment and workerData have
+  // been fully snapshotted. Queued port messages share the same seen table,
+  // depth, metadata and backing-store budgets with both earlier stages.
+  if (startup.portQueues) records = [];
   const portQueues=startup.portQueues && visit(startup.portQueues,0);
+  if (records?.length) {
+    charge(8 + JSON.stringify("queueErrors").length + 4);
+    startup.queueErrors = records;
+  }
   startup.metadata=65_536-left;
   return portQueues ? {value,environment,portQueues} : {value,environment};
 }
