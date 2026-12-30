@@ -407,7 +407,7 @@
       "reference_export_count": 7,
       "platform_limits": [],
       "restrictions": [
-        "生命周期钩子覆盖显式 AsyncResource、定时器与 nextTick，不跟踪所有原生资源和 Promise 生命周期"
+        "Linux 和 Web Preview 为 AsyncResource、计时器、nextTick 以及启用了钩子或异步存储的 queueMicrotask 派发生命周期通知。Linux 另覆盖经适配器分派的文件和 DNS 回调、文件监听。未跟踪全部原生资源和 Promise 生命周期。"
       ],
       "source_refs": [
         "tools/node-compat/async-hooks.cjs",
@@ -415,7 +415,16 @@
         "tools/node-compat/async-context.cjs",
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/generate-constants.cjs",
-        "tools/node-compat/portable-smoke.ts"
+        "tools/node-compat/portable-smoke.ts",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/process.cjs",
+        "tools/node-compat/pure-process.cjs",
+        "tools/node-compat/events.ts",
+        "tools/node-compat/timer-handles.ts",
+        "tools/node-compat/dns.cjs",
+        "tools/node-compat/dns-resolver.cjs",
+        "tools/node-compat/fs.cjs",
+        "tools/node-compat/fs-watch.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1231,7 +1240,8 @@
         "crates/cavetto-capability-gateway/src/network.rs",
         "crates/cavetto-runtime/src/lib.rs",
         "crates/cavetto-dev-host/src/lib.rs",
-        "crates/cavetto-dev-host/src/sm_host.rs"
+        "crates/cavetto-dev-host/src/sm_host.rs",
+        "tools/node-compat/fetch-timing.ts"
       ],
       "evidence": [
         "tools/node-compat/http-accept-interop.mts",
@@ -1626,7 +1636,8 @@
         "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多 64 个连接，主库页合计至多 64 MiB，每库 8 MiB，单次查询结果上限 4096 行和 1 MiB。",
         "备份将主库快照写入应用文件区，不支持附加数据库或增量文件锁。活跃写事务中不能备份，反序列化要求没有打开的会话或事务。",
         "每库最多 64 个会话。过滤和冲突回调随同一次变更集应用执行，共用 200 毫秒时限。启用过滤时至多处理 4096 个表段，冲突回调至多 4096 次。变更集和镜像各限 8 MiB。",
-        "授权回调和变更集回调中禁止重入。自定义 SQL 函数中仅允许同库的其他语句，同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。"
+        "授权回调和变更集回调中禁止重入。自定义 SQL 函数中仅允许同库的其他语句，同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。",
+        "应用变更集前须能读取主库的日志模式。禁用回滚日志或授权拒绝读取时在写入前失败。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
@@ -1850,7 +1861,7 @@
         "Web Preview 提供单调时钟、标记、测量、资源计时、观察者和 timerify。未提供原生事件循环统计和直方图。"
       ],
       "restrictions": [
-        "支持手动记录资源计时，尚未接入 fetch 自动采集。利用率按当前应用等待宿主输入的时间计算。直方图共享限同应用的顶层结构化克隆，嵌套对象和跨 Worker 传递未覆盖。",
+        "支持手动记录资源计时。Linux 的全局 fetch 复用 HTTP 解析器计时，重定向链合并成一条记录。没有收到响应头时不登记，无法观测的体积留空。利用率按当前应用等待宿主输入的时间计算。直方图共享限同应用的顶层结构化克隆，嵌套对象和跨 Worker 传递未覆盖。",
         "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
       ],
       "source_refs": [
@@ -1868,7 +1879,10 @@
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "tools/node-compat/web-performance.ts",
         "tools/node-compat/web-timers.ts",
-        "tools/node-compat/local-timers.ts"
+        "tools/node-compat/local-timers.ts",
+        "tools/node-compat/fetch-timing.ts",
+        "tools/node-compat/http.cjs",
+        "tools/node-compat/build.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
