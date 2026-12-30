@@ -6,7 +6,7 @@ import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
 import {type BroadcastChannel,isOpenBroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 import {
-  bindPortEvents,CustomEvent,Event,EventTarget,receivedMessage,setMessageHandler,type MessageEvent,
+  bindPortEvents,CustomEvent,Event,EventTarget,receivedMessage,scheduleMessage,setMessageHandler,type MessageEvent,
 } from "./message-events.ts";
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
@@ -55,14 +55,7 @@ function finishClose(port: MessagePort) {
     if (discarded) for (const entry of discarded) discardPorts(entry,port);
     port.dispatchEvent(new Event("close"));
   };
-  if (typeof setImmediate === "function") {
-    try { setImmediate(finish); return; }
-    catch (error) {
-      if ((error as {code?:string})?.code !== "ENOBUFS") throw error;
-    }
-  }
-  // Even when every timer slot is occupied, release the queue asynchronously.
-  process.nextTick(finish);
+  scheduleMessage(finish);
 }
 
 function finishIfDrained(port: MessagePort) {
@@ -189,7 +182,7 @@ class Port extends EventTarget {
     finishIfDrained(this);
     if (closing.has(this) || this.#scheduled || !this.#started || !queues.get(this)?.length) return;
     this.#scheduled = true;
-    setImmediate(() => {
+    const deliver = () => {
       this.#scheduled = false;
       if (closing.has(this) || !this.#started) return;
       const entry = queues.get(this)?.shift();
@@ -197,7 +190,9 @@ class Port extends EventTarget {
       try {
         this.#emit("message",entry.message,entry);
       } finally { this.#schedule(); }
-    });
+    };
+    try { scheduleMessage(deliver); }
+    catch (error) { this.#scheduled = false; throw error; }
   }
   #dispatch = (event:MessageEvent) => this.#handler?.(event);
   #dispatchError = (event:MessageEvent) => this.#errorHandler?.(event);

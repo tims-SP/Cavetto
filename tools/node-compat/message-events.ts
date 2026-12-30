@@ -4,6 +4,19 @@ import {received} from "./argument-errors.ts";
 import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
 import {DomError} from "./dom-exception.ts";
 
+// Message admission and transfers can finish before the wake is requested.
+// When every timer slot is occupied, deliver the admitted work once at the
+// next checkpoint. Never spin attempting to allocate the same immediate.
+export function scheduleMessage(task:()=>void) {
+  if (typeof setImmediate==="function") {
+    try { setImmediate(task); return; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code!=="ENOBUFS") throw error;
+    }
+  }
+  process.nextTick(task);
+}
+
 function required(name:string):never {
   throw new TypeError(name+" constructor: 1 argument required, but 0 found.");
 }

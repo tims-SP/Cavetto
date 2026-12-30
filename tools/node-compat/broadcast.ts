@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {EventTarget,receivedMessage,setMessageHandler,type MessageEvent} from "./message-events.ts";
+import {EventTarget,receivedMessage,scheduleMessage,setMessageHandler,type MessageEvent} from "./message-events.ts";
 import {DomError} from "./dom-exception.ts";
 import {checkGraph} from "./clone-policy.ts";
 import {encodeMessage} from "./thread-message.ts";
@@ -60,8 +60,8 @@ function schedule() {
       }
     }
   };
-  if(typeof setImmediate==="function") setImmediate(drain);
-  else void Promise.resolve().then(drain);
+  try { scheduleMessage(drain); }
+  catch (error) { scheduled=false; throw error; }
 }
 export function enqueueBroadcast(id:number,message:unknown) {
   const channel=channels.get(id);
