@@ -5,12 +5,13 @@ import type {BigIntStats, Dirent, Stats} from "node:fs";
 
 import {received} from "./argument-errors.ts";
 import {numberInRange} from "./fs-metadata.ts";
+import {invalidType} from "./module-errors.ts";
 
 type Maybe<T> = T | Promise<T>;
 type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?: number | null;
   preserveTimestamps?: boolean; dereference?: boolean; verbatimSymlinks?: boolean;
   filter?: (src: string, dest: string) => Maybe<boolean>};
-type Glob = {cwd?: string | URL; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
+type Glob = {cwd?: string | URL; followSymlinks?: boolean; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
 type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
 type IO = {
   linkIdentity(file: string): Maybe<BigIntStats>;
@@ -125,29 +126,61 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
   }
 }
 
-function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Generator<Maybe<Dirent[]> | {match: string | Dirent},void,Dirent[]> {
-  const compile=(expr: string)=>{
-    if (typeof expr!=="string") throw invalid("pattern must be a string or an array of strings");
-    return new Minimatch(expr.replace(/^\.\//,""),{platform:"linux",nonegate:true,nocomment:true});
-  };
-  const include=(Array.isArray(patterns)?patterns:[patterns]).map(compile);
-  const exclude=Array.isArray(opt.exclude)?opt.exclude.map(compile):[];
+function stringPatterns(values: readonly unknown[], name: string) {
+  const patterns: string[]=[];
+  for (let i=0;i<values.length;i++) {
+    const value=values[i];
+    if (typeof value!=="string") throw invalidType(name+"["+i+"]","string",value);
+    patterns.push(value);
+  }
+  return patterns;
+}
+
+function normalizeGlob(patterns: string | string[],opt: Glob={},name: (p: unknown) => string) {
+  if (typeof opt!=="object" || opt===null || Array.isArray(opt)) throw invalidType("options","object",opt);
+  const {exclude,cwd: root,followSymlinks,withFileTypes}=opt;
+  const cwd=name(root??process.cwd());
+  if (followSymlinks!=null && typeof followSymlinks!=="boolean")
+    throw invalidType("options.followSymlinks","boolean",followSymlinks);
+  if (exclude!=null && !Array.isArray(exclude) && typeof exclude!=="function")
+    throw invalid('The "options.exclude" property must be of type function or string[]. Received '+received(exclude));
+  const compile=(expr: string)=>new Minimatch(expr,{
+    platform:"linux",nonegate:true,nocomment:true,windowsPathsNoEscape:true,optimizationLevel:2,
+  });
+  const ignore=Array.isArray(exclude)?stringPatterns(exclude,"options.exclude")
+    .map(expr=>compile(path.resolve(cwd,expr))):[];
+  if (!Array.isArray(patterns) && typeof patterns!=="string") {
+    if (typeof patterns==="object")
+      throw invalid('The "patterns" argument must be an instance of Array. Received '+received(patterns));
+    throw invalidType("patterns","string",patterns);
+  }
+  const include=(Array.isArray(patterns)?stringPatterns(patterns,"patterns"):[patterns])
+    .map(expr=>compile(expr.replace(/^\.\//,"")));
+  return {cwd,include,ignore,exclude,withFileTypes};
+}
+
+function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Maybe<Dirent[]> | {match: string | Dirent},void,Dirent[]> {
+  const {cwd,include,ignore,exclude,withFileTypes}=options;
+  if (!include.length) return;
   const todo=[""];
   while (todo.length) {
     const prefix=todo.pop()!;
+    const dir=path.resolve(cwd,prefix);
+    // A pattern ending in /** can match the directory with a trailing slash
+    // even when it doesn't suppress the directory entry itself.
+    if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
     const list=yield io.list(path.join(cwd,prefix));
     for (const entry of list) {
       const relative=path.join(prefix,entry.name);
       const absolute=path.resolve(cwd,relative);
-      const file=opt.withFileTypes ? entry : relative;
-      if (typeof opt.exclude==="function" && opt.exclude(file)) continue;
-      if (exclude.some(rule=>rule.match(relative)||rule.match(absolute))) continue;
+      if (typeof exclude==="function" && exclude(withFileTypes?entry:relative)) continue;
+      if (ignore.some(rule=>rule.match(absolute))) continue;
       let descend=false;
       let match: string | Dirent | undefined;
       for (const rule of include) {
         const candidate=rule.pattern.startsWith("/")?absolute:relative;
         if (match===undefined && rule.match(candidate)) {
-          match=opt.withFileTypes?entry:candidate;
+          match=withFileTypes?entry:candidate;
         }
         if (!descend && entry.isDirectory()) {
           const parts=candidate.split("/");
@@ -211,7 +244,7 @@ export function tree(
     while(!step.done) step=work.next(await step.value);
   }
   function globSync(pattern: string|string[],opt: Glob={}) {
-    const work=glob(sync,pattern,name(opt.cwd??process.cwd()),opt);
+    const work=glob(sync,normalizeGlob(pattern,opt,name));
     const matches: (Dirent|string)[]=[];
     let step=work.next();
     while(!step.done) {
@@ -224,8 +257,8 @@ export function tree(
     }
     return matches;
   }
-  async function *iterate(pattern: string|string[],opt: Glob={}) {
-    const work=glob(asyncIO,pattern,name(opt.cwd??process.cwd()),opt);
+  async function *iterate(options: ReturnType<typeof normalizeGlob>) {
+    const work=glob(asyncIO,options);
     let step=work.next();
     while(!step.done) {
       const value=await step.value;
@@ -236,5 +269,18 @@ export function tree(
       }
     }
   }
-  return {cp,cpSync,normalizeCopy,cpValidated,glob:iterate,globSync};
+  async function *globAsync(pattern: string|string[],opt?: Glob) {
+    yield* iterate(normalizeGlob(pattern,opt,name));
+  }
+  async function collect(options: ReturnType<typeof normalizeGlob>) {
+    const files=[];
+    for await (const entry of iterate(options)) files.push(entry);
+    return files;
+  }
+  function collectGlob(pattern: string|string[],opt?: Glob) {
+    // fs.glob validates arguments synchronously before scheduling any I/O.
+    const options=normalizeGlob(pattern,opt,name);
+    return collect(options);
+  }
+  return {cp,cpSync,normalizeCopy,cpValidated,glob:globAsync,globSync,collectGlob};
 }

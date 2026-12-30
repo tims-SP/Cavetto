@@ -539,11 +539,7 @@ fs.cp=(src,dest,options,callback)=>{
 };
 fs.glob=(pattern,options,callback)=>{
  if(typeof options==='function'){callback=options;options=undefined}
- wrap(async()=>{
-  const files=[];
-  for await(const file of tree.glob(pattern,options))files.push(file);
-  return files;
- },callback);
+ wrap(()=>tree.collectGlob(pattern,options),callback);
 };
 fs.Utf8Stream=require("./vendor/node/fast-utf8-stream.js");
 Object.defineProperty(fs.Utf8Stream,"name",{value:"Utf8Stream",configurable:true});
