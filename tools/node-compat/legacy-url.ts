@@ -15,7 +15,7 @@ type UrlLike = {
   pathname: string | null;
   path: string | null;
   href: string | null;
-  parse(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
+  parse(url: unknown, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
   format(): string;
   resolve(relative: string): string;
   resolveObject(relative: UrlLike | string): UrlLike;
@@ -58,14 +58,14 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
   const resolveObject = proto.resolveObject;
   proto.parse = function parse(
     this: UrlLike,
-    url: string,
+    input: unknown,
     parseQueryString?: boolean,
     slashesDenoteHost?: boolean,
   ): UrlLike {
-    if (typeof url !== "string") {
-      throw Object.assign(new TypeError('The "url" argument must be of type string. Received '+received(url)),{code:"ERR_INVALID_ARG_TYPE"});
+    if (typeof input !== "string") {
+      throw Object.assign(new TypeError('The "url" argument must be of type string. Received '+received(input)),{code:"ERR_INVALID_ARG_TYPE"});
     }
-    url = url.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
+    const url = input.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
       .replace(/^[a-z][a-z0-9+.-]*:/i, protocol=>protocol.toLowerCase());
     const query = url.search(/[?#]/);
     let normalized = query < 0 ? url : url.slice(0, query) + url.slice(query).replaceAll("\\","%5C");
