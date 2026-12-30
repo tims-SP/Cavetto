@@ -1718,7 +1718,8 @@
         "应用并非 Node 单可执行文件，只覆盖普通应用行为，没有 SEA 镜像装载器。"
       ],
       "source_refs": [
-        "tools/node-compat/sea.ts"
+        "tools/node-compat/sea.ts",
+        "tools/node-compat/argument-errors.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2165,12 +2166,14 @@
       "reference_export_count": 6,
       "platform_limits": [],
       "restrictions": [
-        "使用 punycode 2.3.1 库适配 Node 内置 2.1.0 接口。仅按入口识别 node_modules，未覆盖嵌套包边界。"
+        "使用 punycode 2.3.1 库适配 Node 内置 2.1.0 接口。启动时按实际入口及启动选项确定 DEP0040 策略，首次加载时才发出警告。未覆盖嵌套包边界。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
-        "tools/node-compat/punycode.cjs"
+        "tools/node-compat/punycode.cjs",
+        "tools/node-compat/process.cjs",
+        "tools/node-compat/pure-process.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2562,7 +2565,7 @@
       "reference_export_count": 35,
       "platform_limits": [],
       "restrictions": [
-        "sys 是 util 的旧别名。Linux 主域与 Web 首次访问时通过 process.emitWarning 发送 DEP0025 弃用提醒。",
+        "sys 是 util 的旧别名。Linux 主域、普通 Worker 和 Web 分别在首次访问时通过 process.emitWarning 发送 DEP0025。普通 Worker 的内建模块查询与直接导入共用本域的模块缓存。内部加载器仍使用旧别名。",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
         "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。",
         "Linux 普通 Worker 的信号转移限同一实例的结构化克隆与本地消息通道。不能跨工作线程传递。稍后出现的不可克隆原因会在发送端报错，接收端不会收到替代原因。"
@@ -2580,7 +2583,11 @@
         "tools/node-compat/parse-args.cjs",
         "tools/node-compat/rate-limit.ts",
         "tools/node-compat/util-install.cjs",
-        "tools/node-compat/signal-transfer.ts"
+        "tools/node-compat/signal-transfer.ts",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/pure-process.cjs",
+        "tools/node-compat/process-warning.ts",
+        "tools/node-compat/child-port.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2860,7 +2867,7 @@
       "reference_export_count": 3,
       "platform_limits": [],
       "restrictions": [
-        "默认不连接宿主终端。Linux 的 TerminalOutput 仅开放经核验的标准错误输出，不授予终端输入与原始模式。其他平台未验证。"
+        "默认不连接宿主终端。Linux 的 TerminalOutput 仅开放经核验的标准错误输出。构造 WriteStream 时读取该终端的列数和行数。显式刷新后尺寸改变才通知 resize。未授予终端输入与原始模式，未订阅窗口信号。"
       ],
       "source_refs": [
         "tools/node-compat/tty.ts",
@@ -2870,7 +2877,8 @@
         "tools/node-compat/stdio.ts",
         "crates/cavetto-spidermonkey/src/native.rs",
         "crates/cavetto-spidermonkey/src/node_host.rs",
-        "crates/cavetto-spidermonkey/examples/node_async.rs"
+        "crates/cavetto-spidermonkey/examples/node_async.rs",
+        "tools/node-compat/argument-errors.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
