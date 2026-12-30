@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
-import { Readable } from "node:stream";
+import { addAbortSignal, Readable, Writable } from "node:stream";
 import { MAX, fail, gatherBytes, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
@@ -12,6 +12,17 @@ type FileOptions = BufferEncoding | { encoding?: BufferEncoding | null; signal?:
 type FileChunk = string | NodeJS.ArrayBufferView;
 type FileData = FileChunk | Iterable<FileChunk> | AsyncIterable<FileChunk>;
 type PendingEntry = { resolve: (reply: FileReply) => void; reject: (error: Error) => void };
+type CreateWriteStreamOptions = {
+  encoding?: BufferEncoding;
+  fd?: FileHandle | null;
+  autoClose?: boolean;
+  emitClose?: boolean;
+  flush?: boolean;
+  signal?: AbortSignal;
+  start?: number;
+  highWaterMark?: number;
+  fs?: unknown;
+};
 type CreateReadStreamOptions = {
   encoding?: FileEncoding;
   fd?: FileHandle | null;
@@ -109,6 +120,7 @@ export function returnId(handle:object) {
 export function detach(handle:object) {leases.delete(handle);}
 
 const transferred = Symbol("transferred FileHandle");
+const closing = Symbol("FileHandle closing");
 class FileHandle extends EventEmitter {
   get fd() {return leases.get(this)?.ticket.fd ?? -1;}
   #closePromise: Promise<void> | null = null;
@@ -209,6 +221,9 @@ class FileHandle extends EventEmitter {
   createReadStream(options:CreateReadStreamOptions={}) {
     return createReadStream(null,{...options,fd:this});
   }
+  createWriteStream(options:CreateWriteStreamOptions={}) {
+    return createWriteStream(null,{...options,fd:this});
+  }
   [Symbol.asyncDispose]() { return this.close(); }
   close(): Promise<void> {
     if (this.#closePromise !== null) return this.#closePromise;
@@ -220,6 +235,7 @@ class FileHandle extends EventEmitter {
       if (lease.busy) lease.finishClose = finish;
       else finish();
     });
+    this.emit(closing);
     this.emit("close");
     return this.#closePromise;
   }
@@ -292,4 +308,103 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
   });
   lease.streams++;
   return stream;
+}
+
+// Writable supplies backpressure and serializes chunks. Neither a pathname
+// nor an integer descriptor can select a file from the worker realm.
+export class WriteStream extends Writable {
+  readonly #handle: FileHandle;
+  readonly #lease: Lease;
+  readonly #flush: boolean;
+  readonly #retire = () => this.destroy();
+  #pending: Promise<void> | undefined;
+  #position: number | null;
+  #written = 0;
+  fd: number | null;
+
+  constructor(_path: unknown, options:CreateWriteStreamOptions={}) {
+    const {fd, encoding, start, highWaterMark, emitClose, autoClose, flush, signal, fs} = options;
+    if (!(fd instanceof FileHandle) || !leases.has(fd)) throw makeError("EACCES","Transferred FileHandle required");
+    if (fs != null) throw makeError("ERR_METHOD_NOT_IMPLEMENTED","Cannot replace a FileHandle provider");
+    if (start !== undefined && (!Number.isSafeInteger(start) || start < 0)) throw makeError("ERR_OUT_OF_RANGE");
+    if (flush != null && typeof flush !== "boolean") throw fail("Invalid options.flush");
+    if (encoding != null && !Buffer.isEncoding(encoding)) throw fail("Unknown encoding","ERR_INVALID_ARG_VALUE");
+    super({highWaterMark:highWaterMark ?? 65536, defaultEncoding:encoding ?? "utf8",
+      emitClose:emitClose !== false, autoDestroy:autoClose !== false});
+    const lease = leases.get(fd);
+    if (!lease) throw makeError("EBADF");
+    this.#handle = fd;
+    this.#lease = lease;
+    this.#flush = flush === true;
+    this.#position = start ?? null;
+    this.fd = lease.ticket.fd;
+    lease.streams++;
+    try {
+      fd.once(closing,this.#retire);
+      // An already-aborted signal can synchronously enter _destroy.
+      if (signal !== undefined) addAbortSignal(signal,this);
+    } catch (error) {
+      fd.off(closing,this.#retire);
+      lease.streams--;
+      throw error;
+    }
+  }
+
+  get pending() { return this.fd === null; }
+  get bytesWritten() { return this.#written; }
+  // Use the same Writable state as the parent FileHandle stream.
+  declare readonly _writableState: {autoDestroy:boolean};
+  get autoClose() { return this._writableState.autoDestroy; }
+  set autoClose(value:boolean) { this._writableState.autoDestroy = !!value; }
+
+  async #write(chunk:Buffer) {
+    const length = chunk.length;
+    let offset = 0;
+    while (offset < length) {
+      if (this.destroyed) throw makeError("ERR_STREAM_DESTROYED");
+      const count = Math.min(fileChunk,length-offset);
+      const {bytesWritten} = await this.#handle.write(chunk,offset,count,this.#position);
+      if (!bytesWritten) throw makeError("EIO","File write made no progress");
+      offset += bytesWritten;
+      this.#written += bytesWritten;
+      if (this.#position !== null) this.#position += bytesWritten;
+    }
+  }
+  override _write(chunk:Buffer,_encoding:BufferEncoding,callback:(error?:Error|null)=>void) {
+    this.#pending = this.#write(chunk);
+    this.#pending.then(()=>callback(),callback);
+  }
+  async #finish() {
+    try {
+      await this.#pending;
+      if (this.#flush && this.#handle.fd !== -1) await this.#handle.sync();
+    } finally {
+      this.#handle.off(closing,this.#retire);
+      this.#lease.streams--;
+      this.fd = null;
+      await this.#handle.close();
+    }
+  }
+  override _destroy(error:Error|null,callback:(error?:Error|null)=>void) {
+    this.#finish().then(()=>callback(error),failure=>callback(error ?? failure));
+  }
+
+  destroySoon() { return this.end(); }
+
+  close(callback?:()=>void) {
+    if (this.closed) {
+      if (callback) process.nextTick(callback);
+      return;
+    }
+    if (callback) this.once("close",callback);
+    if (this.writableFinished) this.destroy();
+    else {
+      this.once("finish",this.#retire);
+      this.end();
+    }
+  }
+}
+
+export function createWriteStream(path:unknown, options?:CreateWriteStreamOptions) {
+  return new WriteStream(path,options);
 }
