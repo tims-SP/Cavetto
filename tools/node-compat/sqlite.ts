@@ -12,7 +12,9 @@ type Parameter = string | number | bigint | boolean | null | ArrayBufferLike | A
 type Arguments = (Parameter | Record<string, Parameter>)[];
 type Encoded = string | number | null | { real: string } | { int: string } | { blob: string };
 type Rows = {names: string[], rows: Encoded[][]};
-type Execute = (method: string, sql: string, bindings?: Encoded[]) => unknown;
+type Execute = (method: string, source: string | number, bindings?: Encoded[]) => unknown;
+type CursorState = {id: number, cursor: number | undefined};
+type CursorStart = {cursor: number, names: string[], row: Encoded[] | null};
 const queries = channel("sqlite.db.query");
 const taggedStatements = new WeakSet<StatementSync>();
 const construct = Symbol("database.prepare");
@@ -135,11 +137,17 @@ export class StatementSync {
   #unknown = false;
 
   readonly #valid: () => boolean;
-  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean, access: () => void) {
+  readonly #databaseId: number;
+  readonly #cursors: FinalizationRegistry<CursorState>;
+  #cursor: CursorState | undefined;
+  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean, access: () => void,
+    databaseId: number, cursors: FinalizationRegistry<CursorState>) {
     if (token !== construct) throw invalid("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     this.#sql = sql;
     this.#valid = readonlyValid;
     this.#access = access;
+    this.#databaseId = databaseId;
+    this.#cursors = cursors;
     this.#execute = (method, source, bindings) => {
       this.#check();
       this.#busy = true;
@@ -167,7 +175,23 @@ export class StatementSync {
     const cols = this.#execute("columns", this.#sql) as Record<string, string | null>[];
     return cols.map(col => Object.assign(Object.create(null) as Record<string, string | null>, col));
   }
-  close() { this.#check(); this.#closed = true; }
+  #releaseCursor() {
+    const state = this.#cursor;
+    if (!state) return;
+    this.#access();
+    const cursor = state.cursor;
+    if (cursor !== undefined) this.#execute("return", cursor);
+    this.#cursors.unregister(state);
+    state.cursor = undefined;
+    this.#cursor = undefined;
+  }
+  #reset() {
+    this.#check();
+    this.#access();
+    this.#releaseCursor();
+    return ++this.#revision;
+  }
+  close() { this.#check(); this.#releaseCursor(); this.#closed = true; }
   [Symbol.dispose]() { if (!this.#closed && this.#valid()) this.close(); }
   setReadBigInts(value: boolean) { this.#check(); check(value, "readBigInts", "boolean"); this.#large = value; }
   setReturnArrays(value: boolean) { this.#check(); check(value, "returnArrays", "boolean"); this.#arrays = value; }
@@ -242,43 +266,85 @@ export class StatementSync {
     return rows.map(row => this.#row(names, row));
   }
 
-  get(...args: Arguments) { this.#check(); this.#revision++; return this.#rows("get", args)[0]; }
-  all(...args: Arguments) { this.#check(); this.#revision++; return this.#rows("all", args); }
+  get(...args: Arguments) { this.#reset(); return this.#rows("get", args)[0]; }
+  all(...args: Arguments) { this.#reset(); return this.#rows("all", args); }
   iterate(...args: Arguments) {
-    this.#check();
-    this.#access();
-    const revision = ++this.#revision;
+    const revision = this.#reset();
     const check = () => {
-      this.#check();
       this.#access();
+      this.#check();
       if (this.#revision !== revision) throw invalid("iterator was invalidated", "ERR_INVALID_STATE");
     };
     const bindings = this.#bindings(args);
     check();
     this.#last = bindings;
-    let done = false;
-    let result: Rows | undefined;
+    const state: CursorState = {id:this.#databaseId, cursor:undefined};
+    let names: string[] = [];
+    let nested: Encoded[][] | undefined;
     let index = 0;
+    let done = false;
+    const finalized = () => {
+      if (this.#closed || !this.#valid()) throw invalid("statement has been finalized", "ERR_INVALID_STATE");
+    };
+    const drained = () => Object.assign(Object.create(null) as object, {done:true as const, value:null});
     const end = () => {
-      if (!done) check();
-      done = true;
-      result = undefined;
-      return {done:true as const, value:undefined};
+      finalized();
+      if (!done) {
+        this.#access();
+        this.#check();
+        if (this.#cursor === state) this.#releaseCursor();
+        done = true;
+      }
+      nested = undefined;
+      return drained();
     };
     const next = () => {
-      if (done) return end();
+      finalized();
+      if (done) return drained();
       check();
-      result ??= this.#execute("all", this.#sql, bindings) as Rows;
-      if (index === result.rows.length) return end();
-      return {done:false as const, value:this.#row(result.names, result.rows[index++]!)};
+      let row: Encoded[] | null;
+      try {
+        if (nested) {
+          row = nested[index++] ?? null;
+        } else if (state.cursor === undefined) {
+          const start = this.#execute("iterate", this.#sql, bindings) as CursorStart | Rows;
+          names = start.names;
+          if ("rows" in start) {
+            nested = start.rows;
+            row = nested[index++] ?? null;
+          } else if ((row = start.row) !== null) {
+            state.cursor = start.cursor;
+            this.#cursor = state;
+            this.#cursors.register(iterator, state, state);
+          }
+        } else {
+          row = this.#execute("next", state.cursor) as Encoded[] | null;
+        }
+      } catch (error) {
+        done = true;
+        if (this.#cursor === state) {
+          this.#cursors.unregister(state);
+          this.#cursor = undefined;
+          state.cursor = undefined;
+        }
+        throw error;
+      }
+      if (row === null) {
+        done = true;
+        nested = undefined;
+        this.#cursors.unregister(state);
+        if (this.#cursor === state) this.#cursor = undefined;
+        state.cursor = undefined;
+        return drained();
+      }
+      return Object.assign(Object.create(null) as object, {done:false as const, value:this.#row(names, row)});
     };
     const iterator = {next, return:end, [Symbol.iterator]() {return this;}};
     Object.setPrototypeOf(iterator, Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
     return iterator;
   }
   run(...args: Arguments) {
-    this.#check();
-    this.#revision++;
+    this.#reset();
     const result = this.#execute("run", this.#sql, this.#bindings(args)) as {changes: string, lastInsertRowid: string};
     return {changes: integer(result.changes, this.#large), lastInsertRowid: integer(result.lastInsertRowid, this.#large)};
   }
@@ -388,6 +454,16 @@ export class DatabaseSync {
   }
   get isOpen() { return this.#id !== undefined; }
   get isTransaction() { return this.#call("sqlite.transaction", [this.#handle()]) as boolean; }
+  #cursors = new FinalizationRegistry<CursorState>(state => {
+    const cursor = state.cursor;
+    if (cursor === undefined || this.#id !== state.id) return;
+    try {
+      this.#call("sqlite.return", [state.id, cursor]);
+      state.cursor = undefined;
+    } catch {
+      // The database may already have released the cursor.
+    }
+  });
   #callbacks = new Map<number, Registration>();
   #serial = 0;
   #authorizer: Callback | null = null;
@@ -568,14 +644,17 @@ export class DatabaseSync {
     check(sql, "sql", "string");
     const id = this.#handle();
     return new StatementSync(construct, sql, (method, source, bindings) => {
-      const args = [id, source, bindings];
-      const trace = queries.hasSubscribers && ["get","all","run"].includes(method);
+      const args = typeof source === "number" ? [id, source] : [id, source, bindings];
+      // A query inside a SQLite callback uses the existing nested reply
+      // channel, which cannot transfer a live cursor to the outer operation.
+      if (method === "iterate" && this.#active) method = "all";
+      const trace = queries.hasSubscribers && ["get","all","run","iterate"].includes(method);
       const expanded = trace ? this.#call("sqlite.expanded",args) : undefined;
       const start = trace ? performance.now() : 0;
       const result = this.#call("sqlite." + method, args);
       if (trace) queries.publish({database:this, sql:expanded ?? source, duration:performance.now()-start});
       return result;
-    }, {...this.#options, ...options}, () => this.#id === id, () => this.#access());
+    }, {...this.#options, ...options}, () => this.#id === id, () => this.#access(), id, this.#cursors);
   }
   createTagStore(maxSize = 1000) {
     const id = this.#handle();
