@@ -295,17 +295,19 @@ function tapFields(indent: string, value: object, seen: Set<object>): string {
 
   const error = value as ReportError;
   const cause = error.code === "ERR_TEST_FAILURE" && wrappedFailures.has(error.failureType ?? "") &&
-    error.cause instanceof Error ? error.cause as ReportError : undefined;
-  const problem = cause ?? error;
-  output += tapField(indent, "error", problem.message ?? error.message);
-  if (problem.code || error.code) output += tapField(indent, "code", problem.code ?? error.code);
-  if (problem.name && problem.name !== "Error") output += tapField(indent, "name", problem.name);
-  if ("actual" in problem && "expected" in problem) {
-    output += tapField(indent, "expected", problem.expected, new Set(seen));
-    output += tapField(indent, "actual", problem.actual, new Set(seen));
-    output += tapField(indent, "operator", problem.operator);
+    error.cause !== null && typeof error.cause === "object" ? error.cause as Partial<ReportError> : undefined;
+  const code = cause?.code ?? error.code;
+  const name = cause?.name ?? error.name;
+  output += tapField(indent, "error", cause?.message ?? error.message ?? "<unknown error>");
+  if (code) output += tapField(indent, "code", code);
+  if (name && name !== "Error") output += tapField(indent, "name", name);
+  const assertion = cause && "actual" in cause && "expected" in cause ? cause : error;
+  if ("actual" in assertion && "expected" in assertion) {
+    output += tapField(indent, "expected", assertion.expected, new Set(seen));
+    output += tapField(indent, "actual", assertion.actual, new Set(seen));
+    output += tapField(indent, "operator", assertion.operator ?? error.operator);
   }
-  const stack = problem.stack ?? error.stack;
+  const stack = cause?.stack ?? error.stack;
   const frames = typeof stack === "string" ? stack.split(/\r?\n/).filter(line => /^    at ./.test(line)) : [];
   if (frames.length) {
     output += indent + "stack: |-\n" + frames.map(line => indent + "  " + line.slice(7) + "\n").join("");

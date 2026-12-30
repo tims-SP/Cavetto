@@ -323,6 +323,14 @@ async function reporterOutputs() {
     "  ---\n  duration_ms: 2\n  type: 'suite'\n  location: 'app.ts:4:8'\n  error: 'broken'\n  code: 'EFAIL'\n  ...\n",
     "1..1\n",
   ]);
+  const wrapped = Object.assign(new Error("wrapper", {
+    cause: {message:"mismatch",expected:1,actual:2,operator:"strictEqual"},
+  }), {code:"ERR_TEST_FAILURE",failureType:"testCodeFailure"});
+  let assertion = "";
+  for await (const part of tap([{type:"test:fail",data:{testNumber:1,details:{error:wrapped}}}])) assertion += part;
+  assert.ok(assertion.includes("  error: 'mismatch'\n  code: 'ERR_TEST_FAILURE'\n"));
+  assert.ok(assertion.includes("  expected: 1\n  actual: 2\n  operator: 'strictEqual'\n"));
+  assert.ok(!assertion.includes("\n1.."));
   const suite = {name:"group",nesting:0,details:{duration_ms:123}};
   const leaf = {name:'a < "&',nesting:1,details:{duration_ms:5},skip:"later"};
   const events = [
