@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
 import {MockTracker,integer,invalid} from "./test-mock.ts";
-import {assertions,createAssertions,snapshot} from "./test-assertions.ts";
+import {assertions,createAssertions,expectation,snapshot,validateFailure,type Expectation} from "./test-assertions.ts";
 import {abortError,addAbortListener} from "./events.ts";
 import {AsyncLocalStorage} from "./async-hooks.cjs";
 
@@ -18,7 +18,7 @@ function scheduleDeadline(callback:()=>void, ms:number) {
   return startDeadline(callback,ms);
 }
 
-type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
+type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string|object; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type HookOptions = Pick<Options, "signal" | "timeout">;
 type Hook = {fn: Callback; options: HookOptions; running?: Promise<void>};
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
@@ -86,7 +86,7 @@ class Subtests {
   #running = 0;
   #closed = false;
   #held: boolean;
-  failure?: {error: unknown};
+  failure: {error: unknown} | undefined;
 
   constructor(held: boolean, concurrency: Options["concurrency"], inherited = 1) {
     this.#held = held;
@@ -234,7 +234,8 @@ class TestContext {
   readonly ancestors: (TestContext | undefined)[];
   skipped = false;
   todoMode = false;
-  constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {}) {
+  constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {},
+              readonly expected?: Expectation) {
     this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
     this.ancestors = parent ? [...parent.ancestors, parent] : [undefined];
     this.name = name;
@@ -338,15 +339,15 @@ async function runEach(context: TestContext, kind: "beforeEach" | "afterEach") {
   }
 }
 
-async function execute(description: Description, suite: boolean, parent?: TestContext) {
+async function execute(description: Description, suite: boolean, parent?: TestContext, expected?: Expectation) {
   const {callback, name, options} = description;
-  const context = new TestContext(name, suite, parent, options);
+  const context = new TestContext(name, suite, parent, options, expected);
   if (options.skip || ((parent?.onlyChildren ?? onlyTopLevel) && !options.only)) {
     console.log("SKIP " + context.fullName);
     return;
   }
   if (options.plan!==undefined) context.plan(options.plan);
-  let unexpectedPass=false;
+  let matched=false;
   try {
     await current.run(context, async () => {
       const {children} = context;
@@ -366,7 +367,6 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         if (!children.failure) {
           await context.verifyPlan();
           if (children.pending) await children.drain();
-          context.passed = !children.failure && !options.expectFailure;
         }
       } catch (error) {
         children.failure ??= {error};
@@ -377,6 +377,11 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       } finally {
         dispose();
         children.close();
+        if (expected && !context.skipped) {
+          children.failure = validateFailure(expected,children.failure);
+          matched = !children.failure;
+        }
+        context.passed = !children.failure;
         if (started && !suite) {
           try {
             await runEach(context, "afterEach");
@@ -393,17 +398,15 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       }
       if (children.failure) throw children.failure.error;
     });
-    if (options.expectFailure && !context.skipped) {
-      unexpectedPass=true;
-      throw Object.assign(new Error("Expected test to fail"),{code:"ERR_TEST_FAILURE"});
+    if (matched) {
+      const label = typeof expected?.label === "string" && expected.label ? " " + expected.label : "";
+      console.log("PASS " + context.fullName + " # EXPECTED FAILURE" + label);
+      return;
     }
     const status = context.skipped ? "SKIP" : context.todoMode || options.todo ? "TODO" : "PASS";
     console.log(status + " " + context.fullName);
   } catch (error) {
-    if (options.expectFailure && !unexpectedPass) {
-      console.log("PASS " + context.fullName + " # EXPECTED FAILURE");
-      return;
-    }
+    context.passed = false;
     if (context.todoMode || options.todo) {
       console.log("TODO " + context.fullName);
       return;
@@ -421,8 +424,9 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
     if (parent) parent.onlyChildren=true;
     else onlyTopLevel=true;
   }
+  const expected = expectation(description.options.expectFailure) ?? parent?.expected;
   parent?.countAssertion();
-  const work = () => execute(description, suite, parent);
+  const work = () => execute(description, suite, parent, expected);
   if (parent) {
     if (parent.suite || !parent.hooks.before.length) return parent.children.add(work);
     const before = parent.hooks.before.slice();

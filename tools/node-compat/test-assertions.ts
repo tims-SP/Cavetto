@@ -1,7 +1,44 @@
 // Spec: docs/specs/node-compat.md
 import {failedExpression} from "./assert-ok.ts";
 import {strict as assert} from "node:assert";
+import {types} from "node:util";
 import {MockFunctionContext,invalid,integer} from "./test-mock.ts";
+
+export type Expectation = {match?:object|undefined; label?:unknown};
+export function expectation(value:boolean|string|object|undefined):Expectation|undefined {
+  if (value === undefined || value === false) return;
+  if (typeof value === "string") return {label:value};
+  if (typeof value === "function" || types.isRegExp(value)) return {match:value};
+  if (!value || typeof value !== "object") return {};
+  const keys = Object.keys(value);
+  if (!keys.length) {
+    throw Object.assign(new TypeError("The property 'options.expectFailure' must not be an empty object"),
+      {code:"ERR_INVALID_ARG_VALUE"});
+  }
+  if (keys.every(key => key === "match" || key === "label")) {
+    const {match,label} = value as Expectation;
+    return {match,label};
+  }
+  return {match:value};
+}
+
+type Failure = {error:unknown};
+const checkThrown = assert.throws;
+export function validateFailure(expected:Expectation, failure:Failure|undefined):Failure|undefined {
+  if (!failure) {
+    return {error:Object.assign(new Error("test was expected to fail but passed"),
+      {code:"ERR_TEST_FAILURE",failureType:"expectedFailure"})};
+  }
+  try {
+    const {match} = expected;
+    if (match === undefined) return;
+    // Reuse assert's predicate, constructor, RegExp and property matching.
+    checkThrown(() => { throw failure.error; },match);
+  } catch (cause) {
+    const error = new Error("The test failed, but the error did not match the expected validation", {cause});
+    return {error:Object.assign(error,{code:"ERR_TEST_FAILURE",failureType:"testCodeFailure"})};
+  }
+}
 
 type Assertion = (...args:unknown[])=>unknown;
 const custom = new Map<string,Assertion>();
