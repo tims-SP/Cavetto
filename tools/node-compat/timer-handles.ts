@@ -46,7 +46,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
   const deadlines = new TimerDeadlines();
   const firing = new Map<number, Handle>();
   const executing = new WeakSet<InstanceType<ResourceClass>>();
-  class Handle {
+  abstract class Handle {
     #id = allocate();
     #schedule = this.#id;
     #expired = false;
@@ -61,6 +61,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     #repeat: boolean;
     readonly #immediate: boolean;
     declare _repeat: number | null;
+    abstract [Symbol.dispose](): void;
 
     constructor(fn: Callback, delay: number, repeat: boolean, args: unknown[], immediate: boolean) {
       this.#callback = fn;
