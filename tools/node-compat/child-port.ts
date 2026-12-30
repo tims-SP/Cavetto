@@ -209,7 +209,7 @@ const waiting: Incoming[] = [];
 const retiring: Transfer["tickets"] = [];
 function drop(entry:Incoming) {
   if (entry.kind !== "bindings") {
-    if (entry.ids) links.discard(entry.ids);
+    if (entry.ids) links.discard(entry.ids,entry.ports);
     return;
   }
   if (!timers) return discardTransfer(entry);

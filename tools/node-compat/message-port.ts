@@ -336,6 +336,12 @@ export function enqueuePort(port:MessagePort,message:unknown,full:boolean) {
   queue.push({message});
   schedulePort(port);
 }
+// An offer that was never delivered has no reader to drain its queue.
+// Local disposal also releases any transfers owned by unread entries.
+export function discardPort(port:MessagePort) {
+  connections.delete(port);
+  finishClose(port);
+}
 export function endPort(port:MessagePort) {
   connections.delete(port);
   pendingClose.add(port);

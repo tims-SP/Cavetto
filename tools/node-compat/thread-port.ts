@@ -3,7 +3,9 @@
 // channel, never a descriptor or an address in a different worker's table.
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
-import {connectPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages} from "./message-port.ts";
+import {
+  connectPort,discardPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages,
+} from "./message-port.ts";
 import {
   encodeMessage,packPortMessage,packWorkerStartup,prepareWorkerMessage,
   validateWorkerBuffers,workerTransfers,type WorkerTransfer,
@@ -209,9 +211,18 @@ export class PortLinks {
     enqueuePort(port,packet[1],this.#available() <= 0);
   }
 
-  discard(ids:number[]) {
-    this.service(encodeMessage({kind:"closePorts",ids}));
-    this.retire(ids);
+  discard(ids:number[],ports?:MessagePort[]) {
+    try {
+      if (!this.#closed) this.service(encodeMessage({kind:"closePorts",ids}));
+    } finally {
+      // The peer may already have retired an undelivered endpoint. Its
+      // paused entries still belong to this offer until it is discarded.
+      ids.forEach((id,index) => {
+        const port = this.#links.get(id) ?? ports?.[index];
+        this.#links.delete(id);
+        if (port) discardPort(port);
+      });
+    }
   }
   retire(ids:number[]) {
     for (const id of ids) {
