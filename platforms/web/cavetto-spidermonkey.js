@@ -668,6 +668,21 @@ export class SpiderMonkeyWorker {
         }
         await next.activate?.();
         if (this.#closing) throw Error("Workspace retired");
+        if (this.#vm) {
+          // Mark the swap before a synchronous host callback can queue input.
+          // A committed project ticket has already revoked the old generation.
+          const previousEpoch = this.#epoch;
+          this.#epoch = Symbol();
+          if (next.activate) this.#vm.close();
+          try {
+            this.#send({type:"reset_scene"});
+          } catch (error) {
+            if (!next.activate) this.#epoch = previousEpoch;
+            throw error;
+          }
+          if (!next.activate) this.#vm?.close();
+          if (this.#closing) throw Error("Workspace retired");
+        }
       } catch (error) {
         if (this.#resources) {
           // Init errors settle the queue via onerror. The writer also needs
@@ -676,13 +691,6 @@ export class SpiderMonkeyWorker {
           await this.#discard;
         } else next.close();
         throw error;
-      }
-      if (this.#vm) {
-        this.#vm.close();
-        // Mark the swap before notifying the host. Initial boot and failed
-        // preparation leave queued work on its original generation.
-        this.#epoch = Symbol();
-        this.#send({type:"reset_scene"});
       }
       this.#vm = owner = next;
       if (wakePending) this.#wake(next);
