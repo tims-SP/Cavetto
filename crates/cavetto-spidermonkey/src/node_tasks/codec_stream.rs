@@ -18,6 +18,8 @@ const BLOCK: usize = 16 * 1024;
 const CANCELLED: &str = "ECANCELED: closed codec stream";
 const INVALID: &str = "EINVAL: invalid codec stream";
 const DECODE: &str = "Z_DATA_ERROR: invalid or incomplete compressed data";
+const TRUNCATED: &str = "Z_BUF_ERROR: unexpected end of file";
+const TRAILING: &str = "ERR_TRAILING_JUNK_AFTER_STREAM_END: trailing compressed data";
 const PLEDGE: &str = "ERR_ZSTD_SRC_SIZE: source size does not match pledgedSrcSize";
 const ENCODE: &str = "ERR_COMPRESSION_FAILED: compression stream";
 
@@ -118,10 +120,19 @@ struct Stream {
 struct Budget {
     input: usize,
     output: usize,
+    reject_trailing: bool,
     cancelled: Arc<AtomicBool>,
 }
 
 impl Budget {
+    fn trailing(&self) -> Result<(), &'static str> {
+        if self.reject_trailing {
+            Err(TRAILING)
+        } else {
+            Ok(())
+        }
+    }
+
     fn check(&self) -> Result<(), &'static str> {
         if self.cancelled.load(Ordering::Acquire) {
             Err(CANCELLED)
@@ -144,12 +155,16 @@ impl Budget {
 /// Single-shot jobs use the same bounded framing and dictionary handling
 /// without registering a long-lived slot.
 pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
-    let length = args[2]
-        .as_u64()
-        .filter(|n| *n <= input.len() as u64)
-        .ok_or(INVALID)?;
+    // CompressionStream on the native host supplies only [level, limit].
+    let length = match args.get(2) {
+        None => 0,
+        Some(value) => value
+            .as_u64()
+            .filter(|n| *n <= input.len() as u64)
+            .ok_or(INVALID)?,
+    };
     let (dictionary, data) = input.split_at(length as usize);
-    let mut options = json!([method, args[0], args[1], args[3]]);
+    let mut options = json!([method, args[0], args[1], args[3], args[4]]);
     if method == "zstdCompress" && options[3].is_null() {
         options[3] = json!(data.len());
     }
@@ -170,7 +185,7 @@ enum Codec {
     },
     ZstdDecoder {
         decoder: raw::Decoder<'static>,
-        complete: bool,
+        frames: Frames,
     },
 }
 
@@ -186,6 +201,7 @@ impl Stream {
                 .checked_sub(dictionary.len())
                 .ok_or("EFBIG: codec input budget")?,
             output: max as usize,
+            reject_trailing: args[4].as_bool().unwrap_or(false),
             cancelled: Arc::default(),
         };
         let codec = match args[0].as_str() {
@@ -249,7 +265,7 @@ impl Stream {
                     .map_err(|_| DECODE)?;
                 Codec::ZstdDecoder {
                     decoder,
-                    complete: false,
+                    frames: Frames::default(),
                 }
             };
             self.budget.check()?;
@@ -267,14 +283,9 @@ impl Stream {
                 }
                 zstd_encode(encoder, input, flush, &mut self.budget, &mut result)?
             }
-            Codec::ZstdDecoder { decoder, complete } => zstd_decode(
-                decoder,
-                complete,
-                input,
-                flush,
-                &mut self.budget,
-                &mut result,
-            )?,
+            Codec::ZstdDecoder { decoder, frames } => {
+                zstd_decode(decoder, frames, input, flush, &mut self.budget, &mut result)?
+            }
         }
         Ok(result)
     }
@@ -319,9 +330,44 @@ fn zstd_encode(
     }
 }
 
+// Only the bytes following a complete frame may be ignored. A recognized
+// ordinary or skippable frame must decode fully, even across write boundaries.
+#[derive(Default)]
+struct Frames {
+    complete: bool,
+    ignored: bool,
+    prefix: [u8; 4],
+    used: usize,
+}
+
+impl Frames {
+    fn accept(&mut self, part: &mut &[u8], budget: &Budget) -> Result<bool, &'static str> {
+        while self.used < 4 && !part.is_empty() {
+            self.prefix[self.used] = part[0];
+            *part = &part[1..];
+            self.used += 1;
+        }
+        if self.used < 4 {
+            return Ok(false);
+        }
+        match self.prefix {
+            [0x28, 0xb5, 0x2f, 0xfd] | [0x50..=0x5f, 0x2a, 0x4d, 0x18] => {
+                self.used = 0;
+                self.complete = false;
+                Ok(true)
+            }
+            _ => {
+                budget.trailing()?;
+                self.ignored = true;
+                Ok(false)
+            }
+        }
+    }
+}
+
 fn zstd_decode(
     decoder: &mut raw::Decoder<'_>,
-    complete: &mut bool,
+    frames: &mut Frames,
     input: &[u8],
     flush: Flush,
     budget: &mut Budget,
@@ -329,19 +375,34 @@ fn zstd_decode(
 ) -> Result<(), &'static str> {
     let mut block = [0; BLOCK];
     for mut part in input.chunks(BLOCK) {
+        if frames.ignored {
+            return Ok(());
+        }
         loop {
-            if *complete {
+            if frames.complete {
+                if !frames.accept(&mut part, budget)? {
+                    break;
+                }
                 decoder.reinit().map_err(|_| DECODE)?;
+                let header = decoder
+                    .run_on_buffers(&frames.prefix, &mut block)
+                    .map_err(|_| DECODE)?;
+                if header.bytes_read != 4 || header.bytes_written != 0 {
+                    return Err(DECODE);
+                }
+                if part.is_empty() {
+                    break;
+                }
             }
             let status = decoder
                 .run_on_buffers(part, &mut block)
                 .map_err(|_| DECODE)?;
             budget.append(result, &block[..status.bytes_written])?;
-            *complete = status.remaining == 0;
+            frames.complete = status.remaining == 0;
             part = &part[status.bytes_read..];
             // A full output block can leave buffered bytes even after the last
             // input byte was consumed. Drain them before reporting a flush.
-            if part.is_empty() && (*complete || status.bytes_written < BLOCK) {
+            if part.is_empty() && (frames.complete || status.bytes_written < BLOCK) {
                 break;
             }
             if status.bytes_read == 0 && status.bytes_written == 0 {
@@ -349,8 +410,13 @@ fn zstd_decode(
             }
         }
     }
-    if flush == Flush::Finish && !*complete {
-        return Err(DECODE);
+    if flush == Flush::Finish {
+        if !frames.complete {
+            return Err(TRUNCATED);
+        }
+        if frames.used != 0 {
+            budget.trailing()?;
+        }
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Keep the encoder/decoder alive across writes. In particular, dropping an
 //! unfinished encoder must not implicitly compress the remaining input.
-use super::{Budget, Flush, BLOCK, DECODE, ENCODE};
+use super::{Budget, Flush, BLOCK, DECODE, ENCODE, TRUNCATED};
 use brotli::enc::{
     encode::{
         BrotliEncoderDestroyInstance, BrotliEncoderOperation as Op,
@@ -109,12 +109,13 @@ impl Brotli {
             State::Decode { decoder, complete } => {
                 for part in input.chunks(BLOCK) {
                     if *complete {
+                        budget.trailing()?;
                         break;
                     }
                     *complete = decode(decoder, part, &mut self.total_out, budget, result)?;
                 }
                 if flush == Flush::Finish && !*complete {
-                    return Err(DECODE);
+                    return Err(TRUNCATED);
                 }
                 Ok(())
             }
@@ -195,7 +196,12 @@ fn decode(
         );
         budget.append(result, &block[..written])?;
         match status {
-            BrotliResult::ResultSuccess => return Ok(true),
+            BrotliResult::ResultSuccess => {
+                if available != 0 {
+                    budget.trailing()?;
+                }
+                return Ok(true);
+            }
             BrotliResult::NeedsMoreInput if available == 0 => return Ok(false),
             BrotliResult::NeedsMoreOutput if written != 0 => continue,
             _ => return Err(DECODE),

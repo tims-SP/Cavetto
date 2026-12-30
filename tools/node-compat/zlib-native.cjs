@@ -52,14 +52,14 @@ function codecOptions(method, options={}) {
         throw coded(Error('Setting parameter failed'),'ERR_ZLIB_INITIALIZATION_FAILED');
     }
   }
-  if(Object.keys(options).some(k=>k!=='maxOutputLength'&&k!=='params'&&k!=='dictionary'&&(!zstd||k!=='pledgedSrcSize'))||
+  if(Object.keys(options).some(k=>k!=='maxOutputLength'&&k!=='params'&&k!=='dictionary'&&k!=='rejectGarbageAfterEnd'&&(!zstd||k!=='pledgedSrcSize'))||
       Object.keys(params).some(k=>param===undefined||k!==String(param))){
     throw coded(Error('unsupported codec option'),'ENOTSUP');
   }
   const dict=dictionary(options.dictionary);
   if(dict?.length>limit)throw coded(RangeError('dictionary budget'),'EFBIG');
   const [level,max]=opts({level:encode?params[param]:-1,maxOutputLength:options.maxOutputLength},zstd?22:11);
-  return {args:[level,max,dict?.length??0,pledge],dict:dict&&Buffer.from(dict)};
+  return {args:[level,max,dict?.length??0,pledge,options.rejectGarbageAfterEnd===true],dict:dict&&Buffer.from(dict)};
 }
 function payload(data,dict){
   const raw=codecBytes(data);
@@ -68,6 +68,12 @@ function payload(data,dict){
   return Buffer.concat([dict,raw]);
 }
 function codecError(error,max){
+  if(error?.code==='Z_BUF_ERROR')return Object.assign(Error('unexpected end of file'),{
+    code:error.code,errno:out.constants.Z_BUF_ERROR
+  });
+  if(error?.code==='ERR_TRAILING_JUNK_AFTER_STREAM_END'){
+    return coded(Error('Trailing junk found after the end of the compressed stream'),error.code);
+  }
   if(error?.code==='ERR_ZSTD_SRC_SIZE')return Object.assign(Error('Src size is incorrect'),{
     code:'ZSTD_error_srcSize_wrong',errno:out.constants.ZSTD_error_srcSize_wrong
   });
@@ -145,7 +151,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       const {args,dict}=this.#config;
       if(this.#id===undefined){
         try{
-          this.#id=taskSync('zlib.stream.open',[method,args[0],args[1],args[3]],dict);
+          this.#id=taskSync('zlib.stream.open',[method,args[0],args[1],args[3],args[4]],dict);
           collected?.register(this,this.#id,this);
           this.#config.dict=undefined;
         }catch(error){this.#release();return callback(codecError(error,args[1]))}

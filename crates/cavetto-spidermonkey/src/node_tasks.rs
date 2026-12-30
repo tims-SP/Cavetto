@@ -325,40 +325,6 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
     }
     result
 }
-/// The custom dictionary API writes to a sink. Limit allocation and detect
-/// overflow using one extra byte, just like the reader path below.
-fn brotli_dictionary(mut data: &[u8], dictionary: &[u8], quality: u32, max: usize) -> TaskResult {
-    use brotli::enc::{interface, StandardAlloc};
-    use brotli::{InputReferenceMut, IoReaderWrapper, IoWriterWrapper};
-    let mut out = vec![0; (max + 1).min(data.len() * 2 + 1024)];
-    let capacity = out.len();
-    let mut sink = out.as_mut_slice();
-    let params = brotli::enc::BrotliEncoderParams {
-        quality: quality as i32,
-        lgwin: 20,
-        ..Default::default()
-    };
-    let result = brotli::BrotliCompressCustomIoCustomDict(
-        &mut IoReaderWrapper(&mut data),
-        &mut IoWriterWrapper(&mut sink),
-        &mut [0; 8192],
-        &mut [0; 8192],
-        &params,
-        StandardAlloc::default(),
-        &mut |_: &mut interface::PredictionModeContextMap<InputReferenceMut>,
-              _: &mut [interface::StaticCommand], _: interface::InputPair, _: &mut StandardAlloc| (),
-        dictionary,
-        std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
-    );
-    let written = capacity - sink.len();
-    if written > max {
-        return Err("ERR_BUFFER_TOO_LARGE: bounded codec output".into());
-    }
-    result.map_err(|_| "ERR_COMPRESSION_FAILED: Brotli dictionary")?;
-    out.truncate(written);
-    body(out)
-}
-
 /// Bounded native codec for common one-shot operations.
 fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     use flate2::{
@@ -367,15 +333,13 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         },
         Compression,
     };
-    if let Some(method @ ("zstdCompress" | "zstdDecompress")) = op.strip_prefix("zlib.") {
+    if let Some(method @ ("brotliCompress" | "brotliDecompress" | "zstdCompress" | "zstdDecompress")) =
+        op.strip_prefix("zlib.")
+    {
         return codec_stream::one_shot(method, args, &input);
     }
     let level = args[0].as_i64().unwrap_or(-1);
-    let highest = match op {
-        "zlib.brotliCompress" => 11,
-        _ => 9,
-    };
-    if !(-1..=highest).contains(&level) {
+    if !(-1..=9).contains(&level) {
         return Err("ERR_OUT_OF_RANGE: compression level".into());
     }
     let max = args[1]
@@ -388,25 +352,14 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         Compression::new(level as u32)
     };
     let gzip = input.starts_with(&[0x1f, 0x8b]);
-    let dict_len = args[2].as_u64().unwrap_or(0);
-    if dict_len > input.len() as u64 || (dict_len != 0 && !matches!(op, "zlib.brotliCompress" | "zlib.brotliDecompress")) {
+    if args[2].as_u64().unwrap_or(0) != 0 {
         return Err("EINVAL: invalid dictionary".into());
     }
-    let (dictionary, data) = input.split_at(dict_len as usize);
+    let data = input.as_slice();
     if let Some(method) = op.strip_prefix("zlib.web.") {
         return web_codec::decode(method, data, max);
     }
     let reader: Box<dyn Read> = match op {
-        "zlib.brotliCompress" => {
-            let quality = if level < 0 { 4 } else { level as u32 };
-            if !dictionary.is_empty() {
-                return brotli_dictionary(data, dictionary, quality, max);
-            }
-            Box::new(brotli::CompressorReader::new(data, 8192, quality, 20))
-        }
-        "zlib.brotliDecompress" => Box::new(brotli::Decompressor::new_with_custom_dict(
-            data, 8192, dictionary.to_vec().into(),
-        )),
         "zlib.gzip" => Box::new(GzEncoder::new(data, compression)),
         "zlib.gunzip" => Box::new(MultiGzDecoder::new(data)),
         "zlib.deflate" => Box::new(ZlibEncoder::new(data, compression)),
