@@ -1,6 +1,6 @@
 const http=require('./http.cjs');
 const Agent=require('./crypto-options.ts').callable(class Agent extends http.Agent{
- constructor(o){super(o,'https:');this.maxCachedSessions=o?.maxCachedSessions??100}
+ constructor(o){super(o,'https:');this.maxCachedSessions=o?.maxCachedSessions;if(this.maxCachedSessions===undefined)this.maxCachedSessions=100}
  getName(o={}){return super.getName(o)+':'+require('./http-agent.cjs').tlsName(o)}
  createConnection(options,cb){return require('./tls.cjs').connect({...options,host:options._resolvedHost||options.host},cb)}
 });
