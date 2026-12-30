@@ -243,6 +243,73 @@ for (const app of ["reader", "board"]) {
   assert.equal(builtinAccess.allowed("save"), false);
 }
 
+// The Shell observes a stable row, without receiving a path or cancellation handle.
+{
+  const host = {
+    section:"activity", active:4, workspace:true, task:null, snapshot:null, importChanged:false,
+    receipt:{status:"saved", file:"private.txt", bytes:12}, status:"", stopped:() => false,
+    profile:"debug", builtinAccess:null, packageReview:null, boot:{}, vms:[{initial:{}}],
+    theme:"dark", prefsError:false, revision:0,
+  };
+  vm.runInNewContext(functions("let historySequence = 0", "let active = 1, picker") +
+    functions("function observe()", "function homePayload(") +
+    functions("function changeSection(", "function previewSaveScope("), host);
+  const projection = () => structuredClone(host.projection([], "shell", {}));
+  const follow = ({id, revision}, change) => host.followActivity(0, [
+    {event_type:"click", phase:"target", public_id:"activity-follow-" + id, ...change},
+  ], {action:"follow_activity_task", id, revision});
+  const admit = () => {
+    host.task = {snapshot:{id:"private-stop", revision:1, phase:"waiting", totalBytes:42}};
+    host.archiveLastTask();
+    host.observe();
+  };
+  const finish = status => {
+    host.task.snapshot = {...host.task.snapshot, phase:"finished", revision:host.task.snapshot.revision + 1};
+    host.task.result = {status};
+    host.observe();
+  };
+  const restored = projection().tasks[0];
+  assert.deepEqual(Object.keys(restored).sort(), ["bytes", "id", "phase", "revision"]);
+  admit();
+  const row = projection().tasks[0];
+  assert.notEqual(row.id, restored.id);
+  assert.deepEqual(projection().tasks[1], restored);
+  assert.doesNotMatch(JSON.stringify(projection()), /private/);
+  assert.equal(follow(row, {origin_node_id:11}), false);
+  assert.equal(follow(row, {public_id:"activity-follow-" + restored.id}), false);
+  host.task.snapshot = {...host.task.snapshot, phase:"preparing", revision:2};
+  assert.equal(follow(row), false, "the writer advanced since the displayed press");
+  host.observe();
+  const preparing = projection().tasks[0];
+  assert.equal(preparing.id, row.id);
+  assert.equal(follow(row), false);
+  assert.equal(follow(preparing), true);
+  host.changeSection("home");
+  finish("conflict");
+  assert.equal(projection().activityWatch, null);
+  host.changeSection("activity");
+  assert.deepEqual(projection().activityWatch, {selected:row.id, updated:true, error:false});
+  assert.deepEqual(projection().tasks[0], {id:row.id, phase:"conflict", bytes:undefined, revision:3});
+  host.changeSection("home");
+  host.changeSection("activity");
+  assert.equal(projection().activityWatch.updated, false, "a missed completion is announced for one visit");
+  host.receipt = {status:"cancelled"};
+  assert.equal(projection().latestSave.status, "cancelled");
+  assert.equal(projection().tasks[0].phase, "conflict", "picker cancellation is not a task");
+  for (let index = 0; index < 50; index++) {
+    admit();
+    finish("cancelled");
+  }
+  assert.equal(projection().tasks.length, 50);
+  assert.equal(new Set(projection().tasks.map(item => item.id)).size, 50);
+  assert.equal(projection().activityWatch.selected, null);
+  assert.equal(follow(preparing), false);
+  assert.equal(follow(projection().tasks[0]), true);
+  assert.equal(projection().activityWatch.updated, false);
+  host.changeSection("home");
+  assert.equal(projection().tasks.length, 3);
+}
+
 // Files shares belong to one preview. Blocking prompts is a workspace policy.
 {
   const signal = new AbortController().signal;

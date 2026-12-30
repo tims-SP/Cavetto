@@ -92,27 +92,29 @@ def inspect(view, out, phase, expected, report):
     result = view.click("nav-activity", "activity-result")
     page = view.page
     view.node("activity-count", "1 task")
-    # Web paints a label here, without the native Select action. Click its
-    # real bounds and use the latest result's Open Files action for details.
+    # Select the actual historical row. The independent latest receipt
+    # must keep its current status even when the task originally succeeded.
     labels = view.snapshot_fn.evaluate("""snapshot => {
       const pending = [JSON.parse(snapshot(true)).gcp.root], labels = [];
       while (pending.length) {
-        const {name, bounds, children} = pending.pop();
-        if (bounds && name) labels.push({name,bounds});
+        const {id, name, bounds, children} = pending.pop();
+        if (bounds && name) labels.push({id,name,bounds});
         pending.push(...children || []);
       }
       return labels;
     }""")
-    row, = [item["bounds"] for item in labels if item["name"] == "Save · latest"]
-    point = [row["x"] + row["width"] / 2, row["y"] + row["height"] / 2]
-    assert page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", point)
-    page.mouse.click(*point)
+    control, = [item for item in labels if str(item.get("id", "")).startswith("activity-follow-")]
+    assert control["name"] == "Select"
+    row = control["id"].removeprefix("activity-follow-")
+    assert row and any(item["name"] == f"Save · {row}" for item in labels)
+    selection = view.click(control["id"], "activity-watch-selected", f"Selected · {row} ·")
+    point = report["clicks"][-1]["point"]
     page.screenshot(path=out / f"{phase}-activity.png")
     after = view.node("activity-result")[0]
     receipt = view.click("activity-open-files", "file-receipt")
     page.screenshot(path=out / f"{phase}-files.png")
     observed = json.loads(receipt["value"])
-    report[phase] = {"activity": result, "rowClick": point, "afterClick": after,
+    report[phase] = {"activity": result, "rowClick": point, "selection": selection, "afterClick": after,
                      "labels": [item["name"] for item in labels],
                      "files": receipt, "receipt": observed, "status": view.node("shell-status")[0]["name"]}
     # Preserve both observations even if the first one is stale. Do not
