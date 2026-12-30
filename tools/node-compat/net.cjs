@@ -107,14 +107,14 @@ function connectCandidates(socket,attempt,rows,start,current,timeout){
   attempt.next=attempt.finish=undefined;
   resolve();
  };
- const next=failure=>{
+ const next=(failure,canceled=false)=>{
   clear();
   if(failure){
    // Revocation closes the entire connection attempt, including retries.
    if(failure.code==='EACCES')return reject(failure);
    errors.push(failure);
   }
-  while(current()&&index<rows.length){
+  while(!canceled&&current()&&index<rows.length){
    const {address,family}=rows[index++];
    try{start(address,family)}
    catch(e){
@@ -501,9 +501,10 @@ class Socket extends Duplex{
   const failure=failed?connectFailure(reason,attempt.address,attempt.port):error(reason||'socket closed');
   if(failed){
    const {address,port,family}=attempt;
+   const canceled=failure.code==='ECANCELED';
    this.emit('connectionAttemptFailed',address,port,family,failure);
    if(this.destroyed||this.#attempt!==attempt)return;
-   if(attempt.next)return attempt.next(failure);
+   if(attempt.next)return attempt.next(failure,canceled);
   }
   this.connecting=false;
   this.#drainWrites(failure);
