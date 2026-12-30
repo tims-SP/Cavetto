@@ -33,6 +33,7 @@ function toWritable(stream: Writable) {
   let drain: PendingWrite | undefined;
   let closing: PendingWrite | undefined;
   let settled = false;
+  let failure: unknown;
   function onDrain() {
     drain?.resolve();
     drain = undefined;
@@ -48,6 +49,7 @@ function toWritable(stream: Writable) {
           closing.resolve();
         } else {
           const reason = error?.code === "ERR_STREAM_PREMATURE_CLOSE" ? abortError(error) : error ?? abortError();
+          failure = reason;
           drain?.reject(reason);
           closing?.reject(reason);
           controller.error(reason);
@@ -60,13 +62,22 @@ function toWritable(stream: Writable) {
     },
     write(chunk) {
       const value = !objectMode && types.isAnyArrayBuffer(chunk) ? new Uint8Array(chunk) : chunk;
-      if (stream.write(value) || !stream.writableNeedDrain) return;
-      return new Promise<void>((resolve, reject) => {
-        drain = {resolve, reject};
-        // A legacy sink can emit error inside write(), removing our listener
-        // before it returns false. That write still awaits its own drain.
-        if (settled) stream.once("drain", onDrain);
-      });
+      function waitForDrain() {
+        return new Promise<void>((resolve, reject) => {
+          drain = {resolve, reject};
+        });
+      }
+      function submit() {
+        if (settled || stream.destroyed || stream.writableEnded || !stream.writable) {
+          throw failure ?? stream.errored ?? abortError();
+        }
+        const accepted = stream.write(value);
+        if (settled) throw failure ?? abortError();
+        if (!accepted && stream.writableNeedDrain) return waitForDrain();
+      }
+      if (settled) throw failure ?? abortError();
+      if (stream.writableNeedDrain) return waitForDrain().then(submit);
+      return submit();
     },
     close() {
       if (stream.writableEnded) return;
