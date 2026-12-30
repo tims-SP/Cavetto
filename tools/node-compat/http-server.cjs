@@ -181,7 +181,14 @@ module.exports=function install(http){
   }
   if(!server.emit('request',req,res)){res.statusCode=404;res.end()}
  }
+ const responseServers=new WeakMap();
+ const removedConnections=new WeakSet();
  class ServerResponse extends OutgoingMessage{
+  removeHeader(name){
+   const result=super.removeHeader(name);
+   if(typeof name==='string'&&name.toLowerCase()==='connection')removedConnections.add(this);
+   return result;
+  }
   constructor(req){super(true);
    this._expect_continue=false;this._sent100=false;
    this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket instanceof RequestSocket?req.socket.id:undefined;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}
@@ -266,6 +273,19 @@ module.exports=function install(http){
     this.setHeader('Connection','close');
    }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
+   const server=responseServers.get(this);
+   if(server&&!this.hasHeader('connection')&&!removedConnections.has(this)&&!this._removedConnection){
+    const close=this.shouldKeepAlive===false||this.maxRequestsOnConnectionReached||/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'')||
+     ((status===204||status===304)&&/\bchunked\b/i.test(this.getHeader('transfer-encoding')||''));
+    pairs.push(['Connection',close?'close':'keep-alive']);
+    if(!close&&!this.hasHeader('keep-alive')){
+     const timeout=server.keepAliveTimeout;
+     if(Number.isFinite(timeout)&&timeout>0){
+      const max=typeof server.maxRequestsPerSocket==="number"?~~server.maxRequestsPerSocket:0;
+      pairs.push(['Keep-Alive','timeout='+Math.floor(timeout/1000)+(max>0?', max='+max:'')]);
+     }
+    }
+   }
    if(this._id===undefined){
     this._head='HTTP/1.1 '+status+' '+this.statusMessage+'\r\n';
     for(const [key,v] of pairs)this._head+=key+': '+v+'\r\n';
@@ -276,8 +296,8 @@ module.exports=function install(http){
      this._chunked=true;
      this.socket._httpMessage=this;
      if(this.sendDate&&!this.hasHeader('date'))pairs.push(['Date',new Date().toUTCString()]);
-     if(!this.hasHeader('connection')){
-      const close=/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'');
+     if(!server&&!this.hasHeader('connection')&&!removedConnections.has(this)&&!this._removedConnection){
+      const close=this.shouldKeepAlive===false||this.maxRequestsOnConnectionReached||/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'');
       pairs.push(['Connection',close?'close':'keep-alive']);
      }
      if(!this.hasHeader('transfer-encoding'))pairs.push(['Transfer-Encoding','chunked']);
@@ -378,11 +398,12 @@ module.exports=function install(http){
    if(accept!==undefined&&typeof accept!=='function')
     throw Object.assign(TypeError('Expected options.shouldUpgradeCallback to be a function'),{code:'ERR_INVALID_ARG_TYPE'});
    this.shouldUpgradeCallback=accept??function(){return this.listenerCount('upgrade')>0};
-   this.timeout=0;this._connections=new Set();this._incoming=new Map();
+   this.timeout=0;this.maxRequestsPerSocket=0;this._connections=new Set();this._incoming=new Map();
    this.on('connection',socket=>{
      if(!(socket instanceof RequestSocket))this._acceptDuplex(socket);
    });
    this.listening=false;this._address=null;this._id=null;if(listener)this.on('request',listener)}
+  #requestsPerConnection=new Map();
   #starting=false;
   #listenGeneration;
   #closeGeneration={};
@@ -674,11 +695,15 @@ module.exports=function install(http){
   }
   _connected(key,info){
    const socket=new RequestSocket(null,info);
-   if(!this._http2)this._incoming.set(key,socket);
+   if(!this._http2){
+    this._incoming.set(key,socket);
+    this.#requestsPerConnection.set(key,0);
+   }
    this.emit('connection',socket);
    if(this._http2)this._session(key,socket);
   }
   _disconnected(key){
+   this.#requestsPerConnection.delete(key);
    const socket=this._incoming.get(key);
    this._incoming.delete(key);
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
@@ -688,6 +713,7 @@ module.exports=function install(http){
    generation.closing=true;
    this.#releaseListen(this.#listenGeneration);
    for(const k of this._incoming.keys())this._disconnected(k);
+   this.#requestsPerConnection.clear();
    clearInterval(this[checkingInterval]);
    for(const socket of this._connections)if(socket._timeoutMs)socket.setTimeout(0);
    this._connections.clear();
@@ -715,7 +741,10 @@ module.exports=function install(http){
    const data=m.body?b.read(id,m.body):null;if(m.body&&!data){b.rpc('http_abort',id);b.responses.delete(id);return}
    const socket=req.socket;
    if(this._http2)socket.setTimeout(this.timeout);
-   else this._watchTimeout(req,res);
+   else{
+    if(req.httpVersion==='1.1')responseServers.set(res,this);
+    this._watchTimeout(req,res);
+   }
    this._connections.add(socket);
    socket.once('close',()=>this._connections.delete(socket));
    if(m.streaming){
@@ -728,6 +757,18 @@ module.exports=function install(http){
    traceRequest(this,req,res);
    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
     res.writeHead(400,{Connection:'close'});res.end();return;
+   }
+   if(req.httpVersion==='1.1'){
+    const limit=this.maxRequestsPerSocket;
+    if(typeof limit==='number'&&limit>0&&this.#requestsPerConnection.has(m.connection)){
+     const count=this.#requestsPerConnection.get(m.connection)+1;
+     this.#requestsPerConnection.set(m.connection,count);
+     res.maxRequestsOnConnectionReached=count>=limit;
+     if(count>limit){
+      this.emit('dropRequest',req,socket);
+      res.writeHead(503);res.end();return;
+     }
+    }
    }
    dispatchRequest(this,req,res,!!m.nativeContinue);
   }
