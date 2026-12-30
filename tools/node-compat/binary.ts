@@ -123,17 +123,19 @@ export class Blob {
         yield piece.read(i,Math.min(65536,piece.size-i));
     }
   }
-  async bytes() {
-    const buffer = new Uint8Array(this.size);
+  async #readArrayBuffer() {
+    const size = storage.get(this)!.reduce((sum,item)=>sum+item.size,0);
+    const buffer = new Uint8Array(size);
     let offset = 0;
     for (const piece of this.#chunks()) {
       buffer.set(piece,offset);
       offset += piece.length;
     }
-    return buffer;
+    return buffer.buffer;
   }
-  async arrayBuffer() { return (await this.bytes()).buffer; }
-  async text() { return new TextDecoder().decode(await this.bytes()); }
+  async bytes() { return new Uint8Array(await this.#readArrayBuffer()); }
+  arrayBuffer() { return this.#readArrayBuffer(); }
+  async text() { return new TextDecoder().decode(await this.#readArrayBuffer()); }
   slice(start=0, end=this.size, type = "") {
     const size = this.size;
     const normalize = (v:number) => {
