@@ -31,6 +31,29 @@ fn checked_dir(parent: &Dir, path: &Path, dev: &Value, ino: &Value) -> Result<Di
     Ok(dir)
 }
 
+fn relative(value: &Value) -> Result<&str, String> {
+    let path = value.as_str().ok_or("EINVAL: WASI path")?;
+    if path.is_empty() {
+        return Err("ENOENT: empty WASI path".into());
+    }
+    if path.starts_with('/') {
+        return Err("EACCES: absolute WASI path".into());
+    }
+    // Validate before canonicalization or using a second operand to a
+    // provider operation. Neither path may restart at the app root.
+    virtual_path(path)?;
+    Ok(path)
+}
+
+fn lookup(dir: &Dir, path: &str, follow: &Value) -> Result<Value, String> {
+    if !follow.as_bool().ok_or("EINVAL: WASI lookup flags")? {
+        return Ok(json!(path));
+    }
+    let resolved = dir.canonicalize(path).map_err(ioerr)?;
+    let text = resolved.to_str().ok_or("EINVAL: WASI path encoding")?;
+    Ok(json!(text))
+}
+
 /// Arguments start with the current virtual path, device and inode, then
 /// a relative guest path and the original preopen's {path,dev,ino}.
 /// Translate only the allowed nonrecursive operations to the existing provider.
@@ -56,13 +79,7 @@ pub(super) fn bind(
         suffix
     };
     let dir = checked_dir(&base, suffix, &args[1], &args[2])?;
-    let path = args[3].as_str().ok_or("EINVAL: WASI path")?;
-    if path.is_empty() {
-        return Err("ENOENT: empty WASI path".into());
-    }
-    if path.starts_with('/') {
-        return Err("EACCES: absolute WASI path".into());
-    }
+    let path = relative(&args[3])?;
     // The common file_path check still runs on the translated argument.
     let (op, request) = match name {
         "stat" => {
@@ -76,6 +93,14 @@ pub(super) fn bind(
             "fs.wasi.open",
             json!([path, args[0], args[5], args[6], args[7], args[8]]),
         ),
+        // Both endpoints are relative to this one verified capability.
+        // The guest adapter checks rights on both directory descriptors.
+        "rename" => ("fs.rename", json!([path, relative(&args[5])?])),
+        "symlink" => ("fs.symlink", json!([path, relative(&args[5])?])),
+        "link" => {
+            let source = lookup(&dir, path, &args[6])?;
+            ("fs.link", json!([source, relative(&args[5])?]))
+        }
         "readlink" => ("fs.readlink", json!([path])),
         "mkdir" => ("fs.mkdir", json!([path, false, 0o700])),
         "rmdir" => ("fs.rmdir", json!([path, false])),
