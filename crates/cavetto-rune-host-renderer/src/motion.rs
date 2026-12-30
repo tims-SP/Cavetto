@@ -241,16 +241,15 @@ impl Stream {
                     let (_, id, MotionOp::SubmitTrack { track }) = events.peek()? else {
                         return None;
                     };
-                    let supported = track.channel == MotionPropertyChannel::ClipRect
-                        && clip_targets.supports(scene, *id, &track.identity.element_id);
-                    if let (true, Some(owner)) = (supported, *id) {
-                        self.clip_owners.insert(track.track_id.clone(), owner);
-                    }
+                    let owner = (*id).filter(|_| {
+                        track.channel == MotionPropertyChannel::ClipRect
+                            && clip_targets.supports(scene, *id, &track.identity.element_id)
+                    });
                     let track = track.clone();
                     events.next();
-                    Some((track, supported))
+                    Some((track, owner))
                 });
-                domain.submit_tracks_with_clip_rect_support(tracks);
+                domain.submit_tracks_with_clip_rect_targets(tracks, &mut self.clip_owners);
             } else if let Some((_, _, op)) = events.next() {
                 Self::apply(domain, op.clone());
             }
@@ -309,17 +308,18 @@ impl Stream {
                 let mut op = command.clone();
                 match op {
                     MotionOp::SubmitTrack { mut track } => {
-                        let supported = track.channel == MotionPropertyChannel::ClipRect
-                            && clip_targets.supports(source, id, &track.identity.element_id);
+                        let owner = id
+                            .filter(|_| {
+                                track.channel == MotionPropertyChannel::ClipRect
+                                    && clip_targets.supports(source, id, &track.identity.element_id)
+                            })
+                            .map(|local| (u64::from(ns) << 32) | local);
                         track.track_id.insert_str(0, &prefix);
                         track.identity.element_id.insert_str(0, &prefix);
-                        if let (true, Some(owner)) = (supported, id) {
-                            self.clip_owners
-                                .insert(track.track_id.clone(), (u64::from(ns) << 32) | owner);
-                        }
-                        domain.submit_tracks_with_clip_rect_support(std::iter::once((
-                            track, supported,
-                        )));
+                        domain.submit_tracks_with_clip_rect_targets(
+                            std::iter::once((track, owner)),
+                            &mut self.clip_owners,
+                        );
                         continue;
                     }
                     MotionOp::RegisterIdentity {

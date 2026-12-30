@@ -861,7 +861,7 @@ impl MotionDomain {
     }
 
     pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), MotionError> {
-        let result = self.stage_track(desc, false);
+        let result = self.stage_track(desc, false, None);
         self.resolve_frame_channels();
         result
     }
@@ -879,7 +879,27 @@ impl MotionDomain {
     ) {
         for (track, supports_clip_rect) in tracks {
             // Unsupported channels and invalid paths report diagnostics in stage_track.
-            let _ = self.stage_track(track, supports_clip_rect);
+            let _ = self.stage_track(track, supports_clip_rect, None);
+        }
+        self.resolve_frame_channels();
+    }
+
+    /// Bind approved numeric targets in submission order. A rejected track
+    /// can leave the previous track live, so commit its owner only on success.
+    pub fn submit_tracks_with_clip_rect_targets(
+        &mut self,
+        tracks: impl IntoIterator<Item = (MotionTrackDescriptor, Option<u64>)>,
+        owners: &mut BTreeMap<String, u64>,
+    ) {
+        for (track, target) in tracks {
+            if let Some(owner) = target.filter(|_| track.channel == MotionPropertyChannel::ClipRect) {
+                let key = track.track_id.clone();
+                if self.stage_track(track, true, Some((owner, &*owners))).is_ok() {
+                    owners.insert(key, owner);
+                }
+            } else {
+                let _ = self.stage_track(track, false, None);
+            }
         }
         self.resolve_frame_channels();
     }
@@ -918,6 +938,7 @@ impl MotionDomain {
         &mut self,
         mut desc: MotionTrackDescriptor,
         supports_clip_rect: bool,
+        clip_target: Option<(u64, &BTreeMap<String, u64>)>,
     ) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
         // Capability negotiation (H13/H14)
@@ -1011,6 +1032,11 @@ impl MotionDomain {
         let mut inherited_from: Option<MotionValue> = None;
         let mut inherited_vel: Vec<f32> = desc.initial_velocity.clone();
         let mut prev_interrupts = 0u32;
+        // A recycled element name must not inherit another node's sample
+        // or velocity, even when the adapter reuses the same track ID.
+        let same_target = |key: &str| {
+            clip_target.is_none_or(|(owner, owners)| owners.get(key) == Some(&owner))
+        };
 
         // Detached history is inspectable, but cannot mask a new owner's
         // channel cancellation when the track ID is reused.
@@ -1020,7 +1046,8 @@ impl MotionDomain {
         }) {
             if prev.state.is_active() {
                 prev.state = TrackState::Interrupted;
-                let compatible = prev.descriptor.identity == desc.identity
+                let compatible = same_target(&prev.descriptor.track_id)
+                    && prev.descriptor.identity == desc.identity
                     && prev.descriptor.channel == desc.channel
                     && std::mem::discriminant(&prev.current_value) == std::mem::discriminant(&desc.from);
                 if compatible {
@@ -1066,8 +1093,10 @@ impl MotionDomain {
                     && prev.state.is_active()
                 {
                     prev.state = TrackState::Cancelled;
-                    inherited_from = Some(prev.current_value.clone());
-                    inherited_vel = prev.current_velocity.clone();
+                    if same_target(&prev.descriptor.track_id) {
+                        inherited_from = Some(prev.current_value.clone());
+                        inherited_vel = prev.current_velocity.clone();
+                    }
                 }
             }
         }
