@@ -57,4 +57,13 @@ for(const proto of [Stats.prototype,BigIntStats.prototype])for(const key of ['at
 }
 Object.defineProperty(Stats,'name',{value:'Stats',configurable:true});
 Object.defineProperty(BigIntStats,'name',{value:'BigIntStats',configurable:true});
-module.exports={Stats,BigIntStats};
+let statsWarned=false;
+function LegacyStats(...args){
+ if(!statsWarned){
+   statsWarned=true;
+   process.emitWarning('fs.Stats constructor is deprecated.','DeprecationWarning','DEP0180');
+ }
+ return new Stats(...(args.length?args:[0]));
+}
+LegacyStats.prototype=Stats.prototype;
+module.exports={Stats,BigIntStats,LegacyStats};

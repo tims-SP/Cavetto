@@ -44,16 +44,7 @@ function wrap(start,cb,voidResult){
  pending.then(v=>voidResult?finish(null):finish(null,v),e=>finish(e));
  resource=new AsyncResource('FSREQCALLBACK');
 }
-const {Stats,BigIntStats}=require('./fs-stats.cjs');
-let statsWarned=false;
-function LegacyStats(...args){
- if(!statsWarned){
-   statsWarned=true;
-   process.emitWarning('fs.Stats constructor is deprecated.','DeprecationWarning','DEP0180');
- }
- return new Stats(...(args.length?args:[0]));
-}
-LegacyStats.prototype=Stats.prototype;
+const {Stats,BigIntStats,LegacyStats}=require('./fs-stats.cjs');
 class Dirent extends Stats {
  constructor(m, parentPath, filename) {
   if(typeof parentPath==='number'){

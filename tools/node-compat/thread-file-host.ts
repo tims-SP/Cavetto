@@ -1,7 +1,8 @@
 // Spec: docs/specs/node-compat.md
+import type {BigIntStats,Stats} from "node:fs";
 import type {FileHandle} from "node:fs/promises";
 import {Buffer} from "node:buffer";
-import {fileChunk,fileInflight,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
+import {fileChunk,fileInflight,type FileMetadata,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
 
 type FileOwner={held:Map<number,FileHandle>; active:number};
 const owners=new Map<number,FileOwner>();
@@ -19,6 +20,23 @@ export function returningFile(thread:number,id:number) {
 }
 export function detachFile(thread:number,id:number) {
   owners.get(thread)?.held.delete(id);
+}
+
+// Send only the numeric descriptor metadata, never a pathname or the
+// parent's lazy Date properties. Preserve bigint and nanosecond precision
+// through the existing JSON service channel.
+function metadata(stats:Stats|BigIntStats) {
+  const kind=Number(stats.mode)&0o170000;
+  const result:FileMetadata={file:kind===0o100000,directory:kind===0o040000,symlink:kind===0o120000};
+  for (const key of ["dev","mode","nlink","uid","gid","rdev","blksize","ino","size","blocks",
+    "atimeMs","mtimeMs","ctimeMs","birthtimeMs"] as const) {
+    const value=stats[key];
+    result[key]=typeof value==="bigint" ? String(value) : value;
+  }
+  if ("atimeNs" in stats) {
+    for (const key of ["atimeNs","mtimeNs","ctimeNs","birthtimeNs"] as const) result[key]=String(stats[key]);
+  }
+  return result;
 }
 
 export class FileHub {
@@ -50,6 +68,11 @@ export class FileHub {
         owner.held.delete(frame.id);
         await handle.close();
         return send({});
+      }
+      if(frame.op==="stat") {
+        if(typeof frame.bigint!=="boolean") return send({error:"EINVAL"});
+        const stats=await handle.stat({bigint:frame.bigint});
+        return send({metadata:metadata(stats)});
       }
       if(frame.op==="sync" || frame.op==="datasync") {
         if(frame.op==="sync") await handle.sync();

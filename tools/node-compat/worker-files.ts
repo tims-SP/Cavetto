@@ -2,6 +2,7 @@
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
+import { Stats } from "./fs-stats.cjs";
 import { readArgs } from "./fs-read-args.cjs";
 import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
 import {
@@ -97,6 +98,12 @@ function fileOptions(options: FileOptions) {
   }
   if (signal !== undefined && typeof signal?.aborted !== "boolean") throw fail("Invalid AbortSignal");
   return {encoding,signal};
+}
+
+async function statMetadata(ticket:FileTicket, bigint:boolean) {
+  const {metadata} = await send(ticket,{op:"stat",bigint});
+  if (!metadata) throw makeError("EIO","Missing descriptor metadata");
+  return metadata;
 }
 
 async function readChunk(ticket:FileTicket, length:number, position:number|null) {
@@ -205,6 +212,13 @@ class FileHandle extends EventEmitter {
       const offset=pos(typeof position==="number" ? position : null);
       const chunk=await readChunk(ticket,length,offset);
       return {bytesRead:scatter(chunk,views),buffers};
+    });
+  }
+
+  stat(options?:{bigint?:boolean}) {
+    return this.#run(async ticket => {
+      const bigint=options?.bigint===true;
+      return Stats.fromMetadata(await statMetadata(ticket,bigint),{bigint});
     });
   }
 
