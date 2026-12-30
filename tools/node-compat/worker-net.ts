@@ -23,7 +23,7 @@ export class Socket extends Duplex {
   #closed=false;
   #reading=false;
   constructor(token:typeof accepted,connection:Connection,allowHalfOpen:boolean) {
-    super({allowHalfOpen});
+    super({allowHalfOpen,emitClose:false});
     if(token!==accepted) throw Object.assign(Error("Expected an accepted worker connection"),{code:"EACCES"});
     this.#id=connection.socket;
     this.#local=connection.local;
@@ -79,6 +79,7 @@ export class Socket extends Duplex {
     this.#pending=undefined;
     pending?.(err??new Error("Socket closed"));
     done(err);
+    process.nextTick(()=>this.emit("close",Boolean(err)));
   }
   address(){return this.#local?copy(this.#local):{};}
   get localPort(){return typeof this.#local==="object"?this.#local?.port:undefined;}
