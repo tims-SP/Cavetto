@@ -13,20 +13,11 @@ export {postMessageToThread} from "./thread-services.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
 const workerThreadsChannel = channel("worker_threads");
-export const isMainThread = true;
-export const isInternalThread = false;
-export const threadName = "";
-export const resourceLimits = {};
-export const threadId = 0;
-export const parentPort = null;
-export const workerData = null;
-const environment = new Map<unknown, unknown>();
-
-export function setEnvironmentData(key: unknown, value?: unknown) {
-  if (value === undefined) environment.delete(key);
-  else environment.set(key, value);
-}
-export function getEnvironmentData(key: unknown) { return environment.get(key); }
+import {environment} from "./thread-main.ts";
+export {
+  getEnvironmentData, setEnvironmentData, isMainThread, isInternalThread,
+  threadId, threadName, workerData, resourceLimits, parentPort,
+} from "./thread-main.ts";
 
 import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
