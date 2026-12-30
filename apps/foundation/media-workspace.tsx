@@ -108,7 +108,7 @@ export function MediaImport(props: ImportProps) {
 }
 
 interface RemovalProps {
-  id: Library;
+  id: Library | "book-excerpt";
   removal: ReturnType<typeof createRemoval>;
   label: string;
   warning: string;

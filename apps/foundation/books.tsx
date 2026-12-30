@@ -58,6 +58,7 @@ interface BookState {
   recentImport?: string;
   current?: BookCurrent | null;
   canCollect?: boolean;
+  excerptRemoval?: {epoch: string; boardRequiresSource?: boolean};
   excerpts?: Array<{ key?: string; index: number; title: string; chapter: string; passage: number; text: string; revision?: string; matchesCurrent?: boolean | null }>;
   status?: string;
   receipt?: Record<string, unknown> | null;
@@ -360,8 +361,22 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
   };
   const noteKey = () => {
     const note = selectedNote();
-    return note && JSON.stringify([state().current?.revision, note.index, note.revision, note.passage, note.text]);
+    return note && JSON.stringify([publication(), note.index, note.key, note.revision, note.passage, note.text,
+      note.title, note.chapter, state().excerptRemoval?.epoch]);
   };
+  // A positional index can be reused after a deletion. Scope the confirmation
+  // to the host's current index revision and this uninterrupted selection.
+  const removableExcerpt = createMemo(() => {
+    const source = state(), note = selectedNote(), epoch = source.excerptRemoval?.epoch;
+    if (source.recovery || source.epubImportBusy || !note || typeof epoch !== "string" || !epoch ||
+        typeof note.key !== "string" || !/^[a-f0-9]{64}$/.test(note.key) ||
+        !Number.isSafeInteger(note.index) || note.index < 0 || !source.excerpts?.includes(note)) return;
+    return {id: note.key, name: note.title, index: note.index, epoch};
+  });
+  const excerptRemoval = createRemoval(removableExcerpt, key => {
+    const target = removableExcerpt();
+    if (target?.id === key) request("books_remove_excerpt", {index:target.index, key, epoch:target.epoch});
+  }, noteKey, () => state().excerptRemoval?.boardRequiresSource ? "linked" : "copy");
   const bookmarks = createMemo(() => {
     const current = state().current;
     const marks = current?.bookmarks ?? [];
@@ -520,9 +535,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     // the same index cannot create another copy.
     request("books_excerpt", { revision: current.revision, position: current.position, index: excerptCount() });
   }
-  function exportExcerpt() {
+  function exportExcerpt(binding: string) {
+    flush();
     const note = selectedNote();
-    if (note) request("books_export", { index: note.index });
+    if (note && noteKey() === binding) request("books_export", { index: note.index });
   }
   // The same bytes may be parsed as TXT or Markdown. Keep late shelf events
   // tied to both the open publication and the row that was actually shown.
@@ -830,7 +846,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               placeholder="Search excerpts" onPick={note => selectNote(note.index)} />
           </Show>
           <Show when={noteKey()} keyed>
-            {_note => (
+            {binding => (
               <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
                 <label id="book-excerpt-location" color={theme().muted} fontSize={13}>
                   {selectedNote()?.title + " · " + selectedNote()?.chapter + " · " + selectedNote()?.passage}
@@ -861,8 +877,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                   <Action id="book-collect" compact disabled={state().canCollect !== true}
                     onClick={() => {const note = selectedNote(); if (state().canCollect === true && note?.key === key) request("books_collect", {index:note.index, key});}}>Add to board</Action>
                 }</Show>
-                  <Action id="book-export" compact onClick={exportExcerpt}>Export excerpt</Action>
+                  <Action id="book-export" compact onClick={() => exportExcerpt(binding)}>Export excerpt</Action>
                 </row>
+                <Show when={removableExcerpt()}>
+                  <RemoveItem id="book-excerpt" removal={excerptRemoval} label="Remove excerpt"
+                    warning={"Remove this saved excerpt? The book and exported files stay." +
+                      (state().excerptRemoval?.boardRequiresSource
+                        ? " Board loses access if this is the last matching excerpt."
+                        : " Copies already shared with Board stay.")} />
+                </Show>
               </column>
             )}
           </Show>
