@@ -319,14 +319,26 @@ export class REPLServer extends Interface {
       historySize: size === undefined ? this.historySize : size,
       removeHistoryDuplicates: removeHistoryDuplicates ?? false,
     });
+    // Read the path before replacing the current manager. A throwing getter
+    // must leave its history, file and input pause state intact.
+    const filePath = options.filePath;
+    const path = typeof filePath === "string" ? filePath.trim() : filePath;
+    if (ready != null && typeof ready !== "function") {
+      throw Object.assign(new TypeError("History callback must be a function"), {code:"ERR_INVALID_ARG_TYPE"});
+    }
     this.#stopHistory();
     this.history = next.history;
     this.historyIndex = next.historyIndex;
     this.historySize = next.historySize;
     this.removeHistoryDuplicates = next.removeHistoryDuplicates;
     if (!ready) return this.#resumeHistory();
-    const path = typeof options.filePath === "string" ? options.filePath.trim() : options.filePath;
-    if (__CAVETTO_WEB__ || path === "" || this.closed || this.#closing) {
+    // An empty path explicitly disables file history on both platforms.
+    // Web still supports the in-memory manager, but cannot persist a file.
+    if (__CAVETTO_WEB__ && path !== "") {
+      this.#resumeHistory();
+      return process.nextTick(ready, unsupported("Web REPL has no file history"), this);
+    }
+    if (path === "" || this.closed || this.#closing) {
       this.#resumeHistory();
       return ready(null, this);
     }
