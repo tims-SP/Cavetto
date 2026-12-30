@@ -1,6 +1,6 @@
 //! Spec: docs/specs/rune-backend.md (CON-RUNE-HOST-RENDERER).
-//! The provider owns a contiguous resident slice. Rune owns scrolling and
-//! builds just the mounted rows. Layout feedback is never a user action.
+//! The provider owns a contiguous resident slice. Rune owns scrolling.
+//! Fixed rows use its window geometry, variable rows its virtual layout.
 
 use super::{
     renderer::{render_node, Type},
@@ -31,7 +31,7 @@ pub(super) struct Windows {
     producer: Option<SceneProducer>,
     generation: u64,
     lists: BTreeMap<u64, Window>,
-    // A provider retry still needs a draw covering its last measurement.
+    // Only changed requests participate in the next draw, never all logical rows.
     pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
     wake: Option<rune::Waker>,
     pub(super) retry_frame: std::cell::Cell<bool>,
@@ -42,7 +42,7 @@ pub(super) struct Windows {
 
 #[derive(Default)]
 struct Window {
-    visible: std::cell::RefCell<Range<usize>>,
+    visible: Range<usize>,
     requested: std::cell::RefCell<Range<usize>>,
     // A rejected delivery must not count as a delivered subscription.
     failed: std::cell::Cell<bool>,
@@ -50,7 +50,8 @@ struct Window {
     // Poll may observe rejection before it has refreshed the next Scene.
     sent_here: std::cell::Cell<bool>,
     measured: bool,
-    backwards: std::cell::Cell<bool>,
+    bound: usize,
+    backwards: bool,
     listener: Option<ListenerRegistration>,
     owner: Option<SceneProducer>,
     subscription: u64,
@@ -107,10 +108,9 @@ impl Window {
 
     fn retry_rows(&self, node: &SceneNode) -> Option<Rows> {
         Rows::from_node(node).filter(|rows| {
-            let visible = self.visible.borrow();
             self.measured
-                && !visible.is_empty()
-                && visible.end <= rows.count
+                && !self.visible.is_empty()
+                && self.visible.end <= rows.count
                 && (self.failed.get() || rows.requested(self) != *self.requested.borrow())
         })
     }
@@ -172,6 +172,8 @@ impl Windows {
                 return false;
             }
             window.sync_listener(scene, node);
+            let offset = number(node, "itemOffset").unwrap_or(0);
+            window.bound = bound_rows(node, offset, &window.visible);
             // This list now belongs to a different immutable publication.
             // Keep the last receipt even when the provider range is unchanged.
             window.sent_here.set(false);
@@ -189,88 +191,35 @@ impl Windows {
         });
     }
 
-    pub(super) fn pending_draws(&self, scene: &Scene) -> PendingDraws {
-        let pending = self.pending.borrow();
-        let mut draws = BTreeMap::new();
-        for (&id, window) in &self.lists {
-            if !window.measured {
-                continue;
-            }
-            let Some(node) = scene.node(id) else { continue };
-            let Some(rows) = Rows::from_node(node) else {
-                continue;
-            };
-            let retry = if rows.resident_fixed(node) {
-                None
-            } else if pending.contains_key(&id) {
-                Some(window.visible.borrow().clone())
-            } else {
-                continue;
-            };
-            draws.insert(
-                id,
-                DrawWindow {
-                    rows,
-                    retry,
-                    mounted: Vec::new(),
-                },
-            );
-        }
-        PendingDraws(draws)
+    pub(super) fn pending_draws(&self) -> PendingDraws {
+        PendingDraws(
+            self.pending
+                .borrow()
+                .keys()
+                .filter_map(|id| {
+                    let range = &self.lists.get(id)?.visible;
+                    let edges = [range.start, range.end.checked_sub(1)?];
+                    Some((*id, edges.map(|index| Edge { index, rect: None })))
+                })
+                .collect(),
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn visible(&self, id: u64) -> Option<Range<usize>> {
-        self.lists
-            .get(&id)
-            .map(|state| state.visible.borrow().clone())
+        self.lists.get(&id).map(|state| state.visible.clone())
     }
 }
 
-// Only mounted wrappers participate. Outer clipping must not shorten a
-// nested list's own viewport, and a jump can leave it partly unmounted.
-struct DrawWindow {
-    rows: Rows,
-    retry: Option<Range<usize>>,
-    mounted: Vec<(usize, [f32; 4])>,
+// A jump can paint the list container before Rune has mounted the new
+// window. Require both ends of the last reported interval in this list's
+// own viewport. The outer window may clip either edge of a nested list.
+struct Edge {
+    index: usize,
+    rect: Option<[f32; 4]>,
 }
 
-impl DrawWindow {
-    fn covered(self, [x, y, width, height]: [f32; 4]) -> Option<Range<usize>> {
-        let mut start = self.rows.count;
-        let mut end = 0;
-        let mut seen = 0;
-        let mut top = f32::INFINITY;
-        let mut bottom = f32::NEG_INFINITY;
-        for (index, [left, row_y, w, h]) in self.mounted {
-            if w > 0.
-                && h > 0.
-                && left < x + width
-                && x < left + w
-                && row_y < y + height
-                && y < row_y + h
-            {
-                start = start.min(index);
-                end = end.max(index + 1);
-                seen += 1;
-                top = top.min(row_y);
-                bottom = bottom.max(row_y + h);
-            }
-        }
-        if let Some(range) = self.retry {
-            // Sparse and variable rows keep the layout measurement. Both
-            // endpoints must have been mounted in this viewport.
-            return (start == range.start && end == range.end).then_some(range);
-        }
-        (seen > 0
-            && end - start == seen
-            && (start == 0 || top <= y)
-            && (end == self.rows.count || bottom >= y + height))
-            .then_some(start..end)
-    }
-}
-
-pub(super) struct PendingDraws(BTreeMap<u64, DrawWindow>);
+pub(super) struct PendingDraws(BTreeMap<u64, [Edge; 2]>);
 
 impl PendingDraws {
     pub(super) fn observe(&mut self, el: &rune::ElementInfo) {
@@ -286,25 +235,34 @@ impl PendingDraws {
         else {
             return;
         };
-        if let Some(draw) = self.0.get_mut(&id) {
-            if index < draw.rows.count
-                && draw
-                    .retry
-                    .as_ref()
-                    .is_none_or(|range| index == range.start || index + 1 == range.end)
-            {
-                draw.mounted.push((index, el.rect));
+        if let Some(edges) = self.0.get_mut(&id) {
+            for edge in edges {
+                if edge.index == index {
+                    edge.rect = Some(el.rect);
+                }
             }
         }
     }
 
-    pub(super) fn covered(
-        self,
-        mut viewport: impl FnMut(u64) -> Option<[f32; 4]>,
-    ) -> Vec<(u64, Range<usize>)> {
+    pub(super) fn covered(self, mut viewport: impl FnMut(u64) -> Option<[f32; 4]>) -> Vec<u64> {
         self.0
             .into_iter()
-            .filter_map(|(id, draw)| Some((id, draw.covered(viewport(id)?)?)))
+            .filter_map(|(id, edges)| {
+                let [x, y, width, height] = viewport(id)?;
+                edges
+                    .iter()
+                    .all(|edge| {
+                        edge.rect.is_some_and(|[left, top, w, h]| {
+                            w > 0.
+                                && h > 0.
+                                && left < x + width
+                                && x < left + w
+                                && top < y + height
+                                && y < top + h
+                        })
+                    })
+                    .then_some(id)
+            })
             .collect()
     }
 }
@@ -316,15 +274,11 @@ impl RuneView {
             .lists
             .iter()
             .map(|(id, state)| {
-                let visible = state.visible.borrow();
-                let bound = self.scene.node(*id).map_or(0, |node| {
-                    bound_rows(node, number(node, "itemOffset").unwrap_or(0), &visible)
-                });
                 json!({
                     "node": id,
-                    "visible": *visible,
+                    "visible": state.visible,
                     "requested": state.requested.borrow().clone(),
-                    "rows_bound": bound,
+                    "rows_bound": state.bound,
                 })
             })
             .collect()
@@ -365,8 +319,8 @@ impl Rows {
             .attrs
             .get("itemHeight")
             .and_then(Value::as_f64)
-            .map(|h| h as f32)
-            .filter(|h| h.is_finite() && *h >= 1.);
+            .filter(|h| (1.0..=f64::from(f32::MAX)).contains(h))
+            .map(|h| h as f32);
         Some(Self {
             id: node.id,
             count,
@@ -391,11 +345,10 @@ impl Rows {
         {
             return viewport;
         }
-        // A fixed row has a logical position independent of which spacers
-        // Rune omits when it rebases a distant window. Place it once, before
-        // visible-row feedback, without revealing a transient mounted key.
+        // Use the same logical row positions for placement and mounting.
+        // A distant row need not be mounted when the command arrives.
         let height = f64::from(self.height);
-        let top = f64::from(padding_top) + index as f64 * height;
+        let top = f64::from(padding_top) + self.row_y(index);
         let generation = view.generation;
         let source = view.scene.clone();
         viewport.on_mount_any(move |tx| {
@@ -439,39 +392,29 @@ impl Rows {
         row
     }
 
-    fn resident_fixed(self, node: &SceneNode) -> bool {
-        self.fixed && self.count != 0 && self.offset == 0 && self.count <= node.children.len()
-    }
-
     fn observe(self, view: &mut RuneView, visible: Range<usize>) {
         let Some(node) = view.scene.node(self.id) else {
             return;
         };
         let window = view.lists.lists.entry(self.id).or_default();
-        window.sync_listener(&view.scene, node);
-        window.measured = true;
-        // Offscreen surfaces and sparse providers consume layout immediately.
-        // A later draw can refine this measurement if the viewport moved.
-        let notify = std::mem::take(&mut window.notify_listener);
-        self.record(view, visible, notify);
-    }
-
-    fn record(self, view: &RuneView, visible: Range<usize>, notify: bool) {
-        let Some(window) = view.lists.lists.get(&self.id) else {
-            return;
-        };
-        let previous = window.visible.replace(visible.clone());
-        if previous.start != visible.start {
-            window.backwards.set(visible.start < previous.start);
+        if visible.start != window.visible.start {
+            window.backwards = visible.start < window.visible.start;
         }
-        view.lists.pending.borrow_mut().remove(&self.id);
+        window.sync_listener(&view.scene, node);
+        let notify = window.notify_listener;
+        window.notify_listener = false;
+        window.bound = bound_rows(node, self.offset, &visible);
+        window.visible = visible;
+        window.measured = true;
+        // Fresh layout feedback wins over a stationary-viewport refresh.
+        view.lists.pending.get_mut().remove(&self.id);
         self.feedback(view, notify);
     }
 
     fn requested(self, window: &Window) -> Range<usize> {
-        let visible = window.visible.borrow();
+        let visible = &window.visible;
         let reserve = self.extra / 4;
-        let before = if window.backwards.get() {
+        let before = if window.backwards {
             self.extra - reserve
         } else {
             reserve
@@ -487,7 +430,7 @@ impl Rows {
         let Some(window) = view.lists.lists.get(&self.id) else {
             return;
         };
-        let visible = window.visible.borrow().clone();
+        let visible = &window.visible;
         let requested = self.requested(window);
         let same = *window.requested.borrow() == requested;
         if !notify && same && !window.failed.get() {
@@ -562,24 +505,21 @@ impl Rows {
     }
 }
 
-// Dispatch outside both the host and motion locks. A provider can publish a
-// replacement scene synchronously between two different lists.
-pub(super) fn drawn(view: &RuneView, draws: Vec<(u64, Range<usize>)>) {
-    for (id, visible) in draws {
-        let Some(window) = view.lists.lists.get(&id) else {
-            continue;
-        };
-        if *window.visible.borrow() == visible && !view.lists.pending.borrow().contains_key(&id) {
-            continue;
-        }
+// An unchanged viewport may not trigger a new layout or scroll report. Only reuse
+// measurements of the current subscription after this list was painted.
+// Dispatch outside both the host and motion locks, and allow a provider to
+// publish a replacement scene synchronously between two different lists.
+pub(super) fn drawn(view: &RuneView, ids: Vec<u64>) {
+    for id in ids {
         {
             let host = view.shared.0.lock();
             if host.generation != view.generation || !view.scene.same_snapshot(&host.scene) {
                 return;
             }
         }
-        if let Some(rows) = view.scene.node(id).and_then(Rows::from_node) {
-            rows.record(view, visible, false);
+        let pending = view.lists.pending.borrow_mut().remove(&id);
+        if let Some(rows) = pending {
+            rows.feedback(view, false);
         }
     }
 }
@@ -608,9 +548,17 @@ pub(super) fn list(
     let id = node.id;
     let generation = view.generation;
     let subscription = view.lists.lists.get(&id).map_or(0, |w| w.subscription);
+    let key = format!("vrows-{generation}-{id}-{subscription}");
+    if rows.fixed_track() {
+        let viewport = rows.fixed_viewport(view, key, font, depth, padding_top);
+        return match rows.jump(node) {
+            Some(index) => rows.position(view, viewport, index, padding_top),
+            None => viewport,
+        };
+    }
     let source = view.scene.clone();
     let mut items = col()
-        .key(format!("vrows-{generation}-{id}-{subscription}"))
+        .key(key)
         .w_full()
         .virtual_rows_key_with(
             rows.count,
@@ -659,6 +607,8 @@ pub(super) fn list(
     }
     col().child(items)
 }
+
+mod fixed;
 
 #[cfg(test)]
 mod tests;

@@ -539,7 +539,7 @@ fn element(
             el.scroll(ScrollSpec::default())
         };
         if observing && view.scene.has_listener(id, "scroll") {
-            el = el.on_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
+            el = el.chain_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
                 tx.live_only();
                 s.emit(id, "scroll", |e| e.scroll_offset = Some(pos.offset));
             });
