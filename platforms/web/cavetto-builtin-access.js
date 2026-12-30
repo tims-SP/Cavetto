@@ -182,6 +182,9 @@ export class BuiltinAccess {
       } else this.adopt(raw);
       const denials=readBuiltinDenials(await this.store.readDenials?.());
       check();
+      // Bootstrap may have just created generation zero. That new grant
+      // cannot attest to an update from a previous page.
+      this.restoredSaveGeneration=bootstrap && raw !== undefined ? this.doc.rules.save.generation : undefined;
       this.started=true;
       return this.resume(denials);
     } catch(error) {if (current()) {this.started=true;this.pause();}throw error;}
@@ -280,6 +283,7 @@ export class BuiltinAccess {
   // An Activity reminder is a read-only comparison. Never acquire a new
   // Files delegation or change the active policy on a failed lookup.
   async reviewSaveAllowed(generation) {
+    if (generation !== this.restoredSaveGeneration || !Number.isSafeInteger(generation)) return false;
     try {
       const binding=this.binding("save"), session=this.session, epoch=this.epochs.save;
       const current=() => session === this.session && epoch === this.epochs.save &&
