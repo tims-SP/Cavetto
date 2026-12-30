@@ -3,6 +3,7 @@ import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
 import {Console} from "./console.ts";
 import {Interface, type EditKey} from "./readline.ts";
+import {LineHistory} from "./readline-history.ts";
 import {commandErrored, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 
 declare const __CAVETTO_WEB__: boolean;
@@ -35,6 +36,14 @@ export class Recoverable extends SyntaxError {
   constructor(readonly err: Error) { super(err.message); }
 }
 
+type HistoryCallback<T> = (error: Error | null, server: T) => void;
+type HistoryOptions<T> = {
+  filePath?: string;
+  size?: number;
+  history?: string[];
+  removeHistoryDuplicates?: boolean;
+  onHistoryFileLoaded?: HistoryCallback<T>;
+};
 type Context = Record<string, unknown>;
 type Action = (this: REPLServer, args: string) => void;
 type Command = {help?: string; action: Action};
@@ -83,7 +92,8 @@ export class REPLServer extends Interface {
   #loading = false;
   #initialPrompt = this.getPrompt();
   #sequence = 0;
-  #historyPath?: string;
+  #historyPath: string | undefined;
+  #historySetup = 0;
   last: unknown = undefined;
   underscoreAssigned = false;
   lastError: unknown = undefined;
@@ -214,6 +224,10 @@ export class REPLServer extends Interface {
       const submitted = this.#submitted;
       this.#submitted = false;
       if (!this.terminal && this.historySize > 0 && line.trim() && line !== this.history[0]) {
+        if (this.removeHistoryDuplicates) {
+          const duplicate = this.history.indexOf(line);
+          if (duplicate >= 0) this.history.splice(duplicate, 1);
+        }
         this.history.unshift(line);
         if (this.history.length > this.historySize) this.history.pop();
         this.emit("history", this.history);
@@ -292,20 +306,38 @@ export class REPLServer extends Interface {
     }
   }
 
-  setupHistory(path: string, callback: (error: Error | null, server: this) => void) {
-    if (typeof callback !== "function") {
-      throw Object.assign(new TypeError("History callback must be a function"), {code:"ERR_INVALID_ARG_TYPE"});
-    }
+  setupHistory(config: string | HistoryOptions<this> = {}, callback?: HistoryCallback<this>) {
+    const options: HistoryOptions<this> = typeof config === "string" ? {filePath: config} : config;
+    const ready = typeof callback === "function" ? callback : options.onHistoryFileLoaded;
+    const {history, size, removeHistoryDuplicates} = options;
+    const next = new LineHistory({
+      ...(history === undefined ? {} : {history}),
+      historySize: size === undefined ? this.historySize : size,
+      removeHistoryDuplicates: removeHistoryDuplicates ?? false,
+    });
+    const setup = ++this.#historySetup;
+    this.#historyPath = undefined;
+    this.history = next.history;
+    this.historyIndex = next.historyIndex;
+    this.historySize = next.historySize;
+    this.removeHistoryDuplicates = next.removeHistoryDuplicates;
+    if (!ready) return;
+    const path = typeof options.filePath === "string" ? options.filePath.trim() : options.filePath;
+    if (__CAVETTO_WEB__ || path === "" || path === undefined) return ready(null, this);
     process.nextTick(() => {
-      if (__CAVETTO_WEB__) return callback(unsupported("Web REPL has no file history"), this);
+      if (this.closed || setup !== this.#historySetup) return;
       try {
         const fs = process.getBuiltinModule("fs");
         if (!fs.existsSync(path)) fs.writeFileSync(path,"");
-        const previous = fs.readFileSync(path,"utf8").split(/\r?\n/).filter(Boolean);
-        this.history.push(...previous.slice(0, Math.max(0,this.historySize-this.history.length)));
+        const data = fs.readFileSync(path,"utf8");
+        const previous = data ? data.split(/\r?\n+/) : [];
+        for (const line of previous) {
+          if (this.history.length >= this.historySize) break;
+          this.history.push(line);
+        }
         this.#historyPath = path;
-      } catch (error) { callback(error as Error, this); return; }
-      callback(null, this);
+      } catch (error) { ready(error as Error, this); return; }
+      ready(null, this);
     });
   }
   clearBufferedCommand() { this.#buffer = ""; }
