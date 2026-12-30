@@ -145,7 +145,10 @@ export class REPLServer extends Interface {
     }});
     this.defineCommand("clear", {help:this.useGlobal ? "Alias for .break" : "Break, and also clear the local context", action(){
       this.clearBufferedCommand();
-      if (!this.useGlobal) this.resetContext();
+      if (!this.useGlobal) {
+        this.output?.write("Clearing context...\n");
+        this.resetContext();
+      }
       this.displayPrompt();
     }});
     if (this.terminal) this.defineCommand("editor", {help:"Enter editor mode", action(){
