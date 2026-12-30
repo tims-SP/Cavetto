@@ -1,7 +1,8 @@
 // Spec: docs/specs/node-compat.md
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {received} from "./argument-errors.ts";
-import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
+import {resistantOption, type ResistantOptions} from "./abort.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 import {DomError} from "./dom-exception.ts";
 
 // Message admission and transfers can finish before the wake is requested.
@@ -251,7 +252,7 @@ function onAbort(target:WeakRef<EventTarget>, type:string, callback:WeakRef<List
     const listener = callback.deref();
     if (t && listener) t.removeEventListener(type, listener, capture);
   };
-  const remove = resistAbort(signal, handler);
+  const remove = watchAbort(signal, handler);
   try {
     if (!signal.aborted && !fired) {
       const held = {signal:new WeakRef(signal),handler:new WeakRef(handler)};

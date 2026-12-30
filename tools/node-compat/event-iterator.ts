@@ -3,7 +3,7 @@
 import type {EventEmitter} from "node:events";
 import {received} from "./argument-errors.ts";
 import {resistAbort, resistantOption, rollbackUntrackedAbort, type ResistantOptions} from "./abort.ts";
-import {invalidArg} from "./event-abort-listener.ts";
+import {invalidArg, watchAbort} from "./event-abort-listener.ts";
 
 export type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
@@ -250,7 +250,7 @@ function privateQueue<T>(
       // A custom signal may also transition before its add delegates.
       if (signal.aborted) queueMicrotask(onAbort);
       else {
-        track(resistAbort(signal, onAbort));
+        track(watchAbort(signal, onAbort));
         if (!closed && signal.aborted) onAbort();
       }
     }

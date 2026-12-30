@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {resistAbort} from "./abort.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 import {channel} from "./diagnostics.ts";
 import {DomError} from "./dom-exception.ts";
 
@@ -172,7 +172,7 @@ class LockManager {
           };
           // A synchronous locks.request.start subscriber may have cancelled
           // the request before its listener was attached.
-          stopListening = resistAbort(signal, abort);
+          stopListening = watchAbort(signal, abort);
           if (signal.aborted) abort();
           if (cancelled) return;
         }

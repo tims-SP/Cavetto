@@ -1,8 +1,20 @@
 // Spec: docs/specs/node-compat.md
 // A Worker can register protected stream listeners without installing the
 // main realm's async_hooks provider or the rest of the events module.
-import {resistAbort} from "./abort.ts";
+import {resistAbort, rollbackUntrackedAbort} from "./abort.ts";
 import {received} from "./argument-errors.ts";
+
+// Internal subscribers always pass a fresh callback, so a failed add on
+// a foreign signal cannot share a pre-existing slot. Public callbacks can
+// share one and must use resistAbort's tracked rollback alone.
+export function watchAbort(signal: AbortSignal, listener: EventListener) {
+  try { return resistAbort(signal, listener); }
+  catch (error) {
+    try { rollbackUntrackedAbort(signal, listener); }
+    catch { /* Preserve the original registration error. */ }
+    throw error;
+  }
+}
 
 export function addAbortListener(signal: AbortSignal, listener: EventListener) {
   if (typeof signal !== "object" || signal === null || !("aborted" in signal)) {

@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {resistAbort} from "./abort.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 
 // Only a provider which observed the public controller can error the stream
 // without cancelling a source, aborting a sink, or acquiring the user's lock.
@@ -34,7 +34,7 @@ export class WebControl {
       this.#stop?.(abortError(signal.reason));
     };
     try {
-      dispose = resistAbort(signal, onAbort);
+      dispose = watchAbort(signal, onAbort);
       // An overridden addEventListener can abort before delegating to
       // the real signal or synchronously close the stream during the add.
       if (!fired && !this.#done && signal.aborted) onAbort();
