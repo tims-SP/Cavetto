@@ -22,6 +22,7 @@ use std::{
 // a broadcast subscription or a lock request.
 enum Inbox {
     Message(String),
+    Packet(ClonePacket),
     Service(String),
 }
 
@@ -293,15 +294,17 @@ impl Threads {
                         .set(args[1].as_bool().context("EINVAL: worker ref")?);
                 }
             }
-            "worker_post" | "worker_service" => {
+            "worker_post" | "worker_post_clone" | "worker_service" => {
                 let service = op == "worker_service";
                 let sent = if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref())
                 {
-                    let text = payload(1)?;
                     let item = if service {
-                        Inbox::Service(text)
+                        Inbox::Service(payload(1)?)
+                    } else if op == "worker_post_clone" {
+                        Inbox::Packet(packet.context("EINVAL: missing worker clone")?)
                     } else {
-                        Inbox::Message(text)
+                        // Preserve the explicit JSON route for older bundles.
+                        Inbox::Message(payload(1)?)
                     };
                     match sender.try_send(item) {
                         Ok(()) => true,
@@ -413,11 +416,11 @@ fn run_child(
         Returned(String),
         Exited(u8),
     }
-    let call = |name, argument| -> Result<Turn> {
+    let call = |input| -> Result<Turn> {
         #[cfg(target_os = "linux")]
         wait.reset();
         let queued = worker
-            .send(Default::default(), Input::Call { name, argument }, None)
+            .send(Default::default(), input, None)
             .map_err(anyhow::Error::msg)?;
         #[cfg(target_os = "linux")]
         let reply = worker.receive_with_wait(queued, || wait.elapsed());
@@ -430,15 +433,15 @@ fn run_child(
         completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
     };
     send(json!(["online", null]))?;
-    let mut pending = Some((c"__cavettoThreadStart", data));
+    let mut pending = Some(Input::Call { name:c"__cavettoThreadStart", argument:data });
     let mut checkpoint = None;
     while !stopped.load(Ordering::Acquire) {
-        if let Some((name, argument)) = pending.take() {
-            if let Turn::Exited(code) = call(name, argument)? {
+        if let Some(input) = pending.take() {
+            if let Turn::Exited(code) = call(input)? {
                 return Ok(code);
             }
         }
-        let result = match call(c"__cavettoThreadTake", "null".into())? {
+        let result = match call(Input::Call { name:c"__cavettoThreadTake", argument:"null".into() })? {
             Turn::Returned(result) => result,
             Turn::Exited(code) => return Ok(code),
         };
@@ -471,8 +474,9 @@ fn run_child(
         checkpoint = None;
         let Ok(message) = incoming.recv() else { break };
         pending = Some(match message {
-            Inbox::Message(value) => (c"__cavettoThreadReceive", value),
-            Inbox::Service(value) => (c"__cavettoThreadService", value),
+            Inbox::Packet(packet) => Input::WorkerMessage(packet),
+            Inbox::Message(argument) => Input::Call { name:c"__cavettoThreadReceive", argument },
+            Inbox::Service(argument) => Input::Call { name:c"__cavettoThreadService", argument },
         });
     }
     Ok(0)

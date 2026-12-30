@@ -713,7 +713,7 @@ impl NodeHost {
                 }
                 json!(true)
             }
-            "worker_env" | "worker_loader_wait" | "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
+            "worker_env" | "worker_loader_wait" | "worker_start" | "worker_post" | "worker_post_clone" | "worker_service" | "worker_stop" | "worker_ref"
             | "broadcast_ref" => self
                 .threads
                 .op(op, id, a, packet, &self.crypto)

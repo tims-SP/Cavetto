@@ -1,4 +1,4 @@
-//! Native startup data for prebundled Node workers. The only serialized
+//! Native startup data and ordinary messages for prebundled Node workers. Serialized
 //! buffers accepted here originate in SpiderMonkey, never in JSON.
 //! Spec: docs/specs/node-compat.md
 use super::*;
@@ -19,7 +19,18 @@ const POLICY: js::CloneDataPolicy = js::CloneDataPolicy {
 };
 const SCOPE: js::StructuredCloneScope = js::StructuredCloneScope::SameProcess;
 
-pub(crate) struct ClonePacket(JSAutoStructuredCloneBufferWrapper);
+// Unlike the startup path, ordinary messages cannot convey shared memory,
+// leases or transferable native resources.
+const MESSAGE_POLICY: js::CloneDataPolicy = js::CloneDataPolicy {
+    allowIntraClusterClonableSharedObjects_: false,
+    allowSharedMemoryObjects_: false,
+};
+pub(crate) const MESSAGE_LIMIT: usize = 65_536;
+
+pub(crate) struct ClonePacket {
+    data: JSAutoStructuredCloneBufferWrapper,
+    message: bool,
+}
 // SAFETY: SpiderMonkey's SameProcess scope guarantees cross-thread move
 // (not copy). This type has a single owner, no callbacks or JS handles,
 // and is only constructed by JS_WriteStructuredClone below.
@@ -27,28 +38,91 @@ unsafe impl Send for ClonePacket {}
 
 impl ClonePacket {
     pub(super) fn capture(cx: &mut JSContext, args: &CallArgs) -> Result<Self, String> {
-        // SAFETY: The native call roots the source and the undefined
-        // transfer list. The wrapper owns the data until read or cancellation.
+        Self::write(cx, args, false, 262_144).map(|(packet, _)| packet)
+    }
+
+    pub(super) fn message(
+        cx: &mut JSContext,
+        args: &CallArgs,
+        remaining: usize,
+    ) -> Result<(Self, usize), String> {
+        Self::write(cx, args, true, remaining.min(MESSAGE_LIMIT))
+    }
+
+    fn write(
+        cx: &mut JSContext,
+        args: &CallArgs,
+        message: bool,
+        limit: usize,
+    ) -> Result<(Self, usize), String> {
+        if limit == 0 {
+            return Err("ENOBUFS: worker message".into());
+        }
+        rooted!(&in(cx) let no_transfer = UndefinedValue());
+        // SAFETY: The native frame roots the input and any startup transfer
+        // list. Ordinary messages always use a rooted undefined transfer list,
+        // so a budget or queue failure cannot detach the caller's buffers.
         unsafe {
             let buf = JSAutoStructuredCloneBufferWrapper::new(SCOPE, ptr::null());
             let data = &raw mut (*buf.as_raw_ptr()).data_;
+            let transfer = if message {
+                no_transfer.handle()
+            } else {
+                mozjs::rust::Handle::from_raw(args.get(2))
+            };
             if !api::JS_WriteStructuredClone(
                 cx,
                 mozjs::rust::Handle::from_raw(args.get(1)),
                 data,
                 SCOPE,
-                &POLICY,
+                if message { &MESSAGE_POLICY } else { &POLICY },
                 ptr::null(),
                 ptr::null_mut(),
-                mozjs::rust::Handle::from_raw(args.get(2)),
+                transfer,
             ) {
                 return Err(exception(cx));
             }
-            if mozjs::glue::GetLengthOfJSStructuredCloneData(data) > 262144 {
-                return Err("ENOBUFS: worker data".into());
+            let size = mozjs::glue::GetLengthOfJSStructuredCloneData(data);
+            if size > limit {
+                return Err(if message {
+                    "ENOBUFS: worker message"
+                } else {
+                    "ENOBUFS: worker data"
+                }
+                .into());
             }
-            Ok(Self(buf))
+            Ok((Self { data: buf, message }, size))
         }
+    }
+
+    pub(super) fn read(
+        self,
+        cx: &mut JSContext,
+        out: mozjs::rust::MutableHandleValue,
+    ) -> Result<(), String> {
+        // SAFETY: Only the same-process writer above constructs these packets.
+        // The move consumes this packet once, keeping its native data alive
+        // until the receiving realm has rooted the result in the caller's slot.
+        let ok = unsafe {
+            api::JS_ReadStructuredClone(
+                cx,
+                &raw const (*self.data.as_raw_ptr()).data_,
+                js::JS_STRUCTURED_CLONE_VERSION,
+                SCOPE,
+                out,
+                if self.message {
+                    &MESSAGE_POLICY
+                } else {
+                    &POLICY
+                },
+                ptr::null(),
+                ptr::null_mut(),
+            )
+        };
+        if !ok {
+            return Err(exception(cx));
+        }
+        Ok(())
     }
 }
 
@@ -143,8 +217,8 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
             {
                 use nix::sys::resource::{getrusage, UsageWho};
                 use nix::sys::time::TimeValLike;
-                let usage = getrusage(UsageWho::RUSAGE_THREAD)
-                    .map_err(|e| format!("getrusage: {e}"))?;
+                let usage =
+                    getrusage(UsageWho::RUSAGE_THREAD).map_err(|e| format!("getrusage: {e}"))?;
                 let response = json!({
                     "kind": "cpu",
                     "user": usage.user_time().num_microseconds(),
@@ -165,23 +239,7 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 .borrow_mut()
                 .take()
                 .ok_or("worker data already consumed")?;
-            // SAFETY: The packet was created by the same-process writer
-            // above. Take consumes it once and keeps it alive for this read.
-            let ok = unsafe {
-                api::JS_ReadStructuredClone(
-                    cx,
-                    &raw const (*packet.0.as_raw_ptr()).data_,
-                    js::JS_STRUCTURED_CLONE_VERSION,
-                    SCOPE,
-                    rval,
-                    &POLICY,
-                    ptr::null(),
-                    ptr::null_mut(),
-                )
-            };
-            if !ok {
-                return Err(exception(cx));
-            }
+            packet.read(cx, rval)?;
         }
         "keys" => {
             if !parse_json(cx, &child.descriptors.to_string(), rval) {

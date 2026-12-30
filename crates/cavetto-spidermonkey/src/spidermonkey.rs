@@ -402,6 +402,8 @@ pub(crate) enum Input {
     DependencyEvents(String),
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     CollectGarbage,
+    #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+    WorkerMessage(worker_data::ClonePacket),
     #[cfg(feature = "devtools")]
     Evaluate {
         source: String,
@@ -1129,6 +1131,16 @@ pub(super) fn run(
                     })
                 }
             }
+            #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+            Input::WorkerMessage(packet) => {
+                if state.child.is_none() {
+                    Err("Worker message outside a child realm".into())
+                } else {
+                    call_with(cx, global, c"__cavettoThreadReceive", result.handle_mut(),
+                        |cx, slot| packet.read(cx, slot))
+                        .and_then(|_| value_string(cx, result.handle()))
+                }
+            }
             Input::Call { name, argument } => {
                 call(cx, global, name, &argument, result.handle_mut()).and_then(|_| {
                     // Resume a suspended Node timer batch only after the previous
@@ -1218,11 +1230,21 @@ fn call(
     payload: &str,
     result: mozjs::rust::MutableHandleValue,
 ) -> Result<(), String> {
+    call_with(cx, global, name, result, |cx, event| {
+        if parse_json(cx, payload, event) { Ok(()) } else { Err(exception(cx)) }
+    })
+}
+
+fn call_with(
+    cx: &mut JSContext,
+    global: mozjs::rust::HandleObject,
+    name: &CStr,
+    result: mozjs::rust::MutableHandleValue,
+    prepare: impl FnOnce(&mut JSContext, mozjs::rust::MutableHandleValue) -> Result<(), String>,
+) -> Result<(), String> {
     rooted!(&in(cx) let mut event = UndefinedValue());
     // Pass data via JSAPI, never interpolate event or provider data into source.
-    if !parse_json(cx, payload, event.handle_mut()) {
-        return Err(exception(cx));
-    }
+    prepare(cx, event.handle_mut())?;
     let args = HandleValueArray {
         length_: 1,
         elements_: event.as_ptr(),
@@ -1546,6 +1568,9 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         let req: serde_json::Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
         let packet = if req[0] == "worker_start" && !args.get(1).get().is_undefined() {
             Some(worker_data::ClonePacket::capture(cx, args)?)
+        } else if req[0] == "worker_post_clone" {
+            // An explicitly undefined value is a valid structured message.
+            Some(worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT)?.0)
         } else {
             None
         };
