@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
 import {inspect, types} from "node:util";
-import {ReadableStream} from "web-streams-polyfill";
+import {ReadableStream} from "./web-stream-constructors.ts";
 import {received} from "./argument-errors.ts";
 import {bufferBytes, typedBytes} from "./byte-view.ts";
 
