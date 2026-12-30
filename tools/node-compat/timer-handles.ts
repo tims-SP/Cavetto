@@ -35,18 +35,22 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     }
     return ms >= 1 && ms <= 2147483647 ? ms : 1;
   }
-  // Keep the user-visible numeric id stable on refresh. A stale event already
-  // copied out of the native queue must never fire a replacement schedule.
+  // Active refresh preserves the public id. Replacement schedules always
+  // get fresh ids so stale native events cannot fire them.
   const handles = new Map<number, Handle>();
-  // Node exposes a cancellable id only once the caller coerces the handle.
-  const exposed = new WeakSet<Handle>();
+  const knownTimersById = new Map<number, WeakRef<Timeout>>();
+  const timerFinalizer = new FinalizationRegistry<number>((id) => {
+    if (knownTimersById.get(id)?.deref() === undefined) knownTimersById.delete(id);
+  });
   const schedules = new Map<number, (early?: boolean) => Generator<void>>();
   const deadlines = new TimerDeadlines();
   const firing = new Map<number, Handle>();
   const executing = new WeakSet<InstanceType<ResourceClass>>();
   class Handle {
-    readonly #id = allocate();
+    #id = allocate();
     #schedule = this.#id;
+    #expired = false;
+    #registeredId: number | undefined;
     #referenced = true;
     #closed = false;
     #resource: InstanceType<ResourceClass> | undefined;
@@ -152,12 +156,27 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
           executing.delete(resource);
           if (this.#resource !== resource) resource.emitDestroy();
         }
-        if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule) && typeof this._repeat === "number" && this._repeat > 0) {
-          this.#duration = coerceDelay(this._repeat);
-          this.#delay = Math.trunc(this.#duration);
-          this.#repeat = true;
-          this.#schedule = allocate();
-          this.#start();
+        if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule)) {
+          // User code can replace _repeat with a getter that closes or
+          // reschedules this handle. Neither action may be overwritten.
+          const prior = this.#schedule;
+          const repeat = this._repeat;
+          const duration = typeof repeat === "number" && repeat > 0 ? coerceDelay(repeat) : undefined;
+          if (!this.#closed && this.#schedule === prior && !schedules.has(prior)) {
+            if (duration !== undefined) {
+              this.#duration = duration;
+              this.#delay = Math.trunc(duration);
+              this.#repeat = true;
+              this.#schedule = allocate();
+              this.#start();
+            } else {
+              this.#expired = true;
+              if (this.#registeredId === this.#id && knownTimersById.get(this.#id)?.deref() === this) {
+                knownTimersById.delete(this.#id);
+                timerFinalizer.unregister(this);
+              }
+            }
+          }
         }
       }
       yield;
@@ -186,6 +205,10 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
       // A destroy hook may have already closed or replaced the timer.
       if (this.#closed || this.#schedule !== prior) return this;
       this.#schedule = allocate();
+      if (this.#expired) {
+        this.#expired = false;
+        this.#id = this.#schedule;
+      }
       this.#start();
       return this;
     }
@@ -202,13 +225,23 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     close() {
       const reset = !this.#immediate && !this.#closed && (schedules.has(this.#schedule) || firing.has(this.#id));
       this.#closed = true;
+      if (this.#registeredId !== undefined) {
+        if (knownTimersById.get(this.#registeredId)?.deref() === this) {
+          knownTimersById.delete(this.#registeredId);
+        }
+        timerFinalizer.unregister(this);
+      }
       this.#cancel();
       if (reset) this.#duration = -1;
       return this;
     }
 
     [Symbol.toPrimitive]() {
-      exposed.add(this);
+      if (this instanceof Timeout && !this.#closed && this.#registeredId === undefined) {
+        this.#registeredId = this.#id;
+        knownTimersById.set(this.#id, new WeakRef(this));
+        timerFinalizer.register(this, this.#id, this);
+      }
       return this.#id;
     }
     [Symbol.dispose]() { this.close(); }
@@ -238,8 +271,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     else if (typeof value === "number" || typeof value === "string") {
       const id = +value;
       if (typeof value === "string" && String(id) !== value) return;
-      const handle = handles.get(id) ?? firing.get(id);
-      if (handle instanceof Timeout && exposed.has(handle)) handle.close();
+      knownTimersById.get(id)?.deref()?.close();
     }
   }
 
