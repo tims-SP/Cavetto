@@ -106,14 +106,15 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     if (ids && !ids.includes(value.snapshotId)) return;
     return previous && previous.epoch === epoch && sameSnapshot(previous.value, value) ? previous : {value, epoch};
   });
-  const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
-    const snapshots = state().fileSnapshots;
-    const rows = sharedTextRows(Array.isArray(snapshots) ? snapshots : []);
+  type SharedFileRow = FilesTextSnapshot & { epoch: string | undefined };
+  const sharedFiles = createMemo<readonly SharedFileRow[]>(previous => {
+    const { fileSnapshots, fileSnapshotEpoch: epoch } = state();
+    const rows = sharedTextRows(Array.isArray(fileSnapshots) ? fileSnapshots : []);
     return previous && previous.length === rows.length &&
-      previous.every((row, i) => row.snapshotId === rows[i]?.snapshotId && row.text === rows[i]?.text)
-      ? previous : rows;
+      previous.every((row, i) => row.epoch === epoch && row.snapshotId === rows[i]?.snapshotId && row.text === rows[i]?.text)
+      ? previous : rows.map(row => ({ ...row, epoch }));
   });
-  const [selectedSharedFile, selectSharedFile] = createSignal<FilesTextSnapshot | undefined>(previous => {
+  const [selectedSharedFile, selectSharedFile] = createSignal<SharedFileRow | undefined>(previous => {
     const files = sharedFiles();
     const { fileSnapshotFocus, fileSnapshotError } = state();
     if (fileSnapshotError) return;
@@ -121,7 +122,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
       const opened = files.find(row => row.snapshotId === fileSnapshotFocus);
       return opened && { ...opened };
     }
-    return previous && files.some(row => row.snapshotId === previous.snapshotId && row.text === previous.text)
+    return previous && files.some(row => row.epoch === previous.epoch &&
+      row.snapshotId === previous.snapshotId && row.text === previous.text)
       ? previous : undefined;
   });
   type RemovalTarget = { row: FilesTextSnapshot | SharedSnapshot; epoch: string; ordinal: number };
@@ -138,7 +140,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   const removalTarget = createMemo<RemovalTarget | undefined>(previous => {
     const row = selectedSharedFile();
     const {fileSnapshotEpoch:epoch, fileSnapshots} = state();
-    if (!row || typeof epoch !== "string" || !epoch || !Array.isArray(fileSnapshots)) return;
+    if (!row || row.epoch !== epoch || typeof epoch !== "string" || !epoch || !Array.isArray(fileSnapshots)) return;
     // Legacy documents can contain duplicates that render as a single
     // numbered row. Never offer a destructive action for an ambiguous ID.
     const matches = fileSnapshots.filter(value => value && typeof value === "object" &&
