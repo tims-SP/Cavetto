@@ -73,15 +73,7 @@ function dlopen() {
   });
 }
 Object.defineProperty(dlopen,"name",{value:"dlopen",configurable:true});
-function getBuiltinModule(id) {
-  if (typeof id !== "string") {
-    throw Object.assign(new TypeError("expected a module name"), {code: "ERR_INVALID_ARG_TYPE"});
-  }
-  const builtins = globalThis.__cavettoNodeModules;
-  if (!builtins || id.startsWith("node:node:")) return undefined;
-  const key = Object.hasOwn(builtins, id) ? id : id.replace(/^node:/, "");
-  return Object.hasOwn(builtins, key) ? builtins[key] : undefined;
-}
+const {getBuiltinModule} = require("./module-builtins.ts");
 // The working directory is realm-local and always inside the app capability.
 let directory = "/";
 const proc = Object.assign(new EventEmitter(), {

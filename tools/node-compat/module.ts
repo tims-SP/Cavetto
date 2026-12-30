@@ -10,24 +10,10 @@ import {fileURLToPath,pathToFileURL} from "./url-helpers.ts";
 import {invalidType} from "./module-errors.ts";
 import {inspect} from "node:util";
 import {tracingChannel} from "./diagnostics.ts";
-declare const __CAVETTO_BUILTINS__: string[];
+import {canonical, getBuiltinModule, isBuiltin} from "./module-builtins.ts";
+export {builtinModules, isBuiltin} from "./module-builtins.ts";
 
 const moduleRequireTrace = tracingChannel("module.require");
-
-const names = new Set(__CAVETTO_BUILTINS__);
-export const builtinModules = Object.freeze([...names]);
-function canonical(id: string): string | undefined {
-  if (names.has(id)) return id;
-  if (id.startsWith("node:")) {
-    const name = id.slice(5);
-    if (!name.startsWith("node:") && names.has(name)) return name;
-  }
-  return undefined;
-}
-
-export function isBuiltin(id: unknown): boolean {
-  return typeof id === "string" && canonical(id) !== undefined;
-}
 
 // No host prefix or home directory is inherited by the application.
 let searchRoots:string[] = [];
@@ -107,7 +93,7 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
 
 function resolvedName(request:string,url:string){
   if(url.startsWith("file:"))return fileURLToPath(url);
-  if(url.startsWith("node:") && url!==request && names.has(url.slice(5)))return url.slice(5);
+  if(url.startsWith("node:") && url!==request && canonical(url)===url.slice(5))return url.slice(5);
   return url;
 }
 
@@ -129,12 +115,11 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
   }
   const result=hasHooks()?loadHooks(url,{format,importAttributes,conditions},fallback):fallback(url,{format});
   if((result.format??format)==="builtin"){
-    const key=canonical(url);
-    const host=globalThis as typeof globalThis & {__cavettoNodeModules:Record<string,unknown>};
-    if(!key || !Object.hasOwn(host.__cavettoNodeModules,key)){
+    const builtin = getBuiltinModule(url);
+    if (builtin === undefined) {
       throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
-    return host.__cavettoNodeModules[key];
+    return builtin;
   }
   if((result.format??format)==="addon" && mod?.filename && url.startsWith("file:") && result.source==null){
     process.dlopen(mod,mod.filename);

@@ -2,6 +2,13 @@
 // Each realm installs exactly one implementation per builtin, before application evaluation.
 globalThis.global = globalThis;
 globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("./process.cjs");
+if (__CAVETTO_WEB__) {
+  // The isolated child worker has its own narrower process bindings.
+  Object.assign(globalThis.process, {
+    argv: ["/cavetto", "/app/index.js"], execArgv: [],
+    getBuiltinModule: require("./module-builtins.ts").getBuiltinModule,
+  });
+}
 Object.defineProperty(globalThis,Symbol.toStringTag,{value:"global",configurable:true});
 Object.defineProperty(globalThis.process,Symbol.toStringTag,{value:"process",writable:true});
 if (!__CAVETTO_WEB__) Object.assign(globalThis, require("./timers.cjs"));
