@@ -161,6 +161,7 @@ pub(super) struct FileTable {
 }
 
 // Values from the virtual Linux ABI, never raw platform flags.
+const EXCL: u64 = 128;
 const NONBLOCK: u64 = 2048;
 const DIRECTORY: u64 = 65536;
 const NOFOLLOW: u64 = 131072;
@@ -175,7 +176,6 @@ fn flags(bits: u64) -> Result<(OpenOptions, bool, SyncMode), String> {
     const WR: u64 = 1;
     const RW: u64 = 2;
     const CREAT: u64 = 64;
-    const EXCL: u64 = 128;
     const TRUNC: u64 = 512;
     const APPEND: u64 = 1024;
     const DSYNC: u64 = 4096;
@@ -194,8 +194,7 @@ fn flags(bits: u64) -> Result<(OpenOptions, bool, SyncMode), String> {
         .write(bits & 3 != 0)
         .append(append)
         .truncate(bits & TRUNC != 0)
-        .create(bits & CREAT != 0)
-        .create_new(bits & EXCL != 0);
+        .create(bits & CREAT != 0);
     let sync = match bits & SYNC {
         SYNC => SyncMode::All,
         DSYNC => SyncMode::Data,
@@ -387,7 +386,14 @@ impl FileTable {
                 #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
-                open_regular_mode(root, &path, &mut options, synchronous, no_follow)?
+                open_regular_mode(
+                    root,
+                    &path,
+                    &mut options,
+                    synchronous,
+                    no_follow,
+                    bits & EXCL != 0,
+                )?
             };
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
             if slot.cancelled.load(Ordering::Acquire) {

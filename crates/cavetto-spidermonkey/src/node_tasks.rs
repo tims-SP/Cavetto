@@ -151,7 +151,7 @@ pub(super) fn open_regular(
     path: &Path,
     options: &mut OpenOptions,
 ) -> Result<cap_std::fs::File, String> {
-    open_regular_mode(dir, path, options, SyncMode::None, false)
+    open_regular_mode(dir, path, options, SyncMode::None, false, false)
 }
 
 pub(super) enum SyncMode {
@@ -181,19 +181,29 @@ pub(super) fn open_regular_mode(
     options: &mut OpenOptions,
     synchronous: SyncMode,
     no_follow: bool,
+    exclusive: bool,
 ) -> Result<cap_std::fs::File, String> {
     #[cfg(not(unix))]
     if !matches!(synchronous, SyncMode::None) {
         return Err("ENOTSUP: synchronous flags unavailable".into());
     }
-    let metadata = if no_follow { dir.symlink_metadata(path) } else { dir.metadata(path) };
+    // Exclusive creation fails on the directory entry itself, even for a
+    // dangling link. Keep create_new atomic if a new entry races this check.
+    let exclusive_lookup = exclusive && cfg!(target_os = "linux");
+    let metadata = if no_follow || exclusive_lookup {
+        dir.symlink_metadata(path)
+    } else {
+        dir.metadata(path)
+    };
     match metadata {
+        Ok(_) if exclusive_lookup => return Err("EEXIST: file already exists".into()),
         Ok(m) if m.file_type().is_symlink() => return Err("ELOOP: final symbolic link".into()),
         Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
         Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
         _ => {}
     }
+    options.create_new(exclusive);
     // A trusted external actor may race path changes; nonblocking open
     // prevents a swapped Unix FIFO from indefinitely pinning a worker.
     #[cfg(unix)]
@@ -577,8 +587,8 @@ impl Authority {
                         use cap_std::fs::OpenOptionsExt;
                         options.mode(creation_mode(&args[2], 0o666)?);
                     }
-                    let append = args[1].as_str() == Some("a") || args[1].as_str() == Some("ax");
-                    match args[1].as_str().unwrap_or("w") {
+                    let flag = args[1].as_str().ok_or("EINVAL: file open flags")?;
+                    match flag {
                         "a" | "ax" => {
                             options.append(true);
                         }
@@ -587,11 +597,9 @@ impl Authority {
                         }
                         _ => return Err("ENOTSUP: file open flags".into()),
                     }
-                    if matches!(args[1].as_str(), Some("wx" | "ax")) {
-                        options.create_new(true);
-                    }
-                    // Append budget is bounded by the resulting file length, not just each write.
-                    if append
+                    let exclusive = matches!(flag, "wx" | "ax");
+                    // An exclusive append can only succeed on a new, empty file.
+                    if flag == "a"
                         && dir
                             .metadata(&p)
                             .map(|m| m.len())
@@ -601,7 +609,7 @@ impl Authority {
                     {
                         return Err("EFBIG: append budget".into());
                     }
-                    open_regular(dir, &p, &mut options)?
+                    open_regular_mode(dir, &p, &mut options, SyncMode::None, false, exclusive)?
                         .write_all(&input)
                         .map_err(ioerr)?;
                     empty(Value::Null)
