@@ -428,7 +428,7 @@ impl Scene {
             if let Mutation::Remove { id, .. } = mutation {
                 removed_candidates.push(*id);
             }
-            candidate.note_motion_rename(mutation, &mut renamed_motion);
+            self.data.note_motion_rename(mutation, &mut renamed_motion);
             candidate.apply(mutation)?;
         }
         let mut detached_names = BTreeMap::new();
@@ -445,7 +445,7 @@ impl Scene {
             }
         }
         if pruned || !renamed_motion.is_empty() {
-            candidate.prune_motion(&detached_names, &renamed_motion);
+            candidate.prune_motion(&detached_names, renamed_motion, batch);
         }
         if candidate.next_motion_seq != self.data.next_motion_seq && !candidate.clip_requests.is_empty() {
             candidate.project_clip_declarations(batch, &self.data);

@@ -306,32 +306,45 @@ impl SceneData {
         }
     }
 
-    // Only a node's own name follows a selector change. A declaration
-    // can explicitly address another element (e.g. a spinner's container).
+    // Read the published snapshot, never the partially edited tree. A node
+    // can pass through the name of an explicit alias or have no prior owner.
     pub(super) fn note_motion_rename(
         &self,
         mutation: &Mutation,
         renamed: &mut BTreeMap<String, u64>,
     ) {
-        match mutation {
-            Mutation::Attribute { id, key, .. }
-                if !self.motion_elements.is_empty()
-                    && contract::PUBLIC_ID_KEYS.contains(&key.as_str()) =>
-            {
-                let Some(node) = self.nodes.get(id) else {
-                    return;
+        let Mutation::Attribute { id, key, .. } = mutation else {
+            return;
+        };
+        if self.motion_elements.is_empty() || !contract::PUBLIC_ID_KEYS.contains(&key.as_str()) {
+            return;
+        }
+        let Some(node) = self.nodes.get(id) else {
+            return;
+        };
+        let name = contract::extract_public_id(&node.attrs).unwrap_or_else(|| format!("node-{id}"));
+        if self.motion_elements.get(&name) == Some(&Some(*id)) {
+            renamed.insert(name, *id);
+        }
+    }
+
+    pub(super) fn prune_motion(
+        &mut self,
+        detached: &BTreeMap<String, u64>,
+        mut renamed: BTreeMap<String, u64>,
+        batch: &[Mutation],
+    ) {
+        // A fresh explicit binding in this commit remains valid regardless
+        // of attribute order. Clip requests do not bind until admission.
+        if !renamed.is_empty() {
+            for mutation in batch {
+                let Mutation::Motion {
+                    id: Some(id),
+                    command,
+                } = mutation
+                else {
+                    continue;
                 };
-                let name = contract::extract_public_id(&node.attrs)
-                    .unwrap_or_else(|| format!("node-{id}"));
-                if self.motion_elements.get(&name) == Some(&Some(*id)) {
-                    renamed.insert(name, *id);
-                }
-            }
-            Mutation::Motion {
-                id: Some(_),
-                command,
-            } if !renamed.is_empty() => {
-                // An explicit later registration supersedes the old name.
                 let identity = match command {
                     MotionOp::RegisterIdentity { identity, .. } => identity,
                     MotionOp::SubmitTrack { track }
@@ -339,19 +352,13 @@ impl SceneData {
                     {
                         &track.identity
                     }
-                    _ => return,
+                    _ => continue,
                 };
-                renamed.remove(&identity.element_id);
+                if renamed.get(&identity.element_id) == Some(id) {
+                    renamed.remove(&identity.element_id);
+                }
             }
-            _ => {}
         }
-    }
-
-    pub(super) fn prune_motion(
-        &mut self,
-        detached: &BTreeMap<String, u64>,
-        renamed: &BTreeMap<String, u64>,
-    ) {
         // One scan after pruning all removed roots, including identities
         // whose label was changed or which never had a public selector.
         let mut evicted = Vec::new();
