@@ -143,7 +143,8 @@ export class Worker extends EventEmitter {
         if(frame.kind==="returnBindings") return this.emit("message",restore(this.#id,frame));
         if (frame.kind === "stdio") {
           if (frame.channel === "stdin") {
-            if ("ack" in frame) this.#stdin?.acknowledge();
+            if ("closed" in frame) this.#stdin?.disconnect();
+            else if ("ack" in frame) this.#stdin?.acknowledge();
           } else {
             const stream = frame.channel === "stdout" ? this.#stdout : this.#stderr;
             stream.receive(frame);

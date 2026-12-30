@@ -5,6 +5,7 @@ type Channel = "stdin" | "stdout" | "stderr";
 export type StdioFrame = {kind: "stdio"; channel: Channel} & (
   | {data: string}
   | {ack: true}
+  | {closed: true}
   | {end: true}
 );
 type Send = (frame: StdioFrame) => boolean;
@@ -57,22 +58,30 @@ export class StdioWriter extends Writable {
     this.#advance();
   }
 
+  #end() {
+    if (this.#closed) return;
+    this.#closed = true;
+    if (!this.#send({kind: "stdio", channel: this.#channel, end: true})) throw closedPipe();
+  }
+
   override _final(complete: Complete) {
-    try {
-      if (!this.#closed && !this.#send({kind: "stdio", channel: this.#channel, end: true})) {
-        throw closedPipe();
-      }
-    } catch (error) {
-      complete(error as Error);
-      return;
-    }
+    try { this.#end(); }
+    catch (error) { return complete(error as Error); }
     complete();
+  }
+
+  override _destroy(error:Error|null,done:(error:Error|null)=>void) {
+    // An explicit writer.destroy() skips _final. End the reader even if it
+    // is waiting for its first chunk. A peer disconnect must not echo EOF.
+    try { this.#end(); }
+    catch (failure) { error ??= failure as Error; }
+    this.#finish(error ?? closedPipe());
+    done(error);
   }
 
   disconnect() {
     this.#closed = true;
     this.destroy();
-    this.#finish(closedPipe());
   }
 }
 
@@ -111,13 +120,26 @@ export class StdioReader extends Readable {
     if ("end" in frame) return this.finish();
     if ("data" in frame && !this.#ended) {
       if (this.push(Buffer.from(frame.data, "base64"))) this.#ack();
-      else this.#paused = true;
+      else if (!this.#ended) this.#paused = true;
     }
+  }
+
+  override _destroy(error:Error|null,done:(error:Error|null)=>void) {
+    // A paused reader has deliberately withheld its ACK. Closing it must
+    // release the writer instead of leaving that Worker alive indefinitely.
+    if (!this.#ended) {
+      this.#ended = true;
+      this.#paused = false;
+      try { this.#send({kind:"stdio",channel:this.#channel,closed:true}); }
+      catch (failure) { error ??= failure as Error; }
+    }
+    done(error);
   }
 
   finish() {
     if (this.#ended) return;
     this.#ended = true;
+    this.#paused = false;
     this.push(null);
   }
 }

@@ -127,9 +127,10 @@ host.__cavettoThreadService = frame => {
   }
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
-    else if ("ack" in frame) {
+    else {
       const stream = frame.channel === "stdout" ? stdoutStream : stderrStream;
-      stream.acknowledge();
+      if ("closed" in frame) stream.disconnect();
+      else if ("ack" in frame) stream.acknowledge();
     }
     return;
   }
@@ -261,7 +262,8 @@ if (timers) {
   }});
 }
 function outputPending() {
-  return stdoutStream.writableLength > 0 || stderrStream.writableLength > 0;
+  return (!stdoutStream.destroyed && stdoutStream.writableLength > 0)
+    || (!stderrStream.destroyed && stderrStream.writableLength > 0);
 }
 host.__cavettoThreadTake = () => {
   if (closed || exiting) {
