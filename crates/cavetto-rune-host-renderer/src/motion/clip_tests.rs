@@ -241,6 +241,21 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
         let epoch = Instant::now();
         scene.apply_batch(&[submit(2, "grow", "width")]).unwrap();
         stream.sample(&mut domain, &scene, epoch, true);
+        if !supported {
+            // The current owner also has a rejected clip request. Its
+            // width must remain controllable when the next offer fails.
+            scene
+                .apply_batch(&[
+                    json!(["attr", 2, "overflow", "scroll"]),
+                    submit(2, "grow", "clip_rect"),
+                ])
+                .unwrap();
+            stream.sample(&mut domain, &scene, epoch, true);
+            assert_eq!(
+                domain.tracks["grow"].descriptor.channel,
+                MotionPropertyChannel::Width
+            );
+        }
         let mut handoff = vec![
             submit(3, "grow", "clip_rect"),
             json!(["attr", 2, "id", "retired"]),
@@ -253,9 +268,10 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
         stream.sample(&mut domain, &scene, epoch, true);
         let (owner, retired) = if supported { (3, 2) } else { (2, 3) };
         assert_eq!(domain.scene_owner("hero"), Some(owner));
-        scene
-            .apply_batch(&[control(retired, "cancel"), control(owner, "pause")])
-            .unwrap();
+        scene.apply_batch(&[control(retired, "cancel")]).unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        assert_eq!(domain.tracks["grow"].state, TrackState::Running);
+        scene.apply_batch(&[control(owner, "pause")]).unwrap();
         stream.sample(&mut domain, &scene, epoch, true);
         scene.apply_batch(&[json!(["remove", 1, retired])]).unwrap();
         stream.sample(&mut domain, &scene, epoch, true);

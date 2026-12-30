@@ -359,7 +359,17 @@ impl Stream {
                 unreachable!("track submissions are handled at Scene ingestion")
             }
             MotionOp::ControlAcceptedClip { track_id, action } => {
-                if node.is_some_and(|id| self.clip_owners.get(&track_id) == Some(&id)) {
+                // Both the original and replacement nodes may have had a
+                // clip rejected. Only a surviving ordinary track can then
+                // fall back to its actual numeric owner.
+                let owner = self.clip_owners.get(&track_id).copied().or_else(|| {
+                    let track = domain.tracks.get(&track_id)?;
+                    if track.descriptor.channel == MotionPropertyChannel::ClipRect {
+                        return None;
+                    }
+                    domain.scene_owner(&track.descriptor.identity.element_id)
+                });
+                if node.is_some() && node == owner {
                     let _ = domain.control_track(&track_id, action);
                 }
             }
