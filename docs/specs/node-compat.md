@@ -182,6 +182,7 @@ npm run test:node:engine
 - **同一实例内的结构化克隆**。Linux 和启用 Node 的 Web Preview 通过[已有结构化克隆入口](../../tools/node-compat/blob-storage.ts)复制内存 Blob、File 和 DOMException。Linux 还可克隆 SocketAddress、BlockList 和直方图。拒绝包含文件读取能力的 Blob。普通数据属性、数组、Map 的键和值、Set、错误的 `cause` 以及已中止信号的原因可以与消息中的其他位置共享对象，保留重复引用和循环。
 - [转移信号](../../tools/node-compat/signal-transfer.ts)须由 `util.transferableAbortController()` 创建或经 `util.transferableAbortSignal()` 标记，并在转移列表中显式列出。克隆后源信号的真实中止会通知接收端。手动派发名为 `abort` 的事件不会中止副本。转移列表还支持可转移的 ArrayBuffer，未实现通用端口转移。
 - [克隆前检查](../../tools/node-compat/clone-policy.ts)沿数据属性收集宿主对象，避免重复调用源对象的 getter。仅由访问器临时产生且没有其他可见引用的嵌套宿主对象可能失去原类型。这里的支持不扩大 Worker 消息允许传递的类型。
+- 在普通对象、数组、Map 和 Set 中，如果已识别的宿主值带有可枚举的扩展属性，[克隆适配器](../../tools/node-compat/clone-projection.ts)以私有状态恢复宿主值，不复制其附加方法。若原生 Error 的 `cause` 是对象，或图中含有 AggregateError，则沿用引擎的克隆路径，以保留原有错误语义和引用。此时附加的不可克隆值仍可能令序列化失败。
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 17 个原生专用入口，Web 构建允许导入 37 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
 ### 回归入口

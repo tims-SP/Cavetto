@@ -392,7 +392,9 @@
         "tools/node-compat/buffer-inspect.ts",
         "tools/node-compat/argument-errors.ts",
         "tools/node-compat/signal-transfer.ts",
-        "tools/node-compat/clone-policy.ts"
+        "tools/node-compat/clone-policy.ts",
+        "tools/node-compat/clone-projection.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1429,7 +1431,9 @@
         "tools/node-compat/worker-data.ts",
         "tools/node-compat/signal-transfer.ts",
         "tools/node-compat/clone-policy.ts",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/clone-projection.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "tools/node-compat/net-diagnostics-interop.mts",
@@ -1605,7 +1609,8 @@
         "tools/node-compat/http.cjs",
         "tools/node-compat/build.cjs",
         "tools/node-compat/signal-transfer.ts",
-        "tools/node-compat/clone-policy.ts"
+        "tools/node-compat/clone-policy.ts",
+        "tools/node-compat/clone-projection.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2455,7 +2460,9 @@
         "tools/node-compat/myers-diff.ts",
         "tools/node-compat/blob-storage.ts",
         "tools/node-compat/clone-policy.ts",
-        "tools/node-compat/bootstrap.cjs"
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/clone-projection.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
