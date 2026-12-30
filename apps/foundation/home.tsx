@@ -94,12 +94,25 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
     const next = state().placements[(position() + step + count()) % count()];
     if (next) setSelection({ visit: state().visit, id: next.id });
   };
-  const edit = (selected: Selection, edit: string) => {
+  // A reset can reuse an ID for a different provider during one visit.
+  // Moving an unchanged widget still preserves its listener.
+  const editKey = createMemo(() => selection() && JSON.stringify([selection()?.visit, selected()]));
+  const edit = (key: string, edit: string) => {
     flush();
-    if (selection() === selected && editing() && !state().storageDenied) {
-      request("home_edit", { edit, id: selected.id });
+    const current = selection();
+    if (current && editKey() === key && editing() && !state().storageDenied) {
+      request("home_edit", { edit, id: current.id });
     }
   };
+  function removeIncompatible(scope: string) {
+    flush();
+    // The host removes the whole group, including hidden widgets. Its
+    // first ID alone cannot identify which layout the user reviewed.
+    const first = incompatible()[0];
+    if (first && editing() && !state().storageDenied && resetScope() === scope) {
+      request("home_edit", { edit: "remove_incompatible", id: first.id });
+    }
+  }
   const open = (app: string | undefined) => {
     if (app && primary()) request("open_workspace_app", { app });
   };
@@ -188,12 +201,12 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
           <Show when={full()}>
             <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
           </Show>
-          <Show when={incompatible()[0]?.id} keyed>
-            {id => (
+          <Show when={incompatible().length > 0 && resetScope()} keyed>
+            {scope => (
               <row flexWrap={true} align="center" gap={6}>
-                <Action id="home-remove-incompatible" compact danger onClick={() => {
-                  request("home_edit", { edit: "remove_incompatible", id });
-                }}>{"Remove incompatible widgets (" + incompatible().length + ")"}</Action>
+                <Action id="home-remove-incompatible" compact danger onClick={() => removeIncompatible(scope)}>
+                  {"Remove incompatible widgets (" + incompatible().length + ")"}
+                </Action>
                 <Show when={incompatible().some(item => item.hidden)}>
                   <label color={theme().warn} fontSize={13}>Includes hidden widgets</label>
                 </Show>
@@ -208,7 +221,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
             <row gap={6} flexWrap={true}>
               <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
               <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
-              <Show when={selection()} keyed>
+              <Show when={editKey()} keyed>
                 {current => <>
                   <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(current, "earlier")}>Earlier</Action>
                   <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit(current, "later")}>Later</Action>

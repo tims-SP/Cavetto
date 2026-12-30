@@ -6,12 +6,16 @@ import { debugBundle } from "./foundation-bundle.js";
 const { file, source } = debugBundle("home");
 const warnings: string[] = [];
 const confirmations: number[] = [];
+const controls = new Map<string, number>();
 const scene = vm.createContext({
   console: { ...console, warn: (...args: unknown[]) => warnings.push(args.join(" ")) },
   queueMicrotask, setTimeout, clearTimeout, performance,
   cavettoEmit(batch: string) {
     for (const [op, node, attr, value] of JSON.parse(batch)) {
-      if (op === "attr" && attr === "id" && value === "home-reset-confirm") confirmations.push(node);
+      if (op === "attr" && attr === "id") {
+        controls.set(value, node);
+        if (value === "home-reset-confirm") confirmations.push(node);
+      }
     }
   },
 });
@@ -84,6 +88,18 @@ const broken = { ...news, id: 5, contract: 2, hidden: true };
 const mixed = { ...layout, next_id: 8, placements: [
   files, broken, news, { ...broken, id: 7, contract: 0, hidden: false },
 ] };
+// A held bulk action cannot delete a newly arrived hidden widget,
+// even if the first incompatible ID still matches.
+publish({ ...mixed, placements: [files, broken] });
+const previousGroup = controls.get("home-remove-incompatible");
+assert.ok(previousGroup);
+scene.__cavettoReceive({ type: "state", value: { ...mixed, placements: [files, broken, news, { ...broken, id: 7 }] } });
+press("home-remove-incompatible", null, previousGroup);
+assert.notEqual(controls.get("home-remove-incompatible"), previousGroup);
+const previousItem = controls.get("home-remove");
+assert.ok(previousItem);
+publish({ ...mixed, placements: [{ ...files, provider: "News" }, broken, news] });
+press("home-remove", null, previousItem);
 publish(mixed);
 press("home-reset");
 press("home-remove-incompatible", { action: "home_edit", edit: "remove_incompatible", id: 5 });
