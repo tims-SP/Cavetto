@@ -243,14 +243,10 @@ fn element(
         }
         font.text(value)
     };
+    let default_image_size =
+        category == NodeCategory::Image && layout.width.is_none() && layout.height.is_none();
     let mut el = match (category, run) {
-        (NodeCategory::Image, _) => {
-            let mut frame = view.images.element(&view.scene, node, font);
-            if layout.width.is_none() && layout.height.is_none() {
-                frame = frame.w(40.).h(40.);
-            }
-            frame
-        }
+        (NodeCategory::Image, _) => view.images.element(&view.scene, node, font),
         (NodeCategory::CustomPaint, _) => custom_paint::element(node, &visual, font),
         (NodeCategory::VirtualList, _) => super::virtual_list::list(view, node, font, depth),
         (NodeCategory::Input | NodeCategory::Textarea, _) => input::field(
@@ -310,9 +306,6 @@ fn element(
         layout.width.get_or_insert(LengthValue::Full);
         layout.height.get_or_insert(LengthValue::Full);
     }
-    if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
-        el = el.grow(1.);
-    }
     // A textarea pads its inner document. A single-line editor pads the
     // actual layout box, which contributes to the parent's flex basis.
     if category == NodeCategory::Input {
@@ -322,6 +315,14 @@ fn element(
     // The laid-out owner, not its full-size editor child, supplies the
     // default minimum. Explicit flex and min/max can override it as before.
     let place_node = |mut item: El| {
+        // Apply defaults to the box that participates in the parent layout,
+        // including when a scroll viewport wraps the keyed element.
+        if default_image_size {
+            item = item.w(40.).h(40.);
+        }
+        if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
+            item = item.grow(1.);
+        }
         if matches!(category, NodeCategory::Input | NodeCategory::Textarea)
             && !node.attrs.contains_key("height")
         {

@@ -57,22 +57,8 @@ pub(crate) fn clip_placement(
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
     }
-    if kind == NodeCategory::Scroll || layout.overflow == Some(OverflowProp::Scroll) {
-        return matches!(
-            kind,
-            NodeCategory::Scroll
-                | NodeCategory::Button
-                | NodeCategory::Checkbox
-                | NodeCategory::Switch
-                | NodeCategory::List
-                | NodeCategory::Container
-                | NodeCategory::Row
-                | NodeCategory::Column
-        )
-        .then_some(ClipPlacement::Viewport);
-    }
-    ((node.kind != "text" || !node.data.is_empty())
-        && matches!(
+    if (node.kind == "text" && node.data.is_empty())
+        || !matches!(
             kind,
             NodeCategory::Container
                 | NodeCategory::Row
@@ -81,14 +67,24 @@ pub(crate) fn clip_placement(
                 | NodeCategory::Checkbox
                 | NodeCategory::Switch
                 | NodeCategory::List
+                | NodeCategory::Scroll
                 | NodeCategory::Divider
                 | NodeCategory::Spacer
                 | NodeCategory::CustomPaint
                 | NodeCategory::Image
                 | NodeCategory::Surface
                 | NodeCategory::Text
-        ))
-    .then_some(ClipPlacement::Element)
+        )
+    {
+        return None;
+    }
+    Some(
+        if kind == NodeCategory::Scroll || layout.overflow == Some(OverflowProp::Scroll) {
+            ClipPlacement::Viewport
+        } else {
+            ClipPlacement::Element
+        },
+    )
 }
 
 // Rune treats equal pixel limits as a definite axis before asking children

@@ -300,23 +300,26 @@ fn standalone_image_clip_checks_pixels_both_press_points_and_cancel() {
     .to_png()
     .expect("encode test image");
     let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
-    let (mut rt, clicks) = build_named("image", json!([]));
-    update_paint(
-        &mut rt,
-        &[
-            json!(["attr", 3, "src", uri]),
-            json!(["attr", 3, "fit", "fill"]),
-            json!(["attr", 3, "width", 160]),
-            json!(["attr", 3, "height", 40]),
-        ],
-    );
-    rt.state.images.settle_offscreen();
-    if rt.state.images.completed() {
-        rt.update(|_, tx| tx.instant());
-        rt.frame(0.);
-        crate::frame_drawn(&rt);
+    for overflow in [None, Some("scroll")] {
+        let (mut rt, clicks) = build_named("image", json!([]));
+        update_paint(
+            &mut rt,
+            &[
+                json!(["attr", 3, "src", uri]),
+                json!(["attr", 3, "overflow", overflow]),
+                json!(["attr", 3, "fit", "fill"]),
+                json!(["attr", 3, "width", 160]),
+                json!(["attr", 3, "height", 40]),
+            ],
+        );
+        rt.state.images.settle_offscreen();
+        if rt.state.images.completed() {
+            rt.update(|_, tx| tx.instant());
+            rt.frame(0.);
+            crate::frame_drawn(&rt);
+        }
+        assert_element_clip(rt, clicks, true);
     }
-    assert_element_clip(rt, clicks, true);
 }
 
 #[test]
@@ -463,7 +466,16 @@ fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
         "surface",
         "media-surface",
     ];
-    let scrolling = ["button", "checkbox", "switch"];
+    let scrolling = [
+        "button",
+        "checkbox",
+        "switch",
+        "divider",
+        "spacer",
+        "media_surface",
+        "custom_paint",
+        "label",
+    ];
     for (name, scroll) in ordinary
         .into_iter()
         .map(|name| (name, false))
