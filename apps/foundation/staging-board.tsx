@@ -25,6 +25,19 @@ type SharedSnapshot =
   | {kind:"image-item"; snapshotId:string; preview:string; bytes:number}
   | (HistoryTextSnapshot & {snapshotId:string});
 
+function sameSnapshot(before?: SharedSnapshot, next?: SharedSnapshot) {
+  if (before === next) return true;
+  if (!before || !next || before.snapshotId !== next.snapshotId) return false;
+  if (before.kind === "image-item") {
+    return next.kind === before.kind && before.bytes === next.bytes && before.preview === next.preview;
+  }
+  if (next.kind !== before.kind || before.text !== next.text) return false;
+  const a = before.source;
+  const b = next.source;
+  return a.sourceId === b.sourceId && a.itemId === b.itemId && a.objectVersion === b.objectVersion &&
+    a.capturedAt === b.capturedAt && a.ownerId === b.ownerId && a.state === b.state;
+}
+
 interface BoardState {
   items: BoardItem[];
   view?: BoardListProjection;
@@ -65,14 +78,23 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
         (after.cursor.view<before.cursor.view || (after.cursor.view===before.cursor.view && after.sequence<before.sequence))))) return previous;
     return next;
   });
-  const sharedFiles = createMemo(() => {
+  // A normal provider refresh clones the same snapshots. Keep the rendered
+  // text and its selection until the content, owner or ordered rows change.
+  const openSnapshot = createMemo<SharedSnapshot | undefined>(previous => {
+    const next = state().boardSnapshot;
+    return sameSnapshot(previous, next) ? previous : next;
+  });
+  const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
     const received = new Map<string, FilesTextSnapshot>();
     for (const snapshot of state().fileSnapshots ?? []) {
       receiveFilesTextSnapshot(snapshot, {transact(id, apply) {
         return apply(received.get(id), value => received.set(id, value));
       }});
     }
-    return [...received.values()];
+    const rows = [...received.values()];
+    return previous && previous.length === rows.length &&
+      previous.every((row, i) => row.snapshotId === rows[i]?.snapshotId && row.text === rows[i]?.text)
+      ? previous : rows;
   });
   const [selectedSharedFile, selectSharedFile] = createSignal<FilesTextSnapshot | undefined>(previous => {
     const files = sharedFiles();
@@ -370,7 +392,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           </column>
         </Show>
       )}</For>
-      <Show when={state().boardSnapshot} keyed>{snapshot => (
+      <Show when={openSnapshot()} keyed>{snapshot => (
         <column gap={8} minWidth={0}>
           {snapshot.kind === "image-item" ? (
             <image id="board-shared-image" src={snapshot.preview} alt="Shared image" width="full" height={240} fit="contain" />
@@ -384,8 +406,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           )}
           <Action id="board-close-snapshot" quiet onClick={() => {
             if (!beforeBoardAction()) return;
-            const current = state().boardSnapshot;
-            if (current?.kind === snapshot.kind && current.snapshotId === snapshot.snapshotId) request("board_close_snapshot");
+            if (openSnapshot() === snapshot) request("board_close_snapshot");
           }}>Close shared item</Action>
         </column>
       )}</Show>

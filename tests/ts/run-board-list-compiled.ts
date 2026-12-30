@@ -843,6 +843,11 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
     assert.equal(act(publicId, "click", undefined, targetNodeId), null, "a replaced snapshot retires " + publicId);
   }
   snapshot(second);
+  tick();
+  operations.length = 0;
+  snapshot(second);
+  tick();
+  assert.equal(operations.length, 0, "a history echo preserves the open text selection");
   assert.deepEqual(act("board-close-snapshot"), {action: "board_close_snapshot"});
   assert.deepEqual(act("board-snapshot-history-text-" + second), {action: "board_open_snapshot", kind: "history-text", id: second});
 }
@@ -864,6 +869,8 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
   present(a, b);
   assert.equal(act(open(a)), null);
   assert.ok(textShown(a.text));
+  present({...a}, {...b});
+  assert.equal(operations.length, 0, "an unchanged file echo keeps the buttons and selected text");
   operations.length = 0;
   assert.equal(dispatch([event(open(b)), event(close)]), true);
   tick();
