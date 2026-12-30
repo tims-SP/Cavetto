@@ -30,6 +30,21 @@ For a confirmed Linux app declaring `notifications`, close the app and choose **
 
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
 
+## Browse site apps on the Web
+
+In **Apps → Manage packages**, choose **Browse site apps** to request the current list from this site. Select an app ID and version with **Download package**. Each click makes a separate request. Close the dialog to cancel. The listing is unverified. Obtain the publisher’s 32-byte `.pub` file independently and choose **Choose public key**. Check the publisher fingerprint against a trusted record before approving the first-frame trial. The signed app ID, version, name, publisher fingerprint, package digest and ordered permissions must all match the selection.
+
+Use **Back to packages** to return to installed apps. If browsing is unavailable, use **Choose package** with a local signed `.cavetto` file. Downloading a package grants no permissions. An app that completes installation can reopen from its local verified copy while the site catalog is offline.
+
+To enable browsing, build the site with [`tools/package_web.py`](../../../tools/package_web.py) and `--app-catalog`. This option is off by default. Deploy the site at the root of an HTTPS origin. Provide two public, read-only routes on that same origin separately from the offline release assets.
+
+| Request | Required response |
+| --- | --- |
+| `GET /v1/apps` | `application/json` containing an `applications` array of up to 256 entries. The UTF-8 catalog and its verified projection must each fit in 512 KiB. Each entry contains `id`, `version`, `name`, `publisher`, `digest` and `capabilities`. |
+| `GET /v1/apps/{id}/{version}` | `application/octet-stream` containing the exact signed package, at most 32 MiB plus 64 signature bytes. The listing’s `digest` covers the entire file. |
+
+Return HTTP 200 with an exact `Content-Length`, no `Content-Encoding` and no redirects. The [site reader](../../../platforms/web/site/app-catalog.js::appCatalog) omits credentials and bypasses caches. Each read has a 30-second limit. The packaging option adds the site entry point only. The operator supplies the public files and keeps publisher keys, private invitations and publishing endpoints outside the site.
+
 ## Returning to a confirmed release on the Web
 
 The production [package manager](../../../platforms/web/site/package-review.js::reviewRollback) offers one previous version after an enabled app has completed a signed update in the same installation. The [user guide](../../../packages/cavetto-sdk/README.md#在正式-web-站点回退已更新的应用) explains the confirmation and permission controls. A trial that failed, a retained data snapshot and an anonymous inactive slot cannot establish a rollback target.
