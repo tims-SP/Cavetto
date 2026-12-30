@@ -24,6 +24,8 @@ pub(super) struct Windows {
     producer: Option<SceneProducer>,
     generation: u64,
     lists: BTreeMap<u64, Window>,
+    // Only changed requests participate in the next draw, never all logical rows.
+    pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
 }
 
 #[derive(Default)]
@@ -31,8 +33,6 @@ struct Window {
     visible: Range<usize>,
     requested: std::cell::RefCell<Range<usize>>,
     measured: bool,
-    // A new scene can change demand without changing Rune's visible interval.
-    pending: std::cell::Cell<Option<Rows>>,
     bound: usize,
     backwards: bool,
     listener: Option<ListenerRegistration>,
@@ -67,6 +67,8 @@ impl Window {
 
 impl Windows {
     pub(super) fn sync(&mut self, scene: &Scene, generation: u64) {
+        let pending = self.pending.get_mut();
+        pending.clear();
         if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
             self.lists.clear();
             self.generation = generation;
@@ -89,23 +91,86 @@ impl Windows {
                     && window.visible.end <= rows.count
                     && rows.requested(window) != *window.requested.borrow()
             });
-            window.pending.set(pending);
+            if let Some(rows) = pending {
+                self.pending.get_mut().insert(*id, rows);
+            }
             true
         });
     }
 
-    pub(super) fn pending_draws(&self, painted: impl Fn(u64) -> bool) -> Vec<u64> {
-        self.lists
-            .iter()
-            .filter_map(|(&id, window)| {
-                (window.pending.get().is_some() && painted(id)).then_some(id)
-            })
-            .collect()
+    pub(super) fn pending_draws(&self) -> PendingDraws {
+        PendingDraws(
+            self.pending
+                .borrow()
+                .keys()
+                .filter_map(|id| {
+                    let range = &self.lists.get(id)?.visible;
+                    let edges = [range.start, range.end.checked_sub(1)?];
+                    Some((*id, edges.map(|index| Edge { index, rect: None })))
+                })
+                .collect(),
+        )
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn visible(&self, id: u64) -> Option<Range<usize>> {
         self.lists.get(&id).map(|state| state.visible.clone())
+    }
+}
+
+// A jump can paint the list container before Rune has mounted the new
+// window. Require both ends of the last reported interval in this list's
+// own viewport. The outer window may clip either edge of a nested list.
+struct Edge {
+    index: usize,
+    rect: Option<[f32; 4]>,
+}
+
+pub(super) struct PendingDraws(BTreeMap<u64, [Edge; 2]>);
+
+impl PendingDraws {
+    pub(super) fn observe(&mut self, el: &rune::ElementInfo) {
+        if self.0.is_empty() {
+            return;
+        }
+        let Some((id, index)) = el
+            .key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("vr-"))
+            .and_then(|key| key.split_once('-'))
+            .and_then(|(id, index)| Some((id.parse::<u64>().ok()?, index.parse::<usize>().ok()?)))
+        else {
+            return;
+        };
+        if let Some(edges) = self.0.get_mut(&id) {
+            for edge in edges {
+                if edge.index == index {
+                    edge.rect = Some(el.rect);
+                }
+            }
+        }
+    }
+
+    pub(super) fn covered(self, mut viewport: impl FnMut(u64) -> Option<[f32; 4]>) -> Vec<u64> {
+        self.0
+            .into_iter()
+            .filter_map(|(id, edges)| {
+                let [x, y, width, height] = viewport(id)?;
+                edges
+                    .iter()
+                    .all(|edge| {
+                        edge.rect.is_some_and(|[left, top, w, h]| {
+                            w > 0.
+                                && h > 0.
+                                && left < x + width
+                                && x < left + w
+                                && top < y + height
+                                && y < top + h
+                        })
+                    })
+                    .then_some(id)
+            })
+            .collect()
     }
 }
 
@@ -205,7 +270,7 @@ impl Rows {
         window.visible = visible;
         window.measured = true;
         // Fresh layout feedback wins over a stationary-viewport refresh.
-        window.pending.set(None);
+        view.lists.pending.get_mut().remove(&self.id);
         self.feedback(view, notify);
     }
 
@@ -263,16 +328,14 @@ impl Rows {
 // publish a replacement scene synchronously between two different lists.
 pub(super) fn drawn(view: &RuneView, ids: Vec<u64>) {
     for id in ids {
-        let Some(window) = view.lists.lists.get(&id) else {
-            continue;
-        };
         {
             let host = view.shared.0.lock();
             if host.generation != view.generation || !view.scene.same_snapshot(&host.scene) {
                 return;
             }
         }
-        if let Some(rows) = window.pending.take() {
+        let pending = view.lists.pending.borrow_mut().remove(&id);
+        if let Some(rows) = pending {
             rows.feedback(view, false);
         }
     }
