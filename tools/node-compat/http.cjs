@@ -324,10 +324,14 @@ class ClientRequest extends OutgoingMessage {
    if(onClientRequestStartChannel.hasSubscribers)process.nextTick(()=>onClientRequestStartChannel.publish({request:this}));
    this.#connection=this.#open();
    this.#connection.catch(e=>this.destroy(e));
+   if(this.getHeader('expect')){
+     try{this._implicitHeader()}catch(e){this.destroy();throw e}
+   }
   }
  }
  #connection;
  #connectedState;
+ #expectRequest;
  get path(){return this._path}
  set path(value){this._path=value}
  clearTimeout(cb){return this.setTimeout(0,cb)}
@@ -335,7 +339,30 @@ class ClientRequest extends OutgoingMessage {
  setSocketKeepAlive(value=false,delay=0){if(this.socket)this.socket.setKeepAlive(value,delay);else this.once('socket',s=>s.setKeepAlive(value,delay));return this}
  _implicitHeader(){
    if(this.#dispatch)return;
-   this.#chunked=!this.hasHeader('content-length')&&(!['GET','HEAD','DELETE','OPTIONS','TRACE','CONNECT'].includes(this.method)||this.hasHeader('transfer-encoding'));
+   if(this.getHeader('expect')){
+     // Expect sends the request line and fields ahead of the upload. Keep
+     // arrays and Cookie row boundaries stable while the socket is pending.
+     const method=String(this.method),path=String(this.path);
+     const headers=new Map();
+     for(const [key,entry] of this.headers){
+       const value=Array.isArray(entry.value)?Array.from(entry.value,String):String(entry.value);
+       validateHeaderName(entry.name);
+       for(const part of Array.isArray(value)?value:[value])checkField(this._validation,entry.name,part);
+       const copy={name:entry.name,value};
+       if(entry.cookies)copy.cookies=entry.cookies.map(({name,offset})=>({name,offset}));
+       headers.set(key,copy);
+     }
+     this.#expectRequest={headers,method,path};
+     this.headersSent=true;
+     if(headers.has('content-length')){
+       this.#expectLength=String(headers.get('content-length').value);
+       this.#expectWritten=this.length;
+     }
+   }
+   const headers=this.#expectRequest?.headers??this.headers;
+   const method=this.#expectRequest?.method??this.method;
+   this.#chunked=!headers.has('content-length')&&
+     (!['GET','HEAD','DELETE','OPTIONS','TRACE','CONNECT'].includes(method)||headers.has('transfer-encoding'));
    this.#dispatch=this.start();
    this.#dispatch.catch(e=>this.destroy(e));
  }
@@ -354,6 +381,13 @@ class ClientRequest extends OutgoingMessage {
    else {this.socket=socket;this.emit('socket',socket)}
  }
  #chunked=false;
+ #expectLength;
+ #expectWritten=0;
+ #expectSocket;
+ #sentBytes=0;
+ #tailSent=false;
+ #responded=false;
+ #earlyResponse=false;
  #ending=false;
  #framed;
  end(chunk,encoding,callback){
@@ -367,7 +401,7 @@ class ClientRequest extends OutgoingMessage {
  }
  #sendChunk(chunk,cb){
   const socket=this.socket;
-  if(this.destroyed||socket&&socket._httpMessage!==this)return cb();
+  if(this.#responded||this.destroyed||socket&&socket._httpMessage!==this)return cb();
   if(!socket||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   socket.write(chunk.length.toString(16)+'\r\n');
   // net.Socket sends one bounded native slice at a time and retains the
@@ -375,8 +409,40 @@ class ClientRequest extends OutgoingMessage {
   socket.write(chunk);
   socket.write('\r\n',cb);
  }
+ #bodyCallback(cb){
+   // This writable has autoDestroy disabled. Settle on a fresh stack so
+   // _destroy owns the socket and the write callback precedes 'error'.
+   let called=false;
+   return err=>{
+     if(called)return;
+     called=true;
+     if(!err)return cb();
+     context.enqueueMicrotask(()=>{
+       this.destroy(err);
+       cb(err);
+     });
+   };
+ }
  _write(chunk,encoding,cb){
-   if(!chunk.length)return cb();
+   if(!chunk.length||this.#responded)return cb();
+   cb=this.#bodyCallback(cb);
+   if(this.#expectLength!==undefined){
+     const next=this.#expectWritten+chunk.length;
+     if(next>MAX_BODY)return cb(error('EFBIG','buffered request body limit'));
+     if(next>Number(this.#expectLength))return cb(error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch'));
+     this.#expectWritten=next;
+     this.length=next;
+     this.#dispatch.then(()=>{
+       if(this.#responded||this.destroyed)return cb();
+       const socket=this.#expectSocket;
+       if(!socket||socket!==this.socket||socket._httpMessage!==this||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
+       try{
+         socket.write(chunk,cb);
+         this.#sentBytes+=chunk.length;
+       }catch(e){cb(e)}
+     },cb);
+     return;
+   }
    if(this.#dispatch&&!this.#chunked)return cb(error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch'));
    this.length+=chunk.length;
    // An actual streamed body needs framing even on a method that normally
@@ -392,7 +458,9 @@ class ClientRequest extends OutgoingMessage {
        return;
      }
      this.#dispatch??=this.start();
-     this.#dispatch.then(()=>this.#sendChunk(chunk,cb),cb);
+     this.#dispatch.then(()=>{
+       try{this.#sendChunk(chunk,cb)}catch(e){cb(e)}
+     },cb);
      return;
    }
    if(this.length>MAX_BODY)return cb(error('EFBIG','buffered request body limit'));
@@ -406,16 +474,28 @@ class ClientRequest extends OutgoingMessage {
    cb();
  }
  _final(cb){
+  cb=this.#bodyCallback(cb);
+  if(this.#expectLength!==undefined){
+    this.#dispatch.then(()=>{
+      if(!this.#responded&&(this.#expectWritten!==Number(this.#expectLength)||this.#sentBytes!==this.#expectWritten))return cb(error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch'));
+      cb();
+    },cb);
+    return;
+  }
   if(!this.#dispatch&&this.hasHeader('trailer')&&!this.hasHeader('content-length'))this._implicitHeader();
   if(this.#chunked){
     if(this.#framed){this.#framed=undefined;cb();return}
     this.#dispatch.then(()=>{
      const socket=this.socket;
-     if(this.destroyed||socket?._httpMessage!==this)return cb();
-     socket.write(this.#tail(),'latin1',cb);
+     if(this.#responded||this.destroyed||socket?._httpMessage!==this)return cb();
+     try{
+       socket.write(this.#tail(),'latin1',cb);
+       this.#tailSent=true;
+     }catch(e){cb(e)}
     },cb);return
   }
-  (this.#dispatch??=this.start()).then(()=>cb(),e=>{this.destroy(e);cb()})}
+  (this.#dispatch??=this.start()).then(()=>cb(),cb)
+ }
  abort(){
   if(this.aborted)return;
   this.aborted=true;
@@ -576,29 +656,44 @@ class ClientRequest extends OutgoingMessage {
    this.#connectedState=undefined;
    if(!state||this.destroyed)return;
    const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,beforeStartClose,snapshot}=state;
-   if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
-     this.setHeader('Host',this.host+':'+this.port);
+   const frozen=this.#expectRequest?.headers;
+   const hasHeader=key=>frozen?frozen.has(key):this.hasHeader(key);
+   const getHeader=key=>frozen?frozen.get(key)?.value:this.getHeader(key);
+   const setInternalHeader=(name,value)=>{
+     if(!frozen)return this.setHeader(name,value);
+     validateHeaderName(name);
+     checkField(this._validation,name,String(value));
+     if(value===undefined)validateHeaderValue(name,value);
+     const key=name.toLowerCase();
+     frozen.set(key,{name,value});
+     this.headers.set(key,{name,value});
+   };
+   if(!hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
+     setInternalHeader('Host',this.host+':'+this.port);
    }
    // A finite socket limit lets an agent hand the connection straight to
    // a waiting request even when idle keep-alive is disabled.
    const canPool=pooled&&(this.agent.keepAlive||Number.isFinite(this.agent.maxSockets));
-   if(this.options.setDefaultHeaders!==false&&!this.hasHeader('connection'))this.setHeader('Connection',canPool?'keep-alive':'close');
-   if(this.hasHeader('transfer-encoding')&&(!this.#chunked||this.hasHeader('content-length')||String(this.getHeader('transfer-encoding')).toLowerCase()!=='chunked'))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous request framing');
-   if(this.#chunked&&!this.hasHeader('transfer-encoding'))this.setHeader('Transfer-Encoding','chunked');
-   if(!this.#chunked&&this.hasHeader('trailer'))throw error('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
-   if(this.hasHeader('content-length')&&(!/^\d+$/.test(String(this.getHeader('content-length')))||Number(this.getHeader('content-length'))!==this.length))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
-   if(this.length&&!this.#chunked&&!this.hasHeader('content-length'))this.setHeader('Content-Length',String(this.length));
-   let path=this.path;
+   if(this.options.setDefaultHeaders!==false&&!hasHeader('connection'))setInternalHeader('Connection',canPool?'keep-alive':'close');
+   if(hasHeader('transfer-encoding')&&(!this.#chunked||hasHeader('content-length')||String(getHeader('transfer-encoding')).toLowerCase()!=='chunked'))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous request framing');
+   if(this.#chunked&&!hasHeader('transfer-encoding'))setInternalHeader('Transfer-Encoding','chunked');
+   if(!this.#chunked&&hasHeader('trailer'))throw error('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
+   if(this.#expectLength!==undefined){
+     if(!hasHeader('content-length')||!/^\d+$/.test(this.#expectLength)||String(getHeader('content-length'))!==this.#expectLength||this.#expectWritten>Number(this.#expectLength))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
+     if(Number(this.#expectLength)>MAX_BODY||this.#expectWritten>MAX_BODY)throw error('EFBIG','buffered request body limit');
+   }else if(hasHeader('content-length')&&(!/^\d+$/.test(String(getHeader('content-length')))||Number(getHeader('content-length'))!==this.length))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
+   if(this.length&&!this.#chunked&&!hasHeader('content-length'))setInternalHeader('Content-Length',String(this.length));
+   let path=this.#expectRequest?.path??this.path;
    if(proxy&&this.protocol==='http:'){
      // Forward only the numeric destination authorized by Rust. Keep the
      // original host header for virtual hosting, including non-default ports.
      path='http://'+(net.isIP(ip)===6?'['+ip+']':ip)+(this.port===80?'':':'+this.port)+path;
-     if(proxy.auth&&!this.hasHeader('proxy-authorization'))this.setHeader('Proxy-Authorization','Basic '+proxy.auth);
+     if(proxy.auth&&!hasHeader('proxy-authorization'))setInternalHeader('Proxy-Authorization','Basic '+proxy.auth);
    }
-   const method=String(this.method),target=String(path);
+   const method=this.#expectRequest?.method??String(this.method),target=String(path);
    let raw=method+' '+target+' HTTP/1.1\r\n';
    const hosts=[];
-   for(const {name,value,cookies} of this.headers.values()){
+   for(const {name,value,cookies} of (frozen??this.headers).values()){
      const values=Array.isArray(value)?value:[value];
      if(name.toLowerCase()==='cookie'){
        const rows=cookies??[{name,offset:0}];
@@ -653,6 +748,8 @@ class ClientRequest extends OutgoingMessage {
       if(transfers.length&&transfers[0].toLowerCase()!=='chunked')throw error('HPE_INVALID_TRANSFER_ENCODING','unsupported response framing');
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
+      this.#responded=true;
+      this.#earlyResponse=this.#chunked?!this.#tailSent:this.#sentBytes!==(this.#expectLength===undefined?this.length:Number(this.#expectLength));
       res.req=this;
       socket.on('timeout',responseTimeout);
       this.#fetchTiming?.headersReceived(info.statusCode);
@@ -660,8 +757,8 @@ class ClientRequest extends OutgoingMessage {
         if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
         socket.removeListener('timeout',timeout);
         socket.removeListener('timeout',responseTimeout);
-        const keepAlive=canPool&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
-          !/(?:^|,)\s*close\s*(?:,|$)/i.test(String(this.getHeader('connection')))&&
+        const keepAlive=canPool&&!this.#earlyResponse&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
+          !/(?:^|,)\s*close\s*(?:,|$)/i.test(String(getHeader('connection')))&&
           parser.state==='RESPONSE_LINE'&&!parser.line;
         if(keepAlive&&!this.writableFinished&&!this.destroyed){
           this.once('finish',release);
@@ -692,7 +789,7 @@ class ClientRequest extends OutgoingMessage {
       if(this.aborted||!(this.#fetchTiming
         ?this.#fetchTiming.response(()=>this.emit('response',res))
         :this.emit('response',res)))res.resume();
-      return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
+      return method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
    parser[HTTPParser.kOnHeaders]=fields=>res?._receiveTrailers(fields.slice());
    parser[HTTPParser.kOnBody]=(chunk,offset,length)=>{if(!res||done)return;bodyBytes+=length;if(bodyBytes>MAX_BODY)throw error('EFBIG','response body limit');if(!res.push(chunk.subarray(offset,offset+length)))socket.pause()};
@@ -777,23 +874,36 @@ class ClientRequest extends OutgoingMessage {
     const closed=()=>failed(error('ECONNRESET','socket closed before connect'));
     const send=()=>{
      if(!detach())return;
+     if(this.destroyed||socket._httpMessage!==this||socket.destroyed){
+       reject(error('ECONNRESET','socket closed before request'));
+       return;
+     }
      if(snapshot){
        const {protocol,host,port}=snapshot;
        const changed=this.host!==host||this.port!==port||this.protocol!==protocol||hosts.length!==1;
        try{rpc('http.authorize',method,protocol,host,port,target,hosts[0],changed,socket._id)}
        catch(e){fail(e);reject(e);return}
      }
+     if(this.#responded){this.chunks=[];resolve();return}
      this.#fetchTiming?.sent();
      this.headersSent=true;
-     if(this.#framed){
-       const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');
-       const tail=Buffer.from('\r\n'+this.#tail(),'latin1');
-       socket.write(Buffer.concat([head,this.#framed,tail]),err=>err?reject(err):resolve());
-       return;
-     }
-     socket.write(Buffer.from(raw,'latin1'));
-     for(const chunk of this.chunks)socket.write(chunk);
-     this.chunks=[];resolve();
+     try{
+       if(this.#framed){
+         const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');
+         const tail=Buffer.from('\r\n'+this.#tail(),'latin1');
+         socket.write(Buffer.concat([head,this.#framed,tail]),err=>err?reject(err):resolve());
+         this.#tailSent=true;
+         return;
+       }
+       socket.write(Buffer.from(raw,'latin1'));
+       if(this.#expectLength!==undefined)this.#expectSocket=socket;
+       for(const chunk of this.chunks){
+         if(this.#responded)break;
+         socket.write(chunk);
+         this.#sentBytes+=chunk.length;
+       }
+       this.chunks=[];resolve();
+     }catch(e){reject(e)}
     };
     if(this.reusedSocket||(!socket.connecting&&(!secure||socket.secureConnecting===false)))send();
     else{
