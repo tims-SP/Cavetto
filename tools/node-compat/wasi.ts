@@ -148,6 +148,16 @@ export class WASI {
       return fileRights;
     }
     const paths = pathOperations(this,files,dirs,reduced,rights);
+    function closeReplaced(fd: number) {
+      const file = files.get(fd);
+      if (file === undefined || file < 3) return;
+      // Two configured streams may still refer to one provider file. This
+      // includes both the source of a move and an unrelated third stream.
+      for (const [other,handle] of files) {
+        if (other !== fd && handle === file) return;
+      }
+      fs.closeSync(file);
+    }
     function setRights(fd: number, base: unknown, inheriting: unknown): number {
       const current = rights(fd);
       if (!current) return BADF;
@@ -290,13 +300,12 @@ export class WASI {
         return 0;
       }),
       fd_renumber(_v,from,to) {
+        // Node 24 uvwasi_fd_table_renumber handles equality before lookup.
         if (from === to) return 0;
         const file = files.get(from), dir = dirs.get(from);
         if (file === undefined && dir === undefined) return BADF;
         if (!files.has(to) && !dirs.has(to)) return BADF;
-        // Only replace virtual files. Never close host stdio.
-        const target = files.get(to);
-        if (target !== undefined && target >= 3) fs.closeSync(target);
+        closeReplaced(to);
         paths.move(from,to);
         const limit = reduced.get(from);
         if (limit) reduced.set(to,limit);
