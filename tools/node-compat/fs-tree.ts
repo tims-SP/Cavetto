@@ -136,11 +136,8 @@ function *copyReferent(
   return resolved;
 }
 
-function *copy(
-  io: IO, src: string, dest: string, opt: Copy, sourceName: unknown, destName: unknown,
-): Generator<unknown,void,unknown> {
-  const queue: CopyTask[]=[{file:typeof sourceName==="string" ? sourceName : src,
-    target:typeof destName==="string" ? destName : dest,inputPath:src,outputPath:dest}];
+function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknown> {
+  const queue: CopyTask[]=[root];
   while (queue.length) {
     const {file,target,inputPath,outputPath,parent,finish}=queue.pop()!;
     if (finish) {
@@ -173,7 +170,7 @@ function *copy(
       ? (yield copyAt(file,()=>io.copyStat(inputPath,true))) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
     if (process.platform==="linux" && target==="") throw failure("ENOENT",target);
-    if (!source.isDirectory() && within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+    if (!source.isDirectory() && within(path.resolve(inputPath),path.resolve(outputPath))) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isSymbolicLink()) {
       // The provider pins both parents and the link before creating any
       // destination. Do not run mkdir, stat of the referent, or unlink here.
@@ -191,7 +188,7 @@ function *copy(
     if (source.isDirectory()) {
       if (destEntry?.isSymbolicLink() && !opt.dereference) throw failure("ENOTSUP",target);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
-      if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+      if (within(path.resolve(inputPath),path.resolve(outputPath))) throw failure("ERR_FS_CP_EINVAL",target);
       if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       // The chain is per traversal branch. Sibling aliases are independent,
       // but a link back to a source ancestor would otherwise expand forever.
@@ -476,7 +473,10 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
 export function tree(
   fs: typeof import("node:fs"), promises: typeof import("node:fs/promises"),
   name: (p: unknown) => string,
-  copies: {sync: CopyLink; async: CopyLink; syncFile: CopyFile; asyncFile: CopyFile},
+  copies: {
+    paths:(src:unknown,dest:unknown)=>{file:string; target:string; inputPath:unknown; outputPath:unknown};
+    sync:CopyLink; async:CopyLink; syncFile:CopyFile; asyncFile:CopyFile;
+  },
   entryFrom: EntryFactory,
 ) {
   const sync: IO={
@@ -514,8 +514,18 @@ export function tree(
     mkdir:dir=>promises.mkdir(dir,{recursive:true}),
     copy:copies.asyncFile,
   };
+  function copyRoot(src: unknown,dest: unknown): CopyTask {
+    // Filters see the original names. All traversal and containment checks
+    // use the same virtual roots, even if a filter changes the working dir.
+    const {file,target,inputPath,outputPath}=copies.paths(src,dest);
+    // path.join cannot preserve opaque Unix bytes through recursive descent.
+    if (typeof inputPath!=="string") throw failure("ENOTSUP",file);
+    if (typeof outputPath!=="string") throw failure("ENOTSUP",target);
+    return {file,target,inputPath,outputPath};
+  }
   function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
-    const work=copy(sync,name(src),name(dest),normalizeCopy(opt),src,dest);
+    const options=normalizeCopy(opt);
+    const work=copy(sync,copyRoot(src,dest),options);
     let step=work.next();
     while(!step.done) {
       if (step.value instanceof Promise) throw Object.assign(new TypeError("Synchronous filter returned a Promise"),{code:"ERR_INVALID_RETURN_VALUE"});
@@ -525,8 +535,10 @@ export function tree(
   async function cp(src: unknown,dest: unknown,opt: Copy={}) {
     return cpValidated(src,dest,normalizeCopy(opt));
   }
-  async function cpValidated(src: unknown,dest: unknown,opt: Copy) {
-    const work=copy(asyncIO,name(src),name(dest),opt,src,dest);
+  function cpValidated(src: unknown,dest: unknown,opt: Copy) {
+    return completeCopy(copy(asyncIO,copyRoot(src,dest),opt));
+  }
+  async function completeCopy(work: ReturnType<typeof copy>) {
     let step=work.next();
     while(!step.done) step=work.next(await step.value);
   }

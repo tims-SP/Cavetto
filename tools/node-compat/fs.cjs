@@ -664,6 +664,7 @@ fs.mkdtempDisposableSync=(prefix,options)=>{
 module.exports=fs;
 
 const tree=require('./fs-tree.ts').tree(fs,promises,name,{
+ paths:copyPaths,
  sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
  async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
  syncFile:(src,dest,mode,source,preserve,replace)=>copySync(src,dest,copyOptions(mode),source,preserve,replace),
