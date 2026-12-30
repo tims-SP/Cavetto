@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {deprecate} from "./util-functions.ts";
 import {received} from "./argument-errors.ts";
+import {rawBytes} from "./buffer-read.ts";
 
 type InspectOptions = {
   showHidden?: boolean;
@@ -68,7 +69,7 @@ function inspectMaxValue(value: unknown): number {
 function constructorName(self: object): string {
   try {
     const ctor = (self as {constructor?: unknown}).constructor;
-    const name = ctor && typeof ctor === "function" ? Reflect.get(ctor, "name") : undefined;
+    const name = typeof ctor === "function" && Object.hasOwn(ctor, "name") ? Reflect.get(ctor, "name") : undefined;
     return typeof name === "string" ? name : "Buffer";
   } catch { /* default */ }
   return "Buffer";
@@ -82,30 +83,31 @@ const active = new WeakSet<object>();
 function inspectBody(self: ArrayBufferView, length: number, ctx?: InspectOptions): string {
   const max = mod!.INSPECT_MAX_BYTES as number;
   const count = Math.trunc(Math.min(max,length));
-  const bytes = new Uint8Array(self.buffer,self.byteOffset,count);
+  const bytes = rawBytes(self);
   let hex = "";
   for (let i = 0; i < count; i++) {
     if (i > 0) hex += " ";
     hex += bytes[i]!.toString(16).padStart(2, "0");
   }
   const remaining = length - max;
-  if (remaining > 0) hex += " ... " + remaining + " more byte" + (remaining === 1 ? "" : "s");
+  if (remaining > 0) hex += " ... " + remaining + " more byte" + (remaining > 1 ? "s" : "");
   if (ctx) {
     const hidden = ctx.showHidden === true;
-    const keys: (string|symbol)[] = [];
+    // Capture all own fields before nested custom inspectors can delete
+    // or replace later fields. Keep getters lazy under the host policy.
+    const fields: [string | symbol, PropertyDescriptor][] = [];
     for (const key of Reflect.ownKeys(self)) {
       if (isIndexKey(key, length)) continue;
       const d = Object.getOwnPropertyDescriptor(self, key);
       if (!d || (!hidden && !d.enumerable)) continue;
-      keys.push(key);
+      fields.push([key,d]);
     }
-    if (keys.length > 0) {
+    if (fields.length > 0) {
       if (length !== 0) hex += ", ";
       const inspect = runtimeInspect();
       if (inspect) {
         const pieces: string[] = [];
-        for (const key of keys) {
-          const d = Object.getOwnPropertyDescriptor(self, key)!;
+        for (const [key,d] of fields) {
           let valueText: string;
           if (typeof d.get === "function" && !("value" in d)) {
             valueText = "[Getter]";
