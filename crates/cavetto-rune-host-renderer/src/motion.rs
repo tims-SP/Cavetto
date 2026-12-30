@@ -327,6 +327,9 @@ impl Stream {
                     } => identity.element_id.insert_str(0, &prefix),
                     MotionOp::ControlTrack {
                         ref mut track_id, ..
+                    }
+                    | MotionOp::ControlAcceptedClip {
+                        ref mut track_id, ..
                     } => track_id.insert_str(0, &prefix),
                     MotionOp::EvictElement {
                         ref mut element_id, ..
@@ -345,6 +348,11 @@ impl Stream {
             }
             MotionOp::SubmitTrack { .. } => {
                 unreachable!("track submissions are handled at Scene ingestion")
+            }
+            MotionOp::ControlAcceptedClip { track_id, action } => {
+                if node.is_some_and(|id| self.clip_owners.get(&track_id) == Some(&id)) {
+                    let _ = domain.control_track(&track_id, action);
+                }
             }
             MotionOp::ControlTrack { track_id, action } => {
                 // Scene records a requested replacement before the adapter

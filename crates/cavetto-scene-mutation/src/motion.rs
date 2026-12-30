@@ -61,6 +61,8 @@ impl SceneData {
     }
 
     fn remove_tracks(&mut self, name: &str) {
+        self.clip_requests
+            .retain(|_, element| element.as_str() != name);
         self.motion_tracks
             .retain(|_, (_, track)| track.identity.element_id != name);
     }
@@ -98,12 +100,22 @@ impl SceneData {
                     self.push_motion_log(id, MotionOp::RetireGroup { group_id });
                 }
             }
-            MotionOp::RetireGroup { .. } => return Err("internal motion command".into()),
+            MotionOp::RetireGroup { .. } | MotionOp::ControlAcceptedClip { .. } => {
+                return Err("internal motion command".into());
+            }
             MotionOp::RegisterIdentity { identity, .. } => {
                 self.bind_motion(id, &identity.element_id);
             }
             MotionOp::SubmitTrack { track } => {
                 self.bind_motion(id, &track.identity.element_id);
+                if let Some(node) =
+                    id.filter(|_| track.channel == cavetto_motion::MotionPropertyChannel::ClipRect)
+                {
+                    self.clip_requests.insert(
+                        (node, track.track_id.clone()),
+                        track.identity.element_id.clone(),
+                    );
+                }
                 self.motion_tracks
                     .insert(track.track_id.clone(), (id, track.clone()));
             }
@@ -127,16 +139,41 @@ impl SceneData {
                 self.remove_tracks(element_id);
             }
             MotionOp::ControlTrack { track_id, action } => {
-                if let (Some(node), Some((Some(owner), _))) = (id, self.motion_tracks.get(track_id))
-                {
-                    if node != *owner {
-                        // A reused track ID cannot transfer a node's controls.
-                        // Global, unbound controls still address the ID directly.
+                let cancel = *action == cavetto_motion::TrackControlOp::Cancel;
+                if let Some(node) = id {
+                    let conditional = self
+                        .motion_tracks
+                        .get(track_id)
+                        .and_then(|t| t.0)
+                        .is_some_and(|owner| owner != node);
+                    // The last request may have failed. Keep normal stale controls
+                    // out of the journal and never let a conditional cancel erase
+                    // the newer declaration.
+                    if conditional || cancel {
+                        let key = (node, track_id.clone());
+                        if conditional && !self.clip_requests.contains_key(&key) {
+                            return Ok(());
+                        }
+                        if cancel {
+                            self.clip_requests.remove(&key);
+                        }
+                    }
+                    if conditional {
+                        self.push_motion_log(
+                            id,
+                            MotionOp::ControlAcceptedClip {
+                                track_id: track_id.clone(),
+                                action: *action,
+                            },
+                        );
                         return Ok(());
                     }
                 }
-                if *action == cavetto_motion::TrackControlOp::Cancel {
+                if cancel {
                     self.motion_tracks.remove(track_id);
+                    if id.is_none() {
+                        self.clip_requests.retain(|(_, key), _| key != track_id);
+                    }
                 }
             }
             _ => {}
@@ -159,6 +196,8 @@ impl SceneData {
             evicted.push((node, name.clone()));
             false
         });
+        self.clip_requests
+            .retain(|(node, _), _| self.nodes.contains_key(node));
         self.motion_tracks.retain(|_, (owner, track)| {
             owner.is_none_or(|id| self.nodes.contains_key(&id))
                 && self

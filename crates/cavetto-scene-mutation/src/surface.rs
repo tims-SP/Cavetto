@@ -25,7 +25,9 @@ pub(super) fn addresses_surface(op: &super::MotionOp) -> bool {
                 || matches!(&track.driver, cavetto_motion::DriverKind::GestureDriven { gesture_id }
                     if reserved(gesture_id))
         }
-        MotionOp::ControlTrack { track_id, .. } => reserved(track_id),
+        MotionOp::ControlTrack { track_id, .. } | MotionOp::ControlAcceptedClip { track_id, .. } => {
+            reserved(track_id)
+        }
         MotionOp::EvictElement { element_id, .. } => reserved(element_id),
         MotionOp::RetireGroup { group_id } => reserved(group_id),
         MotionOp::RegisterGroup { group } => {

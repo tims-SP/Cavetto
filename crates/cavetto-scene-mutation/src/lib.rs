@@ -373,6 +373,9 @@ struct SceneData {
     motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
+    // Requested clip targets may outlive the latest descriptor when its
+    // replacement fails admission. These are candidates, never grants.
+    clip_requests: BTreeMap<(u64, String), String>,
     // Explicit numeric owner, or a public-name reference from a global command.
     motion_elements: BTreeMap<String, Option<u64>>,
     motion_groups: motion::GroupOwners,
@@ -479,7 +482,9 @@ impl SceneData {
         self.requires_root_motion |= match &op {
             MotionOp::RegisterIdentity { identity, .. } => identity.shared_id.is_some(),
             MotionOp::SubmitTrack { track } => track.group_id.is_some() || track.identity.shared_id.is_some(),
-            MotionOp::ControlTrack { .. } | MotionOp::EvictElement { .. } => false,
+            MotionOp::ControlTrack { .. }
+            | MotionOp::ControlAcceptedClip { .. }
+            | MotionOp::EvictElement { .. } => false,
             _ => true,
         };
         self.next_motion_seq += 1;

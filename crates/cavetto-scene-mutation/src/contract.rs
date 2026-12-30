@@ -544,6 +544,13 @@ pub enum MotionOp {
         track_id: String,
         action: cavetto_motion::TrackControlOp,
     },
+    // Only the renderer knows whether a later submission displaced a
+    // previous clip. A Scene journal can request that exact owner check.
+    #[serde(skip)]
+    ControlAcceptedClip {
+        track_id: String,
+        action: cavetto_motion::TrackControlOp,
+    },
     RegisterGroup {
         group: cavetto_motion::CompositionNode,
     },
