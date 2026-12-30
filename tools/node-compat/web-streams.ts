@@ -193,19 +193,32 @@ guard("ReadableStream", ["values", "getReader", "cancel"]);
 guard("WritableStream", ["getWriter", "abort", "close"]);
 
 // pipeTo() uses an internal reader. Its fulfillment confirms source EOF
-// even with preventClose. Rejection may leave both sides open, so forward
-// the original promise and options without inferring a terminal state.
+// even with preventClose. Rejection can leave either side open.
 const pipe = streams.ReadableStream.prototype.pipeTo;
 const {pipeTo} = {
   pipeTo(this: object, destination: object) {
+    const sink = webControl(destination);
+    const options: unknown = arguments[1];
+    let closes = options == null;
+    if (sink && options != null && (typeof options === "object" || typeof options === "function")) {
+      // Let the provider validate the receiver and request each Web IDL
+      // member in order. Capture its preventClose read without repeating
+      // accessors, mutating frozen options or changing their receiver.
+      const dictionary = Object.create(null);
+      for (const key of ["preventAbort", "preventCancel", "preventClose", "signal"]) {
+        Object.defineProperty(dictionary, key, {get() {
+          const value = Reflect.get(options, key, options);
+          if (key === "preventClose") closes = !value;
+          return value;
+        }});
+      }
+      arguments[1] = dictionary;
+    }
     const result: Promise<void> = Reflect.apply(pipe, this, arguments);
     const source = webControl(this);
-    // With default options, fulfillment also confirms that the internal
-    // writer closed. Never re-read a caller's preventClose accessor.
-    const sink = arguments[1] == null ? webControl(destination) : undefined;
-    if (source || sink) void result.then(() => {
+    if (source || (sink && closes)) void result.then(() => {
       source?.complete();
-      sink?.complete();
+      if (closes) sink?.complete();
     }, () => {});
     return result;
   },
