@@ -481,9 +481,10 @@ fn transfer_declaration_requires_an_installed_owner_and_two_independent_confirma
         .review_http_readback(GENERATION, "https://other.example.org/")
         .is_err());
     for capability in &declarations {
-        assert!(gateway
+        let denied = gateway
             .invoke(GENERATION, capability, "request", &serde_json::Value::Null)
-            .is_err());
+            .unwrap_err();
+        assert_eq!(denied, "this HTTP operation requires native confirmation");
     }
     let payload = create().unwrap();
     assert_eq!(payload.bytes(), "旅行".len());
@@ -537,7 +538,12 @@ fn transfer_regrant_never_reactivates_a_review_or_a_confirmed_request() {
         assert!(pending_read.confirm().is_err());
         assert!(put.check_authority().is_err());
         assert!(get.check_authority().is_err());
+        // Withdrawal marks old handles inactive. Their owners still hold
+        // the slots until they release their independent confirmations.
+        drop((put, get));
         assert_eq!(gateway.permissions.generation_handle_count(GENERATION), 0);
+        create().confirm().unwrap().check_authority().unwrap();
+        read().confirm().unwrap().check_authority().unwrap();
     }
     let put = create().confirm().unwrap();
     let get = read().confirm().unwrap();
@@ -547,12 +553,16 @@ fn transfer_regrant_never_reactivates_a_review_or_a_confirmed_request() {
     change_transfer_site(&gateway, true);
     assert!(put.check_authority().is_err());
     assert!(get.check_authority().is_err());
+    let old_create = create();
+    let old_read = read();
     let before_shutdown = create().confirm().unwrap();
     let old_site = gateway
         .review_http_transfer_site(GENERATION, NEIGHBOR)
         .unwrap();
     gateway.shutdown();
     let replacement = installed_transfer(dir.path());
+    assert!(old_create.confirm().is_err());
+    assert!(old_read.confirm().is_err());
     assert!(before_shutdown.check_authority().is_err());
     assert!(replacement
         .apply_http_transfer_site(GENERATION, old_site, false)
