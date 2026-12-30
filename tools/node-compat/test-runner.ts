@@ -20,7 +20,7 @@ function scheduleDeadline(callback:()=>void, ms:number) {
 
 type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type HookOptions = Pick<Options, "signal" | "timeout">;
-type Hook = {fn: Callback; options: HookOptions};
+type Hook = {fn: Callback; options: HookOptions; running?: Promise<void>};
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
 type Description = {name: string; options: Options; callback: Callback | undefined};
@@ -231,19 +231,22 @@ class TestContext {
   readonly hooks: Record<HookKind, Hook[]> = {before: [], after: [], beforeEach: [], afterEach: []};
   readonly children: Subtests;
   readonly suite: boolean;
+  readonly ancestors: (TestContext | undefined)[];
   skipped = false;
   todoMode = false;
   constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {}) {
     this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
+    this.ancestors = parent ? [...parent.ancestors, parent] : [undefined];
     this.name = name;
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
   test = (...args: Input[]) => schedule(parse(args), false, this);
-  before = (fn: Callback, options?: HookOptions) => { this.hooks.before.push(createHook(fn, {...options})); };
-  after = (fn: Callback, options?: HookOptions) => { this.hooks.after.push(createHook(fn, {...options})); };
-  beforeEach = (fn: Callback, options?: HookOptions) => { this.hooks.beforeEach.push(createHook(fn, {...options})); };
-  afterEach = (fn: Callback, options?: HookOptions) => { this.hooks.afterEach.push(createHook(fn, {...options})); };
+  before = register("before", this);
+  after = register("after", this);
+  beforeEach = register("beforeEach", this);
+  afterEach = register("afterEach", this);
+  runOnly(enabled: boolean) { this.onlyChildren = !!enabled; }
   skip() { this.skipped = true; }
   todo() { this.todoMode = true; }
   diagnostic(message: string) { console.log("# " + String(message)); }
@@ -321,8 +324,17 @@ async function limited(work: Work, options: HookOptions, parent?: AbortSignal) {
 }
 
 async function runHooks(hooks: Hook[], context: TestContext, teardown = false) {
-  for (const {fn, options} of hooks) {
-    await limited(() => invoke(fn, context), options, teardown ? undefined : context.signal);
+  for (const {fn, options, running} of hooks) {
+    await (running ?? limited(() => invoke(fn, context), options, teardown ? undefined : context.signal));
+  }
+}
+
+async function runEach(context: TestContext, kind: "beforeEach" | "afterEach") {
+  const teardown = kind === "afterEach";
+  const order = teardown ? context.ancestors.slice().reverse() : context.ancestors;
+  for (const owner of order) {
+    const hooks = (owner?.hooks ?? globals)[kind];
+    if (hooks.length) await current.run(owner, () => runHooks(hooks, context, teardown));
   }
 }
 
@@ -334,7 +346,6 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
     return;
   }
   if (options.plan!==undefined) context.plan(options.plan);
-  const hooks = parent?.hooks ?? globals;
   let unexpectedPass=false;
   try {
     await current.run(context, async () => {
@@ -347,7 +358,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       const dispose = watch(options, parent?.signal, cancel);
       const started = !context.signal.aborted;
       try {
-        if (started && !suite) await current.run(parent, () => runHooks(hooks.beforeEach, context));
+        if (started && !suite) await runEach(context, "beforeEach");
         if (callback) await limited(() => invoke(callback, context), {signal: context.signal});
         await runHooks(context.hooks.before, context);
         if (suite && context.skipped) children.close();
@@ -368,7 +379,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         children.close();
         if (started && !suite) {
           try {
-            await current.run(parent, () => runHooks(hooks.afterEach, context, true));
+            await runEach(context, "afterEach");
           } catch (error) {
             children.failure ??= {error};
           }
@@ -412,7 +423,14 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
   }
   parent?.countAssertion();
   const work = () => execute(description, suite, parent);
-  if (parent) return parent.children.add(work);
+  if (parent) {
+    if (parent.suite || !parent.hooks.before.length) return parent.children.add(work);
+    const before = parent.hooks.before.slice();
+    return parent.children.add(async () => {
+      await runHooks(before, parent);
+      await work();
+    });
+  }
   if (!__CAVETTO_WEB__ && !registered) {
     registered = true;
     process.on("exit", () => {
@@ -467,10 +485,17 @@ function define(suite: boolean) {
 }
 
 function getTestContext(): TestContext | undefined { return current.getStore(); }
-function register(kind: HookKind) {
+function register(kind: HookKind, owner?: TestContext) {
   return (fn: Callback, options?: HookOptions) => {
-    const parent = getTestContext();
-    (parent?.hooks ?? globals)[kind].push(createHook(fn, {...options}));
+    const parent = owner ?? getTestContext();
+    const hook = createHook(fn, {...options});
+    // An ordinary test is already running. Begin its before hook now and
+    // let every subsequent child await the same execution exactly once.
+    if (kind === "before" && parent && !parent.suite) {
+      hook.running = runHooks([hook], parent);
+      void hook.running.catch(error => { parent.children.failure ??= {error}; });
+    }
+    (parent?.hooks ?? globals)[kind].push(hook);
   };
 }
 const test = define(false);
