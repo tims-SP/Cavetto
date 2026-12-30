@@ -164,6 +164,7 @@ class Socket extends Duplex{
  #attempt;
  #pendingWrite;
  #signal;
+ #connectSetup=false;
  #onread;
  #readFrame;
  #readRequested=false;
@@ -220,6 +221,12 @@ class Socket extends Duplex{
   return this._connect(o,null,undefined,null,null,cb);
  }
  _connect(o,name,ca,alpnProtocols=null,session=null,onConnect){
+  if(this.#connectSetup)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
+  this.#connectSetup=true;
+  try{return this.#connect(o,name,ca,alpnProtocols,session,onConnect)}
+  finally{this.#connectSetup=false}
+ }
+ #connect(o,name,ca,alpnProtocols,session,onConnect){
   if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
   const {path,localPort,localAddress,rejectUnauthorized,[route]:proxy}=o;
   const pipe=path!=null;
@@ -274,6 +281,9 @@ class Socket extends Duplex{
   const current=()=>this.#attempt===attempt&&!this.destroyed;
   const fail=err=>{if(current())this.destroy(err)};
   this.connecting=true;
+  // The published attempt now guards the socket. A lookup callback can
+  // destroy this attempt and immediately reuse the same Socket.
+  this.#connectSetup=false;
   let requestedFamily,all,hints;
   let previousTimer,previousTimeout,previousTimeoutMs,changingTimer=false;
   try{
