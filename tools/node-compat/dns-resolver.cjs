@@ -30,7 +30,7 @@ function queryCallback(promise, cb) {
   promise.then(v=>invoke(null,v),e=>invoke(e));
 }
 const invalid = (name, expected, value) => Object.assign(new TypeError(
-  'The "' + name + '" argument must be ' + expected + '. Received ' + received(value)),
+  'The "' + name + (name.includes('.') ? '" property' : '" argument') + ' must be ' + expected + '. Received ' + received(value)),
   {code:'ERR_INVALID_ARG_TYPE'});
 const queryError = (code, syscall, hostname) => Object.assign(
   new Error(syscall+' '+code+' '+hostname), {code,errno:code,syscall,hostname});
@@ -89,18 +89,29 @@ function records(answer, type, options) {
   }
   return out;
 }
+function resolverOption(options, name, fallback, min, max) {
+  // Each option is validated from a fresh snapshot, in constructor order.
+  const {[name]: value = fallback} = {...options};
+  const key = 'options.' + name;
+  if (typeof value !== 'number') throw invalid(key, 'of type number', value);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    const expected = Number.isInteger(value) ? '>= ' + min + ' && <= ' + max : 'an integer';
+    throw Object.assign(new RangeError('The value of "' + key + '" is out of range. It must be ' +
+      expected + '. Received ' + value), {code:'ERR_OUT_OF_RANGE'});
+  }
+  return value + 0;
+}
 class BaseResolver {
   #servers = [];
   #pending = new Set();
   #timeout;
   #tries;
-  constructor({timeout=-1,tries=4}={}) {
-    if (!Number.isInteger(timeout)||timeout < -1||timeout>2147483647||
-        !Number.isInteger(tries)||tries<1||tries>2147483647) {
-      throw Object.assign(new RangeError('Invalid Resolver options'),{code:'ERR_OUT_OF_RANGE'});
-    }
-    this.#timeout = timeout === -1 ? 1000 : timeout;
-    this.#tries = tries;
+  constructor(options = undefined) {
+    const timeout = resolverOption(options, 'timeout', -1, -1, 2147483647);
+    this.#tries = resolverOption(options, 'tries', 4, 1, 2147483647);
+    const max = resolverOption(options, 'maxTimeout', 0, 0, 4294967295);
+    const delay = timeout === -1 ? 1000 : timeout;
+    this.#timeout = max ? Math.min(max, delay) : delay;
   }
   setServers(list) {
     if (!Array.isArray(list)) throw invalid('servers','an instance of Array',list);
@@ -117,7 +128,7 @@ class BaseResolver {
     if (hostname.includes('\0')) throw Object.assign(new TypeError(
       "The argument 'name' must be a string without null bytes. Received "+require('util').inspect(hostname)),
       {code:'ERR_INVALID_ARG_VALUE'});
-    const syscall = reverse ? 'getHostByAddr' : 'query'+type;
+    const syscall = reverse ? 'getHostByAddr' : 'query' + type[0] + type.slice(1).toLowerCase();
     const fail=code=>queryError(code,syscall,hostname);
     let name=hostname.replace(/\.$/,'');
     if (reverse) {
