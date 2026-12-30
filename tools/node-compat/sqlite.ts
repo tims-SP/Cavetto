@@ -359,7 +359,10 @@ export class StatementSync {
   run(...args: Arguments) {
     this.#reset();
     const result = this.#execute("run", this.#sql, this.#bindings(args)) as {changes: string, lastInsertRowid: string};
-    return {changes: integer(result.changes, this.#large), lastInsertRowid: integer(result.lastInsertRowid, this.#large)};
+    return {
+      changes: this.#large ? BigInt(result.changes) : Number(result.changes),
+      lastInsertRowid: this.#large ? BigInt(result.lastInsertRowid) : Number(result.lastInsertRowid)
+    };
   }
 }
 
