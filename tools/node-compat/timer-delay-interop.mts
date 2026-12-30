@@ -19,6 +19,20 @@ async function run(){
     results.delays.push(handle._idleTimeout);
     clearTimeout(handle);
   }
+  results.cleared=[];
+  for(const schedule of [setTimeout,setInterval]){
+    const timer=schedule(()=>{},5000);
+    const id=String(timer);
+    for(const key of ['0'+id,' '+id,id+'e0',id]){
+      clearTimeout(key);
+      results.cleared.push(timer._destroyed);
+    }
+    clearInterval(timer);
+    const numeric=schedule(()=>{},5000);
+    clearInterval(+numeric);
+    results.cleared.push(numeric._destroyed);
+    clearTimeout(numeric);
+  }
   results.order.push('sync');
   await new Promise(done=>setImmediate(done));
   results.order.push('immediate');
@@ -48,6 +62,7 @@ try{
   const ref=run(process.execPath,[probe],dir);
   const actual=run(resolve(executable),[join(import.meta.dirname,"dist/bootstrap.js"),probe,join(dir,"app")],dir);
   assert.equal(ref.warnings.length,5);
+  assert.deepEqual(ref.cleared,[false,false,false,true,true,false,false,false,true,true]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",keys:Object.keys(ref)}));
 }finally{rmSync(dir,{recursive:true,force:true})}

@@ -31,6 +31,8 @@ export function createTimers(rpc: Control, allocate: () => number) {
   // Keep the user-visible numeric id stable on refresh. A stale event already
   // copied out of the native queue must never fire a replacement schedule.
   const handles = new Map<number, Handle>();
+  // Node exposes a cancellable id only once the caller coerces the handle.
+  const exposed = new WeakSet<Handle>();
   const schedules = new Map<number, (early?: boolean) => Generator<void>>();
   const deadlines = new TimerDeadlines();
   const firing = new Set<Handle>();
@@ -174,7 +176,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
       return this;
     }
 
-    [Symbol.toPrimitive]() { return this.#id; }
+    [Symbol.toPrimitive]() {
+      exposed.add(this);
+      return this.#id;
+    }
     [Symbol.dispose]() { this.close(); }
   }
 
@@ -200,8 +205,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
     if (value instanceof Timeout) value.close();
     else if (typeof value === "number" || typeof value === "string") {
-      const handle = handles.get(+value);
-      if (handle instanceof Timeout) handle.close();
+      const id = +value;
+      if (typeof value === "string" && String(id) !== value) return;
+      const handle = handles.get(id);
+      if (handle instanceof Timeout && exposed.has(handle)) handle.close();
     }
   }
 
