@@ -119,6 +119,7 @@ type Options={allowHalfOpen?:boolean;pauseOnConnect?:boolean};
 type Listener=(socket:Socket)=>void;
 export class Server extends EventEmitter {
   #ticket:Ticket|undefined;
+  #pipeName:string|undefined;
   #listening=false;
   #starting=false;
   #closing=false;
@@ -150,6 +151,7 @@ export class Server extends EventEmitter {
       }
     } finally { this.#starting=false; }
     this.#ticket=ticket;
+    this.#pipeName=typeof ticket.address==="string"?ticket.address:undefined;
     route(ticket.id,frame=>{
       switch(frame.event) {
         case "listening":
@@ -181,7 +183,7 @@ export class Server extends EventEmitter {
   }
   get listening(){return this.#listening;}
   address() {
-    const address=this.#ticket?.address;
+    const address=this.#ticket?.address??this.#pipeName;
     if(address===undefined || (this.#closing && typeof address!=="string")) return null;
     return copy(address);
   }
