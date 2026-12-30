@@ -88,12 +88,12 @@ function absoluteName(base){
  return Buffer.isBuffer(raw)?(raw[0]===47?raw:joinPath('/',raw)):
    !raw||raw.startsWith('/')?raw:'/'+raw;
 }
-// The public parent keeps the caller's spelling. Use a separate absolute
-// virtual path for delayed unknown-type lookups, even when cwd was '/'.
-function directoryPath(path){
+// Keep the caller's spelling separate from the absolute virtual path
+// used by delayed lookups, even when the original cwd was '/'.
+function boundPath(path,label='path',directory){
  const parent=binaryPaths.has(path)?Buffer.from(path.unixBytes,'base64'):
-   Buffer.isBuffer(path)?Buffer.from(path):rawPath(path);
- const base=name(parent);
+   Buffer.isBuffer(path)?Buffer.from(path):rawPath(path,label);
+ const base=name(parent,label,directory);
  return {parent,base,lookup:absoluteName(base)};
 }
 function listing(root, entries, options, stack=false) {
@@ -137,14 +137,26 @@ function copyOptions(mode) {
  if(mode<0||mode>7)throw Object.assign(RangeError('mode is out of range: >= 0 && <= 7'),{code:'ERR_OUT_OF_RANGE'});
  const flag=(mode&COPYFILE_EXCL)?'wx':'w';
  // An optional reflink may fall back to a regular copy.
- return {flag,forced:(mode&COPYFILE_FICLONE_FORCE)!==0};
+ return {__proto__:null,flag,forced:(mode&COPYFILE_FICLONE_FORCE)!==0};
+}
+// Bind both sides before reading any data. A later chdir or a caller
+// reusing either Buffer/URL must not redirect the destination open.
+function copyPaths(src,dest){
+ const cwd=process.cwd();
+ const input=boundPath(src,'src',cwd);
+ const output=boundPath(dest,'dest',cwd);
+ return {inputPath:input.lookup,outputPath:output.lookup,
+   file:rawPath(input.parent,'src'),target:rawPath(output.parent,'dest')};
 }
 function copyArgs(src,dest,mode){
- name(src,'src');name(dest,'dest');
- return [src,dest,copyOptions(mode)];
+ const {inputPath,outputPath,file,target}=copyPaths(src,dest);
+ const options=copyOptions(mode);
+ options.file=file;
+ options.target=target;
+ return [inputPath,outputPath,options];
 }
-function copyError(error,src,dest){
- return decorate(error,'copyfile',rawPath(src,'src'),rawPath(dest,'dest'));
+function copyError(error,src,dest,options){
+ return decorate(error,'copyfile',options.file??src,options.target??dest);
 }
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
@@ -181,7 +193,7 @@ function copySync(src,dest,options,source,preserve,replace){
    fs.writeFileSync(fd,data);
    if((fs.fstatSync(fd).mode&0o777)!==bits)fs.fchmodSync(fd,bits&0o700);
   }finally{fs.closeSync(fd)}
- }catch(error){throw copyError(error,src,dest)}
+ }catch(error){throw copyError(error,src,dest,options)}
 }
 async function copyAsync(src,dest,options,source,preserve,replace){
  try{
@@ -201,7 +213,7 @@ async function copyAsync(src,dest,options,source,preserve,replace){
    await handle.writeFile(data);
    if(((await handle.stat()).mode&0o777)!==mode)await handle.chmod(mode&0o700);
   }finally{await handle.close()}
- }catch(error){throw copyError(error,src,dest)}
+ }catch(error){throw copyError(error,src,dest,options)}
 }
 let warnedTemplate=false;
 function tempPrefix(prefix,o){
@@ -387,13 +399,13 @@ const fs={
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,...mkdirOptions(o))??undefined},
  readdirSync(p,o){
-  const options=directoryOptions(o),path=directoryPath(p);
+  const options=directoryOptions(o),path=boundPath(p);
   const opts=readdirOptions(options);
   if(opts.withFileTypes&&!opts.recursive)return typedListing(path,opts,false);
   return listing(path.parent,namedSync('readdir',path.base,opts.recursive),opts);
  },
  opendirSync(p,o){
-  const root=directoryPath(p),opts=dirOptions(directoryOptions(o,true));
+  const root=boundPath(p),opts=dirOptions(directoryOptions(o,true));
   return openDirectory(root,namedSync('readdir',root.base,opts.recursive),opts);
  },
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
@@ -447,9 +459,9 @@ const promises={
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
  async readdir(p,o){
   const opts=readdirOptions(directoryOptions(o,true),true);
-  return readDirectory(directoryPath(p),opts,true);
+  return readDirectory(boundPath(p),opts,true);
  },
- async opendir(p,o){return openDirectoryAsync(directoryPath(p),directoryOptions(o,true))},
+ async opendir(p,o){return openDirectoryAsync(boundPath(p),directoryOptions(o,true))},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){return remove(name(p),validateRmOptions(o))},
@@ -474,7 +486,7 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    }
    if(k==='rmdir')args[1]=validateRmdirOptions(args[1]);
    if(k==='opendir'){
-     const root=directoryPath(args[0]);
+     const root=boundPath(args[0]);
      const options=directoryOptions(args[1],true);
      return wrap(()=>openDirectoryAsync(root,options),cb);
    }
@@ -493,7 +505,7 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
   }
   if(k==='readdir'){
     if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
-    const options=directoryOptions(args[1]),path=directoryPath(args[0]);
+    const options=directoryOptions(args[1]),path=boundPath(args[0]);
     const opts=readdirOptions(options);
     return wrap(()=>readDirectory(path,opts),cb);
   }
