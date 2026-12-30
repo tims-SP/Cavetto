@@ -64,9 +64,9 @@ function missingPath(error: unknown) {
 
 type CopyBranch = {
   source: BigIntStats; destination: BigIntStats;
-  input: string; output: string; parent?: CopyBranch;
+  input: string; output: string; parent: CopyBranch | undefined;
 };
-type CopyTask = {file: string; target: string; parent?: CopyBranch;
+type CopyTask = {file: string; target: string; parent?: CopyBranch | undefined;
   finish?: CopyBranch & {created: boolean}};
 
 function within(root: string, child: string) {
