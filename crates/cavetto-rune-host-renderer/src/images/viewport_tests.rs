@@ -406,6 +406,52 @@ fn a_rejected_decode_releases_its_pixel_budget_for_the_following_row() {
 }
 
 #[test]
+fn an_intervening_publication_cannot_skip_a_restored_resident() {
+    let (mut scene, mut images, target) = failed_gallery(2);
+    images.drawn(&scene, 3..=target);
+    let original = source(scene.node(3).unwrap()).to_owned();
+    for src in [row_source(200, 3), original] {
+        scene
+            .apply_batch(&[json!(["attr", 3, "src", src])])
+            .unwrap();
+        images.sync(&scene, false);
+    }
+    settle_visible(&mut images, &scene, 3..=target);
+    let entries = images.entries.borrow();
+    for id in [3, target] {
+        assert!(entries[&id].raster.as_ref().unwrap().0.is_ready());
+    }
+}
+
+#[test]
+fn decode_failures_release_budget_even_when_every_refresh_is_dirty() {
+    for force in [false, true] {
+        let mut scene = gallery(1, 2);
+        scene
+            .apply_batch(&[json!(["attr", 3, "src", header_only_png(2)])])
+            .unwrap();
+        let mut rt = runtime(scene.clone());
+        let state = &mut rt.state;
+        let (image, _) = state.images.get(&scene, scene.node(3).unwrap()).unwrap();
+        assert!(image.wait().is_err());
+        if !force {
+            state
+                .shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["attr", 3, "alt", "Updated"])])
+                .unwrap();
+        }
+        assert!(state.refresh(force));
+        let entries = state.images.entries.borrow();
+        let failed = &entries[&3];
+        assert!(!failed.pending && failed.raster.is_none());
+        assert_eq!((failed.bytes, failed.pixels), (0, 0));
+    }
+}
+
+#[test]
 fn a_generation_change_drops_the_in_progress_recovery() {
     let (scene, mut images, target) = failed_gallery(2);
     images.drawn(&scene, 3..=target);

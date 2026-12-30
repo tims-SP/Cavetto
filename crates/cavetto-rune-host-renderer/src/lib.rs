@@ -308,10 +308,14 @@ impl RuneView {
             self.filters.rejected.set(None);
             self.rendered.set(DrawState::AwaitingView);
         }
+        // Drain completions even when another change already requires a
+        // frame. A live feed can otherwise retain failed raster reservations
+        // indefinitely while publishing a new Scene on every refresh.
+        let images_changed = self.images.completed();
         if !force
             && !changed
             && !media_changed
-            && !self.images.completed()
+            && !images_changed
             && (domain.clock.mode == ClockMode::DeterministicTest || !domain.needs_frame())
         {
             return false;

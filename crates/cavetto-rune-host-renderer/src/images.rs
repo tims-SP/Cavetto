@@ -177,7 +177,9 @@ impl Images {
         if priority.is_empty() {
             self.retry.set(false);
         }
-        self.entries.get_mut().retain(|id, entry| {
+        let entries = self.entries.get_mut();
+        let before = entries.len();
+        entries.retain(|id, entry| {
             if reset {
                 return false;
             }
@@ -193,6 +195,14 @@ impl Images {
             entry.node = node.clone();
             true
         });
+        // Two publications can change a source and restore it before the
+        // next draw. The layout hash then matches even though a resident
+        // behind the scan cursor is gone. Label-only updates keep progress.
+        if entries.len() != before && self.recovery.get().is_some() {
+            self.recovery.set(Some(Recovery::default()));
+            priority.clear();
+            self.retry.set(false);
+        }
     }
 
     pub fn completed(&mut self) -> bool {
