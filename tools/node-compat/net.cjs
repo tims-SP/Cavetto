@@ -973,10 +973,12 @@ class Server extends EventEmitter{
  }
  _closed(){
   const generation=this.#generation;
-  this.#unwatch?.();this.#unwatch=undefined;
+  const unwatch=this.#unwatch;
+  this.#unwatch=undefined;
   this._listening=false;this._address=null;this._id=null;
   generation.closing=true;
   generation.closed=true;
+  try{unwatch?.()}catch{/* The listener has already closed in the host. */}
   this._finishClose(generation);
  }
  _finishClose(generation=this.#generation){
