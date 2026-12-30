@@ -11,7 +11,11 @@ function closeSlot(id: number) {
 const collected = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(closeSlot) : null;
 const cancelled = () => Object.assign(new Error("Codec stream closed"), {code: "ECANCELED"});
 
-type WriteResult = Uint8Array | {bytes: Uint8Array; consumed: number};
+type TrailingError = {error: string; consumed: number};
+type WriteResult = Uint8Array | {bytes: Uint8Array; consumed: number} | TrailingError;
+function rejectedTail(result: WriteResult): result is TrailingError {
+  return Object.hasOwn(result, "error");
+}
 
 interface Options {
   method: string;
@@ -66,10 +70,16 @@ export class NativeCodecStream {
 
   #complete(result: WriteResult, finished: boolean): Uint8Array {
     if (this.#closed) throw cancelled();
+    if (!(result instanceof Uint8Array)) {
+      this.#consumed = result.consumed;
+      if (rejectedTail(result)) {
+        this.#release(true);
+        throw Object.assign(new Error(result.error), {code: "ERR_TRAILING_JUNK_AFTER_STREAM_END"});
+      }
+      result = result.bytes;
+    }
     if (finished) this.#release(true);
-    if (result instanceof Uint8Array) return result;
-    this.#consumed = result.consumed;
-    return result.bytes;
+    return result;
   }
 
   // Synchronous convenience methods process the input with finishFlush.

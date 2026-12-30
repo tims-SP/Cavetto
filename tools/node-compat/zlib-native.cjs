@@ -270,6 +270,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       },error=>{
         if(this.#pending!==callback)return;
         this.#pending=undefined;
+        if(error?.code==='ERR_TRAILING_JUNK_AFTER_STREAM_END')this.bytesWritten=this.#stream.bytesWritten;
         callback(codecError(error,this.#max));
       });
     }

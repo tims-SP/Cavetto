@@ -119,6 +119,12 @@ impl Streams {
         } else {
             table.slots.remove(&id);
         }
+        // A decoder can finish a valid frame before rejecting the remainder.
+        // Only Node's resettable streams expose that position on an error.
+        // The slot is already gone and no partial output is returned.
+        if let Some(consumed) = consumed.filter(|_| matches!(result, Err(TRAILING))) {
+            return empty(json!({"error": TRAILING, "consumed": consumed}));
+        }
         let mut response = body(result?)?;
         if let Some(consumed) = consumed {
             response.value = json!(consumed);
