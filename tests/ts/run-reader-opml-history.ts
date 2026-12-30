@@ -75,6 +75,7 @@ assert.ok(receive && dispatch && tick);
 interface Opml {
   available: boolean;
   catalog: SubscriptionDirectory;
+  removalToken?: string;
   preview?: SubscriptionPreview | null;
   unavailable?: boolean;
   status?: string;
@@ -198,6 +199,38 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
     : {action: "confirm_opml", token: "replacement", catalog: pair});
 }
 
+// A full directory can be repaired without replacing it. The first press
+// and Cancel are local, and a held confirmation cannot follow a new offer.
+const full: SubscriptionDirectory = {version: 1, entries: Array.from({length: 32}, (_, i) =>
+  ({url: "https://feed" + i + ".example/feed.xml", title: "Feed " + i, folder: ""}))};
+const room: SubscriptionDirectory = {version: 1, entries: full.entries.slice(1)};
+const offered = {available: true, catalog: full, removalToken: "directory-1"};
+await load({available: true, catalog: full});
+await click("reader-directory");
+await click("reader-directory-pick-0");
+assert.equal(find("reader-directory-remove"), undefined);
+await load(offered);
+assert.match(text("reader-directory-full"), /Directory full/);
+await click("reader-directory-remove");
+await click("reader-directory-remove-cancel");
+assert.equal(find("reader-directory-remove-confirm-0"), undefined);
+await click("reader-directory-remove");
+const confirm = node("reader-directory-remove-confirm-0")[0];
+await load({...offered, status: "Directory available"});
+assert.equal(node("reader-directory-remove-confirm-0")[0], confirm);
+queue({...offered, removalToken: "directory-2"});
+await click("reader-directory-remove-confirm-0", null, confirm);
+assert.equal(find("reader-directory-remove-confirm-0"), undefined);
+await click("reader-directory-remove");
+await click("reader-directory-remove-confirm-0", {action: "remove_opml", token: "directory-2", index: 0});
+await load({available: true, catalog: room, removalToken: "directory-3"});
+assert.equal(find("reader-directory-full"), undefined);
+assert.equal(find("reader-directory-remove"), undefined);
+await load({available: true, catalog: room, preview: {token: "after-removal", entries: [a], skipped: 0}});
+assert.equal(text("reader-opml-preview"), "1 new · 0 skipped");
+await click("reader-confirm-opml", {action: "confirm_opml", token: "after-removal",
+  catalog: {version: 1, entries: [...room.entries, a]}});
+
 // Exercise the Web confirmation boundary with the same saved and preview
 // entries. The real L2 parser and storage are covered by the packaged host.
 {
@@ -283,6 +316,47 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
     const catalog = {version: 1, entries};
     await apply({action: "confirm_opml", token, catalog});
     assert.deepEqual(writes, expected ? [catalog] : []);
+  }
+  // Exercise the same removal binding that the Host adds to the Reader
+  // projection. A stale directory or retired actor cannot win the write.
+  const binding = host.indexOf("  let opmlRemoval;");
+  const end = host.indexOf("  function readerValue(", binding);
+  assert(binding >= 0 && end > binding);
+  for (const mode of ["remove", "last", "conflict", "retire"]) {
+    const catalog = mode === "last" ? original : full;
+    const actor = new AbortController();
+    let stored = mode === "conflict" ? pair : catalog;
+    let writes = 0;
+    const view = {
+      canOpenOpml: true, closed: false, task: null, feedTask: null, readerSite: undefined,
+      opmlTask: null, opmlBusy: false, opmlPreview: null, opmlUnavailable: false, opmlStatus: "",
+      opmlSaved: catalog, opmlCatalog: catalog, vms: [null, {signal: actor.signal, fitsMailbox: () => true}],
+      OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144, AbortSignal, crypto,
+      updateReader() {}, resources: {exportOpml() {}},
+      library: {compareAndStore(_key: string, expected: SubscriptionDirectory,
+        next: SubscriptionDirectory, _limit: number, current: () => boolean) {
+        if (mode === "retire") actor.abort();
+        if (!current() || JSON.stringify(expected) !== JSON.stringify(stored)) throw Error("Directory changed");
+        writes++;
+        stored = structuredClone(next);
+      }},
+    };
+    const api = vm.runInNewContext(host.slice(binding, end) + source + "\n;({offerOpmlRemoval, applyOpml})", view);
+    const token = api.offerOpmlRemoval();
+    assert.ok(token);
+    assert.equal(api.offerOpmlRemoval(), token);
+    await api.applyOpml({action: "remove_opml", token: "retired", index: 0});
+    await api.applyOpml({action: "remove_opml", token, index: catalog.entries.length});
+    assert.equal(writes, 0);
+    await api.applyOpml({action: "remove_opml", token, index: 0});
+    const saved = mode === "remove" || mode === "last";
+    assert.equal(writes, saved ? 1 : 0);
+    assert.equal(view.opmlUnavailable, !saved);
+    assert.deepEqual(stored, saved ? {version: 1, entries: catalog.entries.slice(1)}
+      : mode === "conflict" ? pair : full);
+    assert.notEqual(api.offerOpmlRemoval(), token);
+    await api.applyOpml({action: "remove_opml", token, index: 0});
+    assert.equal(writes, saved ? 1 : 0);
   }
   // A missing or changed directory needs a fresh preview. A conflict at
   // the destination alone still permits retry under a different filename.
