@@ -294,11 +294,16 @@ fn snap(p: SliderProps, value: f64) -> f64 {
             // the lower tick. An exact tick must survive another snap.
             let tick = p.min + lower * p.step;
             // An odd number of ULPs can round the midpoint down onto an
-            // interior value. Only use the relative position to break that
-            // tie when the origin subtraction is exact (Sterbenz's lemma).
+            // interior value. Only trust the relative position if subtracting
+            // the origin was exact, including when the range crosses zero.
+            // FastTwoSum recovers the smaller addend from an exact sum.
             let rounded_down = value == midpoint
                 && position < lower + 0.5
-                && (p.min == 0. || offset <= value.abs().min(p.min.abs()));
+                && if value.abs() >= p.min.abs() {
+                    offset - value == -p.min
+                } else {
+                    offset + p.min == value
+                };
             if value == tick || value < midpoint || rounded_down {
                 tick
             } else {

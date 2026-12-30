@@ -1567,8 +1567,13 @@ fn slider_keeps_exact_ticks_when_the_midpoint_is_not_representable() {
 #[test]
 fn slider_preserves_both_sides_of_an_unrepresentable_midpoint() {
     use rune::a11y::{Action, ActionData};
-    let unit = f64::EPSILON;
-    for min in [1., -1. - 12. * unit] {
+    let small = f64::from_bits(1);
+    for (min, unit) in [
+        (1., f64::EPSILON),
+        (-1. - 12. * f64::EPSILON, f64::EPSILON),
+        (-2. * small, small),
+        (-4. * small, small),
+    ] {
         // The midpoint between ticks 3 and 6 can round to the input at 4.
         let (mut rt, sink) = slider_in_range(min, min + 12. * unit, min, 3. * unit, false);
         for (input, tick) in [(4., 3.), (5., 6.)] {
