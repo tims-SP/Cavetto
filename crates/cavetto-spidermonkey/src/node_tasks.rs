@@ -4,6 +4,8 @@
 mod links;
 pub(crate) mod sqlite;
 mod transcode;
+#[cfg(target_os = "linux")]
+mod wasi;
 mod web_codec;
 use super::node_crypto::CryptoLease;
 use super::node_files::FileTable;
@@ -566,6 +568,16 @@ impl Authority {
                 .root
                 .as_ref()
                 .ok_or("EACCES: app storage unavailable")?;
+            #[cfg(target_os = "linux")]
+            let bound = op
+                .strip_prefix("fs.wasi.")
+                .map(|name| wasi::bind(dir, name, args))
+                .transpose()?;
+            #[cfg(target_os = "linux")]
+            let (dir, op, args) = match &bound {
+                Some((dir, op, args)) => (dir, *op, args),
+                None => (dir, op, args),
+            };
             let p = file_path(&args[0])?;
             match op {
                 "fs.read" => {
