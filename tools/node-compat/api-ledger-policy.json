@@ -559,10 +559,10 @@
       "status": "partial",
       "target_phase": "R11.5",
       "platform_limits": [
-        "浏览器 WASI 暂不注册"
+        "Web Preview 可读取固定 Linux x64 常量表。表中的文件标志和网络常量不授予任何宿主操作权限。"
       ],
       "restrictions": [
-        "Linux x64 固定数值表，保留应用文件系统标志语义。默认密码套件列表反映实际 Rustls 提供方。"
+        "固定数值采用 Linux x64 ABI，保留应用文件系统标志语义。只有原生端会按 Rustls 提供方填入两项默认密码套件列表。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -570,7 +570,9 @@
         "tools/node-compat/generate-constants.cjs",
         "tools/node-compat/tls-context.ts",
         "tools/node-compat/tls.cjs",
-        "crates/cavetto-spidermonkey/src/node_host.rs"
+        "crates/cavetto-spidermonkey/src/node_host.rs",
+        "tools/node-compat/linux-constants.json",
+        "tools/node-compat/build.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -835,7 +837,8 @@
       ],
       "source_refs": [
         "tools/node-compat/domain.ts",
-        "tools/node-compat/exception-capture.ts"
+        "tools/node-compat/exception-capture.ts",
+        "tools/node-compat/async-context.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -867,7 +870,8 @@
         "tools/node-compat/message-events.ts",
         "tools/node-compat/abort.ts",
         "tools/node-compat/thread-services.ts",
-        "tools/node-compat/listener-limit.ts"
+        "tools/node-compat/listener-limit.ts",
+        "tools/node-compat/event-abort-listener.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -913,13 +917,14 @@
         "Unix chmod 限应用私有子目录和单链接普通文件的所有者权限",
         "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
         "statfs 当前为 Linux，元数据修改针对授权目录下的普通文件和子目录，chmod 只更改所有者权限。",
-        "watchFile 定时检查授权路径。文件 Blob 每次分块读取前后检查描述符和元数据。",
+        "watchFile 定时检查授权路径，重复订阅共享 StatWatcher 及引用计数。文件 Blob 每次分块读取前后检查描述符和元数据。",
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
         "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道。Linux 的 stat、lstat、fstat 和 FileHandle.stat 支持 bigint 选项，纳秒时间通过十进制字符串传给 BigIntStats。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
-        "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。"
+        "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
+        "Linux 的 glob 按虚拟根或当前目录解释模式，支持排除子树、目录匹配与可选跟随符号链接。跟随时逐分支核对设备号和 inode。cp 在复制前核对目标的实际祖先，支持在子项完成后恢复目录时间。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -946,7 +951,8 @@
         "tools/node-compat/readfile-path-interop.mts",
         "tools/node-compat/readfile-flags-interop.mts",
         "tools/node-compat/readv-interop.mts",
-        "tools/node-compat/fs-stats.cjs"
+        "tools/node-compat/fs-stats.cjs",
+        "tools/node-compat/fs-write-args.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1011,7 +1017,8 @@
         "Linux 递归 readdir 和 Dirent 可以识别应用目录内的 Unix 域套接字，创建监听器需要独立的路径授权",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
-        "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。"
+        "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
+        "Linux 的 glob 按虚拟根或当前目录解释模式，支持排除子树、目录匹配与可选跟随符号链接。跟随时逐分支核对设备号和 inode。cp 在复制前核对目标的实际祖先，支持在子项完成后恢复目录时间。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1033,7 +1040,8 @@
         "tools/node-compat/readfile-path-interop.mts",
         "tools/node-compat/readfile-flags-interop.mts",
         "tools/node-compat/readv-interop.mts",
-        "tools/node-compat/fs-stats.cjs"
+        "tools/node-compat/fs-stats.cjs",
+        "tools/node-compat/fs-write-args.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1335,7 +1343,8 @@
         "编译缓存仅限原生应用入口的 SpiderMonkey 受保护 stencil，按虚拟目录和产物归属，需要应用文件授权；不提供通用 JS 模块缓存",
         "module.stripTypeScriptTypes 仅返回转换文本，不加载或执行结果，不提供文件模块分析",
         "module.register 仅用于原生目标及显式打包的加载器。动态导入只执行预打包入口、内置模块和 JSON。加载器使用独立 Worker，消息受现有 JSON 通道预算约束，不支持传递 MessagePort。",
-        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。"
+        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。",
+        "同步钩子逐层校验解析结果与加载来源，钩子返回的文本字节在最终消费时解码。异步加载器等待失败后撤销旧 Worker，旧回执不能完成新代请求。"
       ],
       "source_refs": [
         "tools/node-compat/module.ts",
@@ -1480,14 +1489,16 @@
       "platform_limits": [],
       "restrictions": [
         "Linux 通过 Rust 标准库及 rustix 读取架构、并行度、内存、负载和内核信息。路径与主机名保持虚拟化。",
-        "优先级只支持当前运行线程，修改需要宿主显式授予 allow_thread_priority。userInfo 返回 Linux 账户信息，应用 home 路径仍为虚拟目录。"
+        "优先级只支持当前运行线程，修改需要宿主显式授予 allow_thread_priority。userInfo 返回 Linux 账户信息，应用 home 路径仍为虚拟目录。",
+        "Web Preview 提供虚拟主目录、主机名、平台、换行符和字节序。四项函数支持原始值转换。"
       ],
       "source_refs": [
         "tools/node-compat/optional.cjs",
         "tools/node-compat/system.cjs",
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/process-metrics.ts",
-        "crates/cavetto-spidermonkey/src/node_host/linux.rs"
+        "crates/cavetto-spidermonkey/src/node_host/linux.rs",
+        "tools/node-compat/bootstrap.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1914,17 +1925,20 @@
       "status": "partial",
       "target_phase": "R13",
       "platform_limits": [
-        "浏览器 WASI 暂不注册"
+        "Web Preview 需要应用显式提供可读输入、可写输出和 eval 回调。没有原生语法检查、文件历史或宿主终端。"
       ],
       "restrictions": [
-        "排除依赖 vm.Context、V8 求值或 Inspector 的交互执行行为",
-        "isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。"
+        "两端都依赖应用自定义求值回调。非全局 context 是普通对象，不提供 vm.Context 隔离、内建求值或 Inspector。",
+        "仅 Linux 的 isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。"
       ],
       "source_refs": [
         "tools/node-compat/repl.ts",
         "tools/node-compat/readline.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
-        "crates/cavetto-spidermonkey/src/stencil.rs"
+        "crates/cavetto-spidermonkey/src/stencil.rs",
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/bootstrap.cjs",
+        "tools/node-compat/readline-editor.ts"
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
@@ -1952,7 +1966,10 @@
         "tools/node-compat/stream-adapters.ts",
         "tools/node-compat/stream-sources.cjs",
         "tools/node-compat/web-readable.ts",
-        "tools/node-compat/stream-dispose.ts"
+        "tools/node-compat/stream-dispose.ts",
+        "tools/node-compat/stream-promises.cjs",
+        "tools/node-compat/stream-from-web.ts",
+        "tools/node-compat/stream-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2007,10 +2024,13 @@
       "target_phase": "R11.2",
       "platform_limits": [],
       "restrictions": [
-        "仅 finished/pipeline（readable-stream 子集）；完整 Node 24 语义待验证"
+        "finished 与 pipeline 基于 readable-stream，支持取消和函数目标，预查可静态识别的 Web 目标锁。未覆盖任意自定义流的互操作行为。"
       ],
       "source_refs": [
-        "tools/node-compat/builtin-registry.json"
+        "tools/node-compat/builtin-registry.json",
+        "tools/node-compat/stream-promises.cjs",
+        "tools/node-compat/stream-install.cjs",
+        "tools/node-compat/stream-from-web.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2028,7 +2048,7 @@
       "platform_limits": [],
       "restrictions": [
         "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
-        "Linux 与启用 Node 的 Web Preview 按块处理 gzip、deflate、deflate-raw 和 Brotli。每条流的输入与输出各限 8 MiB。Web Preview 为前三种格式复用 pako，Brotli 沿用共享 Rust 实现，每个 Worker 最多同时处理两条 Brotli 流。"
+        "Linux 和 Web Preview 支持 gzip、deflate、deflate-raw 和 Brotli 增量处理，每条流累计输入、输出各限 8 MiB。Web 的前三种格式复用 pako，Brotli 走共享 Rust 实现并与 node:zlib 的 Brotli、Zstd 共用两个槽位。CompressionStream 没有新增 Zstd 格式。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2045,7 +2065,9 @@
         "crates/cavetto-spidermonkey/src/node_codec/web.rs",
         "crates/cavetto-spidermonkey/src/node_codec/brotli_stream.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey/web_codec.rs",
-        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/web-readable.ts",
+        "tools/node-compat/web-stream-install.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2072,7 +2094,8 @@
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
-        "tools/node-compat/string-decoder.ts"
+        "tools/node-compat/string-decoder.ts",
+        "tools/node-compat/byte-view.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2748,7 +2771,7 @@
       "status": "partial",
       "target_phase": "R10.6",
       "platform_limits": [
-        "Web Preview 的 node:zlib 支持可移植的 DEFLATE 系列和 WASI Brotli 同步、回调及增量接口。Brotli 与 Web 压缩流共享每个 Worker 的两个槽位，累计输入和输出各限 8 MiB，编码质量上限为 4，字典计入输入限额。Web 暂不支持 Zstd。"
+        "Web Preview 提供 DEFLATE 系列以及 WASI Brotli 和 Zstd 的同步、回调、增量接口。Brotli 与 Zstd 在同一 Web Worker 共享两个槽位，Web 压缩流的 Brotli 也占用该额度。每条流的累计输入含字典、输出各限 8 MiB。Brotli 编码质量、Zstd 压缩级别及策略上限均为 4。"
       ],
       "restrictions": [
         "原生 flate2 单次压缩和共享 JS 流式子集，单次输出上限 8 MiB，流式上限 64 MiB。支持 level 0 刷新及残缺 gzip 帧重置错误",
@@ -2768,7 +2791,10 @@
         "tools/node-compat/zlib-codecs.cjs",
         "tools/node-compat/web-codec-stream.ts",
         "crates/cavetto-spidermonkey/src/node_codec/web.rs",
-        "crates/cavetto-spidermonkey/src/spidermonkey/web_codec.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey/web_codec.rs",
+        "tools/node-compat/web-codec.ts",
+        "tools/node-compat/web-portable-codec.ts",
+        "crates/cavetto-spidermonkey/src/node_codec/zstd_stream.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2850,7 +2876,8 @@
       "platform_limits": [],
       "restrictions": [
         "仅运行已打包的进程内测试。mock.timers 和 t.mock.timers 支持手动推进时间和复位，可选择模拟 Date、回调计时器、scheduler.wait 及 AbortSignal.timeout。未支持文件发现、多进程、模块替换及完整生命周期。快照限应用文件中的字面量和文本比对，未支持命令行更新。",
-        "排除依赖 V8 精确覆盖率和 Inspector 的采集流程"
+        "排除依赖 V8 精确覆盖率和 Inspector 的采集流程",
+        "已打包的测试可继承标签和钩子，声明断言计划、超时以及带匹配条件的预期失败。清理钩子可读取执行结果。未提供独立 Node 测试进程。"
       ],
       "source_refs": [
         "tools/node-compat/test-runner.ts",
@@ -2885,10 +2912,11 @@
       "target_phase": "R13",
       "platform_limits": [],
       "restrictions": [
-        "支持事件流输入。未接入 Node CLI 的报告器加载和文件重定向。TAP 格式、Spec 覆盖率表、彩色输出及异常堆栈仍有差异。"
+        "支持事件流输入，spec、tap 与 dot 可格式化已提供的覆盖率数据。没有 V8 精确覆盖率采集或 Node CLI 的报告器加载、文件重定向。格式、颜色与异常堆栈仍有差异。"
       ],
       "source_refs": [
-        "tools/node-compat/test-reporters.ts"
+        "tools/node-compat/test-reporters.ts",
+        "tools/node-compat/test-runner.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
