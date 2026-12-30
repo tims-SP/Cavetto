@@ -324,7 +324,10 @@ fn stream_error(error: anyhow::Error) -> Value {
         .downcast_ref::<h2::Error>()
         .and_then(h2::Error::reason)
     {
-        Some(Reason::NO_ERROR | Reason::CANCEL) => json!({"trailers":null}),
+        Some(Reason::NO_ERROR) => json!({"trailers":null}),
+        // CANCEL has no error event, but it must still close both halves
+        // and expose rstCode=8 instead of masquerading as a clean EOF.
+        Some(Reason::CANCEL) => json!({"cancelled":true}),
         Some(reason) => {
             json!({"error":format!("Stream closed with error code NGHTTP2_{reason:?}"),"code":"ERR_HTTP2_STREAM_ERROR","rstCode":u32::from(reason)})
         }

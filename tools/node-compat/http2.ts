@@ -270,7 +270,7 @@ class ClientSession extends EventEmitter {
     if ("cancelled" in result) {
       this.#pending.delete(id);
       if(stream && !stream.destroyed) {
-        // A cancelled push uses NGHTTP2_CANCEL without a synthetic error.
+        // Both remote CANCEL and an abandoned push close without an error.
         stream.rstCode=constants.NGHTTP2_CANCEL;
         stream.destroy();
       }
