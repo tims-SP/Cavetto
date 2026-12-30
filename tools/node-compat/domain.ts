@@ -56,7 +56,7 @@ export class Domain extends EventEmitter {
     function runBound(this: unknown, ...args: unknown[]) {
       return owner.run(() => Reflect.apply(fn, this, args));
     }
-    Object.defineProperty(runBound, "domain", {value: owner});
+    Object.defineProperty(runBound, "domain", {value: owner, writable: true, configurable: true, enumerable: false});
     return runBound;
   }
   intercept(fn: Callback) {
