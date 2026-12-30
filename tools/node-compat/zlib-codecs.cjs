@@ -303,6 +303,18 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
     out['create'+name]=options=>new Codec(options);
   }
 }
+function installCodecConstants(out) {
+  const abi=require('./linux-constants.json');
+  const fixed={__proto__:null,enumerable:true,writable:false,configurable:false};
+  const constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
+  Object.defineProperty(out,'constants',{...fixed,value:constants});
+  Object.defineProperty(out,'codes',{...fixed,value:out.codes});
+  // The pinned Node ABI also exposes selected constants, including the
+  // ZSTD_* options, directly on the module.
+  for(const name of abi.zlibExports){
+    Object.defineProperty(out,name,{...fixed,enumerable:false,value:constants[name]});
+  }
+}
 function installZstd(out,CodecStream,fast) {
   installCodecs(out,CodecStream,fast,{
     __proto__:null,
@@ -314,4 +326,4 @@ function installZstd(out,CodecStream,fast) {
     },
   });
 }
-module.exports={installCodecs,installZstd,opts,buffer,coded,limit};
+module.exports={installCodecConstants,installCodecs,installZstd,opts,buffer,coded,limit};

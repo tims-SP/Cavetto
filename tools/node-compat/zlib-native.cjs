@@ -2,7 +2,7 @@
 // Keep the existing native convenience jobs and the portable DEFLATE fallback.
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
 const {codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
-const {installCodecs,installZstd,opts,buffer,coded,limit}=require('./zlib-codecs.cjs');
+const {installCodecConstants,installCodecs,installZstd,opts,buffer,coded,limit}=require('./zlib-codecs.cjs');
 const out={...portable};
 function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
@@ -20,9 +20,7 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
  };
 }
 
-const abi=require('./linux-constants.json');
-out.constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
-for(const name of abi.zlibExports)Object.defineProperty(out,name,{value:out.constants[name]});
+installCodecConstants(out);
 
 function payload(data,dict){
   const raw=codecBytes(data);

@@ -40,17 +40,13 @@ const constants=Object.fromEntries(Object.entries(zlib).filter(([name])=>name.st
 if(typeof __CAVETTO_WEB__!=='undefined'&&__CAVETTO_WEB__){
  const {hasWebCodecs,WebCodecStream}=require('./web-codec-stream.ts');
  if(hasWebCodecs){
-  // Node exposes codec parameters only on zlib.constants. Keep the portable
-  // surface unchanged when the application has no WASI codec binding.
-  for(const [name,value] of Object.entries(require('./linux-constants.json').zlib)){
-   if(name.startsWith('BROTLI_')||name.startsWith('ZSTD_'))constants[name]=value;
-  }
-  const {installCodecs,installZstd}=require('./zlib-codecs.cjs');
+  const {installCodecConstants,installCodecs,installZstd}=require('./zlib-codecs.cjs');
+  installCodecConstants(exportsWithBudgets);
   installCodecs(exportsWithBudgets,WebCodecStream);
   installZstd(exportsWithBudgets,WebCodecStream);
  }
 }
-exportsWithBudgets.constants=Object.freeze(constants);
+exportsWithBudgets.constants??=Object.freeze(constants);
 for(const name of ['Deflate','DeflateRaw']){
  const Base=zlib[name];
  class Compressor extends Base{
