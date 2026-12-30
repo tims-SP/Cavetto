@@ -38,12 +38,9 @@ impl LockedFile {
 
     // A displayed index keeps the original descriptor pinned between gestures.
     pub(super) fn release(&mut self) -> io::Result<()> {
-        while self.held {
-            match self.file.unlock() {
-                Ok(()) => self.held = false,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
-            }
+        if self.held {
+            self.file.unlock()?;
+            self.held = false;
         }
         Ok(())
     }
@@ -52,8 +49,12 @@ impl LockedFile {
 #[cfg(target_os = "linux")]
 impl Drop for LockedFile {
     fn drop(&mut self) {
-        // File::drop still closes the descriptor if explicit unlock fails.
-        let _ = self.release();
+        while let Err(error) = self.release() {
+            if error.kind() != io::ErrorKind::Interrupted {
+                // File::drop still closes the descriptor if explicit unlock fails.
+                break;
+            }
+        }
     }
 }
 
