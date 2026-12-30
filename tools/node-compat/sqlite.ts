@@ -418,7 +418,18 @@ class SQLTagStore {
   run(sql: TemplateStringsArray, ...args: Parameter[]) { return this.#statement(sql).run(...args); }
 }
 
-const release = new FinalizationRegistry<number>(id => taskSync("sqlite.close", [id]));
+const release = new FinalizationRegistry<number>(id => {
+  try {
+    // Dropping a suspended statement may request a window finalizer.
+    // The database has no live JS owner. Drain replies without user code.
+    let response: unknown = taskSync("sqlite.close", [id]);
+    while (response && typeof response === "object" && Object.hasOwn(response, "callback")) {
+      response = taskSync("sqlite.resume", [false, null]);
+    }
+  } catch {
+    // The host may already have disposed the database or the instance.
+  }
+});
 
 export class DatabaseSync {
   #id: number | undefined;
