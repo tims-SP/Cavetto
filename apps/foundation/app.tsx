@@ -58,7 +58,7 @@ export function start<T>(
     state: () => T,
     request: (action: string, data?: Record<string, unknown>) => void,
     // Only the one action awaiting this realm's next drain is visible here.
-    hasPending: (action: string) => boolean,
+    hasPending: (action?: string) => boolean,
   ) => RenderResult,
   handlers: Readonly<Record<string, (value: unknown) => unknown>> = {},
 ) {
@@ -91,7 +91,8 @@ export function start<T>(
     solidFlush();
     flush();
   };
-  render(() => view(state, request, action => pending?.action === action), resetScene());
+  const hasPending = (action?: string) => pending !== null && (action === undefined || pending.action === action);
+  render(() => view(state, request, hasPending), resetScene());
   flush();
 }
 

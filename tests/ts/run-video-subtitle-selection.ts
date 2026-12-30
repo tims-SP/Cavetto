@@ -39,8 +39,11 @@ function open() {
     queue(current, extra);
     assert.equal(drain(), null);
   }
-  function click(publicId: string, expected: object | null = null, targetNodeId?: number) {
+  function press(publicId: string, targetNodeId?: number) {
     scene.__cavettoDispatchEvent({ eventType: "click", publicId, targetNodeId });
+  }
+  function click(publicId: string, expected: object | null = null, targetNodeId?: number) {
+    press(publicId, targetNodeId);
     assert.deepEqual(drain(), expected, publicId);
   }
   function node(id: string) {
@@ -52,12 +55,22 @@ function open() {
     assert.ok(timeNode, "video-position text node");
     assert.equal(texts.get(timeNode), text);
   }
-  return { show, queue, click, node, rendered, name: (id: string) => names.get(node(id)) };
+  return { show, queue, press, click, node, rendered, name: (id: string) => names.get(node(id)) };
 }
 
 const video = open();
 const loaded = { subtitle_loaded: true };
 const load = (path: string) => ({ action: "video_subtitle_file", path });
+// Two presses may reach the realm before its single request is drained.
+for (const followup of ["video-play", "video-back", "video-forward", "video-seek-start",
+  "video-playlist-previous", "video-clear-subtitle", "video-import"]) {
+  const batched = open();
+  batched.show(a.id, { ...loaded, available: [a.name, b.name, "new.mp4"] });
+  batched.press("video-playlist-next");
+  batched.click(followup, { action: "video_next" }, batched.node(followup));
+  batched.show(b.id);
+  batched.click("video-play", { action: "video_play" });
+}
 video.show(a.id);
 video.click("video-subtitle", load("a.srt"));
 video.show(b.id);

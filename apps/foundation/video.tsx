@@ -71,11 +71,12 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     const id = candidateId();
     return id && id !== currentId() ? { id } : undefined;
   });
-  // Flush a queued storage denial or switch before sending a click.
+  // Flush a queued storage denial or switch first. Every video action
+  // shares the same pending slot until the host drains this input batch.
   const request: typeof send = (action, data) => {
     const active = currentId();
     flush();
-    if (currentId() === active && hasPlaylist()) send(action, data);
+    if (currentId() === active && hasPlaylist() && !hasPending()) send(action, data);
   };
   const removal = createRemoval(candidate, id => request("video_remove", { id }), files.item, currentId);
   const canPlay = () => state().playback === "local" || state().playback === "browser";
@@ -133,7 +134,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
   function importVideo() {
     const path = files.item();
     flush();
-    if (!path || files.item() !== path) return;
+    if (!path || files.item() !== path || hasPending()) return;
     removal().cancel();
     importing = path;
     send("video_import", { path });
@@ -165,8 +166,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     function ready() {
       flush();
       return seekTarget() === props.target && currentId() === props.target.id && canPlay() && !transition()
-        && !["video_seek", "video_select", "video_next", "video_previous", "video_import",
-          "video_remove", "video_play", "video_pause", "video_subtitle_file", "video_subtitle_clear"].some(hasPending);
+        && !hasPending();
     }
     function edit(value: string) {
       if (!ready()) return;
@@ -232,7 +232,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
     });
     function change(key: string) {
       flush();
-      if (key !== target()) return;
+      if (key !== target() || hasPending()) return;
       removal().cancel();
       playlist()?.pin();
       request(props.step === 1 ? "video_next" : "video_previous");
@@ -354,7 +354,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               {target => (
                 <Action id="video-select" primary onClick={() => {
                   flush();
-                  if (selectTarget() !== target) return;
+                  if (selectTarget() !== target || hasPending()) return;
                   removal().cancel();
                   request("video_select", { id: target.id });
                 }}>Select video</Action>
@@ -403,7 +403,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
               });
               function active() {
                 flush();
-                return subtitleTarget() === target;
+                return subtitleTarget() === target && !hasPending();
               }
               function pick(file: string) {
                 if (active() && state().subtitle_files?.includes(file)) target.choose(file);
