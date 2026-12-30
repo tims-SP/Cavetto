@@ -81,7 +81,7 @@ REFERENCES = {
     'workspace.desktop.scan': ((DESK, 'fn resource_action('),
                                (BUNDLED+'workspace.rs', 'fn take_desktop_request(')),
     'workspace.desktop.resource': ((DESK, 'fn finish_dispatch('), (DESK, 'struct Desktop {'),
-                                   (BUNDLED+'workspace.rs', 'fn with_mounted_http_resource_context(')),
+                                   (BUNDLED+'workspace.rs', 'fn with_mounted_http_resource_context<T>(')),
     'profile.linux.verify': (('tools/linux_desktop.py', 'def package('),
                              ('tools/linux_desktop.py', 'def _assemble(')),
     'profile.linux.package': (('tools/linux_desktop.py', 'def build('),
