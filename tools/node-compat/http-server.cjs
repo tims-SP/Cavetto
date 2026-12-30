@@ -616,7 +616,12 @@ module.exports=function install(http){
   }
   ref(){this._unref=false;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,true);return this}
   unref(){this._unref=true;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,false);return this}
-  address(){return this._address}
+  address(){
+   const address=this._address;
+   if(typeof address==='string')return address;
+   // The host keeps the listener ID while existing connections drain.
+   return address===null||this.#closeGeneration.closing?null:{...address};
+  }
   getConnections(callback){
    const id=this._id;
    const count=id!==null&&b.servers.get(id)===this?b.rpc('http_get_connections',id):0;
