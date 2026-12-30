@@ -31,6 +31,12 @@ export function encodeMessage(value: unknown, transfer: readonly unknown[] = [])
 
 // Ordinary Worker ⇄ parentPort messages use SpiderMonkey's structured clone.
 // The service and loader protocols above deliberately remain bounded JSON.
+const nativeMap = Map;
+const nativeSet = Set;
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype,"size")!.get!;
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype,"size")!.get!;
+const eachMap = Map.prototype.forEach;
+const eachSet = Set.prototype.forEach;
 const nativeDate = Date;
 const dateTime = Date.prototype.getTime;
 const maxBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,"maxByteLength")?.get;
@@ -48,11 +54,19 @@ function unsupported():never {
 }
 
 export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown {
-  const seen = new Map<object,unknown>();
+  const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);
   function charge(size:number) {
     if (size > left) unsupported();
     left -= size;
+  }
+  function collection(value:object, size:() => number, bytesPerEntry:number) {
+    // Intrinsic size checks only the internal slot. Iteration must stay
+    // outside this catch so exceptions from nested user getters propagate.
+    let count:number;
+    try { count = size.call(value); }
+    catch { return unsupported(); }
+    if (count * bytesPerEntry > left) unsupported();
   }
   function binary(buffer:object) {
     if (seen.has(buffer)) return;
@@ -92,7 +106,10 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
       return value;
     }
     if (ArrayBuffer.isView(value)) {
-      binary((value instanceof DataView ? viewBuffer : typedBuffer).call(value));
+      let backing:object;
+      try { backing = (value instanceof DataView ? viewBuffer : typedBuffer).call(value); }
+      catch { return unsupported(); }
+      binary(backing);
       seen.set(value,value);
       return value;
     }
@@ -105,18 +122,20 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
       seen.set(value,date);
       return date;
     }
-    if (value instanceof Map) {
-      const copy = new Map<unknown,unknown>();
+    if (value instanceof nativeMap) {
+      collection(value,mapSize,16);
+      const copy = new nativeMap<unknown,unknown>();
       seen.set(value,copy);
-      Map.prototype.forEach.call(value, (item:unknown,key:unknown) => {
+      eachMap.call(value, (item:unknown,key:unknown) => {
         copy.set(visit(key,depth + 1),visit(item,depth + 1));
       });
       return copy;
     }
-    if (value instanceof Set) {
-      const copy = new Set<unknown>();
+    if (value instanceof nativeSet) {
+      collection(value,setSize,8);
+      const copy = new nativeSet<unknown>();
       seen.set(value,copy);
-      Set.prototype.forEach.call(value, (item:unknown) => copy.add(visit(item,depth + 1)));
+      eachSet.call(value, (item:unknown) => copy.add(visit(item,depth + 1)));
       return copy;
     }
     // Materialize own enumerable values once, before crossing the native
