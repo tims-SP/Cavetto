@@ -19,6 +19,7 @@ from field_suite import architecture_base
 from investigate import BASE, CONTRACT, check_context, send
 from ledger import catalog, implementation_workload, task_changes
 import proposal_changes
+import source_regions as regions
 from proposal_scopes import CALLERS, IMPLEMENTATION
 from proposals import SOURCE_BYTES, blob_index, blob_sizes, read_source, source_paths
 from station import Plan
@@ -56,14 +57,14 @@ def snapshot(revision):
         raise Halt('implementation requires the clean current revision')
 
 
-def available(revision, rows, requested=(), *, cases=()):
+def available(revision, rows, requested=(), *, cases=(), source_only=False, bindings=None):
     """Keep unrelated topics available when a source goes missing or outgrows its unit."""
     groups = selected(rows, requested)
     paths = set(source_paths(path for _, _, files in groups.values() for path in files))
     if cases:
         # Check path ownership across the topic, then size only the named
         # source units. A large sibling cannot enter the resulting plan.
-        groups = restrict(groups, cases)
+        groups = restrict(groups, [regions.parent(k) for k in cases] if source_only else cases)
         paths = {path for _, _, files in groups.values() for path in files}
     issues = {}
     try:
@@ -75,12 +76,34 @@ def available(revision, rows, requested=(), *, cases=()):
                 sizes.update(blob_sizes(revision, set(files)))
             except Halt:
                 issues[topic] = 'missing or invalid implementation unit ' + key
-    for key, (topic, _, files) in groups.items():
-        if topic not in issues and sum(sizes[path] for path in files) > SOURCE_BYTES:
+    for key, (topic, goal, files) in list(groups.items()):
+        if topic in issues or sum(sizes[path] for path in files) <= SOURCE_BYTES:
+            continue
+        if not source_only or key not in regions.REGIONS or files != (regions.REGIONS[key][0],):
             issues[topic] = 'oversized implementation unit ' + key
+            continue
+        path, = files
+        try:
+            oid, _ = blob_index(revision, {path})[path]
+            # Bound even the local read. Each editable owner and the optional
+            # read-only tail have at most one ordinary source budget.
+            count = len({owner for owner, _ in regions.REGIONS[key][1]})
+            data = read_blobs({path: oid}, limit=count * SOURCE_BYTES)[path]
+            parts = regions.intervals(key, data)
+        except (Halt, UnicodeError) as exc:
+            issues[topic] = 'invalid implementation regions ' + key + ': ' + str(exc)
+            continue
+        del groups[key]
+        for child, spans in parts.items():
+            if label(child) in groups:
+                raise Halt('duplicate implementation region')
+            groups[child] = topic, goal, files
+            if bindings is not None:
+                bindings[child] = [oid.decode('ascii'), [[a, b] for a, b, _ in spans]]
     if (requested or cases) and issues:
         raise Halt(next(iter(issues.values())))
-    return {k:v for k,v in groups.items() if v[0] not in issues}, issues
+    eligible = {k:v for k,v in groups.items() if v[0] not in issues}
+    return (restrict(eligible, cases, source_only=True) if source_only and cases else eligible), issues
 
 
 def require_ancestor(revision, since):
@@ -148,9 +171,10 @@ def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, r
                     {key: registries[oid] for key, oid in index.items()})
         except (OSError, ValueError):
             return groups
-        registry = proposal_changes.changed_inputs(pair[0, path], pair[1, path], groups,
+        owners = {regions.parent(key): group for key, group in groups.items()}
+        registry = proposal_changes.changed_inputs(pair[0, path], pair[1, path], owners,
                                                    visited=visited, parse_registry=parse_registry)
-        if registry == groups.keys():
+        if registry == owners.keys():
             return groups
     prior, revised = rows, set()
     if 'docs/product/catalog.json' in paths:
@@ -161,24 +185,27 @@ def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, r
     # sibling in those topics, without probing unrelated files in the old tree.
     topics = {topic for topic, _, _ in groups.values()}
     scoped = [row for row in prior if row['id'] in topics]
-    previous = available(since, scoped)[0] if ready_topics(scoped) else {}
+    regional = bool(groups.keys() & regions.PARENTS.keys())
+    previous = available(since, scoped, source_only=regional)[0] if ready_topics(scoped) else {}
     specs = any(path.startswith('docs/specs/') for path in paths)
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
-    neighbors = {k for k in groups if any(p in paths for p, _ in CALLERS.get(k, ()))}
+    neighbors = {k for k in groups if any(p in paths for p, _ in CALLERS.get(regions.parent(k), ()))}
     index = comparison_index(delta, caller_paths(neighbors) & paths)
     callers = {key: data.decode('utf-8') for key, data in read_blobs(index).items()}
 
     def affected(key, group):
         topic, _, files = group
-        if key in registry or key not in previous or topic in revised:
+        if key in regions.PARENTS and 'tools/hive/flow/source_regions.py' in paths:
+            return True
+        if regions.parent(key) in registry or key not in previous or topic in revised:
             return True
         if not paths.isdisjoint(files) or old[topic] != current[topic]:
             return True
         if before.get(key) != after.get(key):
             return True
         return any(excerpt(callers.get((0, path), ''), anchor) != excerpt(callers.get((1, path), ''), anchor)
-                   for path, anchor in CALLERS.get(key, ()) if path in paths)
+                   for path, anchor in CALLERS.get(regions.parent(key), ()) if path in paths)
 
     return {key: group for key, group in groups.items() if affected(key, group)}
 
@@ -276,13 +303,19 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reaso
     return selected
 
 
-def restrict(groups, cases):
+def restrict(groups, cases, *, source_only=False):
     """Apply a named subset only after checking the whole topic and comparison."""
     if not isinstance(cases, (tuple, list)) or not all(isinstance(key, str) for key in cases):
         raise Halt('expected registered implementation cases')
     if not cases:
         return groups
     keys = set(cases)
+    if source_only:
+        for owner in (set(cases) & regions.REGIONS.keys()) - groups.keys():
+            children = {key for key in groups if regions.parent(key) == owner}
+            if children:
+                keys.remove(owner)
+                keys.update(children)
     if not keys <= groups.keys():
         raise Halt('expected ready implementation cases within the selected scope')
     return {key: group for key, group in groups.items() if key in keys}
@@ -326,20 +359,25 @@ def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(
     # History compares availability for whole topics. Keep those semantics
     # for both revisions so --since never resends an unchanged sibling.
     named = cases if source_only and since is None and not prior else ()
-    groups, issues = available(revision, rows, topics, cases=named)
+    bindings = {}
+    groups, issues = available(revision, rows, topics, cases=named, source_only=source_only, bindings=bindings)
     if not groups:
         raise Halt(next(iter(issues.values())))
-    groups = restrict(select_inputs(groups, revision, rows, since, prior, unchanged=unchanged), cases)
+    groups = restrict(select_inputs(groups, revision, rows, since, prior, unchanged=unchanged), cases,
+                      source_only=source_only)
     if not groups:
         raise Halt('no changed implementation inputs')
     scripts = [Path(f).read_text() for f in (
         __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
-    callers = {key: CALLERS[key] for key in groups if key in CALLERS}
-    keys = sorted(groups) if cases or prior else ()
+    callers = {key: CALLERS[regions.parent(key)] for key in groups if regions.parent(key) in CALLERS}
+    bounds = {key: bindings[key] for key in groups if key in bindings}
+    keys = sorted(groups) if cases or prior or bounds else ()
     base = architecture_base(revision, BASE)
     signature = [scripts, CONTRACT, groups, callers, base, since, keys]
     if source_only:
         signature.append('source-only')
+        if bounds:
+            signature.extend([Path(regions.__file__).read_text(), bounds])
     contract = identity(signature)
     owners = Counter(row[0] for row in groups.values())
     if workload is not None:
@@ -395,7 +433,10 @@ def read_blobs(index, *, limit=None):
 
 def linked_contracts(revision, groups):
     """Only current specification lines that link directly to a unit's production files."""
-    owners = {path: key for key, (_, _, paths) in groups.items() for path in paths}
+    owners = defaultdict(set)
+    for key, (_, _, paths) in groups.items():
+        for path in paths:
+            owners[path].add(key)
     lines = {key: [] for key in groups}
     documents = {}
     for record in git(N, 'ls-tree', '-r', revision, '--', 'docs/specs').splitlines():
@@ -405,13 +446,13 @@ def linked_contracts(revision, groups):
     for doc, data in read_blobs(documents).items():
         for line in data.decode('utf-8', errors='replace').splitlines():
             paths = re.findall(r'\]\(\.\./\.\./([^:#)\s]+)(?:(?:::|#)[^)\s]+)?\)', line)
-            for key in {owners[path] for path in paths if path in owners}:
+            for key in {key for path in paths for key in owners.get(path, ())}:
                 lines[key].append(f'{doc} {line}')
     return lines
 
 
 def caller_paths(groups):
-    return set(source_paths({path for key in groups for path, _ in CALLERS.get(key, ())}))
+    return set(source_paths({path for key in groups for path, _ in CALLERS.get(regions.parent(key), ())}))
 
 
 def caller_text(revision, groups):
@@ -478,14 +519,24 @@ def excerpt(text, anchor):
 def context(p, *, coverage=None):
     rows = {r['id']: r for r in catalog(N, p.revision)}
     jobs = {}
-    eligible = changed(selected(rows.values(), p.topics), p.revision, rows.values(), p.since)
-    groups = restrict(eligible, p.cases)
+    if p.source_only:
+        candidates, _ = available(p.revision, rows.values(), p.topics,
+                                  cases=p.cases if p.since is None else (), source_only=True)
+    else:
+        candidates = selected(rows.values(), p.topics)
+    eligible = changed(candidates, p.revision, rows.values(), p.since)
+    groups = restrict(eligible, p.cases, source_only=p.source_only)
     contracts = linked_contracts(p.revision, groups)
     callers = caller_text(p.revision, groups)
     paths = {path for _, _, files in groups.values() for path in files}
-    pinned = read_blobs({path: oid for path, (oid, _) in blob_index(p.revision, paths).items()})
+    index = blob_index(p.revision, paths)
+    pinned = read_blobs({path: oid for path, (oid, _) in index.items()})
     for key, (topic, goal, paths) in groups.items():
-        source = read_source(N, paths)
+        if p.source_only and key in regions.PARENTS:
+            path, = paths
+            source = regions.RegionSource(N, key, path, index[path][0], pinned[path])
+        else:
+            source = read_source(N, paths)
         # A clean index alone cannot prove the contents of an ignored or filtered file.
         for path, text in source.items():
             if pinned[path] != text.encode():
@@ -505,7 +556,7 @@ def context(p, *, coverage=None):
                 brief += notes
                 room -= len(notes.encode())
                 spec_count = len(contracts[key])
-        refs = CALLERS.get(key, ())
+        refs = CALLERS.get(regions.parent(key), ())
         # Charge the shared instruction only when the first complete quote fits.
         header = '\n相邻生产代码摘录'
         previous = None
@@ -532,6 +583,8 @@ def context(p, *, coverage=None):
             coverage[key] = dict(bytes_left=room, files=len(source), spec_lines=len(contracts[key]),
                                  spec_included=spec_count, callers=len(refs),
                                  callers_included=len(refs)-len(skipped), skipped=skipped)
+            if isinstance(source, regions.RegionSource):
+                coverage[key].update(blob=source.blob, editable_lines=source.ranges())
         jobs[key] = topic, row['risk'], brief, source
     snapshot(p.revision)
     return jobs
@@ -550,7 +603,8 @@ def prompt(job, *, compact=False):
             '仅 implement 附有序 edits 数组(1-10项) {"file":"可编辑相对路径","old":"唯一短原文","new":"完整替换"}。'
             'old/new 非空，保留缩进换行，每对共限4500字符。'
             f'JSON 含键、标点、转义限{DRAFT_LIMIT}字符。\n'
-            + '\n'.join(f'可编辑文件 {path}\n{text}' for path, text in source.items()))
+            + (source.visible() if isinstance(source, regions.RegionSource) else
+               '\n'.join(f'可编辑文件 {path}\n{text}' for path, text in source.items())))
 
 
 def validate(answer, source):
@@ -575,7 +629,10 @@ def checked_changes(answer, source):
         if not isinstance(items, list) or any(not isinstance(i, dict) or set(i) != {'file','old','new'} for i in items):
             raise Invalid('expected exact replacements')
         try:
-            return exact_replacements(source, items)
+            changes = exact_replacements(source, items)
+            if isinstance(source, regions.RegionSource):
+                source.check(items)
+            return changes
         except Invalid:
             # Never leak a failed anchor into the station log.
             raise Invalid('invalid implementation replacements') from None
