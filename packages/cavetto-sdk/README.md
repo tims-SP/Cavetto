@@ -564,7 +564,18 @@ mount(FeedCheck);
 
 此接口每次只读取用户选择的一份本地文件。扩展名必须是 .xml、.rss 或 .atom，包含 BOM 的原始大小上限为 2 MiB。内容需为宿主支持的 RSS 或 Atom，包含 1 至 64 篇正文非空的文章。每个标题最多 1024 个 Unicode 标量。宿主不会抓取链接，应用无法指定来源路径，也拿不到文件名、路径或长期读取权。请核对对话框中的应用身份。已经授权的应用可以使用选中的文本，只向信任的应用提供该文档。
 
-请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。正式 Web 发布与其他平台的支持状态由相应宿主决定。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
+请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
+
+### 在正式 Web 站点选择订阅文件
+
+使用安全上下文打开站点。安装声明 `file.picker` 的签名应用。新安装和更新后的版本默认阻止订阅请求，试运行不开放选择器。`storage.app` 与此权限相互独立。
+
+1. 关闭应用，进入 **Settings → Privacy & security → Feed requests**，在对应的应用行选择 **Check access** 或 **Refresh access**。
+2. 核对应用 ID、版本及发布者指纹，选择 **Allow feed requests → Confirm access**。取消确认会保留原设置。
+3. 打开应用，直接激活示例按钮。在站点的确认框中核对接收应用，选择 **Choose file…** 后在浏览器中选取 `example.atom`。每份文件都需要重新确认和选择。
+4. 要阻止后续请求，关闭应用，回到同一设置页，再次选择 **Check access** 或 **Refresh access**，然后选择 **Block feed requests → Confirm block**。
+
+站点在本地检查 UTF-8 编码及订阅格式。若站点提示不支持，请核对当前应用的安装记录、浏览器的用户激活支持和站点的正式 Worker 版本。
 
 ### 同一份源码在六端的选择边界
 
@@ -578,7 +589,7 @@ mount(FeedCheck);
 | Android | 计划通过系统文件选择界面的 ACTION_OPEN_DOCUMENT 取得临时内容 URI，在后台对 ContentResolver 流执行限长读取。 | 尚未接入，待设备验收。 |
 | iOS | 计划通过 UIDocumentPickerViewController 选择单一文档，按需协调读取并及时释放系统授予的访问范围。 | 尚未接入，待设备验收。 |
 | Web Preview | 预览页校验可信激活，提示接收应用，确认后打开浏览器文件选择器。本机开发桥校验内容和授权，再向当前 Worker 交付结果。 | 已用 Chromium 和 WASI 验证授权、取消、受控文件选择、异常与重载。自动化通过浏览器文件选择接口提供测试内容。 |
-| Web 正式产品 | 正式页面需要自己的用户确认、读取和格式校验，不能依赖开发桥的控制权限。 | 尚未交付，Web Preview 的结果不计为正式 Web 验收。 |
+| Web 正式产品 | 签名应用经用户授权后可发起请求。站点确认接收方、读取文件并在本地解析，交付前再次核对安装版本与权限。 | 已完成源码接线及静态复核，正式站点的浏览器交互待验证。 |
 
 宿主未接入时请处理 UNSUPPORTED_CAPABILITY 或 DENIED。不要请求更广泛的文件系统权限作为替代。键盘操作和可访问名称的检查不代表已完成读屏器或真机验收。
 
