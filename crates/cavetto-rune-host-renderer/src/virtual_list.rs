@@ -30,6 +30,7 @@ const MAX_EXTRA: usize = 64;
 pub(super) struct Windows {
     producer: Option<SceneProducer>,
     generation: u64,
+    root_replacements: u64,
     lists: BTreeMap<u64, Window>,
     // Only changed requests participate in the next draw, never all logical rows.
     pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
@@ -154,6 +155,13 @@ impl Windows {
         let pending = self.pending.get_mut();
         pending.clear();
         if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
+            // An independent root can reuse the same generation and viewport.
+            // Keep its inner track distinct even across multiple publications.
+            self.root_replacements = if self.generation == generation && self.producer.is_some() {
+                self.root_replacements.wrapping_add(1)
+            } else {
+                0
+            };
             self.lists.clear();
             self.retry_frame.set(false);
             // Retire callbacks still registered with an earlier owner.

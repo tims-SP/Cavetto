@@ -45,7 +45,8 @@ impl Rows {
         // A changed row metric may leave the scroll maximum unchanged. Rebind
         // the track in that case, but keep its key across provider refills.
         let key = format!(
-            "{key}-{}-{}-{}",
+            "{key}-{}-{}-{}-{}",
+            view.lists.root_replacements,
             self.count,
             self.height.to_bits(),
             padding_top.to_bits()
@@ -103,14 +104,17 @@ impl Rows {
         // Rune reports the first viewport and geometry changes. A new
         // subscription or row extent can remount the track without moving
         // that viewport, in which case we still need its live position.
-        let Some(window) = view.lists.lists.get(&self.id) else {
+        let window = view.lists.lists.get(&self.id);
+        // A replacement root has no old window, but Rune may still have the
+        // viewport's last scroll report. Its new track needs a fresh read.
+        if window.is_none() && view.lists.root_replacements == 0 {
             return items;
-        };
+        }
         let pending_jump = view
             .scene
             .node(self.id)
             .and_then(|node| self.jump(node))
-            .filter(|index| Some(*index) != window.applied_jump);
+            .filter(|index| Some(*index) != window.and_then(|w| w.applied_jump));
         let generation = view.generation;
         let source = view.scene.clone();
         items.on_mount_any(move |tx| {
