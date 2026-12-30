@@ -1,6 +1,8 @@
 //! Stateful codecs belong to one Node task authority. Only the current write
 //! owns the codec itself. Closing a busy slot cancels its remaining work without
 //! waiting on CPU-bound compression from the JS thread.
+mod brotli_stream;
+use self::brotli_stream::Brotli;
 use super::{body, empty, TaskResult, MAX_BINARY, MAX_TASKS};
 use serde_json::{json, Value};
 use std::{
@@ -139,6 +141,7 @@ impl Budget {
 }
 
 enum Codec {
+    Brotli(Brotli),
     ZstdEncoder(raw::Encoder<'static>),
     ZstdDecoder {
         decoder: raw::Decoder<'static>,
@@ -161,6 +164,11 @@ impl Stream {
             cancelled: Arc::default(),
         };
         let codec = match args[0].as_str() {
+            Some("brotliCompress") if (-1..=11).contains(&level) => {
+                let quality = if level == -1 { 4 } else { level as u32 };
+                Codec::Brotli(Brotli::new(Some(quality), dictionary))
+            }
+            Some("brotliDecompress") if level == -1 => Codec::Brotli(Brotli::new(None, dictionary)),
             Some("zstdCompress") if dictionary.is_empty() && (-1..=22).contains(&level) => {
                 let mut encoder = raw::Encoder::new(if level == -1 { 3 } else { level as i32 })
                     .map_err(|_| ENCODE)?;
@@ -193,6 +201,7 @@ impl Stream {
             .ok_or("EFBIG: codec input budget")?;
         let mut result = Vec::new();
         match &mut self.codec {
+            Codec::Brotli(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
             Codec::ZstdEncoder(encoder) => {
                 zstd_encode(encoder, input, flush, &mut self.budget, &mut result)?
             }
