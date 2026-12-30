@@ -65,7 +65,7 @@ const matchers = {
 type Serializer = (value:unknown)=>unknown;
 type SnapshotOptions = {serializers?:Serializer[]};
 let defaults:Serializer[] = [value=>JSON.stringify(value,null,2)];
-let resolveFile:(path:string|undefined)=>string|undefined = file=>file && file+".snapshot";
+let resolveFile:(path:string|undefined)=>string|undefined = file=>typeof file==="string" ? file+".snapshot" : file;
 const counts = new Map<string,number>();
 function validateSerializers(fns:Serializer[],name:string) {
   if (!Array.isArray(fns)) invalid(name,"an instance of Array",fns);
@@ -88,12 +88,25 @@ function read(file:string) {
   try { return process.getBuiltinModule("fs").readFileSync(file,"utf8"); }
   catch (error) { return state(`Cannot read snapshot file '${file}.'`,file,error); }
 }
-function serialize(value:unknown,opts:SnapshotOptions) {
+function snapshotSerializers(opts:SnapshotOptions) {
   if (!opts || typeof opts!=="object" || Array.isArray(opts)) invalid("options","of type object",opts);
   const {serializers=defaults}=opts;
   validateSerializers(serializers,"options.serializers");
-  try { return serializers.reduce<unknown>((v,fn)=>fn(v),value); }
-  catch (cause) { return state("Cannot serialize snapshot",undefined,cause); }
+  return serializers;
+}
+function serialize(input:unknown,serializers:Serializer[],escape:boolean) {
+  try {
+    let value=input;
+    for (let i=0;i<serializers.length;i++) {
+      const fn=serializers[i]!;
+      value=fn(value);
+    }
+    if (!escape) return value;
+    const encoded=String(value).replaceAll("\\","\\\\").replaceAll("`","\\`").replaceAll("${","\\${");
+    return "\n"+encoded+"\n";
+  } catch (cause) {
+    throw Object.assign(new Error("Invalid state: The provided serializers did not generate a string."),{code:"ERR_INVALID_STATE",input,cause});
+  }
 }
 // Parse only the literal assignment format emitted by Node. Never run the
 // snapshot as a script, even when a resolver returns a user-selected path.
@@ -127,17 +140,18 @@ export function createAssertions(ctx:{fullName:string;filePath:string|undefined}
       }
     },
     snapshot(value:unknown,opts:SnapshotOptions={}) {
+      const serializers=snapshotSerializers(opts);
       const file=resolveFile(ctx.filePath);
-      if (typeof file!=="string") state("Invalid snapshot path",file);
-      const encoded=String(serialize(value,opts)).replaceAll("\\","\\\\").replaceAll("`","\\`").replaceAll("${","\\${");
+      if (typeof file!=="string") throw Object.assign(new Error("Invalid state: Invalid snapshot filename."),{code:"ERR_INVALID_STATE",filename:file});
+      const encoded=serialize(value,serializers,true);
       const key=JSON.stringify([file,ctx.fullName]);
       const n=(counts.get(key)??0)+1;
       counts.set(key,n);
-      assert.strictEqual("\n"+encoded+"\n",lookup(file,ctx.fullName+" "+n));
+      assert.strictEqual(encoded,lookup(file,ctx.fullName+" "+n));
     },
     fileSnapshot(value:unknown,file:string,opts:SnapshotOptions={}) {
       if (typeof file!=="string") invalid("path","of type string",file);
-      assert.strictEqual(serialize(value,opts),read(file));
+      assert.strictEqual(serialize(value,snapshotSerializers(opts),false),read(file));
     },
   };
   const skip=["AssertionError","CallTracker","strict","Assert","options"];
