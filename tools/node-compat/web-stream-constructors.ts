@@ -1,0 +1,89 @@
+// Spec: docs/specs/node-compat.md
+import * as streams from "web-streams-polyfill";
+import {WebControl} from "./web-stream-control.ts";
+
+type State = {control: WebControl; supplied: boolean; pending: boolean};
+const controllers = new WeakMap<object, State>();
+
+// Observe only the public controller operations. A readable close can
+// leave queued chunks, and a writable error can wait for an in-flight
+// operation. In those cases the reader/writer still owns the completion.
+function observe(proto: object, key: "enqueue" | "close" | "error") {
+  const descriptor = Object.getOwnPropertyDescriptor(proto, key)!;
+  const method = {
+    [key](this: object, ...args: unknown[]) {
+      const result = Reflect.apply(descriptor.value, this, args);
+      const state = controllers.get(this);
+      if (state) {
+        if (key === "enqueue") state.supplied = true;
+        else if (key === "close" ? !state.supplied : !state.pending) state.control.complete();
+      }
+      return result;
+    },
+  }[key];
+  Object.defineProperty(method, "length", {value: descriptor.value.length, configurable: true});
+  Object.defineProperty(proto, key, {...descriptor, value: method});
+  return method;
+}
+
+for (const {prototype} of [streams.ReadableByteStreamController, streams.ReadableStreamDefaultController]) {
+  observe(prototype, "enqueue");
+  observe(prototype, "close");
+}
+observe(streams.ReadableByteStreamController.prototype, "error");
+const failReadable = observe(streams.ReadableStreamDefaultController.prototype, "error");
+const failWritable = observe(streams.WritableStreamDefaultController.prototype, "error");
+
+function object(value: unknown): value is object {
+  return value !== null && (typeof value === "object" || typeof value === "function");
+}
+
+function expose<T extends typeof streams.ReadableStream | typeof streams.WritableStream>(
+  provider: T, writable: boolean,
+) {
+  const methods = writable ? ["start", "write", "close", "abort"] : ["start", "pull", "cancel"];
+  const fail = writable ? failWritable : failReadable;
+  const ctor = new Proxy(provider, {
+    construct(target, args: unknown[], newTarget) {
+      const source = args[0] === undefined ? {} : args[0];
+      if (!object(source)) return Reflect.construct(target, args, newTarget);
+      let state: State;
+      // A separate dictionary also works with frozen sources. Let the
+      // provider request and validate members in its original Web IDL order.
+      const dictionary = Object.create(null);
+      for (const key of writable ? [...methods, "type"] : [...methods, "type", "autoAllocateChunkSize"]) {
+        Object.defineProperty(dictionary, key, {get() {
+          const callback = Reflect.get(source, key, source);
+          if (!methods.includes(key)) return callback;
+          if (typeof callback !== "function" &&
+            !(callback === undefined && (key === "start" || key === "cancel"))) return callback;
+          return (...values: unknown[]) => {
+            if (key === "start") {
+              const controller = values[0] as object;
+              const bytes = !writable && controller instanceof streams.ReadableByteStreamController;
+              const control = new WebControl(bytes ? undefined : error => fail.call(controller, error));
+              state = {control, supplied: false, pending: false};
+              controllers.set(controller, state);
+            }
+            if (key === "cancel") state.control.complete();
+            if (writable) state.pending = true;
+            const result = callback === undefined ? undefined : Reflect.apply(callback, source, values);
+            // Do not probe a thenable or change the promise returned to
+            // the provider. A later operation or closed observes settlement.
+            if (writable) state.pending = object(result);
+            return result;
+          };
+        }});
+      }
+      args[0] = dictionary;
+      const result = Reflect.construct(target, args, newTarget);
+      return state!.control.bind(result);
+    },
+  });
+  // Keep global, stream/web, and instance constructor identities aligned.
+  Object.defineProperty(provider.prototype, "constructor", {value: ctor});
+  return ctor;
+}
+
+export const ReadableStream = expose(streams.ReadableStream, false);
+export const WritableStream = expose(streams.WritableStream, true);
