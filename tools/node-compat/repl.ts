@@ -95,6 +95,7 @@ export class REPLServer extends Interface {
   #sequence = 0;
   #historyFile: ReplHistoryFile | undefined;
   #historyPaused = false;
+  #closing = false;
   last: unknown = undefined;
   underscoreAssigned = false;
   lastError: unknown = undefined;
@@ -321,7 +322,7 @@ export class REPLServer extends Interface {
     this.removeHistoryDuplicates = next.removeHistoryDuplicates;
     if (!ready) return this.#resumeHistory();
     const path = typeof options.filePath === "string" ? options.filePath.trim() : options.filePath;
-    if (__CAVETTO_WEB__ || path === "" || this.closed) {
+    if (__CAVETTO_WEB__ || path === "" || this.closed || this.#closing) {
       this.#resumeHistory();
       return ready(null, this);
     }
@@ -360,7 +361,21 @@ export class REPLServer extends Interface {
     file?.close();
   }
   override close() {
+    if (this.closed || this.#closing) return;
+    this.#closing = true;
     this.#historyPaused = false;
+    const file = this.#historyFile;
+    if (this.terminal && file?.isFlushing) {
+      this.#historyFile = undefined;
+      file.close(failed => {
+        try {
+          if (!failed) this.emit("flushHistory");
+        } finally {
+          super.close();
+        }
+      });
+      return;
+    }
     this.#stopHistory();
     super.close();
   }

@@ -11,6 +11,7 @@ export class ReplHistoryFile {
   #loaded = false;
   #closed = false;
   #writing = false;
+  #finished: ((failed: boolean) => void) | undefined;
   #timer: NodeJS.Timeout | undefined;
   #pending: string[] | undefined;
   readonly #notify: (failed: boolean) => void;
@@ -65,10 +66,15 @@ export class ReplHistoryFile {
     }
   }
 
+  get isFlushing() {
+    return this.#writing || this.#pending !== undefined;
+  }
+
   async #flush() {
     const file = this.#file;
     if (!file || this.#writing) return;
     this.#writing = true;
+    let failed = false;
     try {
       // Coalesce input received during a write without overlapping writes.
       while (this.#pending && !this.#timer) {
@@ -85,11 +91,12 @@ export class ReplHistoryFile {
         await file.truncate(offset);
       }
     } catch {
+      failed = true;
       this.#failed();
       return;
     } finally {
       this.#writing = false;
-      if (this.#closed) this.#release();
+      if (this.#closed) this.#release(failed);
     }
     if (!this.#closed && !this.#pending) process.nextTick(this.#notify, false);
   }
@@ -101,15 +108,20 @@ export class ReplHistoryFile {
     process.nextTick(this.#notify, true);
   }
 
-  #release() {
+  #release(failed = false) {
     const file = this.#file;
+    const finished = this.#finished;
     this.#file = undefined;
+    this.#finished = undefined;
+    this.#pending = undefined;
     if (file) void file.close().catch(() => {});
+    if (finished) process.nextTick(finished, failed);
   }
 
-  close() {
+  close(finished?: (failed: boolean) => void) {
     if (this.#closed) return;
     this.#closed = true;
+    this.#finished = finished;
     clearTimeout(this.#timer);
     this.#timer = undefined;
     if (this.#writing) return;
