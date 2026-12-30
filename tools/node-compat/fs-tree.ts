@@ -172,7 +172,7 @@ function *copy(
       ? (yield copyAt(file,()=>io.copyStat(inputPath,true))) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
     if (process.platform==="linux" && target==="") throw failure("ENOENT",target);
-    if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+    if (!source.isDirectory() && within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isSymbolicLink()) {
       // The provider pins both parents and the link before creating any
       // destination. Do not run mkdir, stat of the referent, or unlink here.
@@ -188,9 +188,10 @@ function *copy(
     if (destEntry && !existing) throw failure("ENOTSUP",target);
     if (identical(existing,source)) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isDirectory()) {
-      if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       if (destEntry?.isSymbolicLink() && !opt.dereference) throw failure("ENOTSUP",target);
       if (existing && !existing.isDirectory()) throw failure("ERR_FS_CP_DIR_TO_NON_DIR",target);
+      if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
+      if (!opt.recursive) throw failure("ERR_FS_EISDIR",file);
       // The chain is per traversal branch. Sibling aliases are independent,
       // but a link back to a source ancestor would otherwise expand forever.
       for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
