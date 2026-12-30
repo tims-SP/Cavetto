@@ -42,6 +42,31 @@ fn control(node: u64, action: &str) -> Value {
 }
 
 #[test]
+fn image_clip_requires_the_unique_owner() {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "image", ""]),
+            json!(["attr", 2, "id", "hero"]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "image", ""]),
+            json!(["attr", 3, "id", "other"]),
+            json!(["insert", 1, 3, null]),
+        ])
+        .unwrap();
+    let targets = ClipTargets::default();
+    assert!(targets.supports(&scene, Some(2), "hero"));
+    assert!(!targets.supports(&scene, Some(3), "hero"));
+    scene
+        .apply_batch(&[json!(["attr", 3, "id", "hero"])])
+        .unwrap();
+    let targets = ClipTargets::default();
+    assert!(!targets.supports(&scene, Some(2), "hero"));
+    assert!(!targets.supports(&scene, Some(3), "hero"));
+}
+
+#[test]
 fn rejected_clip_cannot_displace_a_live_track_or_completed_fill() {
     for channel in ["clip_rect", "width"] {
         let mut scene = panels();

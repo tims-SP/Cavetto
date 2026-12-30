@@ -254,6 +254,121 @@ fn update_paint(rt: &mut Runtime<RuneView>, batch: &[Value]) {
 }
 
 #[test]
+fn standalone_label_clip_checks_both_press_points_and_cancel() {
+    let (mut rt, clicks) = build_named("label", json!([]));
+    update_paint(
+        &mut rt,
+        &[
+            json!(["attr", 3, "label", "Standalone label"]),
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+        ],
+    );
+    assert_standalone_clip(rt, clicks, false);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn standalone_image_clip_checks_pixels_both_press_points_and_cancel() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let png = rune::FramePixels {
+        width: 2,
+        height: 1,
+        scale: 1.,
+        rgba: [255u8, 0, 0, 255].repeat(2).into(),
+    }
+    .to_png()
+    .expect("encode test image");
+    let uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
+    let (mut rt, clicks) = build_named("image", json!([]));
+    update_paint(
+        &mut rt,
+        &[
+            json!(["attr", 3, "src", uri]),
+            json!(["attr", 3, "fit", "fill"]),
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+        ],
+    );
+    rt.state.images.settle_offscreen();
+    if rt.state.images.completed() {
+        rt.update(|_, tx| tx.instant());
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+    }
+    assert_standalone_clip(rt, clicks, true);
+}
+
+fn assert_standalone_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, image: bool) {
+    let outside = [8., 8.];
+    let inside = [24., 8.];
+    let left = [14., 8.];
+    let right = [18., 8.];
+    let check_pixels = |rt: &mut Runtime<RuneView>, clipped: bool| {
+        if image {
+            let frame = pixels(rt);
+            for x in [8, 14, 18, 24, 78, 82] {
+                let expected = if clipped && !(16..80).contains(&x) {
+                    [255, 255, 255]
+                } else {
+                    [255, 0, 0]
+                };
+                assert_eq!(rgb(&frame, x, 8), expected, "x={x}, clipped={clipped}");
+            }
+        }
+    };
+    check_pixels(&mut rt, false);
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[3]);
+    assert_paint_press(&mut rt, &clicks, inside, inside, &[3]);
+    assert_paint_press(&mut rt, &clicks, left, left, &[3]);
+    assert_paint_press(&mut rt, &clicks, right, right, &[3]);
+    let rect = |x: u32| json!({"kind":"clip_rect","x":x,"y":0,"width":64,"height":40});
+    update_paint(
+        &mut rt,
+        &[json!(["motion",3,{"op":"submit_track","track":{
+            "track_id":"label-clip","identity":{"scene_id":"main","element_id":"painting"},
+            "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+            "from":rect(12),"to":rect(20)
+        }}])],
+    );
+    rt.update(|view, tx| {
+        view.motion().lock().advance_ms(100.);
+        view.refresh(true);
+        tx.instant();
+    });
+    rt.frame(0.);
+    crate::frame_drawn(&rt);
+    let view = &rt.state;
+    assert!(view
+        .stream
+        .has_clip_rect(&view.scene, view.scene.node(3).unwrap()));
+    check_pixels(&mut rt, true);
+    assert_paint_press(&mut rt, &clicks, left, left, &[]);
+    assert_paint_press(&mut rt, &clicks, right, right, &[3]);
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[]);
+    assert_paint_press(&mut rt, &clicks, outside, inside, &[]);
+    assert_paint_press(&mut rt, &clicks, inside, outside, &[]);
+    assert_paint_press(&mut rt, &clicks, inside, inside, &[3]);
+
+    rt.pointer_down(outside[0], outside[1]);
+    rt.frame(0.);
+    assert!(clicks.0.lock().is_empty());
+    update_paint(
+        &mut rt,
+        &[json!(["motion",3,{"op":"control_track","track_id":"label-clip","action":"cancel"}])],
+    );
+    check_pixels(&mut rt, false);
+    let view = &rt.state;
+    assert!(!view
+        .stream
+        .has_clip_rect(&view.scene, view.scene.node(3).unwrap()));
+    rt.pointer_up(outside[0], outside[1]);
+    rt.frame(0.);
+    assert!(clicks.0.lock().is_empty());
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[3]);
+}
+
+#[test]
 fn translated_chart_never_adopts_a_press_from_outside_or_a_retired_listener() {
     let (mut rt, clicks) = clipped_paint("chart", 80, 60);
     update_paint(
