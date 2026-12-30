@@ -87,14 +87,17 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
             : "Open the Cavetto desktop app to check installed packages."}
         </label>
       </Show>
-      <Show when={focused()}>
+      <Show when={details()?.focused && details()} keyed>
         {selection => (
           <column minWidth={0} gap={6}>
             <row>
-              <Action id="apps-back" compact onClick={() => setDetails(undefined)}>Back to results</Action>
+              <Action id="apps-back" compact onClick={() => {
+                flush();
+                if (details() === selection) setDetails(undefined);
+              }}>Back to results</Action>
             </row>
             <label id="apps-focus" width="full" color={theme().ink} fontSize={14}>
-              {"Selected · " + selection().id + " · v" + selection().version}
+              {"Selected · " + selection.app.id + " · v" + selection.app.version}
             </label>
             <Show when={!matching().length && !props.state.workspace?.catalogLoading}>
               <label id="apps-missing" role="status" color={theme().warn}>
@@ -116,13 +119,19 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
           <Input id="apps-search" theme={theme().name} name="Find installed apps"
             placeholder="Find by name, app ID or capability"
             value={query()} onInput={value => setQuery(value)} />
-          <Show when={canClearSearch()}>
-            <row>
-              <Action id="apps-clear-search" compact onClick={() => {
-                flush();
-                if (canClearSearch()) setQuery("");
-              }}>Clear search</Action>
-            </row>
+          <Show when={canClearSearch() && query()} keyed>
+            {term => {
+              let live = true;
+              onCleanup(() => { live = false; });
+              return (
+                <row>
+                  <Action id="apps-clear-search" compact onClick={() => {
+                    flush();
+                    if (live && query() === term && canClearSearch()) setQuery("");
+                  }}>Clear search</Action>
+                </row>
+              );
+            }}
           </Show>
         </Show>
         <Show when={!focused() && !matching().length && !props.state.workspace?.catalogLoading}>
@@ -349,6 +358,8 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
       </Show>
       <For each={visibleLinks()}>
         {(link: Connection) => {
+          let live = true;
+          onCleanup(() => { live = false; });
           const collect = link.capability !== "save";
           const books = link.capability === "books_collect";
           const editing = link.capability === "board_edit";
@@ -379,7 +390,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
           }
           function ask(change: "allow" | "confirm" | "revoke") {
             flush();
-            if (!mounted || !visibleLinks().includes(link)) return;
+            if (!mounted || !live || !visibleLinks().includes(link)) return;
             if (change === "revoke") {
               if (!revokeLabel()) return;
             } else if (!canChange() || link.allowed || (change === "confirm" ? !link.confirming : link.confirming)) return;
@@ -453,7 +464,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                   <row gap={8} flexWrap={true}>
                     <Action id={prefix + "cancel"} onClick={() => {
                       flush();
-                      if (mounted && visibleLinks().includes(link) && canChange() && link.confirming && decide()) {
+                      if (mounted && live && visibleLinks().includes(link) && canChange() && link.confirming && decide()) {
                         props.request("dismiss_provider_access");
                       }
                     }}>Cancel</Action>
