@@ -21,6 +21,30 @@ export function functionTypes() {
     }
   }
 
+  // Distinguish async (...) => ... from an ordinary method called async.
+  // Their prototypes can be changed independently of their function kind.
+  function arrowAfterParameters(s: string, open: number): boolean | undefined {
+    let depth = 1;
+    let i = open + 1;
+    while (i < s.length) {
+      i = skipTrivia(s, i);
+      const ch = s[i++];
+      if (ch === "(") depth++;
+      if (ch === ")" && --depth === 0) return s.startsWith("=>", skipTrivia(s, i));
+      if (ch === "'" || ch === '"') {
+        while (i < s.length) {
+          const part = s[i++];
+          if (part === ch) break;
+          if (part === "\\") i++;
+        }
+      }
+      // A slash may start a regexp or division. Template substitutions
+      // can contain either. Keep the prototype fallback for those cases.
+      if (ch === "/" || ch === "`") return undefined;
+    }
+    return undefined;
+  }
+
   const classify = (value: unknown): number => {
     if (typeof value !== "function") return 0;
     try {
@@ -28,8 +52,10 @@ export function functionTypes() {
       const async = asyncPrefix.test(s);
       let i = async ? skipTrivia(s, 5) : 0;
       if (async && s.startsWith("=>", i)) return 0;
-      // async() {} is also a legal ordinary method named "async".
-      if (async && s[i] === "(") return getPrototypeOf(value) === asyncProto ? 1 : 0;
+      if (async && s[i] === "(") {
+        const arrow = arrowAfterParameters(s, i) ?? (getPrototypeOf(value) === asyncProto);
+        return arrow ? 1 : 0;
+      }
       if (functionPrefix.test(s.slice(i))) i = skipTrivia(s, i + 8);
       return (async ? 1 : 0) | (s[i] === "*" ? 2 : 0);
     } catch {
