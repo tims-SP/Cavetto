@@ -4424,7 +4424,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (section === "apps" && next !== "apps") builtinAccess?.cancel();
     // A completion observed while away must survive until the next visit.
     if (section === "activity" && next !== section) {
-      if (activityWatch.updated) reminder?.discard();
+      if (activityWatch.updated || activityWatch.review) reminder?.discard();
       delete activityWatch.review;
       activityWatch.updated = false;
       activityWatch.error = false;
