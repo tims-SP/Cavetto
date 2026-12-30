@@ -87,7 +87,7 @@ function browserDecoder(canvas, sink) {
     if (callback != null || (awaitingSeek && presented) || lifetime.signal.aborted) return;
     const handle = video.requestVideoFrameCallback((_, metadata) => {
       // A queued notification can outlive cancellation and its media time.
-      if (callback !== handle) return;
+      if (lifetime.signal.aborted || callback !== handle) return;
       callback = null;
       if (metadata.presentedFrames && !video.paused && Number.isFinite(metadata.mediaTime)) {
         frameSeen = true;
@@ -98,9 +98,10 @@ function browserDecoder(canvas, sink) {
     callback = handle;
   }
   function unobserve() {
-    if (callback != null) video.cancelVideoFrameCallback(callback);
-    if (paintRequest != null) cancelAnimationFrame(paintRequest);
+    const frame = callback, paint = paintRequest;
     paintRequest = callback = null;
+    if (frame != null) optionalOutput(() => video.cancelVideoFrameCallback(frame));
+    if (paint != null) optionalOutput(() => cancelAnimationFrame(paint));
   }
   function seekTo(target) {
     unobserve();
@@ -118,7 +119,7 @@ function browserDecoder(canvas, sink) {
   }
   function nextPaint(run) {
     const handle = requestAnimationFrame(() => {
-      if (paintRequest !== handle) return;
+      if (lifetime.signal.aborted || paintRequest !== handle) return;
       paintRequest = null;
       run();
     });
@@ -265,12 +266,12 @@ function browserDecoder(canvas, sink) {
       decodedAudio:video.webkitAudioDecodedByteCount}),
     close() {
       lifetime.abort();
-      optionalOutput(unobserve);
+      unobserve();
       optionalOutput(() => video.pause());
-      video.removeAttribute("src");
+      optionalOutput(() => video.removeAttribute("src"));
       optionalOutput(() => video.load());
-      video.remove();
-      if (url) URL.revokeObjectURL(url);
+      optionalOutput(() => video.remove());
+      if (url) optionalOutput(() => URL.revokeObjectURL(url));
     },
   };
 }

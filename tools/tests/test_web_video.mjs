@@ -1110,6 +1110,24 @@ test("a queued ending cannot retire a native movie that has sought away", async 
   assert.deepEqual(h.player.take(), {id:"a", status:"Video finished", position:0, save:true});
 });
 
+test("a detached video still releases its object URL when cancellation and DOM cleanup fail", async t => {
+  const h = setup(t, "browser");
+  const released = [];
+  const revoke = URL.revokeObjectURL.bind(URL);
+  t.mock.method(URL, "revokeObjectURL", url => { released.push(url); revoke(url); });
+  await h.play();
+  const {video} = h;
+  video.deliver(0);
+  const late = video.deliver;
+  const detached = () => { throw Error("detached"); };
+  video.cancelVideoFrameCallback = video.removeAttribute = video.remove = detached;
+  h.player.stop();
+  assert.deepEqual(released, [video.src]);
+  assert.equal(video.paused, true);
+  late(1);
+  assert.deepEqual(h.paints, [0]);
+});
+
 test("losing clock and media reporting during shutdown preserves progress and releases the plane", async t => {
   const h = setup(t, "browser");
   let removed = 0, detached = 0;
