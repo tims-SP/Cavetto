@@ -216,6 +216,7 @@ export class Http2ServerResponse extends Stream {
   #finished=false;
   #sendDate=true;
   #ended=false;
+  #ending=false;
   #stream:Http2Stream;
   get finished() { return this.#ended; }
   get stream() { return this.#stream; }
@@ -341,15 +342,15 @@ export class Http2ServerResponse extends Stream {
   flushHeaders() { if(!this.headersSent) this.writeHead(this.statusCode); }
   write(chunk:Uint8Array|string, encoding?:BufferEncoding|Done, cb?:Done) {
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
+    if(this.#ending) {
+      if(cb) process.nextTick(cb,error("ERR_STREAM_WRITE_AFTER_END","write after end"));
+      return false;
+    }
     if(this.stream.closedByUser) {
       if(cb) process.nextTick(cb,error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed"));
       return false;
     }
     if(this.destroyed) return false;
-    if(this.finished) {
-      if(cb) process.nextTick(cb,error("ERR_STREAM_WRITE_AFTER_END","write after end"));
-      return false;
-    }
     this.flushHeaders();
     return this.stream.write(chunk,encoding ?? "utf8",cb);
   }
@@ -359,7 +360,7 @@ export class Http2ServerResponse extends Stream {
     if(this.finished || this.destroyed) { if(cb) process.nextTick(cb); return this; }
     this.flushHeaders();
     if(Object.keys(this.#trailers).length) this.stream.sendTrailers(this.#trailers);
-    this.#ended=true;
+    this.#ending=this.#ended=true;
     if(chunk!==undefined) this.stream.end(chunk,encoding ?? "utf8",cb);
     else this.stream.end(cb);
     return this;
