@@ -52,8 +52,9 @@ function validateOptions(options) {
   if (signal !== undefined && !isAbortSignal(signal)) {
     throw invalidArgType("options.signal", "AbortSignal", signal);
   }
+  const { ref = true } = options;
   if (signal?.aborted) throw abortError(signal);
-  return signal;
+  return { signal, ref };
 }
 
 function validateDelay(delay) {
@@ -65,14 +66,14 @@ function validateDelay(delay) {
 function wait(delay, value, options, immediate) {
   return new Promise((resolve, reject) => {
     if (!immediate) validateDelay(delay);
-    const signal = validateOptions(options);
+    const { signal, ref } = validateOptions(options);
     let removeAbort;
     const finish = () => {
       removeAbort?.();
       resolve(value);
     };
     const handle = immediate ? timers.setImmediate(finish) : timers.setTimeout(finish, delay);
-    if (options.ref === false) handle.unref();
+    if (ref === false) handle.unref();
     const abort = () => {
       handle.close();
       reject(abortError(signal));
@@ -85,7 +86,7 @@ function setImmediate(value, options = {}) { return wait(0, value, options, true
 
 async function* setInterval(delay, value, options = {}) {
   validateDelay(delay);
-  const signal = validateOptions(options);
+  const { signal, ref } = validateOptions(options);
   let pending = 0;
   let resume;
   const interval = timers.setInterval(() => {
@@ -107,7 +108,7 @@ async function* setInterval(delay, value, options = {}) {
     }
   };
   try {
-    if (options.ref === false) interval.unref();
+    if (ref === false) interval.unref();
     if (signal?.aborted) throw abortError(signal);
     if (signal) removeAbort = resistAbort(signal, abort);
     while (!signal?.aborted || pending) {
