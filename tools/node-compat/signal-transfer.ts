@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {AbortController,AbortSignal} from "./abort.ts";
+import {AbortController,AbortSignal,resistantOption,type ResistantOptions} from "./abort.ts";
 import {DomError} from "./dom-exception.ts";
 
 const transferable = new WeakSet<object>();
@@ -34,7 +34,8 @@ function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) 
     const reason = structuredClone(source.reason);
     setImmediate(()=>receiver.abort(reason));
   }
-  source.addEventListener("abort",listener,{once:true});
+  const options: ResistantOptions = {once:true,[resistantOption]:true};
+  source.addEventListener("abort",listener,options);
   watches?.register(target.deref()!,{signal:new WeakRef(source),listener},target);
 }
 function mirror(source:globalThis.AbortSignal) {
