@@ -333,16 +333,14 @@ fn element(
         }
         place(item, &layout)
     };
-    let intrinsic_editor = placement == Some(ClipPlacement::IntrinsicEditor);
-    let frame = if matches!(
-        placement,
-        Some(ClipPlacement::Viewport | ClipPlacement::Editor)
-    ) || (intrinsic_editor && visual.clip_rect.is_some())
-    {
+    let needs_measure =
+        placement == Some(ClipPlacement::IntrinsicEditor) && visual.clip_rect.is_some();
+    let viewport = placement == Some(ClipPlacement::Viewport);
+    let frame = if viewport || placement == Some(ClipPlacement::Editor) || needs_measure {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
         let frame = col().items_stretch().min_w(0.);
-        let mut frame = if intrinsic_editor && category == NodeCategory::Input {
+        let mut frame = if needs_measure && category == NodeCategory::Input {
             // Match Rune's single_line shrink factor and automatic height floor.
             frame.shrink()
         } else {
@@ -350,20 +348,20 @@ fn element(
         };
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
-        } else if intrinsic_editor || placement == Some(ClipPlacement::Editor) {
+        } else if !viewport {
             // Rune floors even a zero flex basis at the padding sum. An
             // absolute child pins to the padding box, so the window still
             // starts at (0, 0) and text receives its inset only once.
             frame = layout_padding(frame, &layout);
         }
         frame = place_node(frame);
-        if !projecting && placement == Some(ClipPlacement::Viewport) {
-            frame = frame.key(format!("viewport-{}", node_key(view.generation, id)));
+        if !projecting && viewport {
+            frame = frame.key(rounded_clip::viewport_key(view.generation, id));
         }
         if let Some(transform) = visual.transform_2d.take() {
             frame = subtree_transform(view, frame, transform);
         }
-        if placement == Some(ClipPlacement::Viewport) {
+        if viewport {
             el = el.grow(1.).shrink().min_w(0.).min_h(0.);
             if category != NodeCategory::VirtualList
                 && !matches!(layout.height, Some(LengthValue::Px(_)))
@@ -437,10 +435,13 @@ fn element(
             el = input::overlay(view, node, el, &spec);
         }
     }
-    if intrinsic_editor || placement == Some(ClipPlacement::Editor) {
-        let key = format!("viewport-{}", node_key(view.generation, id));
+    if matches!(
+        placement,
+        Some(ClipPlacement::Editor | ClipPlacement::IntrinsicEditor)
+    ) {
+        let key = rounded_clip::viewport_key(view.generation, id);
         let mut editor = rounded_clip::editor(frame, el, key, &layout, visual.clip_rect);
-        if intrinsic_editor && visual.clip_rect.is_some() {
+        if needs_measure {
             // Keep the editable subtree first on every frame.
             editor = editor.child(input::measure_field(view, node, font.style()));
         }

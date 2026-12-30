@@ -306,10 +306,20 @@ fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
     (left..left + w).contains(&x) && (top..top + h).contains(&y)
 }
 
+pub(super) fn viewport_key(generation: u64, id: u64) -> String {
+    format!("viewport-{}", node_key(generation, id))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipSpace {
+    Element(u64),
+    Viewport(u64),
+}
+
 fn clip_masks(
     view: &RuneView,
     id: u64,
-) -> impl Iterator<Item = (u64, [f32; 4], Option<[f32; 4]>)> + '_ {
+) -> impl Iterator<Item = (ClipSpace, [f32; 4], Option<[f32; 4]>)> + '_ {
     std::iter::successors(view.scene.node(id), |node| {
         // A portal leaves the invoking component's clip stack.
         if NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope {
@@ -339,9 +349,23 @@ fn clip_masks(
         } else {
             [0.; 4]
         };
-        let rect = motion_clip(placement, visual.clip_rect);
-        (rect.is_some() || clips_bounds).then_some((node.id, corners, rect))
+        let mut rect = motion_clip(placement, visual.clip_rect);
+        if rect.is_none() && !clips_bounds {
+            return None;
+        }
+        // The scrolling element keeps its own bounds and rounded corners.
+        // Padding may force those bounds beyond the outer viewport where
+        // the animated mask is painted. Pick each in its own local space.
+        let viewport = if placement == Some(ClipPlacement::Viewport) {
+            rect.take()
+                .map(|bounds| (ClipSpace::Viewport(node.id), [0.; 4], Some(bounds)))
+        } else {
+            None
+        };
+        let element = (ClipSpace::Element(node.id), corners, rect);
+        Some(std::iter::once(element).chain(viewport))
     })
+    .flatten()
 }
 
 // A label can take hover inside a button. A different control, another
@@ -427,7 +451,10 @@ pub(crate) fn check_rounded_clips(
     let generation = view.generation;
     let mut masks = Vec::new();
     for geometry @ (mask, _, _) in clip_masks(view, id) {
-        let key = node_key(generation, mask);
+        let key = match mask {
+            ClipSpace::Element(id) => node_key(generation, id),
+            ClipSpace::Viewport(id) => viewport_key(generation, id),
+        };
         // Picked::rect is a transformed window box. Pair Picked::local with
         // the untransformed size from the same frame instead.
         let size = Rc::new(Cell::new(None));
