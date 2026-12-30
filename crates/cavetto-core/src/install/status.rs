@@ -209,6 +209,9 @@ impl Core {
             }
         }
         list.sort_by(|a, b| a.id.cmp(&b.id));
+        // An open iterator can survive removal of the store or its lock.
+        // Never present a lost store as a list of broken individual apps.
+        self.store.inventory_root()?;
         Ok(list)
     }
 
