@@ -8,6 +8,7 @@ const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
 const {readArgs}=require('./fs-read-args.cjs');
+const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
 const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
@@ -153,11 +154,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const attached=new WeakSet();
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=0;#finishClose;
-   #webUsed=false;#stopWeb;
    static { require("./file-transfer.ts").registerFiles({
      fd(value) {
        if (!value || typeof value !== "object" || !(#fd in value)) return undefined;
-       if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || value.#stopWeb || attached.has(value)) return -1;
+       if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || activeFileStream(value) || attached.has(value)) return -1;
        return value.#fd;
      },
      move(value) {
@@ -216,72 +216,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      return new Interface({input:this.createReadStream(options),crlfDelay:Infinity});
    }
    readableWebStream(options={}){
-     const invalid=state=>Object.assign(Error('Invalid state: The FileHandle is '+state),
-       {code:'ERR_INVALID_STATE'});
-     if(this.#fd<0)throw invalid('closed');
-     if(this.#closePromise)throw invalid('closing');
-     if(this.#webUsed)throw invalid('locked');
-     this.#webUsed=true;
-     const {invalidType}=require('./module-errors.ts');
-     if(!options||typeof options!=='object'||Array.isArray(options))
-       throw invalidType('options','object',options);
-     const {type='bytes',autoClose=false}=options;
-     if(typeof autoClose!=='boolean')throw invalidType('options.autoClose','boolean',autoClose);
-     if(type!=='bytes')process.emitWarning(
-       'A non-"bytes" options.type has no effect. A byte-oriented steam is always created.',
-       'ExperimentalWarning');
-     const {ReadableStream}=require('./web-streams.ts').streams;
-     const read=this.read.bind(this);
-     // Option getters and an overridden read accessor can close the handle.
-     if(this.#fd<0)throw invalid('closed');
-     if(this.#closePromise)throw invalid('closing');
-     let ended=false;
-     const release=()=>{
-       if(ended)return false;
-       ended=true;
-       this.#stopWeb=undefined;
-       return true;
-     };
-     // A reader may hold the public stream lock. Close via the byte source
-     // so pending default and BYOB reads both see EOF without stream.cancel().
-     const finish=controller=>{
-       if(!release())return false;
-       try{
-         const request=controller.byobRequest;
-         controller.close();
-         request?.respond(0);
-       }catch(error){controller.error(error)}
-       return true;
-     };
-     return new ReadableStream({
-       type:'bytes',autoAllocateChunkSize:16384,
-       start:controller=>{this.#stopWeb=()=>finish(controller)},
-       pull:async controller=>{
-         if(ended)return;
-         try{
-           const request=controller.byobRequest;
-           if(!request)return;
-           const target=request.view;
-           const count=Math.min(target.byteLength,MAX);
-           const {bytesRead}=await read(target,0,count);
-           // A cancellation or explicit close can invalidate the BYOB view
-           // while the generation-owned descriptor read is in flight.
-           if(ended)return;
-           if(!Number.isSafeInteger(bytesRead)||bytesRead<0||bytesRead>count)
-             throw fail('invalid read count','EIO');
-           if(bytesRead){
-             request.respond(bytesRead);
-             return;
-           }
-           finish(controller);
-         }catch(error){
-           if(!release())return;
-           controller.error(error);
-         }
-         if(autoClose)await this.close();
-       },
-       cancel:async()=>{if(release()&&autoClose)await this.close()},
-     });
+     return fileWebStream(this,options,()=>this.#fd<0?'closed':this.#closePromise?'closing':undefined);
    }
    writeFile(d,o){return this.#run('writeFile',fd=>writeDescriptor(fd,d,o))}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
@@ -299,7 +234,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        };
        if(this.#pending===0)this.#finishClose();
      });
-     this.#stopWeb?.();
+     stopFileStream(this);
      this.emit(closing);
      this.emit('close');
      return this.#closePromise;
