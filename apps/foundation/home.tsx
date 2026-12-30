@@ -86,14 +86,25 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
   const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection()?.id)));
   const selected = () => state().placements[position()];
   const primary = () => state().primary !== false;
-  const picker = createMemo(() => editing() && !state().storageDenied
-    ? { scope: resetScope(), selected: selection()?.id }
-    : undefined);
-  const move = (step: number) => {
+  const editingScope = createMemo(() => editing() && !state().storageDenied ? resetScope() : undefined);
+  const picker = createMemo(() => {
+    const scope = editingScope();
+    return scope ? { scope, selected: selection()?.id } : undefined;
+  });
+  type Picker = NonNullable<ReturnType<typeof picker>>;
+  function currentPicker(owner: Picker) {
+    flush();
+    return picker() === owner && !hasPending("home_reset");
+  }
+  function add(owner: Picker, provider: "news" | "files") {
+    if (currentPicker(owner) && !full()) request("home_add", { provider });
+  }
+  function move(owner: Picker, step: -1 | 1) {
+    if (!currentPicker(owner) || count() < 2) return;
     setPendingReset(undefined);
     const next = state().placements[(position() + step + count()) % count()];
     if (next) setSelection({ visit: state().visit, id: next.id });
-  };
+  }
   // A new selection of the same ID must retire the original press. A reset
   // can also replace the widget without changing either ID or visit.
   type EditTarget = { selection: Selection; key: string };
@@ -204,12 +215,12 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
       <Show when={!state().storageDenied && editing()}>
         <column id="home-editor" gap={12} minWidth={0} radius={12} padding={12} background={theme().group}>
           <Heading level={3}>Edit canvas</Heading>
-          <row gap={6} flexWrap={true}>
-            <Action id="home-add-news" disabled={full()} compact
-              onClick={() => request("home_add", { provider: "news" })}>Add news</Action>
-            <Action id="home-add-files" disabled={full()} compact
-              onClick={() => request("home_add", { provider: "files" })}>Add files</Action>
-          </row>
+          <Show when={picker()} keyed>{current => (
+            <row gap={6} flexWrap={true}>
+              <Action id="home-add-news" disabled={full()} compact onClick={() => add(current, "news")}>Add news</Action>
+              <Action id="home-add-files" disabled={full()} compact onClick={() => add(current, "files")}>Add files</Action>
+            </row>
+          )}</Show>
           <Show when={full()}>
             <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
           </Show>
@@ -231,8 +242,10 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
                 + (selected()?.hidden ? " · hidden" : "")}
             </label>
             <row gap={6} flexWrap={true}>
-              <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
-              <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
+              <Show when={picker()} keyed>{current => <>
+                <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(current, -1)}>Previous</Action>
+                <Action id="home-next" compact disabled={count() < 2} onClick={() => move(current, 1)}>Next</Action>
+              </>}</Show>
               <Show when={editTarget()} keyed>
                 {current => <>
                   <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(current, "earlier")}>Earlier</Action>
@@ -247,7 +260,11 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
           </Show>
           <row gap={6} flexWrap={true}>
             <Show when={pendingReset()} keyed fallback={
-              <Action id="home-reset" quiet compact onClick={() => setPendingReset({ scope: resetScope() })}>Reset layout</Action>
+              <Show when={picker()} keyed>{current => (
+                <Action id="home-reset" quiet compact onClick={() => {
+                  if (currentPicker(current) && !pendingReset()) setPendingReset({ scope: current.scope });
+                }}>Reset layout</Action>
+              )}</Show>
             }>
               {prompt => <>
                 <Action id="home-reset-cancel" compact onClick={() => {
@@ -293,16 +310,17 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
                         return current.selected === item.id
                           ? <label id={"home-editing-" + item.id} color={theme().ink} fontSize={13} fontWeight="semibold">{"Editing " + number()}</label>
                           : <Action id={"home-select-" + item.id} quiet compact onClick={() => {
-                            flush();
-                            if (picker() !== current || resetScope() !== current.scope || !editing()
-                              || state().storageDenied || !visible().some(entry => entry.id === item.id) || hasPending("home_reset")) return;
+                            if (!currentPicker(current) || !visible().some(entry => entry.id === item.id)) return;
                             setPendingReset(undefined);
                             setSelection({ visit: state().visit, id: item.id });
                           }}>{"Edit " + number()}</Action>;
                       }}
                     </Show>
-                    <Show when={primary() && target(item)}>
-                      <Action id={"home-open-" + item.id} compact onClick={() => open(target(item)?.id)}>Open</Action>
+                    <Show when={primary() && target(item) && resetScope()} keyed>
+                      {scope => <Action id={"home-open-" + item.id} compact onClick={() => {
+                        flush();
+                        if (scope === resetScope() && !state().storageDenied) open(target(item)?.id);
+                      }}>Open</Action>}
                     </Show>
                   </row>
                 </Show>

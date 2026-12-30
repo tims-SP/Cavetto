@@ -118,6 +118,28 @@ press("home-remove-incompatible", { action: "home_edit", edit: "remove_incompati
 press("home-reset-confirm");
 publish(layout);
 press("home-remove-incompatible");
+const visit = { ...layout, visit: "first" };
+publish(visit);
+const add = controls.get("home-add-news");
+assert.ok(add);
+publish({ ...visit, status: "Ready" });
+assert.equal(controls.get("home-add-news"), add);
+press("home-add-news", { action: "home_add", provider: "news" }, add);
+for (const id of ["home-add-news", "home-reset", "home-next", "home-open-1"]) {
+  publish(visit);
+  const old = controls.get(id);
+  assert.ok(old);
+  const before = confirmations.length;
+  scene.__cavettoReceive({ type: "state", value: { ...visit, visit: "second" } });
+  scene.__cavettoDispatchEvent({ eventType: "click", publicId: id, targetNodeId: old });
+  assert.equal(drain(), null);
+  assert.equal(confirmations.length, before);
+  press("home-resize", { action: "home_edit", edit: "resize", id: 1 });
+}
+press("home-reset");
+scene.__cavettoDispatchEvent({ eventType: "click", publicId: "home-reset-confirm" });
+press("home-next", { action: "home_reset" });
+press("home-resize", { action: "home_edit", edit: "resize", id: 1 });
 publish({ ...mixed, storageDenied: true });
 press("home-remove-incompatible");
 assert.deepEqual(warnings, []);
