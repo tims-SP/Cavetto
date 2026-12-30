@@ -318,7 +318,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       require("./path-install.cjs");
       require("./web-stream-install.cjs");
       require("./stream-install.cjs");
-      Object.assign(util,{TextEncoder,TextDecoder});
+      Object.assign(util,{TextEncoder,TextDecoder},require("./parse-args.cjs"));
       require("./assert-install.cjs");
     }
     function setTraceSigInt(enable) {
