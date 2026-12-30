@@ -289,17 +289,17 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const binding = currentNavigation();
     if (binding?.cursor && titles() && hasTitles()) windowRequest({kind: "page", delta}, binding.cursor);
   }
-  function search(value: string, source: string) {
+  function search(value: string, source: string, revealSelection = false) {
     if (!beforeBoardAction()) return;
     const {view, unavailable} = state();
     if (!view || unavailable || !view.hasReadable || view.total < 2 || !titles() ||
-      source !== querySource(view.cursor)) return;
+      source !== querySource(view.cursor) || (revealSelection && !query())) return;
     // A code point occupies at most two UTF-16 units. Bound large pastes
     // before expanding them, and send exactly what remains in the field.
     const limited = value.length <= BOARD_QUERY_LIMIT ? value
       : Array.from(value.slice(0, BOARD_QUERY_LIMIT * 2)).slice(0, BOARD_QUERY_LIMIT).join("");
     setQuery(limited);
-    windowRequest({kind: "query", query: limited}, view.cursor);
+    windowRequest({kind: "query", query: limited, ...(revealSelection ? {revealSelection: true} : {})}, view.cursor);
   }
   function beforePickTitle() {
     return beforeBoardAction() && !state().unavailable && !state().view && titles() && hasTitles() && total() > 1;
@@ -437,7 +437,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
                           placeholder="Search collected titles" value={query()}
                           onInput={value => search(value, source)} />
                         <Show when={query().length > 0}>
-                          <Action id="board-search-clear" compact quiet onClick={() => search("", source)}>Clear search</Action>
+                          <Action id="board-search-clear" compact quiet onClick={() => search("", source, true)}>Clear search</Action>
                         </Show>
                       </>
                     )}</Show>

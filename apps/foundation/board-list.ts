@@ -18,7 +18,7 @@ export interface BoardListContext {
 }
 export type BoardListIntent = {kind:"refresh"; focus?:string} | {
   kind:"query" | "page" | "select" | "return_previous" | "move" | "move_readable" | "use";
-  cursor:BoardCursor; sequence:number; query?:string; delta?:number; id?:string; action?:"save" | "read" | "remove";
+  cursor:BoardCursor; sequence:number; query?:string; revealSelection?:true; delta?:number; id?:string; action?:"save" | "read" | "remove";
 };
 export interface BoardListProjection {
   cursor:BoardCursor; sequence:number; total:number; matched:number; offset:number; pages:number; query:string;
@@ -178,7 +178,9 @@ export class BoardList {
         this.sequence=intent.sequence;
         if (intent.kind === "query") {
           if (!scalar(intent.query) || [...intent.query].length>BOARD_QUERY_LIMIT) throw new Error("Board query exceeds its limit");
-          locateSelection = this.query.trim() !== "" && intent.query.trim() === "";
+          // Editing always starts on page one, even when deleting the last
+          // character. Only Clear search may reveal the current selection.
+          locateSelection = intent.revealSelection === true && intent.query === "" && token.view === this.view;
           this.query=intent.query;
           this.offset=0;
           this.advance("view");
