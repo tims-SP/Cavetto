@@ -1136,9 +1136,19 @@ pub(super) fn run(
                 if state.child.is_none() {
                     Err("Worker message outside a child realm".into())
                 } else {
-                    call_with(cx, global, c"__cavettoThreadReceive", result.handle_mut(),
-                        |cx, slot| packet.read(cx, slot))
-                        .and_then(|_| value_string(cx, result.handle()))
+                    call_with(cx, global, result.handle_mut(), |cx, mut slot| {
+                        match packet.read(cx, slot.reborrow()) {
+                            Ok(()) => Ok(c"__cavettoThreadReceive"),
+                            Err(error) if error == ENGINE_OOM => Err(error),
+                            Err(_) => {
+                                // Never expose a partially decoded graph. Listener
+                                // exceptions still propagate out of the call below.
+                                slot.set(UndefinedValue());
+                                Ok(c"__cavettoThreadMessageError")
+                            }
+                        }
+                    })
+                    .map(|_| String::new())
                 }
             }
             Input::Call { name, argument } => {
@@ -1230,21 +1240,25 @@ fn call(
     payload: &str,
     result: mozjs::rust::MutableHandleValue,
 ) -> Result<(), String> {
-    call_with(cx, global, name, result, |cx, event| {
-        if parse_json(cx, payload, event) { Ok(()) } else { Err(exception(cx)) }
+    call_with(cx, global, result, |cx, event| {
+        if parse_json(cx, payload, event) {
+            Ok(name)
+        } else {
+            Err(exception(cx))
+        }
     })
 }
 
-fn call_with(
+fn call_with<'a>(
     cx: &mut JSContext,
     global: mozjs::rust::HandleObject,
-    name: &CStr,
     result: mozjs::rust::MutableHandleValue,
-    prepare: impl FnOnce(&mut JSContext, mozjs::rust::MutableHandleValue) -> Result<(), String>,
+    prepare: impl FnOnce(&mut JSContext, mozjs::rust::MutableHandleValue) -> Result<&'a CStr, String>,
 ) -> Result<(), String> {
     rooted!(&in(cx) let mut event = UndefinedValue());
-    // Pass data via JSAPI, never interpolate event or provider data into source.
-    prepare(cx, event.handle_mut())?;
+    // Only the host chooses the entry point. Pass data via JSAPI, never
+    // interpolate event or provider data into source.
+    let name = prepare(cx, event.handle_mut())?;
     let args = HandleValueArray {
         length_: 1,
         elements_: event.as_ptr(),
@@ -1277,6 +1291,9 @@ fn parse_json(cx: &mut JSContext, text: &str, out: mozjs::rust::MutableHandleVal
     unsafe { api::JS_ParseJSON(cx, chars.as_ptr(), len, out) }
 }
 
+#[cfg(not(target_os = "wasi"))]
+const ENGINE_OOM: &str = "SpiderMonkey out of memory";
+
 fn exception(cx: &mut JSContext) -> String {
     rooted!(&in(cx) let mut value = UndefinedValue());
     // SAFETY: `cx` is a live owning-thread context and its pending-exception
@@ -1286,7 +1303,7 @@ fn exception(cx: &mut JSContext) -> String {
         #[cfg(not(target_os = "wasi"))]
         if api::JS_IsThrowingOutOfMemory(cx) {
             api::JS_ClearPendingException(cx);
-            return "SpiderMonkey out of memory".into();
+            return ENGINE_OOM.into();
         }
         if api::JS_IsExceptionPending(cx) && api::JS_GetPendingException(cx, value.handle_mut()) {
             api::JS_ClearPendingException(cx);

@@ -14,7 +14,7 @@ import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-c
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
-import {encodeMessage,prepareWorkerMessage} from "./thread-message.ts";
+import {encodeMessage,prepareWorkerMessage,workerMessageError} from "./thread-message.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 type CpuRequest = {kind: "cpu"; request: number};
 
@@ -24,6 +24,7 @@ type WorkerInput = {filename: string; variables: [string,string][]|null; id: num
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
+  __cavettoThreadMessageError: () => void;
   __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest)=>void;
   __cavettoThreadTake: () => string;
 };
@@ -121,6 +122,7 @@ Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true,
 Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
 host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
+host.__cavettoThreadMessageError = () => { parentPort.emit("messageerror", workerMessageError()); };
 let checkingExit = false;
 let exiting = false;
 function outputPending() {

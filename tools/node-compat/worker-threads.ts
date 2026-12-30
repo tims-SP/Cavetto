@@ -167,7 +167,7 @@ import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {postWorkerMessage, rpc, startWorker, workerEvents} from "./bridge.cjs";
-import {encodeMessage, prepareWorkerMessage} from "./thread-message.ts";
+import {encodeMessage, prepareWorkerMessage, workerMessageError} from "./thread-message.ts";
 
 interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean; resourceLimits?: unknown }
 
@@ -300,6 +300,7 @@ export class Worker extends EventEmitter {
         this.#stdout.finish();
         this.#stderr.finish();
       }
+      if (kind === "messageerror") return this.emit(kind,workerMessageError(value));
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
       if (kind === "exit") this.removeAllListeners();
     },{referenced:true}));

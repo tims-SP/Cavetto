@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
+import {DomError} from "./dom-exception";
 import {requireTransfer} from "./signal-transfer.ts";
 import {isWorkerKey} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
@@ -37,10 +38,13 @@ const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteL
 const viewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
 const typedBuffer = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "buffer")!.get!;
 
+export function workerMessageError(cause?:unknown) {
+  return new DomError("Unable to deserialize worker message",
+    cause === undefined ? "DataCloneError" : {name:"DataCloneError",cause});
+}
+
 function unsupported():never {
-  throw Object.assign(new TypeError("Unsupported or oversized worker message"), {
-    name:"DataCloneError", code:"ERR_WORKER_UNSUPPORTED_DATA",
-  });
+  throw new DomError("Unsupported or oversized worker message","DataCloneError");
 }
 
 export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown {
