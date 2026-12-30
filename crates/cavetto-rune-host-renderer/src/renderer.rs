@@ -717,8 +717,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
             if let Some(p) = tx.press_point() {
                 // Rune can retain a stationary press as the viewport moves
                 // beneath it. Check the current local point before release.
-                let in_scroll = (kind == NodeCategory::Button || toggle || masked)
-                    && input::scroll_viewport(&s.scene, id).is_some();
+                let in_scroll = input::scroll_viewport(&s.scene, id).is_some();
                 if (tx.touch_tap() || in_scroll)
                     && (!(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y))
                 {

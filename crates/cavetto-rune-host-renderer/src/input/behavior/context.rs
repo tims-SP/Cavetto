@@ -317,6 +317,66 @@ fn scrolled_rounded_menu_requires_a_visible_press_and_release_on_the_same_button
 }
 
 #[test]
+fn scrolling_a_pressed_panel_rejects_a_stale_release_but_keeps_label_clicks() {
+    let (mut rt, sink) = runtime();
+    change(
+        &mut rt,
+        &[
+            json!(["remove", 1, 2]),
+            json!(["remove", 1, 3]),
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "width", 96]),
+            json!(["attr", 4, "height", 64]),
+            json!(["attr", 4, "overflow", "scroll"]),
+            json!(["insert", 1, 4, null]),
+            json!(["create", 5, "element", "panel", ""]),
+            json!(["attr", 5, "width", 96]),
+            json!(["attr", 5, "height", 64]),
+            json!(["attr", 5, "flexShrink", 0]),
+            json!(["event", 5, "click", true]),
+            json!(["insert", 4, 5, null]),
+            json!(["create", 6, "element", "label", ""]),
+            json!(["attr", 6, "text", "Open"]),
+            json!(["attr", 6, "width", 96]),
+            json!(["attr", 6, "height", 64]),
+            json!(["insert", 5, 6, null]),
+            json!(["create", 7, "element", "panel", ""]),
+            json!(["attr", 7, "width", 96]),
+            json!(["attr", 7, "height", 64]),
+            json!(["attr", 7, "flexShrink", 0]),
+            json!(["insert", 4, 7, null]),
+        ],
+    );
+    let (x, y) = rt.find(&node_key(1, 6)).unwrap();
+    let y = y + 16.;
+    assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 0.);
+    rt.pointer_down(x, y);
+    rt.frame(1. / 60.);
+    rt.wheel(x, y, -40.);
+    for _ in 0..40 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 40.);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(
+        sink.0.lock().is_empty(),
+        "release outside the scrolled panel"
+    );
+
+    let label_y = y - 40.;
+    rt.pointer_move(x, label_y);
+    rt.pointer_down(x, label_y);
+    rt.pointer_up(x, label_y);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 40.);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].event_type, "click");
+    assert_eq!(events[0].target_node_id, 5);
+}
+
+#[test]
 fn passive_popover_content_blocks_the_button_behind_it() {
     let (mut rt, sink) = runtime();
     change(
