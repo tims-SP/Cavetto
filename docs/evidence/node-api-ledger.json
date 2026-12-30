@@ -2321,7 +2321,7 @@
       "platform_limits": [],
       "restrictions": [
         "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
-        "Linux 和 Web Preview 按块处理 gzip、deflate 和 deflate-raw。输入与输出各限 8 MiB。Linux 另支持 Brotli，Web Preview 使用 pako。"
+        "Linux 与启用 Node 的 Web Preview 按块处理 gzip、deflate、deflate-raw 和 Brotli。每条流的输入与输出各限 8 MiB。Web Preview 为前三种格式复用 pako，Brotli 沿用共享 Rust 实现，每个 Worker 最多同时处理两条 Brotli 流。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2332,7 +2332,13 @@
         "tools/node-compat/web-streams.ts",
         "tools/node-compat/web-portable-codec.ts",
         "tools/node-compat/native-codec-stream.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/codec_stream.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/codec_stream.rs",
+        "tools/node-compat/web-brotli.ts",
+        "crates/cavetto-spidermonkey/src/node_codec.rs",
+        "crates/cavetto-spidermonkey/src/node_codec/web.rs",
+        "crates/cavetto-spidermonkey/src/node_codec/brotli_stream.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/web_brotli.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -3058,7 +3064,7 @@
       "target_phase": "R10.6",
       "reference_export_count": 154,
       "platform_limits": [
-        "Web Preview 使用可移植的压缩实现，不提供 Linux 原生的 Brotli 和 Zstd。"
+        "Web Preview 的 node:zlib 沿用可移植实现。Brotli 限 Web 标准压缩流，未向 node:zlib 提供 Brotli 或 Zstd。"
       ],
       "restrictions": [
         "原生 flate2 单次压缩和共享 JS 流式子集，单次输出上限 8 MiB，流式上限 64 MiB。支持 level 0 刷新及残缺 gzip 帧重置错误",
