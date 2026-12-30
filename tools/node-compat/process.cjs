@@ -8,10 +8,12 @@ delete globalThis.__cavettoNodeExit;
 const {dispatchUncaught,hasUncaughtExceptionCaptureCallback,setUncaughtExceptionCaptureCallback} = require("./exception-capture.ts");
 const pending = [];
 let draining = false;
+let exiting = false;
 function nextTick(fn, ...args) {
   if (typeof fn !== "function") {
     throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
   }
+  if (exiting) return;
   pending.push({fn, args, resource: new AsyncResource("TickObject")});
 }
 // Called by the SpiderMonkey checkpoint before jobs, and after the Promise queue empties.
@@ -93,7 +95,6 @@ const proc = Object.assign(events, {
   emitWarning, getBuiltinModule, dlopen,
 });
 let exitCode;
-let exiting = false;
 Object.defineProperty(proc, "_exiting", {get: () => exiting});
 Object.defineProperty(proc, "exitCode", {
   enumerable: true,
