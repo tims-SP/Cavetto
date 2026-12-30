@@ -88,6 +88,7 @@ export function installDomains() {
       domain.emit(name, error);
       return false;
     }
+    if (Object.is(this, process)) return emit.call(this, name, ...args);
     domain.enter();
     try { return emit.call(this, name, ...args); }
     finally { domain.exit(); }
