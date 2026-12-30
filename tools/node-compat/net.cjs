@@ -748,8 +748,17 @@ class Server extends EventEmitter{
   this._listening=false;
   if(listener)this.on('connection',listener);
  }
+ #starting=false;
  listen(port=0,host,backlog,callback){
-  if(this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
+  if(this.#starting||this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
+  this.#starting=true;
+  try{
+   return this.#listen(port,host,backlog,callback);
+  }finally{
+   this.#starting=false;
+  }
+ }
+ #listen(port,host,backlog,callback){
   const signal=checkSignal(port?.signal);
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
