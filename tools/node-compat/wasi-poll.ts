@@ -46,6 +46,14 @@ export function pollOneoff(
   const ready: Event[] = [];
   const modes = new Map<number, number>();
   const streams = new Map<number, ReturnType<typeof standardReadiness>>();
+  const pending: {file: number; user: bigint; type: number}[] = [];
+  function observe(file: number, user: bigint, type: number) {
+    const state = streams.get(file) ?? standardReadiness(file);
+    streams.set(file, state);
+    if (state === "pending") return false;
+    ready.push({user, type, error: state === "error" ? IO : 0, hangup: state === "eof"});
+    return true;
+  }
   for (let i = 0, p = input; i < count; i++, p += SUBSCRIPTION_SIZE) {
     const user = view.getBigUint64(p, true);
     const type = view.getUint8(p + 8);
@@ -72,13 +80,9 @@ export function pollOneoff(
     if (file === undefined) return NOTCAPABLE;
     if (file < 3) {
       // Descriptor numbers move. Resolve the configured endpoint first,
-      // then take one non-consuming snapshot per stream for this call.
+      // then take one non-consuming snapshot per stream per readiness check.
       if ((file === 0) !== (type === READ)) return NOTCAPABLE;
-      const state = streams.get(file) ?? standardReadiness(file);
-      streams.set(file, state);
-      if (state !== "pending") {
-        ready.push({user, type, error: state === "error" ? IO : 0, hangup: state === "eof"});
-      }
+      if (!observe(file, user, type)) pending.push({file, user, type});
       continue;
     }
     let mode = modes.get(file);
@@ -115,9 +119,13 @@ export function pollOneoff(
       for (const [id, alarm] of alarms) {
         if (clockNow(id) - alarm.start >= alarm.delay && earlier(alarm, due)) due = alarm;
       }
-      if (!due) return NOSYS;
+      streams.clear();
+      for (const {file, user, type} of pending) observe(file, user, type);
     }
-    ready.push({user: due.user, type: CLOCK, error: 0});
+    if (!ready.length) {
+      if (!due) return NOSYS;
+      ready.push({user: due.user, type: CLOCK, error: 0});
+    }
   }
   view.setUint32(result, ready.length, true);
   for (const {user, type, error, hangup} of ready) {
