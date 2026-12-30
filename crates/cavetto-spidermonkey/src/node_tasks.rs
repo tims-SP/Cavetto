@@ -442,6 +442,40 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
     }
     result
 }
+// Poll snapshots need only identity, change indicators and entry type. Keep
+// the Linux identity and timestamp exact when they cross the JSON boundary.
+fn watch_metadata(m: cap_std::fs::Metadata) -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        use cap_std::fs::MetadataExt;
+        let modified = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+        json!({
+            "dev": m.dev().to_string(), "ino": m.ino().to_string(), "size": m.len().to_string(),
+            "mtimeNs": modified.to_string(), "mode": m.mode(), "file": m.is_file(),
+            "directory": m.is_dir(), "symlink": m.file_type().is_symlink()
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        metadata_json(m)
+    }
+}
+
+fn watch_entry(name: &std::ffi::OsStr, metadata: Value) -> Value {
+    #[cfg(target_os = "linux")]
+    let key = match name.to_str() {
+        Some(text) => Value::String(text.to_owned()),
+        None => {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            use std::os::unix::ffi::OsStrExt;
+            json!({"unixBytes": STANDARD.encode(name.as_bytes())})
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let key = Value::String(name.to_string_lossy().replace('\\', "/"));
+    Value::Array(vec![key, metadata])
+}
+
 /// Bounded native codec for common one-shot operations.
 fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     use flate2::{
@@ -935,7 +969,7 @@ impl Authority {
                         let root = dir.metadata(&p).map_err(ioerr)?;
                         if !root.is_dir() {
                             let name = p.file_name().ok_or("EINVAL: watch path")?;
-                            entries.push(json!([name.to_string_lossy(), metadata_json(root)]));
+                            entries.push(watch_entry(name, watch_metadata(root)));
                             parents.clear();
                         }
                     }
@@ -1001,18 +1035,15 @@ impl Authority {
                                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                                     Err(e) => return Err(ioerr(e)),
                                 };
-                                let mut value = metadata_json(meta);
+                                let mut value = watch_metadata(meta);
                                 if args[1].as_bool() == Some(true) && t.is_symlink() {
                                     let target = match dir.metadata(p.join(&relative)) {
-                                        Ok(target) => metadata_json(target),
+                                        Ok(target) => watch_metadata(target),
                                         Err(_) => Value::Null,
                                     };
                                     value["target"] = target;
                                 }
-                                entries.push(json!([
-                                    relative.to_string_lossy().replace('\\', "/"),
-                                    value
-                                ]));
+                                entries.push(watch_entry(relative.as_os_str(), value));
                             } else {
                                 #[cfg(unix)]
                                 let socket = cap_std::fs::FileTypeExt::is_socket(&t);

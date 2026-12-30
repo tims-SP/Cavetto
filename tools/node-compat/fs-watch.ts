@@ -42,20 +42,41 @@ function makeIgnore(input: unknown): (name: string) => boolean {
 
 
 type Options = {ignore?:unknown, recursive?: boolean, signal?: AbortSignal, encoding?: string, persistent?: boolean, throwIfNoEntry?: boolean};
-type Entry = {size: number, mtimeMs: number, ino?: number, mode: number, file: boolean, directory: boolean, symlink: boolean, target?: Entry | null};
-type Snapshot = [string, Entry][];
+type WatchPath = string | {readonly unixBytes: string};
+type Entry = {
+  dev?: number | string; ino?: number | string; size: number | string;
+  mtimeNs?: string; mtimeMs?: number; mode: number; file: boolean;
+  directory: boolean; symlink: boolean; target?: Entry | null;
+};
+type Snapshot = [WatchPath, Entry][];
+// Keys use one code unit per byte. Only decode for user-visible filenames.
+function byteName(path: WatchPath) {
+  if (typeof path !== "string") return Buffer.from(path.unixBytes,"base64").toString("latin1");
+  return /[^\x00-\x7f]/.test(path) ? Buffer.from(path).toString("latin1") : path;
+}
+function absoluteKey(path: WatchPath) {
+  return resolve("/",byteName(path));
+}
+function snapshotMap(snapshot: Snapshot) {
+  const entries = new Map<string,Entry>();
+  for (const [name,entry] of snapshot) entries.set(byteName(name),entry);
+  return entries;
+}
+function sameFile(a: Entry, b: Entry) {
+  return a.dev === b.dev && a.ino === b.ino;
+}
 function unchanged(a?: Entry | null, b?: Entry | null) {
-  return a === b || !!a && !!b && a.ino === b.ino && a.size === b.size &&
-    a.mtimeMs === b.mtimeMs && a.mode === b.mode;
+  return a === b || !!a && !!b && sameFile(a,b) && a.size === b.size &&
+    a.mtimeNs === b.mtimeNs && a.mtimeMs === b.mtimeMs && a.mode === b.mode;
 }
 type Change = {eventType: "change" | "rename", filename: string | Buffer};
 type Listener = (eventType: Change["eventType"], filename: Change["filename"]) => void;
 // Same-app unlinks can happen entirely between two directory snapshots.
 // Keep bounded hints, delivered only after the next authorized snapshot.
 const watchers = new Set<(absolute: string) => void>();
-export function noteUnlink(path: string) {
+export function noteUnlink(path: WatchPath) {
   if (!watchers.size) return;
-  const absolute = resolve("/", path);
+  const absolute = absoluteKey(path);
   for (const note of watchers) note(absolute);
 }
 const interval = 150;
@@ -137,7 +158,7 @@ export class FSWatcher extends EventEmitter {
     const name = path.slice(this.#prefix.length);
     if (name && (this.#args[1] || !name.includes("/"))) this.#unlinked.add(name);
   };
-  #args: [string, boolean];
+  #args: [WatchPath, boolean];
   #previous: Map<string, Entry>;
   #ignore: (name:string)=>boolean;
   #removeAbort: (() => void) | undefined;
@@ -145,40 +166,41 @@ export class FSWatcher extends EventEmitter {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #referenced: boolean;
 
-  constructor(path: string, options: Options, listener?: Listener) {
+  constructor(path: WatchPath, options: Options, listener?: Listener) {
     super();
-    const {signal} = options;
+    const {signal,encoding,recursive,throwIfNoEntry,ignore,persistent} = options;
     validateSignal(signal);
     if (watchers.size >= maxWatchers) throw Object.assign(Error("watcher limit"), {code: "EMFILE"});
-    if (options.encoding && options.encoding !== "buffer" && !Buffer.isEncoding(options.encoding)) {
+    if (encoding && encoding !== "buffer" && !Buffer.isEncoding(encoding)) {
       throw Object.assign(new TypeError("Unknown encoding"), {code: "ERR_INVALID_ARG_VALUE"});
     }
-    if (options.recursive !== undefined && typeof options.recursive !== "boolean") {
-      throw Object.assign(new TypeError('The "options.recursive" property must be of type boolean. Received '+received(options.recursive)),{code:"ERR_INVALID_ARG_TYPE"});
+    if (recursive !== undefined && typeof recursive !== "boolean") {
+      throw Object.assign(new TypeError('The "options.recursive" property must be of type boolean. Received '+received(recursive)),{code:"ERR_INVALID_ARG_TYPE"});
     }
-    if (options.recursive && options.throwIfNoEntry !== undefined && typeof options.throwIfNoEntry !== "boolean") {
-      throw Object.assign(new TypeError('The "options.throwIfNoEntry" property must be of type boolean. Received '+received(options.throwIfNoEntry)),{code:"ERR_INVALID_ARG_TYPE"});
+    if (recursive && throwIfNoEntry !== undefined && typeof throwIfNoEntry !== "boolean") {
+      throw Object.assign(new TypeError('The "options.throwIfNoEntry" property must be of type boolean. Received '+received(throwIfNoEntry)),{code:"ERR_INVALID_ARG_TYPE"});
     }
 
-    this.#ignore=makeIgnore(options.ignore);
-    this.#prefix = resolve("/", path).replace(/\/?$/, "/");
-    this.#encoding = options.encoding;
-    this.#args = [path, !!options.recursive];
-    this.#referenced = options.persistent !== false;
+    this.#ignore=makeIgnore(ignore);
+    this.#prefix = absoluteKey(path).replace(/\/?$/, "/");
+    this.#encoding = encoding;
+    this.#args = [path, !!recursive];
+    this.#referenced = persistent !== false;
     if (listener) this.on("change", listener);
     let snapshot: Snapshot;
     try {
       snapshot = taskSync("fs.watchSnapshot", this.#args) as Snapshot;
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-        if (options.throwIfNoEntry === false) {
+        if (throwIfNoEntry === false) {
           this.#previous = new Map();
-          this.#closed = !options.recursive;
+          this.#closed = !recursive;
           if (!this.#closed && signal) this.#attachAbort(signal);
           return;
         }
-        const syscall = options.recursive ? "stat" : "watch";
-        const filename = options.recursive ? resolve(path) : path;
+        const syscall = recursive ? "stat" : "watch";
+        const filename = typeof path === "string" ? (recursive ? resolve("/",path) : path) :
+          Buffer.from(recursive ? absoluteKey(path) : byteName(path),"latin1");
         throw Object.assign(new Error(`ENOENT: no such file or directory, ${syscall} '${filename}'`), {
           code: "ENOENT",
           errno: -2,
@@ -189,7 +211,7 @@ export class FSWatcher extends EventEmitter {
       }
       throw error;
     }
-    this.#previous = new Map(snapshot);
+    this.#previous = snapshotMap(snapshot);
     // Option getters can re-enter watch(). Reserve before running init hooks.
     if (watchers.size >= maxWatchers) throw Object.assign(Error("watcher limit"), {code: "EMFILE"});
     watchers.add(this.#note);
@@ -264,7 +286,7 @@ export class FSWatcher extends EventEmitter {
     if (this.#closed) return;
     const timer = setTimeout(() => {
       taskAsync("fs.watchSnapshot", this.#args).then(
-        snapshot => this.#diff(new Map(snapshot as Snapshot)),
+        snapshot => this.#diff(snapshotMap(snapshot as Snapshot)),
         error => {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
@@ -299,21 +321,27 @@ export class FSWatcher extends EventEmitter {
     this.#unlinked = new Set();
     const recursive = this.#args[1];
     const rootRemoved = recursive && removed;
-    const names = rootRemoved ? [""] : new Set([...current.keys(), ...this.#previous.keys(), ...unlinked]);
+    const names = rootRemoved ? new Set([""]) : new Set(current.keys());
+    if (!rootRemoved) {
+      for (const name of this.#previous.keys()) names.add(name);
+      for (const name of unlinked) names.add(name);
+    }
     for (const name of names) {
       const before = this.#previous.get(name), after = current.get(name);
       let rename = true;
       if (before && after && !unlinked.has(name)) {
-        if (recursive && before.directory && after.directory && before.ino === after.ino) continue;
+        if (recursive && before.directory && after.directory && sameFile(before,after)) continue;
         if (recursive && before.symlink && after.symlink) {
           if (unchanged(before, after) && unchanged(before.target, after.target)) continue;
         } else {
           if (unchanged(before, after)) continue;
-          rename = before.ino !== after.ino && !(recursive && before.file && after.file);
+          rename = !sameFile(before,after) && !(recursive && before.file && after.file);
         }
       }
+      const bytes = Buffer.from(name,"latin1");
+      const decoded = bytes.toString();
       try {
-        const ignored = this.#ignore(name);
+        const ignored = this.#ignore(decoded);
         if (this.#closed) return;
         if (ignored) continue;
       } catch (error) {
@@ -323,8 +351,8 @@ export class FSWatcher extends EventEmitter {
       }
       if (this.#closed) return;
       const encoding = this.#encoding;
-      const filename = !encoding || encoding === "utf8" ? name :
-        encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
+      const filename = !encoding || encoding === "utf8" ? decoded :
+        encoding === "buffer" ? bytes : bytes.toString(encoding as BufferEncoding);
       this.#scope.run(() => this.emit("change", rename ? "rename" : "change", filename));
       if (this.#closed) return;
     }
@@ -374,13 +402,13 @@ export class FSWatcher extends EventEmitter {
   }
 }
 
-export function watch(path: string, options: Options | Listener | string = {}, listener?: Listener) {
+export function watch(path: WatchPath, options: Options | Listener | string = {}, listener?: Listener) {
   if (typeof options === "function") return new FSWatcher(path, {}, options);
   return new FSWatcher(path, typeof options === "string" ? {encoding: options} : options, listener);
 }
 
 type ChangeOptions = Options & {maxQueue?:number, overflow?:"ignore"|"error"};
-export async function* changes(resolvePath: () => string, options: ChangeOptions = {}) {
+export async function* changes(resolvePath: () => WatchPath, options: ChangeOptions = {}) {
   const path=resolvePath();
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw Object.assign(new TypeError(`The "options" argument must be of type object. Received ${received(options)}`), {
