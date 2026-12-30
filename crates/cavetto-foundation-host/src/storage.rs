@@ -7,6 +7,9 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod snapshot;
+pub(super) use snapshot::PrivateSnapshot;
+
 #[derive(Clone)]
 pub struct Article {
     pub id: String,

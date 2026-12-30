@@ -3,8 +3,8 @@
 //! Activity summary to a task. This never authorizes a save or a retry.
 
 use super::{
-    read_record, reconcile,
-    storage::{self, Receipt},
+    reconcile,
+    storage::{self, PrivateSnapshot, Receipt},
     LastSave, SaveError, Status, TaskId, MAX_RECORD_BYTES,
 };
 use crate::{
@@ -44,21 +44,37 @@ fn lock_selection(index: &Path) -> Result<std::fs::File, String> {
     Ok(directory)
 }
 
-fn save(path: &Path, task: TaskId, watch: &Watch, previous: Option<&[u8]>) -> Result<(), String> {
+fn save(
+    path: &Path,
+    task: TaskId,
+    watch: &Watch,
+    previous: Option<&PrivateSnapshot>,
+) -> Result<PrivateSnapshot, String> {
     let cursor = watch.cursor().map_err(|_| INVALID)?;
     let data = serde_json::to_vec(&Selection { task, cursor }).map_err(|_| UNAVAILABLE)?;
-    storage::write_private_checked(path, &data, || {
+    let file = storage::write_private_checked_file(path, &data, || {
         // A resumed notification must not consume a different selection.
         if let Some(previous) = previous {
-            if storage::read_index(path, MAX_RECORD_BYTES)?.as_deref() != Some(previous) {
-                return Err(std::io::ErrorKind::AlreadyExists.into());
-            }
+            previous.check()?;
         } else {
             storage::check_index(path, MAX_RECORD_BYTES)?;
         }
         Ok(())
     })
-    .map_err(|_| UNAVAILABLE.into())
+    .map_err(|_| UNAVAILABLE)?;
+    PrivateSnapshot::published(path, file, data).map_err(|_| UNAVAILABLE.into())
+}
+
+struct Recovery {
+    receipt: Receipt,
+    approval: String,
+    journal: PrivateSnapshot,
+}
+
+fn pinned_record(dir: &Path) -> Option<(LastSave, PrivateSnapshot)> {
+    let journal = PrivateSnapshot::read(&dir.join(super::LAST_SAVE), MAX_RECORD_BYTES).ok()??;
+    let record = serde_json::from_slice(journal.bytes()).ok()?;
+    Some((record, journal))
 }
 
 impl Workspace {
@@ -102,21 +118,28 @@ impl Workspace {
         }
         let current = self.apps.get(&FILES).and_then(|files| {
             let dir = self.core.data_dir(&files.subject).ok()?;
-            let record = read_record(&dir).ok()??;
-            (record.file == *file && record.sha256 == *sha256).then_some((&files.subject, record))
+            let (record, journal) = pinned_record(&dir)?;
+            (record.file == *file && record.sha256 == *sha256).then_some((
+                &files.subject,
+                record,
+                journal,
+            ))
         });
         let valid = match current {
             // The selected history row can disappear or change independently
             // of the latest Files result. Recheck the original publication
             // before looking at the selection, even if its cursor is invalid.
-            Some((_, record))
+            Some((_, record, journal))
                 if recovered && (record.binding.is_some() || self.recovered_task.is_some()) =>
             {
                 let task = self.recovered_task.clone();
                 record.bytes == Some(*bytes)
                     && self.verified_recovery(record, task.as_ref()).is_some()
+                    && journal.check().is_ok()
             }
-            Some((provider, record)) if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) => {
+            Some((provider, record, journal))
+                if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) =>
+            {
                 // Legacy Workspace::start has its own explicit library root.
                 let authorized = record.binding.is_none()
                     || matches!(
@@ -129,6 +152,7 @@ impl Workspace {
                         Receipt::Recovered { bytes: n, .. } => recovered && n == *bytes,
                         _ => false,
                     }
+                    && journal.check().is_ok()
             }
             _ => false,
         };
@@ -140,11 +164,7 @@ impl Workspace {
     }
 
     // Only a current selection of the original task can initiate recovery.
-    fn followed_save_candidate(
-        &mut self,
-        row: &Snapshot,
-        index: &Path,
-    ) -> Option<(Receipt, String)> {
+    fn followed_save_candidate(&mut self, row: &Snapshot, index: &Path) -> Option<Recovery> {
         if self.saving()
             || self.reconnected_save.is_some()
             || self.recovered_task.as_ref().is_some_and(|id| id != &row.id)
@@ -153,15 +173,25 @@ impl Workspace {
         {
             return None;
         }
-        let record = read_record(index.parent()?).ok()??;
-        self.verified_recovery(record, Some(&row.id))
+        let (record, journal) = pinned_record(index.parent()?)?;
+        let (receipt, approval) = self.verified_recovery(record, Some(&row.id))?;
+        Some(Recovery {
+            receipt,
+            approval,
+            journal,
+        })
     }
 
-    fn publish_recovery(&mut self, row: &Snapshot, candidate: Option<(Receipt, String)>) {
-        let Some((receipt, approval)) = candidate else {
+    fn publish_recovery(&mut self, row: &Snapshot, candidate: Option<Recovery>) {
+        let Some(Recovery {
+            receipt,
+            approval,
+            journal,
+        }) = candidate
+        else {
             return;
         };
-        if self.save_recovery_access() != Some(approval) {
+        if journal.check().is_err() || self.save_recovery_access() != Some(approval) {
             return;
         }
         self.receipt = Some(receipt);
@@ -299,8 +329,9 @@ impl Workspace {
         if delivered.id != row.id || delivered.revision != revision {
             return Err(INVALID.into());
         }
-        save(&path, row.id, &watch, None)?;
+        let cursor = save(&path, row.id, &watch, None)?;
         let candidate = self.followed_save_candidate(&delivered, &path);
+        cursor.check().map_err(|_| INVALID)?;
         self.publish_recovery(&delivered, candidate);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
@@ -318,11 +349,13 @@ impl Workspace {
     /// Unavailable storage, a stale selection or an inactive Activity view.
     pub fn take_activity_completion(&mut self) -> Result<Option<String>, String> {
         let (path, _guard) = self.activity_checkpoint()?;
-        let Some(data) = storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
+        let Some(cursor) =
+            PrivateSnapshot::read(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
         else {
             return Ok(None);
         };
-        let selected: Selection = serde_json::from_slice(&data).map_err(|_| UNAVAILABLE)?;
+        let selected: Selection =
+            serde_json::from_slice(cursor.bytes()).map_err(|_| UNAVAILABLE)?;
         let label = selected.task.as_str().get(..8).ok_or(INVALID)?.to_owned();
         let row = self.activity_row(&label)?;
         if row.id != selected.task {
@@ -342,13 +375,12 @@ impl Workspace {
         // Keep verification before the crash boundary. Until consumption
         // commits, neither a recovered receipt nor a new selection is visible.
         let candidate = self.followed_save_candidate(observed, &path);
-        if completion.is_some() {
-            save(&path, selected.task, &watch, Some(&data))?;
-        } else if storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
-            != Some(data)
-        {
-            return Err(INVALID.into());
-        }
+        let cursor = if completion.is_some() {
+            save(&path, selected.task, &watch, Some(&cursor))?
+        } else {
+            cursor
+        };
+        cursor.check().map_err(|_| INVALID)?;
         self.publish_recovery(observed, candidate);
         self.dashboard.activity.selected = Some(label.clone());
         self.dashboard.activity.pending = !observed.is_terminal();
