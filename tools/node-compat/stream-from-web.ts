@@ -2,9 +2,8 @@
 import {Buffer} from "node:buffer";
 import {Duplex, Readable, Writable} from "node:stream";
 import type {DuplexOptions, ReadableOptions, WritableOptions} from "node:stream";
-import {inspect} from "node:util";
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {invalidStreamArgument} from "./web-readable.ts";
+import {invalidStreamArgument, invalidStreamProperty} from "./web-readable.ts";
 import {trackWebLock} from "./web-streams.ts";
 
 type Complete = (error?: Error | null) => void;
@@ -23,8 +22,7 @@ function checkMode(value: unknown, name: string): void {
 
 function checkEncoding(encoding: unknown): void {
   if (encoding !== undefined && (typeof encoding !== "string" || !Buffer.isEncoding(encoding))) {
-    throw Object.assign(new TypeError("The argument 'options.encoding' is invalid. Received " + inspect(encoding)),
-      {code: "ERR_INVALID_ARG_VALUE"});
+    invalidStreamProperty("options.encoding", encoding);
   }
 }
 
@@ -176,9 +174,10 @@ export function fromWritable(stream: WritableStream<unknown>, options: WritableO
 
 type StreamPair = {readable: ReadableStream<unknown>; writable: WritableStream<unknown>};
 
-export function fromDuplex(pair: StreamPair, options: DuplexOptions = {}): Duplex {
-  checkObject(pair, "pair");
-  const {readable, writable} = pair;
+export function fromDuplex(pair: StreamPair | undefined, options: DuplexOptions = {}): Duplex {
+  if (pair !== undefined) checkObject(pair, "pair");
+  const readable = pair?.readable;
+  const writable = pair?.writable;
   if (!(readable instanceof ReadableStream)) invalidStreamArgument("pair.readable", readable, "an instance of ReadableStream");
   if (!(writable instanceof WritableStream)) invalidStreamArgument("pair.writable", writable, "an instance of WritableStream");
   checkObject(options, "options");

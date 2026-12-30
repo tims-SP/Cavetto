@@ -1,6 +1,8 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {abortError, destroyer, toReadable, invalidStreamArgument, webStreamError} from "./web-readable.ts";
+import {
+  abortError, destroyer, invalidStreamArgument, invalidStreamProperty, toReadable, webStreamError,
+} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
@@ -148,8 +150,11 @@ export function installAdapters() {
         invalidStreamArgument("options", options);
       }
       const type = options?.readableType ?? options?.type;
-      if (stream.destroyed) {
-        const readable = type === "bytes" ? new ReadableStream({type}) : new ReadableStream();
+      if (stream.destroyed || !stream.readable) {
+        // An inactive half has no Node source to observe. Keep a byte
+        // reader available for BYOB without attaching any source listeners.
+        if (type !== undefined && `${type}` !== "bytes") invalidStreamProperty("source.type", type);
+        const readable = type === undefined ? new ReadableStream() : new ReadableStream({type: "bytes"});
         void readable.cancel();
         return {readable, writable: toWritable(stream)};
       }
