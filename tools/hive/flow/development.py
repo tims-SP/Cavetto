@@ -56,10 +56,15 @@ def snapshot(revision):
         raise Halt('implementation requires the clean current revision')
 
 
-def available(revision, rows, requested=()):
+def available(revision, rows, requested=(), *, cases=()):
     """Keep unrelated topics available when a source goes missing or outgrows its unit."""
     groups = selected(rows, requested)
     paths = set(source_paths(path for _, _, files in groups.values() for path in files))
+    if cases:
+        # Check path ownership across the topic, then size only the named
+        # source units. A large sibling cannot enter the resulting plan.
+        groups = restrict(groups, cases)
+        paths = {path for _, _, files in groups.values() for path in files}
     issues = {}
     try:
         sizes = blob_sizes(revision, paths)
@@ -73,7 +78,7 @@ def available(revision, rows, requested=()):
     for key, (topic, _, files) in groups.items():
         if topic not in issues and sum(sizes[path] for path in files) > SOURCE_BYTES:
             issues[topic] = 'oversized implementation unit ' + key
-    if requested and issues:
+    if (requested or cases) and issues:
         raise Halt(next(iter(issues.values())))
     return {k:v for k,v in groups.items() if v[0] not in issues}, issues
 
@@ -318,7 +323,10 @@ def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(
     import proposals
     snapshot(revision)
     rows = catalog(N, revision)
-    groups, issues = available(revision, rows, topics)
+    # History compares availability for whole topics. Keep those semantics
+    # for both revisions so --since never resends an unchanged sibling.
+    named = cases if source_only and since is None and not prior else ()
+    groups, issues = available(revision, rows, topics, cases=named)
     if not groups:
         raise Halt(next(iter(issues.values())))
     groups = restrict(select_inputs(groups, revision, rows, since, prior, unchanged=unchanged), cases)
@@ -619,8 +627,10 @@ class Development:
         self.name = p.name
         self.source_only = p.source_only
         if self.source_only:
-            self.jobs = context(p)
+            coverage = {}
+            self.jobs = context(p, coverage=coverage)
             report = source_plan(p, production_paths(self.jobs))
+            report['context'] = coverage
             print('development source plan', json.dumps(report), file=sys.stderr, flush=True)
             self._register(p, registry)
             return
