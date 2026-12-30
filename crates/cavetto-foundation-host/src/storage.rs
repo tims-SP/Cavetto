@@ -104,7 +104,18 @@ fn validate_file(meta: &fs::Metadata, limit: u64, private: bool) -> io::Result<(
 // Private indexes are never shared through filesystem links. The public
 // media library can contain several regular names for a user's original.
 pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result<File> {
-    let meta = fs::symlink_metadata(path)?;
+    open_observed(path, fs::symlink_metadata(path)?, limit, private)
+}
+
+fn open_index(path: &Path, limit: u64) -> io::Result<Option<File>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => open_observed(path, meta, limit, true).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_observed(path: &Path, meta: fs::Metadata, limit: u64, private: bool) -> io::Result<File> {
     validate_file(&meta, limit, private)?;
     let file = File::open(path)?;
     let opened = file.metadata()?;
@@ -120,10 +131,12 @@ pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result
 }
 
 pub(super) fn read_bounded(path: &Path, limit: u64, private: bool) -> io::Result<Vec<u8>> {
+    read_opened(open_regular(path, limit, private)?, limit)
+}
+
+fn read_opened(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    open_regular(path, limit, private)?
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut data)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut data)?;
     if data.len() as u64 > limit {
         return Err(io::Error::other("file size limit reached"));
     }
@@ -139,11 +152,9 @@ pub(super) fn check_index(path: &Path, limit: u64) -> io::Result<()> {
 }
 
 pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
-    match read_bounded(path, limit, true) {
-        Ok(data) => Ok(Some(data)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+    open_index(path, limit)?
+        .map(|file| read_opened(file, limit))
+        .transpose()
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {

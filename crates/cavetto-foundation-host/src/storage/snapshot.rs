@@ -64,10 +64,8 @@ pub(crate) struct PrivateSnapshot {
 
 impl PrivateSnapshot {
     pub(crate) fn read(path: &Path, limit: u64) -> io::Result<Option<Self>> {
-        let file = match open_regular(path, limit, true) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
+        let Some(file) = super::open_index(path, limit)? else {
+            return Ok(None);
         };
         let mut bytes = Vec::new();
         (&file)
