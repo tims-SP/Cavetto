@@ -238,10 +238,21 @@ export CAVETTO_HIVE_PROVIDER=codex
 export CAVETTO_HIVE_PROVIDER=codex
 ./hive flow plan --batches --ready --json
 ./hive flow queue frame-first --develop --source-only --topic M1-RUNE --case rune.frame
-./hive flow live frame-first --source-only --follow-develop frame-next=rune.media --board
+./hive flow live frame-first --source-only --auto-capacity --follow-develop frame-next=rune.media --board
 ./hive flow proposals frame-first --diffs
 ./hive flow proposals frame-next --diffs
 ```
 
 - 续组须同提交、同架构基线、同主题且不重叠。可重复指定 `--follow-develop`。新登记中任一组校验失败，整批新登记回滚，前台不启动派工。已登记、在途和暂停范围保留。登记后前台中断，按[原接续方式](#继续使用原蜂群)用已有批次名接回，去掉等号和用例列表。
 - 效率监工用 `./hive flow status --json` 和 `./hive flow board` 对照登记、领取、实际调用与交件。先查 `unstarted_development`、`unattached`、`remaining` 和 `unavailable`，区分未接入、依赖等待和源码超限。超过 30,000 字节时按职责拆分并复核边界。主控监工跟踪交件、集成和已推版本。前台收完当前批次会退出，后继要提前登记。源码提案由主控裁决，按语义小步提交和推送。
+
+### 第 193 轮接续
+
+产品快照 `dee4b4a9`，自 `76069d47` 累计 163 个提交、91 次小步推送。原 **48 项**按当前源码排查分为 6 项交付汇总、1 项待验证、2 项待决策、37 项本轮未确认另有实现缺口、2 项仍有明确能力边界（`M1-PAINT`、`M3-NODE`）。依赖和目录状态不变，未做宿主实测或正式验收。
+
+- **绘制与 Web**。Rune 升至 `81485f63`，Web 滚轮按事件坐标命中，保留原悬停位置。[编辑框裁剪](../../../../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持有确定基准的百分比、`full` 和非换行主轴伸缩。虚拟行或弹层内可由嵌套容器重新建立基准。仍不支持依赖内容测量或缺少基准的相对尺寸，编辑器不参与实时共享过渡。
+- **原生 Node**。[#175](https://github.com/tims-SP/Cavetto/pull/175) 已于 `8ef133d0` 合入，剩余兼容工作由 [#59](https://github.com/tims-SP/Cavetto/issues/59) 跟踪。Linux WASI 在预开目录内接入 10 个路径调用。`fd_renumber` 保留仍被引用的共享描述符。`poll_oneoff` 优先返回已知文件事件，按执行预算等待实时时钟或单调时钟，需等待标准流、CPU 时钟或超出预算时返回 `ENOSYS`。
+- **网络**。[托管 HTTP 授权审计](../../../../../docs/specs/node-compat.md)按会话和应用代次写入既有 Evidence Store，默认授权范围仍为空。不记录路径、查询、请求头或正文。记录仅反映授权决定，不证明传输结果，写入失败时可能缺失。
+- **调度**。24 个就绪主题的 128 个常驻源码组均已领取并回包。跨修订共 133 个作业，含 5 次复派，另有 4 次超长回包重试成功。最高同时执行 63 个。空档主要发生在前台收齐退出后，下一批尚待登记或补充实施。首次获准整个主题可省略 `--case`，部分获准时按上例点名同版接续，保留暂停和已有归属。
+- **增量接手**。将 `INBOX` 指向工作树外的已有目录。每批结束且仍在原提交时用 `./hive flow proposals NAME > "$INBOX/NAME.json"` 保存普通公开快照。下轮按时间顺序重复传入 `--prior-inbox "$INBOX/NAME.json"`，源码批次仍须选择 `--source-only`。文本摘要和差异预览不能替代公开快照。
+- **静态结果**。Node 静态编译、Web 打包与 TypeScript 检查通过。旧 Web CI 第 63 项的开发异常迟到回包问题由 `c166ea3f` 修复，`d2cde893` 的作业 `163236507620` 显示 `ok 63`，整轮随后被新推送中断。`76069d47..dee4b4a9` 整段 `check --all` 有 1 条 GOV 和 74 条待复核提示。两次独立升级 Rune 涉及架构图和 `tools/rune_web_assets.py`，整段同时含产品改动。未改门禁规则。
