@@ -151,12 +151,22 @@ class AsyncResource {
     return bound;
   }
   runInAsyncScope(fn, receiver, ...args) {
-    if (typeof fn !== "function") throw invalid("callback must be a function");
-    return scope(this.#scope, () => {
+    // Without active hooks only the captured application context is observable.
+    if (!hooks.size) return scope(this.#scope, fn, receiver, args);
+    const caller = snapshot();
+    const active = new Map(caller);
+    active.set(currentResource, this);
+    swap(active);
+    try {
       emit("before", this.#id);
-      try { return Reflect.apply(fn, receiver, args); }
+      try { return scope(this.#scope, fn, receiver, args); }
       finally { emit("after", this.#id); }
-    }, undefined, []);
+    } finally {
+      const restored = new Map(snapshot());
+      if (caller.has(currentResource)) restored.set(currentResource, caller.get(currentResource));
+      else restored.delete(currentResource);
+      swap(restored);
+    }
   }
   emitDestroy() {
     if (this.#destroyed) return this;
