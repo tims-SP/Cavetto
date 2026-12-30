@@ -2,7 +2,10 @@
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
 import {inspect} from "node:util";
 import {MockTracker,integer,invalid} from "./test-mock.ts";
-import {assertions,createAssertions,expectation,snapshot,validateFailure,type Expectation} from "./test-assertions.ts";
+import {
+  assertions, contextError, createAssertions, expectation, failureFor, snapshot, validateFailure,
+  type Expectation, type Failure,
+} from "./test-assertions.ts";
 import {abortError,addAbortListener} from "./events.ts";
 import {AsyncLocalStorage} from "./async-hooks.cjs";
 
@@ -21,7 +24,7 @@ function scheduleDeadline(callback:()=>void, ms:number) {
 
 type Options = {name?:string;fn?:Callback;tags?:readonly string[];plan?:number;only?:boolean; expectFailure?:boolean|string|object; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type HookOptions = Pick<Options, "signal" | "timeout">;
-type Hook = {fn: Callback; options: HookOptions; running?: Promise<void>};
+type Hook = {kind: HookKind; fn: Callback; options: HookOptions; running?: Promise<void>};
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
 type Description = {name: string; options: Options; callback: Callback | undefined};
@@ -91,9 +94,6 @@ function planCount(count: number, name: string) {
   integer(count, name, 0);
   if (count > 0xffffffff) range(name);
 }
-function failureFor(message: string, failureType = "testCodeFailure") {
-  return Object.assign(new Error(message, {cause: message}), {code: "ERR_TEST_FAILURE", failureType});
-}
 function delay(value:number,name:string) {
   if (typeof value!=="number") invalid(name,"of type number",value);
   if (!Number.isFinite(value) || value<0 || value>0x7fffffff) range(name);
@@ -105,10 +105,10 @@ function validateLimits({timeout, signal}: HookOptions) {
     invalid("options.signal", "an instance of AbortSignal", signal);
   }
 }
-function createHook(fn: Callback, options: HookOptions): Hook {
+function createHook(kind: HookKind, fn: Callback, options: HookOptions): Hook {
   if (typeof fn !== "function") invalid("fn", "of type function", fn);
   validateLimits(options);
-  return {fn, options};
+  return {kind, fn, options};
 }
 
 const current = new AsyncLocalStorage();
@@ -129,7 +129,7 @@ class Subtests {
   #running = 0;
   #closed = false;
   #held: boolean;
-  failure: {error: unknown} | undefined;
+  failure: Failure | undefined;
 
   constructor(held: boolean, concurrency: Options["concurrency"], inherited = 1) {
     this.#held = held;
@@ -137,7 +137,7 @@ class Subtests {
   }
   add(work: Work) {
     if (this.#closed) {
-      throw Object.assign(new Error("parent test has already finished"), {code: "ERR_TEST_FAILURE"});
+      throw failureFor("parent test has already finished", "parentAlreadyFinished");
     }
     const ready = new Promise<void>(start => this.#pending.push(start));
     const done = ready.then(() => {
@@ -182,7 +182,15 @@ class TestContext {
   readonly #tags: readonly string[];
   get tags() { return this.#tags; }
   readonly attempt=0;
-  passed=false;
+  get workerId() { return Number(process.env.NODE_TEST_WORKER_ID) || undefined; }
+  #passed = false;
+  #error: Error | null = null;
+  get error() { return this.#error; }
+  get passed() { return this.#passed; }
+  recordResult(failure: Failure | undefined, matched = false) {
+    this.#passed = matched || !failure;
+    this.#error = failure ? contextError(failure) : null;
+  }
   waitFor<T>(condition:()=>T|Promise<T>,options:{interval?:number;timeout?:number}={}) {
     if (typeof condition!=="function") invalid("condition","of type function",condition);
     if (!options || typeof options!=="object" || Array.isArray(options)) invalid("options","of type object",options);
@@ -328,7 +336,7 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
     // A synchronous done() cannot hide a conflicting returned Promise.
     if (result instanceof Promise) {
       void result.catch(reject);
-      reject(Object.assign(new Error("passed a callback but also returned a Promise"), {code: "ERR_TEST_FAILURE"}));
+      reject(failureFor("passed a callback but also returned a Promise", "callbackAndPromisePresent"));
     } else if (calls) finish(early);
   });
 }
@@ -352,8 +360,8 @@ function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, 
       listeners.push(addAbortListener(source, () => stop(abortError(source))));
     }
     if (timeout != null && timeout !== Infinity) {
-      timer = scheduleDeadline(() => stop(Object.assign(
-        new Error("test timed out after " + timeout + "ms"), {code: "ERR_TEST_FAILURE"}
+      timer = scheduleDeadline(() => stop(failureFor(
+        "test timed out after " + timeout + "ms", "testTimeoutFailure"
       )), timeout);
     }
     return dispose;
@@ -377,8 +385,16 @@ async function limited(work: Work, options: HookOptions, parent?: AbortSignal) {
 }
 
 async function runHooks(hooks: Hook[], context: TestContext, teardown = false) {
-  for (const {fn, options, running} of hooks) {
-    await (running ?? limited(() => invoke(fn, context), options, teardown ? undefined : context.signal));
+  for (const {kind, fn, options, running} of hooks) {
+    if (running) {
+      await running;
+      continue;
+    }
+    try {
+      await limited(() => invoke(fn, context), options, teardown ? undefined : context.signal);
+    } catch (cause) {
+      throw failureFor("failed running " + kind + " hook", "hookFailed", {cause});
+    }
   }
 }
 
@@ -429,22 +445,28 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       } finally {
         dispose();
         children.close();
+        const original = children.failure;
         if (expected && !context.skipped) {
           children.failure = validateFailure(expected,children.failure);
           matched = !children.failure;
         }
-        context.passed = !children.failure;
+        context.recordResult(children.failure ?? original, matched);
+        const hookFailed = (error: unknown) => {
+          if (children.failure) return;
+          children.failure = {error};
+          context.recordResult(children.failure);
+        };
         if (started && !suite) {
           try {
             await runEach(context, "afterEach");
           } catch (error) {
-            children.failure ??= {error};
+            hookFailed(error);
           }
         }
         try {
           await runHooks(context.hooks.after, context, true);
         } catch (error) {
-          children.failure ??= {error};
+          hookFailed(error);
         }
         context.controller.abort();
       }
@@ -458,7 +480,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
     const status = context.skipped ? "SKIP" : context.todoMode || options.todo ? "TODO" : "PASS";
     console.log(status + " " + context.fullName);
   } catch (error) {
-    context.passed = false;
+    if (context.passed || !context.error) context.recordResult({error});
     if (context.todoMode || options.todo) {
       console.log("TODO " + context.fullName);
       return;
@@ -546,7 +568,7 @@ function getTestContext(): TestContext | undefined { return current.getStore(); 
 function register(kind: HookKind, owner?: TestContext) {
   return (fn: Callback, options?: HookOptions) => {
     const parent = owner ?? getTestContext();
-    const hook = createHook(fn, {...options});
+    const hook = createHook(kind, fn, {...options});
     // An ordinary test is already running. Begin its before hook now and
     // let every subsequent child await the same execution exactly once.
     if (kind === "before" && parent && !parent.suite) {

@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {failedExpression} from "./assert-ok.ts";
 import {strict as assert} from "node:assert";
-import {types} from "node:util";
+import {inspect, types} from "node:util";
 import {MockFunctionContext,invalid,integer} from "./test-mock.ts";
 
 export type Expectation = {match?:object|undefined; label?:unknown};
@@ -22,12 +22,29 @@ export function expectation(value:boolean|string|object|undefined):Expectation|u
   return {match:value};
 }
 
-type Failure = {error:unknown};
+export type Failure = {error: unknown};
+export function failureFor(message: string, failureType = "testCodeFailure", source?: ErrorOptions) {
+  return Object.assign(new Error(message, source ?? {cause: message}), {code: "ERR_TEST_FAILURE", failureType});
+}
+
+// A matched expected failure still exposes the original error to teardown.
+// Rendering a thrown value must never prevent the remaining hooks from running.
+export function contextError({error}: Failure): Error {
+  let message = "test code failed";
+  try {
+    if (error instanceof Error && "code" in error && error.code === "ERR_TEST_FAILURE" && "failureType" in error) {
+      return error;
+    }
+    const value = (error as {message?: unknown} | null)?.message ?? error;
+    message = typeof value === "string" ? value : inspect(value, {customInspect: false});
+  } catch { /* A thrown proxy may reject property access. */ }
+  return failureFor(message, "testCodeFailure", {cause: error});
+}
+
 const checkThrown = assert.throws;
 export function validateFailure(expected:Expectation, failure:Failure|undefined):Failure|undefined {
   if (!failure) {
-    return {error:Object.assign(new Error("test was expected to fail but passed"),
-      {code:"ERR_TEST_FAILURE",failureType:"expectedFailure"})};
+    return {error: failureFor("test was expected to fail but passed", "expectedFailure")};
   }
   try {
     const {match} = expected;
@@ -35,8 +52,8 @@ export function validateFailure(expected:Expectation, failure:Failure|undefined)
     // Reuse assert's predicate, constructor, RegExp and property matching.
     checkThrown(() => { throw failure.error; },match);
   } catch (cause) {
-    const error = new Error("The test failed, but the error did not match the expected validation", {cause});
-    return {error:Object.assign(error,{code:"ERR_TEST_FAILURE",failureType:"testCodeFailure"})};
+    return {error: failureFor("The test failed, but the error did not match the expected validation",
+      "testCodeFailure", {cause})};
   }
 }
 
