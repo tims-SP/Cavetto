@@ -152,6 +152,10 @@ Reader’s **Source → Subscriptions · OPML** previews a UTF-8 `.opml` file up
 
 After import, choose **Browse directory** to search saved subscriptions by name, folder or URL. Select a row to see the full name, folder and address. Browsing displays local text only. It leaves your article and reading position unchanged.
 
+When the directory is full, choose **Cancel import** if a preview is open. In **Browse directory**, select the subscription, check its address, then choose **Remove subscription** and **Confirm removal**. **Cancel** keeps the entry. Removing one entry frees one of the 32 places. Preview the OPML file again to import another subscription.
+
+Removal affects only the selected directory entry. It keeps the local article, reading position and exported files, and never requests a feed. If the directory changed or the Reader session ended before saving, reopen the directory and review the selection again. On Web, a directory change also retires the previous site approval. Review site access again before refreshing an eligible subscription.
+
 The confirmed directory belongs to Reader’s private business data (`reader-subscriptions.json`). Reopening restores that directory independently of the saved source and cursor. **Export OPML to Files** uses the common provider writer and a new leaf `.opml` filename in Cavetto Home. A conflicting file is preserved; choose another filename to retry. An unreadable or externally changed directory cannot be silently replaced.
 
 Native selection uses the existing one-use Reader gesture and Core file picker boundary. Preview uses the authenticated local Bridge parser; standalone Web uses the same L2 parser through the Host’s compiled WebAssembly exports. A Host without those OPML exports shows the feature as unavailable. Build, component and parser checks do not establish matching native-window, standalone Web or Preview acceptance; those runs remain separate.
