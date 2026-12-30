@@ -13,7 +13,13 @@ function queryCallback(promise, cb) {
     promise.then(v=>cb(null,v),e=>cb(e));
     return;
   }
-  const resource = new AsyncResource('QUERYWRAP');
+  let resource;
+  try {
+    resource = new AsyncResource('QUERYWRAP');
+  } catch (error) {
+    promise.catch(()=>{});
+    throw error;
+  }
   const invoke = (...args) => {
     try { return resource.runInAsyncScope(cb,undefined,...args); }
     finally { resource.emitDestroy(); }

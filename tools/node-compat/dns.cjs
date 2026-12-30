@@ -41,7 +41,12 @@ function request(syscall,hostname,scope,...params){
   const code=Object.keys(uv).find(k=>uv[k]===status)?.slice(3)??'UNKNOWN';
   throw Object.assign(Error(syscall+' '+code+' '+hostname),{code,syscall,hostname,errno:status});
  }
- scope?.init(syscall==='getaddrinfo'?'GETADDRINFOREQWRAP':'GETNAMEINFOREQWRAP');
+ try {
+  scope?.init(syscall==='getaddrinfo'?'GETADDRINFOREQWRAP':'GETNAMEINFOREQWRAP');
+ } catch (error) {
+  req.promise.catch(()=>{});
+  throw error;
+ }
  return req.promise;
 }
 function options(host,o){
