@@ -113,6 +113,57 @@ fn click(rt: &mut Runtime<RuneView>, x: f32, y: f32) {
 }
 
 #[test]
+fn a_restored_subscription_gets_the_current_range_once_without_scrolling() {
+    let (mut rt, shared, events) = runtime();
+    let first = events.ranges.lock()[0].clone();
+    events.ranges.lock().clear();
+    rt.update(|state, _| {
+        for attached in [false, true] {
+            shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["event", 2, "rangechange", attached])])
+                .unwrap();
+            assert!(state.refresh(false));
+        }
+    });
+    settle(&mut rt);
+    settle(&mut rt);
+    assert_eq!(events.ranges.lock().as_slice(), &[first]);
+    assert!(events
+        .origins
+        .lock()
+        .last()
+        .unwrap()
+        .same_snapshot(&rt.state.scene));
+}
+
+#[test]
+fn a_replacement_provider_can_reuse_a_listeners_numeric_id() {
+    let (mut rt, shared, events) = runtime();
+    let mut shell = Scene::default();
+    shell
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["attr", 2, "id", "slot"]),
+            json!(["insert", 1, 2, null]),
+        ])
+        .unwrap();
+    for revision in [3, 4] {
+        events.ranges.lock().clear();
+        let next = shell
+            .mount_surfaces(&[("slot", &scene(), 7)], revision)
+            .unwrap();
+        shared.0.lock().scene = next.clone();
+        settle(&mut rt);
+        assert_eq!(events.ranges.lock().len(), 1);
+        assert!(events.origins.lock().last().unwrap().same_snapshot(&next));
+    }
+}
+
+#[test]
 fn sparse_rows_track_scroll_range_and_only_bound_content_responds() {
     let (mut rt, shared, events) = runtime();
     let stats = rt.state.virtual_list_stats();

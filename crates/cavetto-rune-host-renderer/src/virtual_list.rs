@@ -33,11 +33,32 @@ struct Window {
     bound: usize,
     backwards: bool,
     listener: Option<ListenerRegistration>,
+    owner: Option<SceneProducer>,
     subscription: u64,
+    notify_listener: bool,
 }
 
 fn listener(node: &SceneNode) -> Option<&ListenerRegistration> {
     node.listeners.get("rangechange").filter(|r| r.enabled)
+}
+
+impl Window {
+    fn sync_listener(&mut self, scene: &Scene, node: &SceneNode) {
+        let next = listener(node);
+        let owner = super::input::owner(scene, node.id);
+        if self.listener.as_ref() == next && self.owner.as_ref().is_some_and(|p| p.owns(owner)) {
+            return;
+        }
+        if self.owner.is_some() {
+            // Force Rune to report the range again even without wheel motion.
+            self.subscription = self.subscription.wrapping_add(1);
+        }
+        self.owner = Some(owner.producer());
+        self.listener = next.cloned();
+        // Multiple publications can detach and restore the same listener
+        // between layouts. Only a current visible-rows callback consumes this.
+        self.notify_listener = next.is_some();
+    }
 }
 
 impl Windows {
@@ -55,11 +76,7 @@ impl Windows {
             if NodeCategory::from_node(&node.kind, &node.name) != NodeCategory::VirtualList {
                 return false;
             }
-            if listener(node) != window.listener.as_ref() {
-                // A newly attached listener needs the current range, even
-                // when no wheel motion occurred since the last subscription.
-                window.subscription = window.subscription.wrapping_add(1);
-            }
+            window.sync_listener(scene, node);
             let offset = number(node, "itemOffset").unwrap_or(0);
             window.bound = bound_rows(node, offset, &window.visible);
             true
@@ -172,8 +189,9 @@ impl Rows {
                 .end
                 .saturating_add(self.extra - before)
                 .min(self.count);
-        let changed = requested != window.requested || listener(node) != window.listener.as_ref();
-        window.listener = listener(node).cloned();
+        window.sync_listener(&view.scene, node);
+        let changed = requested != window.requested || window.notify_listener;
+        window.notify_listener = false;
         window.bound = bound_rows(node, self.offset, &visible);
         window.requested = requested.clone();
         window.visible = visible.clone();
