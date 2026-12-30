@@ -69,6 +69,7 @@ export class BoundSocket {
   }
   fd() {return live(this).fd;}
   close() {live(this);release(this);}
+  [Symbol.dispose]() {release(this);}
 }
 
 export function transfer(handle:BoundSocket,owner:object) {
