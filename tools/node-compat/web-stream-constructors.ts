@@ -2,7 +2,7 @@
 import * as streams from "web-streams-polyfill";
 import {WebControl} from "./web-stream-control.ts";
 
-type State = {control: WebControl; supplied: boolean; pending: boolean};
+type State = {control: WebControl; supplied: boolean; pending: boolean; failed: boolean};
 const controllers = new WeakMap<object, State>();
 
 // Observe only the public controller operations. A readable close can
@@ -16,7 +16,8 @@ function observe(proto: object, key: "enqueue" | "close" | "error") {
       const state = controllers.get(this);
       if (state) {
         if (key === "enqueue") state.supplied = true;
-        else if (key === "close" ? !state.supplied : !state.pending) state.control.complete();
+        else if (key === "error" && state.pending) state.failed = true;
+        else if (key === "error" || !state.supplied) state.control.complete();
       }
       return result;
     },
@@ -65,7 +66,7 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
               const controller = values[0] as object;
               const bytes = !writable && controller instanceof streams.ReadableByteStreamController;
               const control = new WebControl(bytes ? undefined : error => fail.call(controller, error));
-              state = {control, supplied: false, pending: false};
+              state = {control, supplied: false, pending: false, failed: false};
               controllers.set(controller, state);
             }
             if (key === "cancel") state.control.complete();
@@ -80,7 +81,11 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
       }
       args[0] = dictionary;
       const result = Reflect.construct(target, args, newTarget);
-      return state!.control.bind(result);
+      // An error raised by a synchronous start() waits for the provider's
+      // start reaction, which is already queued once construction returns.
+      const current = state!;
+      if (current.failed && !current.pending) queueMicrotask(() => current.control.complete());
+      return current.control.bind(result);
     },
   });
   // Keep global, stream/web, and instance constructor identities aligned.
