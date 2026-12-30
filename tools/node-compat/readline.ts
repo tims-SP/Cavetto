@@ -222,9 +222,14 @@ class LineReader extends EventEmitter {
     this.close();
   };
   #emitLine() {
-    const line = this.line;
+    let line = this.line;
     const cursor = this.cursor;
-    if (this.terminal && this.#history.add(line)) this.emit("history", this.history);
+    if (this.terminal && this.#history.add(line)) {
+      // Node's terminal line event keeps the history record's CR separators
+      // in the original order. Editing and recalling use LF internally.
+      line = line.replaceAll("\n", "\r");
+      this.emit("history", this.history);
+    }
     this.#prefix = undefined;
     if (this.terminal) this.clearLine();
     else this.line = "";

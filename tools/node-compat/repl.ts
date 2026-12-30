@@ -246,7 +246,7 @@ export class REPLServer extends Interface {
     const finish = (error: Error | null, ...values: unknown[]) => {
       this.#remember(line);
       if (error instanceof Recoverable && !submitted && this.terminal && !this.closed) {
-        this[continueLine](line, cursor);
+        this[continueLine](line.replaceAll("\r", "\n"), cursor);
         return;
       }
       this.clearBufferedCommand();
