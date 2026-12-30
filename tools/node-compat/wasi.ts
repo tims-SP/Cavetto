@@ -2,6 +2,7 @@
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
 import {rpc, taskSync} from "./bridge.cjs";
+import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
@@ -285,12 +286,36 @@ export class WASI {
           count = write ? fs.writeSync(file, bytes, 0, bytes.byteLength, position + total)
             : fs.readSync(file, bytes, 0, bytes.byteLength, position + total);
         } else if (write && (file === 1 || file === 2)) {
-          (file === 1 ? process.stdout : process.stderr).write(Buffer.from(bytes));
-          count = bytes.byteLength;
+          const output = file === 1 ? process.stdout : process.stderr;
+          if (output.destroyed || output.errored || output.writableEnded) {
+            if (!total) return errno.EPIPE!;
+            break;
+          }
+          if (output.writableNeedDrain) {
+            if (!total) return errno.EAGAIN!;
+            break;
+          }
+          // A false return accepts this vector, but no further bytes until drain.
+          const writable = output.write(Buffer.from(bytes));
+          total += bytes.byteLength;
+          if (!writable) break;
+          continue;
         } else if (!write && file === 0) {
-          const chunk = process.stdin.read(bytes.byteLength) as Buffer | null;
-          count = chunk?.length ?? 0;
-          if (chunk) bytes.set(chunk);
+          if (!bytes.byteLength) continue;
+          const input = process.stdin;
+          if (input.readableObjectMode || input.readableEncoding) return NOTCAPABLE;
+          if (!input.readableLength) input.read(0);
+          // Readable.read(n) may return null when some, but fewer than n,
+          // bytes are available. Report a short read rather than false EOF.
+          const length = Math.min(input.readableLength,bytes.byteLength);
+          const chunk = length ? input.read(length) as Buffer | null : null;
+          if (!chunk) {
+            const state = standardReadiness(file);
+            if (total || state === "eof") break;
+            return state === "error" ? IO : errno.EAGAIN!;
+          }
+          count = chunk.byteLength;
+          bytes.set(chunk);
         } else if (file < 3) return BADF;
         else count = write ? fs.writeSync(file, bytes) : fs.readSync(file, bytes);
         total += count;
