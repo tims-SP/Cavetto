@@ -796,6 +796,8 @@ type Prefix = Arc<Mutex<chunked::Capture>>;
 #[derive(Default)]
 struct HttpIdle {
     header_deadline: Duration,
+    grant: Weak<ListenerGrant>,
+    last_io: Mutex<Option<std::time::Instant>>,
     millis: AtomicU64,
     activity: AtomicU64,
     flushed: std::sync::atomic::AtomicBool,
@@ -809,6 +811,10 @@ impl HttpIdle {
     }
     fn progress(&self) {
         self.activity.fetch_add(1, Ordering::Relaxed);
+    }
+    fn note_io(&self) {
+        let mut last_io = self.last_io.lock().unwrap_or_else(|e| e.into_inner());
+        *last_io = Some(std::time::Instant::now());
     }
 }
 struct HttpTransport<I> {
@@ -871,11 +877,34 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
             }
             if let Some(idle) = &self.idle_state {
                 idle.busy();
-                if dst.filled().len() > before { idle.progress(); }
+                if dst.filled().len() > before {
+                    idle.progress();
+                    idle.note_io();
+                }
             }
             capture.read(&mut dst.filled_mut()[before..],self.relaxed);
         }
         result
+    }
+}
+struct HttpIdleWriter<'a, I> {
+    io: &'a mut I,
+    idle: Option<&'a HttpIdle>,
+}
+impl<I: AsyncWrite + Unpin> AsyncWrite for HttpIdleWriter<'_, I> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let result = Pin::new(&mut *this.io).poll_write(cx, src);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
+            if let Some(idle) = this.idle { idle.note_io(); }
+        }
+        result
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.get_mut().io).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.get_mut().io).poll_shutdown(cx)
     }
 }
 impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
@@ -883,15 +912,16 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(idle) = &this.idle_state { idle.busy(); }
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
         let result = if let Some(casing) = this.casing.as_mut() {
             let prepared = casing.prepare(src, &mut this.output);
-            let result = this.output.write(&mut *io, cx, prepared);
+            let result = this.output.write(&mut writer, cx, prepared);
             if let Poll::Ready(Ok(written)) = result {
                 casing.advance(written);
             }
             result
         } else {
-            Pin::new(&mut *io).poll_write(cx, src)
+            Pin::new(&mut writer).poll_write(cx, src)
         };
         if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
             if let Some(idle) = &this.idle_state { idle.progress(); }
@@ -902,7 +932,8 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(idle) = &this.idle_state { idle.busy(); }
-        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
+        std::task::ready!(this.output.drain(&mut writer, cx))?;
         std::task::ready!(Pin::new(&mut *io).poll_flush(cx))?;
         drop(io);
         // Interim replies use a separate writer. Only Hyper's main flush
@@ -920,7 +951,8 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
-        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
+        std::task::ready!(this.output.drain(&mut writer, cx))?;
         Pin::new(&mut *io).poll_shutdown(cx)
     }
 }
@@ -946,6 +978,7 @@ struct AcceptedHttp {
 
 fn register_http(
     events: &Events,
+    grant: &Arc<ListenerGrant>,
     server: u64,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
@@ -966,7 +999,12 @@ fn register_http(
         "servername": server_name,
     });
     let prefix = Prefix::default();
-    let idle_state = Arc::new(HttpIdle { header_deadline, ..HttpIdle::default() });
+    let idle_state = Arc::new(HttpIdle {
+        header_deadline,
+        grant: Arc::downgrade(grant),
+        last_io: Mutex::new(Some(std::time::Instant::now())),
+        ..HttpIdle::default()
+    });
     let control = ConnectionControl {
         settings: None,
         drain,
@@ -1544,7 +1582,7 @@ impl NodeServer {
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
                 if stream.set_nodelay(true).is_err(){continue}
                 let accepted = if !h2 && raw.is_none() && tls.is_none() {
-                    register_http(&events, sid, Some(local), Some(peer), false, None, header_deadline)
+                    register_http(&events, &grant, sid, Some(local), Some(peer), false, None, header_deadline)
                 } else {
                     None
                 };
@@ -1619,7 +1657,7 @@ impl NodeServer {
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
                             let accepted = if h2 { None } else {
-                                register_http(&events, sid, Some(local), Some(peer), true, name, header_deadline)
+                                register_http(&events, &grant, sid, Some(local), Some(peer), true, name, header_deadline)
                             };
                             serve(stream,settings,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease).await;
                         }
@@ -1910,6 +1948,24 @@ impl NodeServer {
         if let Some(connection) = self.connections.get(&id) {
             connection.drain.send_replace(true);
         }
+    }
+    pub fn http_inactivity(&self, connection_id: u64, server_id: u64) -> Option<u64> {
+        let control = self.connections.get(&connection_id)?;
+        if control.server != server_id {
+            return None;
+        }
+        let (_, idle) = control.http_idle.as_ref()?;
+        let grant = idle.grant.upgrade()?;
+        if !grant.valid()
+            || idle.retiring.load(Ordering::Acquire)
+            || *control.stop.borrow()
+            || control.stop.is_closed()
+            || control.active.strong_count() == 0
+        {
+            return None;
+        }
+        let last_io = idle.last_io.lock().unwrap_or_else(|e| e.into_inner());
+        Some(last_io.as_ref()?.elapsed().as_millis().min(u64::MAX as u128) as u64)
     }
     pub fn get_connections(&self, server: u64) -> usize {
         // The listener goes away before its last keep-alive connection.

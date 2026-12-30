@@ -96,6 +96,10 @@ module.exports=function install(http){
    if(typeof encoding==='function'){callback=encoding;encoding=undefined}
    if(data!=null)this.write(data,encoding);
    if(this._connection!==undefined&&!this.destroyed){
+    if(this.server&&!this.server._http2){
+     this.#httpEnded=true;
+     this.setTimeout(0);
+    }
     if(this.id===null)this._endedBeforeRequest=true;
     b.rpc('http_end_connection',this._connection);
    }
@@ -114,6 +118,32 @@ module.exports=function install(http){
    if(e&&this.listenerCount('error'))this.emit('error',e);
    this.emit('close',!!e);
    return this;
+  }
+  #httpEnded=false;
+  _touch(){
+   const server=this.server;
+   const key=this._connection;
+   if(!server||server._http2||key===undefined)return super._touch();
+   const ms=this._timeoutMs;
+   if(!ms||this.destroyed||this.#httpEnded)return;
+   // Overflowing public delay values use the ordinary timer's 1 ms clamp.
+   if(ms>0x7fffffff)return super._touch();
+   const timers=require('./timers.cjs');
+   if(this._timeout)timers.clearTimeout(this._timeout);
+   const serverId=server._id;
+   const arm=delay=>{
+    const timer=timers.setTimeout(()=>{
+     if(this._timeout!==timer||this._timeoutMs!==ms||this.destroyed||this.#httpEnded||
+       this.server!==server||this._connection!==key||server._id!==serverId)return;
+     this._timeout=null;
+     const idle=b.rpc('http_inactivity',key,serverId);
+     if(idle===null)return;
+     if(idle<ms)return arm(Math.max(1,ms-idle));
+     this.emit('timeout');
+    },delay).unref();
+    this._timeout=timer;
+   };
+   arm(ms);
   }
   setTimeout(ms,callback){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid socket timeout');

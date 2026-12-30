@@ -999,6 +999,8 @@ impl NodeHost {
                 self.server.information(id, a[1].as_u64().ok_or("EINVAL: status")?, &a[2])?;
                 Value::Null
             }
+            "http_inactivity" => json!(a.get(1).and_then(|server| server.as_u64())
+                .and_then(|server| self.server.http_inactivity(id, server))),
             "http_get_connections" => json!(self.server.get_connections(id)),
             "http_close_connections" => {
                 self.server.close_connections(id, a[1].as_bool().unwrap_or(false));

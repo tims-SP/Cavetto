@@ -343,7 +343,7 @@ async fn serve_unix(
         let metrics = guard.metrics.clone();
         let events = guard.events.clone();
         let accepted = if tls.is_none() && acceptor.is_none() {
-            super::register_http(&events, sid, None, None, false, None, timeout)
+            super::register_http(&events, &grant, sid, None, None, false, None, timeout)
         } else {
             None
         };
@@ -375,7 +375,7 @@ async fn serve_unix(
                     raw.serve(guard, id(), stream, UNIX_LISTEN, &grant.scope, lease, info)
                         .await;
                 } else {
-                    let accepted = super::register_http(&events, sid, None, None, true, name, timeout);
+                    let accepted = super::register_http(&events, &grant, sid, None, None, true, name, timeout);
                     super::serve(
                         stream, None, sid, None, None, true, accepted, grant, events, metrics, lease,
                     )
