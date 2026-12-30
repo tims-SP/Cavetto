@@ -7,7 +7,8 @@ import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
-import {abortError, addAbortListener, onLine} from "./events.ts";
+import {abortError, onLine} from "./event-iterator.ts";
+import {addAbortListener} from "./event-abort-listener.ts";
 import {columns, displayPosition} from "./readline-display.ts";
 
 type CompleterResult = [string[], string];
