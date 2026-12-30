@@ -1,6 +1,7 @@
 const {Duplex}=require('stream');
 const {idle}=require('./http-symbols.ts');
 const {EventEmitter}=require('events');
+const {promisify}=require('util');
 const {abortError,addAbortListener}=require('./events.ts');
 const {watchAbort}=require('./event-abort-listener.ts');
 const {received}=require('./argument-errors.ts');
@@ -1053,9 +1054,7 @@ class Server extends EventEmitter{
  }
  async [Symbol.asyncDispose](){
   if(this._id===null||this.#generation.closing)return;
-  await new Promise((resolve,reject)=>{
-   this.close(err=>err?reject(err):resolve());
-  });
+  await Reflect.apply(promisify(this.close),this,[]);
  }
  _closed(){
   const generation=this.#generation;
