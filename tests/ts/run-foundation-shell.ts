@@ -874,6 +874,13 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("activity", { tasks: [watched] });
   assert.ok(!created("activity-follow-a1b2c3d4"));
   enter("activity", { tasks: [watched], activityWatch });
+  const beforeStop = target("activity-follow-a1b2c3d4");
+  enter("activity", { tasks: [watched], apps: stopped, activityWatch });
+  act("activity-follow-a1b2c3d4", null);
+  enter("activity", { tasks: [watched], activityWatch });
+  act("activity-follow-a1b2c3d4", null, beforeStop);
+  enter("home");
+  enter("activity", { tasks: [watched], activityWatch });
   const beforeFilter = target("activity-follow-a1b2c3d4");
   // A filter change and a release on a now hidden task can share one tick.
   dispatch({ publicId: "activity-filter", eventType: "click" });
@@ -901,6 +908,20 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("activity-review-board", null);
   enter("activity", { ...review, activityWatch: { ...activityWatch, error: true } });
   assert.ok(contains("Could not follow this save. Select a task in the current list."));
+  // A short task label can collide with another row outside this page.
+  enter("home");
+  enter("activity", { ...review, tasks: [failed, ...listed.slice(0, 7), { ...failed, revision: 133 }] });
+  assert.ok(contains("9 tasks") && !created("activity-watch-selected") && !created("activity-follow-a1b2c3d4"));
+  act("activity-review-board", null);
+  for (const name of ["board", "files"]) {
+    enter("activity", review);
+    const oldProvider = target("activity-review-board");
+    const apps = workspace.apps.map(app => app.name === name ? { ...app, generation: "next" } : app);
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, ...review, section: "activity", apps } } });
+    act("activity-review-board", null, oldProvider);
+    act("activity-review-board", { action: "board" });
+  }
   enter("activity", review);
   const departedReview = target("activity-review-board");
   receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",

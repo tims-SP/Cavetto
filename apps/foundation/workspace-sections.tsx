@@ -45,7 +45,7 @@ function SaveRow(props: {
   task: Task;
   filesAvailable: boolean;
   id?: string;
-  follow?: { target: string; select: () => void } | undefined;
+  follow?: { target: string; select: (target: string) => void } | undefined;
   selected?: boolean;
 }) {
   const size = () => {
@@ -74,7 +74,7 @@ function SaveRow(props: {
           <Action id={"activity-follow-" + props.task.id} compact disabled={!!props.selected}
             onClick={() => {
               const follow = props.follow;
-              if (follow?.target === target) follow.select();
+              if (follow?.target === target) follow.select(target);
             }}>
             {pending(props.task.phase) ? (props.selected ? "Following" : "Follow")
               : (props.selected ? "Selected" : "Select")}
@@ -171,7 +171,21 @@ function Activity(props: PaneProps & ActivityProps) {
   const latest = () => props.state.workspace?.latestSave;
   const filesAvailable = () => canOpenApplication(props.state, "files");
   const watch = () => props.state.workspace?.activityWatch;
-  const selected = () => tasks()?.find(task => task.id === watch()?.selected);
+  // Native providers project short display labels. Two different tasks
+  // can share one, including a task on another page of the same history.
+  const unique = createMemo(() => {
+    const byId = new Map<string, Task | undefined>();
+    for (const task of tasks() || []) byId.set(task.id, byId.has(task.id) ? undefined : task);
+    return byId;
+  });
+  const selected = () => {
+    const id = watch()?.selected;
+    return id ? unique().get(id) : undefined;
+  };
+  const provider = (name: "files" | "board") => {
+    const app = props.state.workspace?.apps.find(item => item.name === name);
+    return app && [app.generation, app.codeRevision, app.version, app.running];
+  };
   // History can reopen Board. A new save still needs confirmation in Files.
   const reviewTarget = () => {
     const task = selected();
@@ -180,7 +194,7 @@ function Activity(props: PaneProps & ActivityProps) {
       && (task.phase === "conflict" || task.phase === "failed")
       && latest()?.status === task.phase && !rows.some(row => pending(row.phase))
       && filesAvailable() && canOpenApplication(props.state, "board")
-      && JSON.stringify([task.id, task.revision, task.phase]);
+      && JSON.stringify([task.id, task.revision, task.phase, provider("files"), provider("board")]);
   };
   const issues = () => props.activity.issues();
   const filtered = () => (tasks() || []).filter(task => !issues() || warning(task.phase));
@@ -190,11 +204,9 @@ function Activity(props: PaneProps & ActivityProps) {
   // A different set of saves can occupy exactly the same number of pages.
   // Keep controls mounted across an unchanged projection and retire them when
   // their filter, page, provider or ordered task identities change.
-  const pageTarget = createMemo(() => {
-    const files = props.state.workspace?.apps.find(app => app.name === "files");
-    return JSON.stringify([files?.generation, files?.codeRevision, issues(), page(),
-      tasks()?.map(task => [task.id, task.revision, task.phase])]);
-  });
+  const pageTarget = createMemo(() => JSON.stringify([provider("files"), filesAvailable(), issues(), page(),
+    tasks()?.map(task => [task.id, task.revision, task.phase])]));
+  const followTarget = (id: string) => pageTarget() + "/" + id;
   const revealTarget = () => {
     const workspace = props.state.workspace;
     const task = selected();
@@ -210,9 +222,10 @@ function Activity(props: PaneProps & ActivityProps) {
     const index = tasks()?.findIndex(row => row.id === watch()?.selected);
     if (index !== undefined && index >= 0) props.activity.showAll(Math.floor(index / pageSize));
   }
-  function follow({ id, revision }: Task) {
+  function follow({ id, revision }: Task, target: string) {
     flush();
-    if (active() && watch() && watch()?.selected !== id
+    if (active() && filesAvailable() && watch() && watch()?.selected !== id
+      && target === followTarget(id) && revision !== undefined && unique().get(id)?.revision === revision
       && visible().some(task => task.id === id && task.revision === revision)) {
       props.request("follow_activity_task", { id, revision });
     }
@@ -317,8 +330,8 @@ function Activity(props: PaneProps & ActivityProps) {
           <For each={visible()}>
             {task => (
               <SaveRow task={task} filesAvailable={filesAvailable()} selected={watch()?.selected === task.id}
-                follow={watch() && task.revision !== undefined
-                  ? { target: pageTarget() + "/" + task.id, select: () => follow(task) } : undefined} />
+                follow={watch() && filesAvailable() && task.revision !== undefined && unique().get(task.id)
+                  ? { target: followTarget(task.id), select: target => follow(task, target) } : undefined} />
             )}
           </For>
           <Show when={pagination()} keyed>
