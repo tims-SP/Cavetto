@@ -270,18 +270,23 @@ class Agent extends EventEmitter {
       Object.keys(this.requests).find(k=>this.#hasCapacity(k)&&this.#waiting(k));
     if(key===undefined)return;
     const next=this.#waiting(key);
-    const {options:o}=this.#queued.get(next);
+    const record=this.#queued.get(next);
+    const {options:o}=record;
     if(this.getName(o)!==key){
       this.#dequeue(key,next);
       this.addRequest(next,o);
+      // A changed policy may enqueue this waiter behind a full pool or
+      // take an idle connection. Reconsider the released slot in either
+      // case without recursing through a run of changed credentials.
+      if(this.totalSocketCount<this.maxTotalSockets)process.nextTick(()=>this.#replace(key));
       return;
     }
     // A replacement connection goes through the same free event as an
     // existing socket. If the request is cancelled, use the next waiter.
     this.createSocket(next,o,(err,replacement)=>{
       if(err){
-        // A different free socket may already have served this request.
-        if(this.#queued.has(next)){
+        // Ignore failed dials for an already served or requeued request.
+        if(this.#queued.get(next)===record){
           this.#dequeue(key,next);
           if(!next.destroyed)next.onSocket(null,err);
         }
