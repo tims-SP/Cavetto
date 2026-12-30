@@ -433,7 +433,20 @@ class Socket extends Duplex{
     }else{
      lookup(host,{family:family||0,hints,all},(err,value,family)=>{
       if(err)reject(err);
-      else resolve(Array.isArray(value)?value:{address:value,family});
+      else if(current()){
+       // The caller can reuse its result array after the lookup callback.
+       // The single-address path must never inspect a second candidate.
+       try{
+        if(!Array.isArray(value)){resolve({address:value,family});return}
+        const count=all?value.length:Math.min(1,value.length);
+        const rows=[];
+        for(let i=0;i<count&&current();i++){
+         const row=value[i];
+         rows.push({address:row?.address,family:row?.family});
+        }
+        resolve(rows);
+       }catch(e){reject(e)}
+      }
      });
     }
    }catch(err){reject(err)}
