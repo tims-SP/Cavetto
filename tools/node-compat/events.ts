@@ -242,7 +242,7 @@ export function onLine(target: EventEmitter) {
 export function getEventListeners(emitter: Emitter, eventName: Name) {
   const source = emitter as EventEmitter;
   if (typeof source.listeners === "function") return source.listeners(eventName);
-  const snapshot = eventTargetSnapshots(emitter, String(eventName));
+  const snapshot = eventTargetSnapshots(emitter, eventName);
   if (snapshot) return snapshot;
   throw invalidTarget("emitter", emitter);
 }

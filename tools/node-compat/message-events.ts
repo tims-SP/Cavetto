@@ -164,7 +164,7 @@ export class CloseEvent extends Event {
 }
 
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
-export let eventTargetSnapshots: (target: unknown, type: string) => Listener[] | undefined;
+export let eventTargetSnapshots: (target: unknown, type: string | symbol) => Listener[] | undefined;
 type Registration = {once:boolean;capture:boolean;resistant:boolean} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
@@ -206,6 +206,7 @@ export class EventTarget {
   static {
     eventTargetSnapshots = (target, type) => {
       if (!(target instanceof EventTarget)) return;
+      if (typeof type !== "string") return [];
       const list = target.#listeners.get(type);
       const result: Listener[] = [];
       if (list) for(const entry of list) {
