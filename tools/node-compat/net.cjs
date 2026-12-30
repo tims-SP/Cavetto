@@ -480,8 +480,14 @@ class Socket extends Duplex{
   this.#deliverRead();
  }
  resume(){
-  if(this.#onread)this.#restartRead();
-  return super.resume();
+  const result=super.resume();
+  if(this.#onread){
+   // Prime the stream before delivering a saved tail. The scheduled
+   // resume turn must not read past a fresh pause from the callback.
+   if(this.#readPaused)super.read(0);
+   this.#restartRead();
+  }
+  return result;
  }
  read(n){
   if(this.#onread)this.#restartRead();
