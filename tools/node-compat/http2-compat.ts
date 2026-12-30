@@ -361,7 +361,7 @@ export class Http2ServerResponse extends Stream {
       stream.off("timeout",timeout);
       stream.off("drain",drain);
       stream.off("wantTrailers",sendTrailers);
-      this.emit("finish");
+      if(stream.writableFinished) this.emit("finish");
       this.emit("close");
     });
   }
@@ -572,6 +572,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   if(extended && meta.protocol!==undefined) pseudo[":protocol"]=meta.protocol;
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
+  let drainingUpload=false;
   let waitForTrailers=false;
   let sentTrailers:Fields|undefined;
   let finishTrailers:(()=>void)|undefined;
@@ -617,7 +618,9 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
           output.write(Buffer.alloc(0),()=>output.destroy());
         } else output.destroy();
       }
-      if(!input.complete) input.destroy();
+      // http_end queues the final frame. Destroying a still-active upload
+      // would send http_abort and could reset the response before that frame.
+      if(!input.complete && !(drainingUpload && stream.writableFinished)) input.destroy();
       done(err);
     },
   }) as Http2Stream;
@@ -633,10 +636,13 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   stream.session=sessionFor(this,meta.connection,input.socket);
   activity();
   input.on("data",(chunk:Buffer)=>{
+    if(drainingUpload) return;
     activity();
-    if(!stream.push(chunk)) input.pause();
+    // A data listener can close the public stream during push().
+    if(!stream.push(chunk) && !drainingUpload) input.pause();
   });
   input.once("end",()=>{
+    if(drainingUpload) return;
     activity();
     if(!meta.pushed && input.rawTrailers.length) {
       const names=(input as IncomingMessage & {_sensitiveTrailers?:string[]})._sensitiveTrailers;
@@ -774,9 +780,23 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.closedByUser=true;
     clearIdleTimeout(stream);
     stream.rstCode=code;
-    if(!stream.headersSent || code!==0) stream.destroy();
-    else if(finishTrailers) releaseTrailers();
-    else stream.end();
+    if(!stream.headersSent || code!==0) {
+      stream.destroy();
+      return;
+    }
+    // The raw stream can be the only consumer. Stop forwarding the upload
+    // and let the host drain it under its existing size and time limits.
+    // Preserve buffered data for active readers, but discard an untouched
+    // request so its backpressure cannot hold the close callback forever.
+    drainingUpload=true;
+    if(!input.readableEnded) input.resume();
+    if(!stream.readableEnded) {
+      stream.push(null);
+      if(!stream.readableDidRead && stream.readableFlowing===null) stream.resume();
+      else stream.read(0);
+    }
+    if(finishTrailers) releaseTrailers();
+    else if(!stream.writableEnded) stream.end();
   };
   trackStream(stream,"server");
   if(serverStreamCreated.hasSubscribers) serverStreamCreated.publish({stream,headers});
