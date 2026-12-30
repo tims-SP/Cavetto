@@ -6,7 +6,7 @@ import type { BoardCursor, BoardListProjection } from "./board-list.ts";
 import { BOARD_QUERY_LIMIT, BoardList } from "./board-list.ts";
 import { BoardArticleEditor, type BoardArticleEdit } from "./board-article-editor.tsx";
 import { BoardDocumentTransport } from "./board-document-transport.ts";
-import { receiveFilesTextSnapshot, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
+import { boardFileText, sharedTextRows, type FilesTextSnapshot } from "./board-files-share-receiver.ts";
 import type {HistoryTextSnapshot} from "./history-item-sender.ts";
 import { For, Show, createEffect, createMemo, createSignal, flush } from "solid-js";
 
@@ -86,13 +86,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return sameSnapshot(previous, next) ? previous : next;
   });
   const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
-    const received = new Map<string, FilesTextSnapshot>();
-    for (const snapshot of state().fileSnapshots ?? []) {
-      receiveFilesTextSnapshot(snapshot, {transact(id, apply) {
-        return apply(received.get(id), value => received.set(id, value));
-      }});
-    }
-    const rows = [...received.values()];
+    const rows = sharedTextRows(state().fileSnapshots ?? []);
     return previous && previous.length === rows.length &&
       previous.every((row, i) => row.snapshotId === rows[i]?.snapshotId && row.text === rows[i]?.text)
       ? previous : rows;
@@ -611,4 +605,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     )) return null;
     throw error;
   }
-},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1,openShared:true}),board_item_protocol:()=>({version:1})});
+}, board_list_protocol: () => ({version:1}),
+  board_file_text_protocol: () => ({version:1, openShared:true, document:true}),
+  board_file_text: boardFileText,
+  board_item_protocol: () => ({version:1}),
+});
