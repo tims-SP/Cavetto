@@ -195,7 +195,36 @@ export function coordinatorTests() {
     assert.equal(output.at(-1).data.proof.revision, 5);
   });
 
+  test("a wake during preparation polls only after the workspace is installed", async () => {
+    const page = await open("prepare");
+    page.wake();
+    page.wake();
+    assert.equal(page.count("poll"), 0);
+    page.resume();
+    await setImmediate();
+    assert.equal(page.count("poll"), 1);
+    page.fire("pagehide");
+  });
+
   for (const response of ["batch", "capability"]) {
+    test("a pending capability cannot overlap a second " + response, async () => {
+      const {page, host, worker, output, size} = await preview();
+      host.postMessage({type:"dispatch_events", id:1, events:[{scene_revision:4}]});
+      await setImmediate();
+      assert.ok(Atomics.exchange(size, 0, 0) > 0);
+      const receive = worker.onmessage;
+      const request = {capability:{id:"unused"}};
+      const pending = receive({data:request});
+      await receive({data:response === "batch" ? {batches:[[]], revision:5} : request});
+      await pending;
+      await setImmediate();
+      assert.equal(Atomics.load(size, 0), 0);
+      assert.deepEqual(output.map(frame => [frame.type,frame.ok]), [["cmd_result",false]]);
+      assert.equal(output[0].error, "Invalid SpiderMonkey Worker response");
+      assert.equal(page.count("stop-vm"), 1);
+      assert.equal(host.mailboxUsage.reservedBytes, 0);
+    });
+
     test("a late input " + response + " cannot beat a delayed VM timeout", async () => {
       const {page, host, worker, output, at, size} = await preview();
       host.postMessage({type:"dispatch_events", id:1, events:[{scene_revision:4}]});

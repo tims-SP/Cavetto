@@ -275,10 +275,12 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         reject(lifetime.signal.reason);
       };
       lifetime.signal.addEventListener("abort", stopped, {once:true});
+      let awaitingCapability = false;
       async function receive({data}) {
         if (!current()) return;
         if (!data || typeof data !== "object" || Array.isArray(data)) return invalidResponse();
         if ("error" in data) return exited(data);
+        if (awaitingCapability) return invalidResponse();
         if ("dev_error" in data && (!devTurn || typeof data.dev_error !== "string" ||
             "reply" in data || "capability" in data)) return invalidResponse();
         if ("capability" in data) {
@@ -286,13 +288,14 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
               typeof data.capability !== "object" || Array.isArray(data.capability)) return invalidResponse();
           // The same Worker thread is blocked in WASI stdin. Only a complete
           // reply wakes it. Leave the original turn deadline in force.
-          const capabilityReply = await capability(data.capability);
-          if (current()) {
-            try {
-              post({capabilityReply});
-            } catch (error) {
-              fail(String(error));
-            }
+          awaitingCapability = true;
+          try {
+            const capabilityReply = await capability(data.capability);
+            if (!current()) return;
+            post({capabilityReply});
+            awaitingCapability = false;
+          } catch (error) {
+            if (current()) fail(String(error));
           }
           return;
         }
@@ -544,7 +547,14 @@ export class SpiderMonkeyWorker {
       if (this.#vm?.saving?.()) throw Error("Save in progress");
       await this.#vm?.checkpoint?.();
       if (this.#closing) return;
-      const next = await prepare(sourceUrl, expires, () => this.#wake(next), this.#validate,
+      // A provider may finish work during preparation or activation. Queue
+      // one poll only after the candidate has become the live generation.
+      let owner, wakePending = false;
+      const wake = () => {
+        if (owner) this.#wake(owner);
+        else wakePending = true;
+      };
+      const next = await prepare(sourceUrl, expires, wake, this.#validate,
         command.candidate, this.#media, this.#resources, this.#mailboxes);
       try {
         if (this.#closing) throw Error("Workspace retired");
@@ -572,7 +582,8 @@ export class SpiderMonkeyWorker {
         this.#epoch = Symbol();
         this.#send({type:"reset_scene"});
       }
-      this.#vm = next;
+      this.#vm = owner = next;
+      if (wakePending) this.#wake(next);
       turn = next.initial;
     } else if (type === "dispatch_events") {
       if (!this.#vm) throw Error("Worker not initialized");
