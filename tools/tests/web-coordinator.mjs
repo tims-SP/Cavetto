@@ -127,6 +127,35 @@ export function coordinatorTests() {
     }
   });
 
+  test("a cancelled opening cannot return a provider after its reply settled", async () => {
+    const page = await open("provider-boot");
+    const startup = new AbortController();
+    const cancelled = assert.rejects(page.openProvider(undefined, {signal:startup.signal}), {name:"AbortError"});
+    await setImmediate();
+    page.vmWorker().onmessage({data:{batches:[], revision:1}});
+    startup.abort();
+    await cancelled;
+    assert.equal(page.count("stop-vm"), 1);
+    page.fire("pagehide");
+  });
+
+  test("an oversized capability reply never enters the event mailbox", async () => {
+    const page = await open();
+    const provider = await page.openProvider({
+      manifest:JSON.stringify({artifact_id:"shell:release"}),
+      installedStorage:async () => ({value:"x".repeat(128 << 10)}),
+    });
+    const worker = page.vmWorker();
+    const size = new Int32Array(worker.mailbox, 0, 1);
+    const rejected = assert.rejects(provider.dispatch([]), /Invalid SpiderMonkey Worker response/);
+    assert.ok(Atomics.exchange(size, 0, 0) > 0);
+    await worker.onmessage({data:{capability:{id:"storage.app"}}});
+    await rejected;
+    assert.equal(Atomics.load(size, 0), 0);
+    assert.equal(page.count("stop-vm"), 1);
+    page.fire("pagehide");
+  });
+
   test("WASI joins fragmented responses and withholds a complete record with a trailing fragment", async () => {
     const run = await workerRecords();
     const parts = Array.from({length:128}, (_, i) => String(i).padStart(1024, "x"));

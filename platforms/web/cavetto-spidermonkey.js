@@ -1,7 +1,7 @@
 // One session per generation. Compile the engine once and prepare a new VM
 // before replacing the old generation on a successful full reload.
 import * as localFiles from "./cavetto-local-file.js";
-import {hasWasiCommandExports} from "./cavetto-wasi.js";
+import {capabilityReplyLimit, hasWasiCommandExports} from "./cavetto-wasi.js";
 const script = new URL("./cavetto-spidermonkey-worker.js", import.meta.url);
 let engine;
 
@@ -208,8 +208,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     }
   };
   const encode = payload => new TextEncoder().encode(JSON.stringify(payload) + "\n");
-  function post(payload) {
-    const bytes = encode(payload);
+  function post(bytes) {
     if (bytes.byteLength > inputLimit) throw Error("Input batch too large");
     new Uint8Array(mailbox, size.byteLength).set(bytes);
     Atomics.store(size, 0, bytes.byteLength);
@@ -292,7 +291,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
           try {
             const capabilityReply = await capability(data.capability);
             if (!current()) return;
-            post({capabilityReply});
+            const bytes = encode({capabilityReply});
+            if (bytes.byteLength > capabilityReplyLimit) return invalidResponse();
+            post(bytes);
             awaitingCapability = false;
           } catch (error) {
             if (current()) fail(String(error));
@@ -331,6 +332,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     worker.onerror = e => fail(e.message);
     worker.addEventListener("messageerror", invalidResponse, {signal:lifetime.signal});
     initial = await turn(() => worker.postMessage({module, boot:application, mailbox}), startup, deadline);
+    // The reply can have settled the turn just before startup was cancelled.
+    // Never return a provider whose mailbox was retired during that handoff.
+    lifetime.signal.throwIfAborted();
     if (maySelect && initial.pickerProtocol !== 1) {
       throw Error("Update the Web Preview kit. This application requires a file picker Worker.");
     }
@@ -374,7 +378,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       }
     } : undefined,
     send(payload, timeout = 5000, expiresAt, devTurn = false) {
-      return turn(() => post(payload), timeout, expiresAt, devTurn);
+      return turn(() => post(encode(payload)), timeout, expiresAt, devTurn);
     },
     async dispatch(events, gesture) {
       if (!picker || !active || !gesture?.()) return this.send(events, 5000);

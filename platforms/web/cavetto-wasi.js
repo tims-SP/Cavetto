@@ -1,4 +1,7 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
+// web_capability::exchange bounds one UTF-8 response including the newline.
+export const capabilityReplyLimit = 128 << 10;
+
 export async function runWasi(module, input, write, signal) {
   if (!hasWasiCommandExports(module)) throw Error("Expected a WASI command with _start and memory");
   // Both command protocols carry JSON. Never strip a record's leading BOM

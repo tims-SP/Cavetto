@@ -1,4 +1,4 @@
-import { runWasi } from "./cavetto-wasi.js";
+import { capabilityReplyLimit, runWasi } from "./cavetto-wasi.js";
 
 const bootLifetime = new AbortController();
 
@@ -73,7 +73,7 @@ self.onmessage = async ({data}) => {
     try {
       // web_capability::exchange reads up to 128 KiB including the newline.
       // Never leave a reply suffix for the next, potentially larger event.
-      if (length < 1 || length > frame.length || (capability && length > 131072)) throw invalidResponse();
+      if (length < 1 || length > frame.length || (capability && length > capabilityReplyLimit)) throw invalidResponse();
       const record = frame.slice(0, length);
       if (record.indexOf(10) !== length - 1) throw invalidResponse();
       return record;
