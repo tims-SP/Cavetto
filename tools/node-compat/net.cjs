@@ -755,7 +755,10 @@ class Server extends EventEmitter{
  }
  ref(){this._unref=false;if(this._id!==null)b.rpc('server_ref',this._id,true);return this}
  unref(){this._unref=true;if(this._id!==null)b.rpc('server_ref',this._id,false);return this}
- getConnections(callback){queueMicrotask(()=>callback(null,this._connections.size))}
+ getConnections(callback){
+  process.nextTick(callback,null,this._connections.size);
+  return this;
+ }
  address(){return this._address}
  close(cb){
   const generation=this.#generation;
