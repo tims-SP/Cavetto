@@ -78,6 +78,15 @@ pub(crate) fn clip_placement(
     .then_some(ClipPlacement::Element)
 }
 
+// Rune treats equal pixel limits as a definite axis before asking children
+// for an intrinsic size. A percentage limit still needs a containing block.
+fn fixed_limit(min: Option<LengthValue>, max: Option<LengthValue>) -> Option<f32> {
+    let (Some(LengthValue::Px(lo)), Some(LengthValue::Px(hi))) = (min, max) else {
+        return None;
+    };
+    (lo.is_finite() && lo >= 0. && lo == hi).then_some(lo)
+}
+
 // The editor must retain its actual size inside an independently sized
 // clip. Relative constraints and flexible dimensions require parent layout.
 fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
@@ -93,7 +102,10 @@ fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
         _ => None,
     };
     let extent = |value, min, max| {
-        let size = px(value, None)?;
+        // With an aspect ratio a limit can transfer to the opposite axis.
+        // Leave those nonpixel sizes to the keyed allocation below.
+        let size = px(value, None)
+            .or_else(|| fixed_limit(min, max).filter(|_| layout.aspect_ratio.is_none()))?;
         let limit = px(max, Some(f32::INFINITY))?;
         Some(size.min(limit).max(px(min, Some(0.))?))
     };
@@ -121,6 +133,9 @@ fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>
         if !parent[axis] && (grows || shrinks || relative(min) || relative(max)) {
             return false;
         }
+        if fixed_limit(min, max).is_some() {
+            return true;
+        }
         match size {
             Some(LengthValue::Px(_)) => true,
             Some(LengthValue::Full | LengthValue::Percent(_)) => parent[axis],
@@ -130,9 +145,10 @@ fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>
 }
 
 fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> bool {
-    let automatic = |v| matches!(v, None | Some(LengthValue::Auto));
-    if (automatic(layout.width) || automatic(layout.height))
-        && layout.flex_grow.or(layout.flex).unwrap_or_default() <= 0.
+    // Reject intrinsic axes before walking ancestors, even assuming the
+    // parent could supply both dimensions.
+    if layout.flex_grow.or(layout.flex).unwrap_or_default() <= 0.
+        && independent_axes(layout, [true; 2], None) != [true; 2]
     {
         return false;
     }
