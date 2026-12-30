@@ -6,7 +6,7 @@ const {isDataView}=require('util').types;
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
-const {assertEncoding}=require('./fs-directory.ts');
+const {assertEncoding,assertFileSignal,fileOptions}=require('./fs-directory.ts');
 const {readArgs}=require('./fs-read-args.cjs');
 const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
 const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
@@ -242,7 +242,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    readableWebStream(options={}){
      return fileWebStream(this,options,()=>this.#fd<0?'closed':this.#closePromise?'closing':undefined);
    }
-   writeFile(d,o){return this.#run('writeFile',fd=>writeDescriptor(fd,d,o))}
+   writeFile(d,o){return this.#run('writeFile',fd=>{
+     const options=writeOptions(o,false);
+     // Like node:fs/promises, validate flush on a caller-owned handle
+     // without taking ownership or scheduling an extra fsync.
+     validateWrite(d,options,true);
+     return writeDescriptor(fd,d,options);
+   })}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
    #release(fd){
@@ -420,8 +426,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  // Select the fast path and the eventual open using the same flag value.
  // A getter or an asynchronous input iterator can mutate the options.
  function writeOptions(o,own){
-   if(o==null||typeof o==='string')return o;
+   o=fileOptions(o);
    const result={__proto__:null,encoding:o.encoding,flush:o.flush,signal:o.signal};
+   assertFileSignal(result.signal);
    if(own){result.flag=o.flag;result.mode=o.mode}
    return result;
  }

@@ -23,16 +23,24 @@ type Options = {
 };
 type Input = Options | string | null | undefined;
 
-export function directoryOptions(input: Input): Options {
-  if (input == null || typeof input === "function") return {};
-  const options: Options = typeof input === "string" ? {encoding: input} : input;
-  if (typeof options !== "object") throw invalidType("options", "string or an instance of Object", input);
-  assertEncoding(options);
-  const {signal} = options;
+export function fileOptions(input: Input): Options {
+  if (input == null || typeof input === "function") return Object.create(null);
+  if (typeof input === "string") return {encoding: input};
+  if (typeof input !== "object") throw invalidType("options", "string or an instance of Object", input);
+  return input;
+}
+
+export function assertFileSignal(signal: unknown) {
   if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
     throw moduleError("ERR_INVALID_ARG_TYPE",
       'The "options.signal" property must be an instance of AbortSignal. Received ' + received(signal));
   }
+}
+
+export function directoryOptions(input: Input): Options {
+  const options = fileOptions(input);
+  assertEncoding(options);
+  assertFileSignal(options.signal);
   return options;
 }
 
