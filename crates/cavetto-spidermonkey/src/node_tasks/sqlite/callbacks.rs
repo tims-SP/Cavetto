@@ -71,6 +71,12 @@ impl Callbacks {
         }
     }
 
+    pub(super) fn filter(&self, table: &str) -> Result<bool> {
+        self.invoke(json!(["filter", 0, 0, [table]]))?
+            .as_bool()
+            .ok_or(InvalidQuery)
+    }
+
     pub(super) fn conflict(&self, kind: ConflictType) -> Result<ConflictAction> {
         use ConflictAction::*;
         let code = self.invoke(json!(["conflict", kind as i32, 0, []]))?;

@@ -15,7 +15,7 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{self, Write},
     sync::mpsc::{sync_channel, Receiver, SyncSender},
     sync::{
@@ -450,20 +450,27 @@ impl Write for Output {
     }
 }
 
-fn tables(mut input: &[u8]) -> rusqlite::Result<Value> {
+// The rusqlite filter trampoline treats an invalid UTF-8 table name as a
+// skipped table. Validate the immutable input and its table budget first,
+// without calling JS or applying any changes. Keep only the previous name.
+fn validate_filter_tables(mut input: &[u8], scope: &ApplyScope) -> rusqlite::Result<()> {
     let reader: &mut dyn io::Read = &mut input;
     let mut iter = ChangesetIter::start_strm(&reader)?;
-    let mut names = Vec::new();
+    let mut previous = String::new();
+    let mut count = 0;
     while let Some(item) = iter.next()? {
+        scope.remaining()?;
         let op = item.op()?;
-        if names.last().map(String::as_str) != Some(op.table_name()) {
-            if names.len() >= MAX_ROWS {
+        if count == 0 || previous != op.table_name() {
+            if count >= MAX_ROWS {
                 return Err(InvalidQuery);
             }
-            names.push(op.table_name().to_owned());
+            count += 1;
+            previous.clear();
+            previous.push_str(op.table_name());
         }
     }
-    Ok(json!(names))
+    Ok(())
 }
 
 // A scoped borrow is restored on every exit, including unwinding. The owner
@@ -567,8 +574,7 @@ fn apply(
     callbacks: Callbacks,
 ) -> rusqlite::Result<Value> {
     use ConflictAction::SQLITE_CHANGESET_ABORT;
-    let skip: HashSet<String> =
-        serde_json::from_value(args[1].clone()).map_err(|_| InvalidQuery)?;
+    let has_filter = args[1].as_bool().ok_or(InvalidQuery)?;
     let has_handler = args[2].as_bool().ok_or(InvalidQuery)?;
     let failed = Arc::new(AtomicBool::new(false));
     let failure = failed.clone();
@@ -579,23 +585,41 @@ fn apply(
         deadline: *owner.deadline.lock().map_err(|_| InvalidQuery)?,
         failed: failed.clone(),
     };
+    let filter = if has_filter {
+        validate_filter_tables(input, &scope)?;
+        let handler = callbacks.clone();
+        let failed = failed.clone();
+        Some(move |name: &str| {
+            if failed.load(Ordering::Relaxed) {
+                return false;
+            }
+            match handler.filter(name) {
+                Ok(include) => include,
+                Err(_) => {
+                    // xFilter can only skip the table. Make final RELEASE fail
+                    // so SQLite also rolls back earlier tables in this apply.
+                    failed.store(true, Ordering::Relaxed);
+                    false
+                }
+            }
+        })
+    } else {
+        None
+    };
+    scope.remaining()?;
     let result = APPLYING.set(&scope, || {
-        owner.db.apply_strm(
-            &mut input,
-            Some(move |name: &str| !skip.contains(name)),
-            move |kind, _| {
-                if !has_handler {
-                    return SQLITE_CHANGESET_ABORT;
+        owner.db.apply_strm(&mut input, filter, move |kind, _| {
+            if !has_handler {
+                return SQLITE_CHANGESET_ABORT;
+            }
+            if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
+                if let Ok(action) = callbacks.conflict(kind) {
+                    return action;
                 }
-                if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
-                    if let Ok(action) = callbacks.conflict(kind) {
-                        return action;
-                    }
-                }
-                failure.store(true, Ordering::Relaxed);
-                SQLITE_CHANGESET_ABORT
-            },
-        )
+            }
+            failure.store(true, Ordering::Relaxed);
+            SQLITE_CHANGESET_ABORT
+        })
     });
     // Callback exceptions, transport failures and the conflict budget are
     // errors. Only a normal SQLite abort maps to the public false result.
@@ -804,7 +828,6 @@ impl State {
                     }
                     Ok(Value::Null)
                 }),
-            "sqlite.tables" => tables(input),
             "sqlite.apply" => apply(owner, args, input, self.callbacks.clone()),
             _ => CURRENT.set(db, || execute(db, op, args)),
         }
