@@ -70,11 +70,12 @@ function invalid(hook:string,key:string,expected:string,value:unknown):never{
 // have its own nextStep cursor and may register or remove hooks.
 function chain<C extends object,T extends {shortCircuit?:boolean}>(
   phase:"resolve"|"load", key:string, context:C, hooks:(Hook<C,T>|undefined)[],
-  fallback:(key:string,ctx:C)=>T, validate:(result:T)=>void,
+  fallback:(key:string,ctx:C)=>T, validate:(key:string,result:T,fromDefault:boolean)=>T,
 ){
+  if(!hooks.some(Boolean))return fallback(key,context);
   function dispatch(index:number,k:string,ctx:C):T {
     while(index>=0 && !hooks[index])index--;
-    if(index<0)return fallback(k,ctx);
+    if(index<0)return validate(k,fallback(k,ctx),true);
     const hook=hooks[index]!;
     let called=false;
     const next:Next<C,T>=function nextStep(nextKey,override){
@@ -82,24 +83,33 @@ function chain<C extends object,T extends {shortCircuit?:boolean}>(
       return dispatch(index-1,nextKey,override && override!==ctx?Object.assign(ctx,override):ctx);
     };
     const result=hook(k,ctx,next);
-    if(!called && result.shortCircuit!==true)invalid(phase,"shortCircuit","true",result.shortCircuit);
-    validate(result);
-    return result;
+    if(!called){
+      const {shortCircuit}=result;
+      if(!shortCircuit)invalid(phase,"shortCircuit","true",shortCircuit);
+    }
+    return validate(k,result,false);
   }
   return dispatch(hooks.length-1,key,context);
 }
 export function resolveHooks(spec:string,ctx:ResolveContext,resolve:(id:string,c:ResolveContext)=>ResolveResult){
-  return chain("resolve",spec,ctx,registry.map(h=>h.resolve),resolve,result=>{
-    if(typeof result.url!=="string")invalid("resolve","url","a URL string",result.url);
-    if(result.format!==undefined && typeof result.format!=="string")invalid("resolve","format","a string",result.format);
+  return chain("resolve",spec,ctx,registry.map(h=>h.resolve),resolve,(_key,result)=>{
+    const {url,format,importAttributes}=result;
+    if(typeof url!=="string")invalid("resolve","url","a URL string",url);
+    if(format && typeof format!=="string")invalid("resolve","format","a string",format);
+    if(importAttributes && typeof importAttributes!=="object")
+      invalid("resolve","importAttributes","an object",importAttributes);
+    // Each outer hook sees only the validated resolution fields, never
+    // arbitrary properties or accessors from its predecessor.
+    return Object.assign(Object.create(null) as ResolveResult,{url,format,importAttributes});
   });
 }
 export function loadHooks(url:string,ctx:LoadContext,load:(url:string,c:LoadContext)=>LoadResult) {
-  return chain("load",url,ctx,registry.map(h=>h.load),load,result=>{
+  return chain("load",url,ctx,registry.map(h=>h.load),load,(_key,result)=>{
     if(result.format!==undefined && typeof result.format!=="string")invalid("load","format","a string",result.format);
     const {source}=result;
     if(source!=null && typeof source!=="string" && !(source instanceof ArrayBuffer) && !ArrayBuffer.isView(source))
       invalid("load","source","a string, an ArrayBuffer, or a TypedArray",source);
+    return result;
   });
 }
 export function hasHooks(){return registry.length!==0}
