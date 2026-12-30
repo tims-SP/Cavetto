@@ -1100,7 +1100,9 @@ class Server extends EventEmitter{
   const generation=this.#generation;
   const unwatch=this.#unwatch;
   this.#unwatch=undefined;
-  this._listening=false;this._address=null;this._id=null;
+  this._listening=false;
+  if(typeof this._address!=='string')this._address=null;
+  this._id=null;
   generation.closing=true;
   generation.closed=true;
   try{unwatch?.()}catch{/* The listener has already closed in the host. */}
