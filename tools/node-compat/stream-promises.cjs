@@ -103,7 +103,7 @@ function pipeline(...args) {
   });
 }
 
-if (web) {
+if (!__CAVETTO_CHILD__) {
   const callback = function pipeline(...args) {
     if (typeof args[args.length - 1] === "function") {
       if (args.length === 2 && Array.isArray(args[0])) checkTargets(args[0]);
@@ -111,11 +111,71 @@ if (web) {
     }
     return callbackPipeline(...args);
   };
-  Object.defineProperty(callback, Symbol.for("nodejs.util.promisify.custom"), {
-    enumerable: true, get: () => promises.pipeline,
+  function expose(name, fn, asPromise) {
+    promises[name] = asPromise;
+    Object.defineProperty(fn, Symbol.for("nodejs.util.promisify.custom"), {
+      enumerable: true, get: () => promises[name],
+    });
+    stream.Stream[name] = stream[name] = fn;
+  }
+  expose("pipeline", callback, pipeline);
+  const {webCompletion} = require("./stream-from-web.ts");
+  const {addAbortListener} = require("./event-abort-listener.ts");
+  const {abortError} = require("./events.ts");
+  const {invalidStreamArgument} = require("./web-readable.ts");
+  const callbackFinished = stream.finished;
+  const unobserved = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
+  const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
+
+  function observe(target, options, done, completion) {
+    if (options != null && (typeof options !== "object" || Array.isArray(options))) {
+      invalidStreamArgument("options", options);
+    }
+    if (typeof done !== "function") invalidStreamArgument("callback", done, "of type function");
+    const signal = options?.signal;
+    let subscription;
+    function cleanup() {
+      done = undefined;
+      subscription?.[Symbol.dispose]();
+      subscription = undefined;
+    }
+    function settle(...args) {
+      if (!done) return;
+      const notify = done;
+      cleanup();
+      Reflect.apply(notify, target, args);
+    }
+    if (signal !== undefined) {
+      if (!signal || typeof signal.aborted !== "boolean") invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
+      const abort = () => settle(abortError(signal));
+      if (signal.aborted) {
+        process.nextTick(abort);
+        return cleanup;
+      }
+      subscription = addAbortListener(signal, abort);
+    }
+    completion.then(() => process.nextTick(settle), error => process.nextTick(settle, error));
+    return cleanup;
+  }
+
+  expose("finished", function finished(target, options, done) {
+    const completion = webCompletion(target);
+    if (!completion && unobserved(target)) throw unavailable();
+    if (!completion) return Reflect.apply(callbackFinished, this, arguments);
+    if (arguments.length === 2) return observe(target, undefined, options, completion);
+    return observe(target, options, done, completion);
+  }, function finishedPromise(target, options) {
+    const completion = webCompletion(target);
+    if (!completion && unobserved(target)) return Promise.reject(unavailable());
+    if (!completion) return finished(target, options);
+    const cleanup = options?.cleanup;
+    if (cleanup && typeof cleanup !== "boolean") invalidStreamArgument("cleanup", cleanup, "of type boolean");
+    return new Promise((resolve, reject) => {
+      observe(target, options, (...args) => args.length ? reject(args[0]) : resolve(), completion);
+    });
   });
-  stream.Stream.pipeline = stream.pipeline = callback;
+} else {
+  promises.pipeline = pipeline;
 }
-promises.pipeline = pipeline;
 Object.defineProperty(stream, "promises", {value: promises});
 module.exports = promises;

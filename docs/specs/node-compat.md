@@ -131,6 +131,7 @@ npm run test:node:engine
 - **Web 压缩流**。Linux 与启用 Node 的 Web Preview 均在全局和 `node:stream/web` 提供同一组 `CompressionStream`、`DecompressionStream` 构造器，支持 `gzip`、`deflate`、`deflate-raw` 和 `brotli`。每条流的输入和输出各自累计不超过 8 MiB。写入按顺序执行，读取端背压会暂停后续写入，关闭时完成校验，取消时释放状态。解压要求一个完整成员，拒绝截断和尾随字节。两端均可从模块导入 `ReadableStreamTee`。
 - Linux 通过[异步 Rust 任务](../../tools/node-compat/web-codec.ts)复用编解码状态。Web Preview 的前三种格式沿用 [pako](../../tools/node-compat/web-portable-codec.ts)。[流式压缩适配器](../../tools/node-compat/web-codec-stream.ts)在启动时接管并移除 WASI 私有绑定，缺少绑定时构造器会拒绝 `brotli`。每个 Worker 最多同时处理两条 Brotli 或 Zstd 流，标准流与 `node:zlib` 共用这两个槽位，首次非空写入或空流关闭时才分配状态。超限返回 `ENOBUFS`。Web 标准压缩流的编码质量固定为 4，`lgwin` 固定为 20。完成、取消或出错时释放状态，丢弃流后的垃圾回收可触发清理。
 - **Web 流转接**。`Readable.fromWeb()`、`Writable.fromWeb()` 和 `Duplex.fromWeb()` 共用[流适配器](../../tools/node-compat/stream-from-web.ts)。读取按需拉取，写入遵循写入器的背压。销毁时取消未结束的读取并中止未结束的写入。双向流默认不保留半开连接。
+- **Web 流结束通知**。在 `fromWeb()` 已经取得读取器或写入器的情况下，回调与 Promise 版 `finished()` 复用该端点的 `closed` 通知，支持取消等待且不额外加锁。没有此通知的 Web 流返回 `ENOTSUP`。管道启动前拒绝已锁定或重复的 Web 写入端。
 - [字节流对照](../../tools/node-compat/stream-web-bytes-interop.mts) 核对 Readable.toWeb 与 Duplex.toWeb 的 BYOB 读取、剩余字节、结束、取消和源错误。Duplex 的 readableType 与旧别名 type 共用适配器。
 - [双工流对](../../tools/node-compat/stream-adapters.ts)的非空写入等待对端读取，写入结束等待对端的可读侧结束。提前销毁时释放挂起的写入、结束回调和监听器。
 - **异步管道**。Linux、Web 与普通应用 Worker 的 [`stream/promises.pipeline()`](../../tools/node-compat/stream-promises.cjs) 在最后一段为函数时消费其异步输出，保留 Promise 返回值。带选项的管道仍由原有流库处理取消和 `end`。回调版管道返回的可读输出由调用方消费。

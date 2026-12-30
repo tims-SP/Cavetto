@@ -8,6 +8,11 @@ import {invalidStreamArgument} from "./web-readable.ts";
 
 type Complete = (error?: Error | null) => void;
 
+// Observe only the locks already acquired by a successful fromWeb adapter.
+// finished() must neither consume the stream nor obtain its own lock.
+const completions = new WeakMap<object, Promise<void>>();
+export function webCompletion(stream: object) { return completions.get(stream); }
+
 function asError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason));
 }
@@ -48,7 +53,9 @@ function readPort(stream: ReadableStream<unknown>) {
       }).catch(error => { this.destroy(asError(error)); });
     },
     observe(node: Readable, onFailure?: () => void) {
-      void reader.closed.then(() => { closed = true; }, error => {
+      const completion = reader.closed;
+      completions.set(stream, completion);
+      void completion.then(() => { closed = true; }, error => {
         closed = true;
         onFailure?.();
         node.destroy(asError(error));
@@ -125,7 +132,9 @@ function writePort(stream: WritableStream<unknown>) {
       complete(this, writer.close(), done);
     },
     observe(node: Writable, onFailure?: () => void) {
-      void writer.closed.then(() => {
+      const completion = writer.closed;
+      completions.set(stream, completion);
+      void completion.then(() => {
         closed = true;
         if (!node.writableEnded && !node.destroyed) {
           node.destroy(Object.assign(new Error("Premature close"), {code: "ERR_STREAM_PREMATURE_CLOSE"}));
