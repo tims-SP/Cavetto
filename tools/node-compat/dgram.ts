@@ -63,7 +63,7 @@ export class Socket extends EventEmitter {
   #destination:Endpoint | undefined;
   readonly #recvSize:number | undefined;
   readonly #sendSize:number | undefined;
-  #connected = false;
+  #connecting: Endpoint | undefined;
   #connectCallback: Callback | undefined;
   #closed = false;
   #referenced = true;
@@ -162,7 +162,13 @@ export class Socket extends EventEmitter {
     this.#binding = !sync;
     process.nextTick(()=>{
       this.#binding = false;
-      if (!this.#closed) this.emit("listening");
+      if (this.#closed) return;
+      try {
+        this.emit("listening");
+      } finally {
+        const peer = this.#connecting;
+        if (peer && !this.#closed) this.#finishConnect(peer);
+      }
     });
   }
 
@@ -185,14 +191,14 @@ export class Socket extends EventEmitter {
     port = portNumber(port,1);
     if (typeof address === "function") { callback = address; address = this.#loopback(); }
     if (typeof address !== "string") argument("address","string",address);
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
+    if (this.#destination || this.#connecting) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     this.#active();
     if (callback && typeof callback !== "function") argument("listener","function",callback);
     if (this.#blocked(address,callback)) return;
     this.#checkPeer(port, address);
-    this.#destination = {...this.#peer!, address, port};
-    this.#connected = true;
-    const destination = this.#destination;
+    const destination = {...this.#peer!, address, port};
+    if (this.#binding) this.#connecting = destination;
+    else this.#finishConnect(destination);
     if (typeof callback === "function") {
       const listener = callback;
       const wrapped: Callback = (...args: Parameters<Callback>) => {
@@ -203,17 +209,18 @@ export class Socket extends EventEmitter {
       this.#connectCallback = wrapped;
       this.once("connect",wrapped);
     }
-    this.#notifyConnect(destination);
   }
-  #notifyConnect(destination:Endpoint) {
+  #finishConnect(destination:Endpoint) {
+    this.#connecting = undefined;
+    this.#destination = destination;
     process.nextTick(()=>{
-      if (!this.#closed && this.#connected && this.#destination === destination) this.emit("connect");
+      if (!this.#closed && this.#destination === destination) this.emit("connect");
     });
   }
   connectSync(port:number, address:string=this.#loopback()) {
     this.#active();
     const n = portNumber(port,1);
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
+    if (this.#destination || this.#connecting) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
     if (address == null || address === "") address = this.#loopback();
     numericAddress(address);
     if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
@@ -224,16 +231,13 @@ export class Socket extends EventEmitter {
     // A local UDP connect selects a peer without sending a packet. All writes
     // still require a live socket owned by this instance at that address.
     if (!this.#localOnly || !ip.startsWith("127.")) this.#checkPeer(n,ip);
-    this.#destination = {address:ip,port:n,family};
-    this.#connected = true;
-    this.#notifyConnect(this.#destination);
+    this.#finishConnect({address:ip,port:n,family});
   }
   disconnect() {
     this.remoteAddress();
     const wrapped = this.#connectCallback;
     this.#connectCallback = undefined;
     this.#destination = undefined;
-    this.#connected = false;
     if (wrapped) this.removeListener("connect",wrapped);
   }
   address() {
@@ -243,7 +247,7 @@ export class Socket extends EventEmitter {
   }
   remoteAddress() {
     this.#active();
-    if (!this.#connected) throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "socket is not connected");
+    if (!this.#destination) throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "socket is not connected");
     return {...this.#destination};
   }
   #buffer(op:"recv"|"send", size?:number):number {
@@ -342,7 +346,10 @@ export class Socket extends EventEmitter {
   }
 
   send(message: Message | Message[], ...args: (number | string | Callback | undefined)[]) {
-    const connected = this.#connected;
+    // The authorized host socket already exists during async bind. Preserve
+    // immediate send(data, cb) without exposing a connected remoteAddress.
+    const peer = this.#destination ?? this.#connecting;
+    const connected = peer !== undefined;
     const sliced = connected ? typeof args[1] === "number" :
       !!args[3] || (!!args[2] && typeof args[2] !== "function");
     if (sliced) {
@@ -366,8 +373,8 @@ export class Socket extends EventEmitter {
     } else {
       views.push(bytes(message));
     }
-    const port = connected ? this.#destination!.port : portNumber(args[sliced ? 2 : 0],1);
-    let address = connected ? this.#destination!.address : args[sliced ? 3 : 1];
+    const port = connected ? peer.port : portNumber(args[sliced ? 2 : 0],1);
+    let address = connected ? peer.address : args[sliced ? 3 : 1];
     let candidate = connected ? args[sliced ? 2 : 0] : args[sliced ? 4 : 2];
     if (connected && sliced && typeof candidate !== "function") candidate = args[4];
     if (typeof address === "function") { candidate = address; address = undefined; }
@@ -392,7 +399,8 @@ export class Socket extends EventEmitter {
   }
   hostData(data: Uint8Array, port = this.#peer!.port) {
     if (this.#closed) return;
-    if ((!this.#connected || (port === this.#destination!.port && this.#peer!.address === this.#destination!.address)) &&
+    const peer = this.#destination ?? this.#connecting;
+    if ((!peer || (port === peer.port && this.#peer!.address === peer.address)) &&
         !this.#receiveBlockList?.check(this.#peer!.address,this.#peer!.family)) {
       this.emit("message", Buffer.from(data.buffer, data.byteOffset, data.byteLength), {...this.#peer, port, size: data.length});
     }
@@ -401,7 +409,8 @@ export class Socket extends EventEmitter {
   hostClosed(reason: string) {
     if (this.#closed) return;
     this.#closed = true;
-    this.#connected = false;
+    this.#binding = false;
+    this.#connecting = undefined;
     this.#destination = undefined;
     const wrapped = this.#connectCallback;
     this.#connectCallback = undefined;
