@@ -209,17 +209,18 @@ export class REPLServer extends Interface {
                 this.#loading = false;
                 this.#editor(false);
               }
-              if (!this.closed) this.write("\n");
+              if (!this.#closing && !this.closed) this.write("\n");
             }
           } catch {
             this.output?.write("Failed to load: " + path + "\n");
           }
         }
-        if (!this.closed) this.displayPrompt();
+        if (!this.#closing && !this.closed) this.displayPrompt();
       }});
       this.on("history", () => this.#historyFile?.changed(this.history));
     }
     this.on("line", (line:string) => {
+      if (this.#closing || this.closed) return;
       interrupted = false;
       const submitted = this.#submitted;
       this.#submitted = false;
@@ -288,7 +289,7 @@ export class REPLServer extends Interface {
         if (!this.underscoreAssigned) this.last = values[0];
         this.output?.write(this.writer(values[0]) + "\n");
       }
-      if (!this.closed) this.displayPrompt();
+      if (!this.#closing && !this.closed) this.displayPrompt();
     };
     let callbackStarted = false;
     try {
@@ -302,7 +303,7 @@ export class REPLServer extends Interface {
       this.clearBufferedCommand();
       if (!this.underscoreErrAssigned) this.lastError = error;
       this.output?.write("Uncaught " + this.writer(error) + "\n");
-      if (!this.closed) this.displayPrompt();
+      if (!this.#closing && !this.closed) this.displayPrompt();
     }
   }
 
@@ -377,7 +378,12 @@ export class REPLServer extends Interface {
       return;
     }
     this.#stopHistory();
-    super.close();
+    try {
+      process.nextTick(() => super.close());
+    } catch (error) {
+      this.#closing = false;
+      throw error;
+    }
   }
   clearBufferedCommand() { this.#buffer = ""; }
   createContext(): Context {
