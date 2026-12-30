@@ -5,6 +5,7 @@ const tlsContext=require("./tls-context.ts");
 const tlsSni=require("./tls-sni.ts");
 const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
+const bound=require("./net-bound.ts");
 // Only a live ClientHello callback can select the identity used by rustls.
 const activeHellos=new WeakMap();
 const offeredSessions=new WeakMap();
@@ -22,25 +23,31 @@ class TLSSocket extends Socket{
   const wrap=socket instanceof Socket && settings?.isServer===true;
   const options=wrap ? settings : socket??settings??{};
   super(options);
-  this.encrypted=true;
-  this._trace=options.enableTrace===true;
-  this.authorized=false;
-  this.authorizationError=null;
-  this.#ca = options.ca;
-  this.#hasCA = options.ca !== undefined || hasDefaultOverride();
-  this.#rejectUnauthorized=options.rejectUnauthorized!==false;
-  this.#servername=options.servername;
-  this.servername=null;
-  this.alpnProtocol=null;
-  if((wrap || socket==null) && options.ALPNProtocols!=null){
-   const protocols=options.ALPNProtocols;
-   if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
-   if(Array.isArray(protocols))for(const entry of protocols){
-    if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+  try{
+   this.encrypted=true;
+   this._trace=options.enableTrace===true;
+   this.authorized=false;
+   this.authorizationError=null;
+   this.#ca = options.ca;
+   this.#hasCA = this.#ca !== undefined || hasDefaultOverride();
+   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
+   this.#servername=options.servername;
+   this.servername=null;
+   this.alpnProtocol=null;
+   const protocols=(wrap||socket==null)?options.ALPNProtocols:undefined;
+   if(protocols!=null){
+    if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
+    if(Array.isArray(protocols))for(const entry of protocols){
+     if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+    }
+    this._alpnWire=require('./alpn.ts').alpnWire(protocols);
    }
-   this._alpnWire=require('./alpn.ts').alpnWire(protocols);
+   if(wrap)this.#wrapServer(socket,options);
+  }catch(error){
+   // Socket may already have adopted a reservation before TLS setup failed.
+   try{bound.release(this)}catch{/* Preserve the original constructor error. */}
+   throw error;
   }
-  if(wrap)this.#wrapServer(socket,options);
  }
  #wrapServer(socket,options){
   const fail=(message,code)=>Object.assign(new Error(message),{code});
