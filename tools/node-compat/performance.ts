@@ -80,11 +80,20 @@ export class PerformanceEntry {
 }
 
 export class PerformanceMark extends PerformanceEntry {
-  constructor(name: string, options: MarkOptions = {}) {
+  constructor(name: string, options: MarkOptions | undefined = undefined) {
+    if (arguments.length === 0) {
+      throw Object.assign(new TypeError('The "name" argument must be specified'),
+        {code:"ERR_MISSING_ARGS"});
+    }
     const key = writableMarkName(name);
+    if (options != null && (typeof options !== "object" || Array.isArray(options))) {
+      throw Object.assign(new TypeError('The "options" argument must be of type object. Received ' + received(options)),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
     const timestamp = duration(options?.startTime ?? now());
     markTimes.set(key,timestamp);
-    super(createEntry,"mark",key,timestamp,0,structuredClone(options?.detail ?? null));
+    const detail = options?.detail;
+    super(createEntry,"mark",key,timestamp,0,detail != null ? structuredClone(detail) : null);
   }
   get detail() { return entryValues(this).detail; }
   override toJSON() { return {...super.toJSON(),detail:this.detail}; }
@@ -92,7 +101,7 @@ export class PerformanceMark extends PerformanceEntry {
 
 export class PerformanceMeasure extends PerformanceEntry {
   constructor(token: symbol, name: string, start: number, end: number, detail: unknown) {
-    super(token,"measure",name,start,end-start,structuredClone(detail ?? null));
+    super(token,"measure",name,start,end-start,detail != null ? structuredClone(detail) : null);
   }
   get detail() { return entryValues(this).detail; }
   override toJSON() { return {...super.toJSON(),detail:this.detail}; }
@@ -493,8 +502,14 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
   clearMeasures(name?: string) { validatePerformance(this); clear("measure", name); }
   measure(name: string, start?: string | MeasureOptions, end?: string) {
     validatePerformance(this);
-    const options: MeasureOptions = typeof start === "object" && start !== null ? start : {};
-    const {start: from, end: to, duration: length} = options;
+    if (typeof name !== "string") {
+      throw Object.assign(new TypeError('The "name" argument must be of type string. Received ' + received(name)),
+        {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    const options = typeof start === "object" && start !== null ? start : undefined;
+    const from = options?.start;
+    const to = options?.end;
+    const length = options?.duration;
     const timed = from !== undefined || to !== undefined;
     if (timed && (end !== undefined || (from !== undefined && to !== undefined && length !== undefined))) {
       throw Object.assign(new TypeError("Invalid start, end and duration"),
@@ -508,7 +523,8 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     const begin = origin !== undefined ? resolveMark(origin)
       : timed && length !== undefined ? finish - resolveMark(length)
       : 0;
-    return record(new PerformanceMeasure(createEntry,name,begin,finish,options.detail));
+    const detail = (start as MeasureOptions | undefined)?.detail;
+    return record(new PerformanceMeasure(createEntry,name,begin,finish,detail));
   }
   toJSON() {
     validatePerformance(this);
