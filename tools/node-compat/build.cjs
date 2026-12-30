@@ -260,6 +260,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     string_decoder: 'require("./string-decoder.ts")',
     diagnostics_channel: 'require("./diagnostics.ts")',
     querystring: 'require("./querystring.cjs")',
+    url: 'require("./url-install.cjs")',
     readline: 'require("./readline.ts")',
     "readline/promises": 'require("./readline.ts").promises',
     "stream/web": 'require("./web-stream-install.cjs").web',
@@ -320,6 +321,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./path-install.cjs");
       require("./web-stream-install.cjs");
+      globalThis.URLPattern=require("url").URLPattern;
       require("./stream-install.cjs");
       Object.assign(util,{TextEncoder,TextDecoder},require("./parse-args.cjs"));
       require("./assert-install.cjs");

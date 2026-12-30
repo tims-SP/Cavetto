@@ -76,23 +76,8 @@ globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
 const path = require("./path-install.cjs");
 
-const {web,binary} = require("./web-stream-install.cjs");
-const objectURLs = new Map();
-url.URL.createObjectURL = blob => {
-  if (!(blob instanceof binary.Blob)) throw Object.assign(new TypeError('Expected a Blob'),{code:'ERR_INVALID_ARG_TYPE'});
-  const id = "blob:nodedata:" + crypto.randomUUID();
-  objectURLs.set(id,blob);
-  return id;
-};
-url.URL.revokeObjectURL = function(id) {
-  if (!arguments.length) throw Object.assign(new TypeError('The "url" argument must be specified'),{code:"ERR_MISSING_ARGS"});
-  objectURLs.delete(String(id));
-};
-require("./legacy-url.ts").installLegacyUrl(require("url"),require("./querystring.cjs"));
-buffer.resolveObjectURL = id => {
-  const blob=objectURLs.get(id);
-  return blob?.slice(0,blob.size,blob.type);
-};
+const {web} = require("./web-stream-install.cjs");
+const urlApi = require("./url-install.cjs");
 const {stream,streamPromises} = require("./stream-install.cjs");
 const readline = require("./readline.ts");
 
@@ -121,7 +106,7 @@ const modules = {
   string_decoder: require("./string-decoder.ts"),
   path, "path/posix": path.posix, "path/win32": path.win32, punycode: require("./punycode.cjs"),
   util, "util/types": util.types, sys: util, assert, "assert/strict": assert.strict,
-  process: globalThis.process, crypto, url: {...require("url"), ...url, URLPattern:require("./url-pattern.cjs"), ...require("./url-helpers.ts")},
+  process: globalThis.process, crypto, url: {...url, ...urlApi},
   os: optional.os, diagnostics_channel: optional.diagnostics, async_hooks: optional.async_hooks,
   zlib: __CAVETTO_WEB__ ? require("./zlib.cjs") : require("./zlib-native.cjs"),
   perf_hooks: perf, querystring: require("./querystring.cjs"),
