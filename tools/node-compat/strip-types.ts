@@ -5,19 +5,19 @@ import {invalidType, moduleError} from "./module-errors.ts";
 
 export function stripTypeScriptTypes(
   code: string,
-  options: {mode?: string; sourceMap?: boolean; sourceUrl?: string} = {},
+  options: {mode?: string; sourceMap?: boolean; sourceUrl?: string} = Object.create(null),
 ): string {
   if (typeof code !== "string") throw invalidType("code", "string", code);
   if (typeof options !== "object" || options === null || Array.isArray(options))
     throw invalidType("options", "object", options);
-  const {mode = "strip", sourceMap = false, sourceUrl = ""} = options;
-  if (typeof sourceUrl !== "string") throw invalidType("options.sourceUrl", "string", sourceUrl);
-  if (typeof sourceMap !== "boolean") throw invalidType("options.sourceMap", "boolean", sourceMap);
+  const {sourceMap = false, sourceUrl = "", mode = "strip"} = options;
   if (mode !== "strip" && mode !== "transform")
     throw moduleError(
       "ERR_INVALID_ARG_VALUE",
       "The property 'options.mode' must be one of: 'strip', 'transform'. Received " + inspect(mode),
     );
+  if (typeof sourceMap !== "boolean") throw invalidType("options.sourceMap", "boolean", sourceMap);
+  if (typeof sourceUrl !== "string") throw invalidType("options.sourceUrl", "string", sourceUrl);
   if (mode === "strip" && sourceMap)
     throw moduleError(
       "ERR_INVALID_ARG_VALUE",
