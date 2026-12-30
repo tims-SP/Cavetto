@@ -3,7 +3,7 @@ import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
 import {Console} from "./console.ts";
 import {Interface, type EditKey} from "./readline.ts";
-import {completionPrefix, editKey} from "./readline-editor.ts";
+import {completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 declare const __cavettoNodeSyntax: (source: string) => boolean;
@@ -242,8 +242,13 @@ export class REPLServer extends Interface {
 
   #evaluate(line: string, submitted = false) {
     const code = this.#buffer + line + "\n";
+    const cursor = this[submittedCursor] ?? line.length;
     const finish = (error: Error | null, ...values: unknown[]) => {
       this.#remember(line);
+      if (error instanceof Recoverable && !submitted && this.terminal && !this.closed) {
+        this[continueLine](line, cursor);
+        return;
+      }
       this.clearBufferedCommand();
       if (error instanceof Recoverable && !submitted) this.#buffer = code;
       else if (error) {

@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {inspect, promisify} from "node:util";
 import {received} from "./argument-errors.ts";
-import {TerminalEditor, completionPrefix, editKey} from "./readline-editor.ts";
+import {TerminalEditor, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
 import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
@@ -80,6 +80,9 @@ class LineReader extends EventEmitter {
   readonly #editor = new TerminalEditor();
   readonly #history: LineHistory;
   #prefix: string | undefined;
+  #submittedCursor: number | undefined;
+  #previousRows = 0;
+  protected get [submittedCursor]() { return this.#submittedCursor; }
   tabSize: number;
   get line() { return this.#editor.line; }
   set line(value: string) { this.#editor.reset(value); }
@@ -184,6 +187,7 @@ class LineReader extends EventEmitter {
       if (this.output) {
         cursorTo(this.output, 0, 0);
         clearScreenDown(this.output);
+        this.#previousRows = 0;
         this.#refreshLine();
       }
       return true;
@@ -193,7 +197,7 @@ class LineReader extends EventEmitter {
     const changed = this.#editor.edit(key);
     if (!changed) return false;
     if (!this.output) return true;
-    const oldCursorPos = displayPosition(this.#prompt + oldLine.slice(0,oldCursor),this.columns,this.tabSize);
+    const oldCursorPos = this.#position(oldLine.slice(0,oldCursor));
     const newCursorPos = this.getCursorPos();
     if (oldCursorPos.rows === newCursorPos.rows && this.line === oldLine) {
       moveCursor(this.output, newCursorPos.cols - oldCursorPos.cols, 0);
@@ -219,15 +223,23 @@ class LineReader extends EventEmitter {
   };
   #emitLine() {
     const line = this.line;
+    const cursor = this.cursor;
     if (this.terminal && this.#history.add(line)) this.emit("history", this.history);
     this.#prefix = undefined;
-    this.line = "";
+    if (this.terminal) this.clearLine();
+    else this.line = "";
     const request = this.#question;
     if (request) {
       this.#question = undefined;
       this.#prompt = request.prompt;
       request.answer(line);
-    } else this.emit("line", line);
+    } else {
+      // A line listener can submit another line synchronously (REPL .load).
+      const previous = this.#submittedCursor;
+      this.#submittedCursor = cursor;
+      try { this.emit("line", line); }
+      finally { this.#submittedCursor = previous; }
+    }
   }
   #data = (chunk: string | Buffer, keypress = false) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
@@ -275,8 +287,8 @@ class LineReader extends EventEmitter {
       // In a raw write, even empty slices on either side of a separator
       // reach the application's Writable. Decoded Enter keys only emit CRLF.
       if (rawTerminalWrite && i === segmentStart) this.output?.write("");
-      if (this.terminal) this.output?.write("\r\n");
-      this.line += text.slice(start, i);
+      // Assigning even an empty suffix resets the editable cursor to EOF.
+      if (i > start) this.line += text.slice(start, i);
       if (text[i] === "\r") {
         if (text[i + 1] === "\n") i++;
         else if (i === text.length - 1) this.#crAt = performance.now();
@@ -288,16 +300,47 @@ class LineReader extends EventEmitter {
     if (rawTerminalWrite && segmentStart === text.length && !this.closed) this.output?.write("");
     if (!this.closed && start < text.length) this.line += text.slice(start);
   };
+  #render(line: string) {
+    return this.#prompt + (this.terminal ? line.replaceAll("\n", "\n| ") : line);
+  }
+  #position(line: string) {
+    return displayPosition(this.#render(line), this.columns, this.tabSize);
+  }
+  // Enter already moved the terminal past the end of the submitted line.
+  // A recoverable command reopens it for editing at the saved UTF-16 offset.
+  protected [continueLine](line: string, cursor: number) {
+    const pending = this.line;
+    const pendingCursor = this.cursor ?? pending.length;
+    this.line = line.slice(0, cursor) + "\n" + pending + line.slice(cursor);
+    this.cursor = cursor + 1 + pendingCursor;
+    const position = this.getCursorPos();
+    this.#previousRows = position.rows;
+    const output = this.output;
+    if (!output) return;
+    if (cursor === line.length && !pending) {
+      output.write("| ");
+      return;
+    }
+    const end = this.#position(this.line);
+    moveCursor(output, 0, -this.#position(line).rows - 1);
+    clearScreenDown(output);
+    output.write(this.#render(this.line.slice(0, this.cursor)));
+    output.write(this.line.slice(this.cursor).replaceAll("\n", "\n| "));
+    moveCursor(output, position.cols - end.cols, position.rows - end.rows);
+  }
   #refreshLine() {
     const output = this.output;
     if (!output) return;
+    if (this.#previousRows) moveCursor(output, 0, -this.#previousRows);
     output.write("\x1b[1G");
     output.write("\x1b[0J");
-    output.write(this.#prompt + this.line);
+    output.write(this.#render(this.line));
     const cursor = this.getCursorPos();
-    const atEnd = this.line.length === 0 || this.cursor === this.line.length;
-    if (atEnd && cursor.cols === 0) output.write(" ");
+    const end = this.cursor === this.line.length ? cursor : this.#position(this.line);
+    if (end.cols === 0) output.write(" ");
     output.write("\x1b[" + (cursor.cols + 1) + "G");
+    if (end.rows > cursor.rows) moveCursor(output, 0, cursor.rows - end.rows);
+    this.#previousRows = cursor.rows;
   }
   get columns() {
     const output = this.output as {columns?: number} | undefined;
@@ -398,10 +441,7 @@ class LineReader extends EventEmitter {
     this.#refreshLine();
   }
   getCursorPos() {
-    const prompt = this.#prompt;
-    const text = prompt + this.line.slice(0, this.cursor);
-    const pos = displayPosition(text, this.columns, this.tabSize);
-    return {cols: pos.cols, rows: pos.rows};
+    return this.#position(this.line.slice(0, this.cursor));
   }
   #interrupt(key: "C" | "D") {
     this.close();
@@ -438,6 +478,7 @@ class LineReader extends EventEmitter {
     this.output?.write("\r\n");
     this.line = "";
     this.cursor = 0;
+    this.#previousRows = 0;
   }
   prompt(preserveCursor = false) {
     if (this.paused) this.resume();
