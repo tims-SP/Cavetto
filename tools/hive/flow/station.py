@@ -691,7 +691,13 @@ class Station:
                         if p._run(c)['state']!='open':continue
                     if stop_admission():break
                     if promote(p,round_limit=1):reopened=True
-                if not reopened:break
+                if reopened:continue
+                # A named successor can become ready while the last pool is
+                # being promoted. Observe just this finite feed before exit.
+                if following and set(router.follow).difference(requested) and not expired():
+                    refresh(self.fleet)
+                    if route or loading or warming:continue
+                break
         if publish:
             try:
                 publish()
@@ -710,9 +716,12 @@ class Station:
             ok=ok and status['stage']=='done' and bool(states)
             output[name]=item
         barriers={n:reasons for n,reasons in self.registry.blocked(scope).items() if discover or n in requested}
-        if any(n not in output for n in requested):ok=False
+        # A requested follow-up is part of completion even if it was never
+        # admitted. Do not add it to checkout scope before the router approves.
+        required=set(requested).union(router.follow) if following else requested
+        if any(n not in output for n in required):ok=False
         return dict(finished=bool(ok and not self.errors and not barriers and not timed_out),
-                    **completion(output,self.errors,barriers,requested,timed_out),
+                    **completion(output,self.errors,barriers,required,timed_out),
                     batches=output,errors=self.errors,waiting=barriers,timed_out=timed_out,prepared=warmed,
                     **(dict(paired_reservations=reservations,warmup_choice=warmup_choice,
                             paired_timing=list(timing.values())) if paired_preflight else {}))
