@@ -553,6 +553,7 @@ export class WASI {
       };
     }
   }
+  #boundInstance!: Instance;
   getImportObject() { return {[this.#namespace]:this.wasiImport}; }
   finalizeBindings(instance: Instance, {memory = instance?.exports?.memory}: {memory?: WebAssembly.Memory} = {}) {
     if (this.#memory) {
@@ -566,10 +567,11 @@ export class WASI {
         {code:"ERR_INVALID_ARG_TYPE"});
     }
     this.#memory = memory;
+    this.#boundInstance = instance;
   }
   start(instance: Instance) {
     this.finalizeBindings(instance);
-    const {_start,_initialize} = instance.exports;
+    const {_start,_initialize} = this.#boundInstance.exports;
     if (typeof _start !== "function") invalid("instance.exports._start","function");
     if (_initialize !== undefined) invalid("instance.exports._initialize","undefined");
     try { _start(); } catch (error) { if (error !== this.#exit) throw error; }
@@ -577,7 +579,7 @@ export class WASI {
   }
   initialize(instance: Instance) {
     this.finalizeBindings(instance);
-    const {_start,_initialize} = instance.exports;
+    const {_start,_initialize} = this.#boundInstance.exports;
     if (_start !== undefined) invalid("instance.exports._start","undefined");
     if (_initialize !== undefined && typeof _initialize !== "function") invalid("instance.exports._initialize","function");
     _initialize?.();
