@@ -63,8 +63,8 @@ function displayBuffer(value: unknown, options: InspectOptions): string | undefi
     }
   }
   const byteLabel = colors ? "\x1b[32m[byteLength]\x1b[39m" : "[byteLength]";
-  const byteValue = colors ? "\x1b[33m" + length + "\x1b[39m" : String(length);
-  const contentsLabel = colors ? "\x1b[36m[Uint8Contents]\x1b[39m" : "[Uint8Contents]";
+  const byteValue = colors ? stylizeWithColor(String(length), "number") : String(length);
+  const contentsLabel = colors ? stylizeWithColor("[Uint8Contents]", "special") : "[Uint8Contents]";
   const extras: string[] = [];
 
   for (const key of Reflect.ownKeys(value)) {
@@ -521,11 +521,12 @@ export function display(value:unknown, options:InspectOptions, context?:InspectC
   }
   if (typeof value==="symbol") {
     const text = String(value);
-    return options.colors ? "\x1b[32m" + text + "\x1b[39m" : text;
+    return options.colors ? stylizeWithColor(text,"symbol") : text;
   }
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
-    return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
+    const style = typeof value === "bigint" ? "bigint" : "number";
+    return options.colors ? stylizeWithColor(text,style) : text;
   }
   if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
       Object.getPrototypeOf(value) === Object.prototype && objectKeys(value).length &&
@@ -716,3 +717,6 @@ export const inspectValue = Object.assign(function inspect(value:unknown,options
   if(typeof options==="boolean" || arguments.length>2) return legacyInspect(value,!!options,depth,colors);
   return display(value,{...defaultOptions,...options});
 },legacyInspect,{defaultOptions,custom:Symbol.for("nodejs.util.inspect.custom")});
+// The bundled util predates these primitive styles.
+inspectValue.styles.bigint ??= "yellow";
+inspectValue.styles.symbol ??= "green";
