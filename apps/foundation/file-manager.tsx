@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } f
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 import { FileReceiptDetails } from "./file-receipt-details.tsx";
+import { filesBoardMessage, type FilesBoardReceipt } from "./files-board-share.ts";
 import { filesWebDAVPlan, MAX_ARTICLE_BYTES } from "./files-webdav.ts";
 
 interface SaveReceipt {
@@ -54,7 +55,10 @@ interface FileState {
   filePreview?: { file: string; text: string };
   fileDownload?: string;
   filePreviewStatus?: string;
-  fileSharing?: { generation: number; blocked: boolean; selection?: string; shared?: string; status?: string };
+  fileSharing?: {
+    generation: number; blocked: boolean; selection?: string; shared?: string;
+    receipt?: FilesBoardReceipt; status?: string;
+  };
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
@@ -433,8 +437,8 @@ start<FileState>({ files: [] }, (state, request) => {
         </Show>
         <Show when={state().fileSharing} keyed>{sharing => (
           <column gap={6} minWidth={0}>
-            <Show when={sharing.status}>
-              <label id="files-board-sharing-status" role="status">{sharing.status}</label>
+            <Show when={filesBoardMessage(sharing.receipt) ?? sharing.status} keyed>
+              {message => <label id="files-board-sharing-status" role="status">{message}</label>}
             </Show>
             <Show when={!sharing.blocked && sharing.selection && sharing.shared} keyed>{id => (
               <Action id={`files-open-board-${id}`} compact onClick={() => {
