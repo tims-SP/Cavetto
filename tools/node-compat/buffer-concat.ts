@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
+import {isByteArray} from "./buffer-read.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
   return Object.assign(
@@ -46,7 +47,7 @@ export function installBufferConcat(Buffer: typeof import("node:buffer").Buffer,
     let total = 0;
     for (let i = 0; i < list.length; i++) {
       const item: unknown = list[i];
-      if (!(item instanceof Uint8Array)) throw invalidArgType(`list[${i}]`, item);
+      if (!isByteArray(item)) throw invalidArgType(`list[${i}]`, item);
       views.push(item);
       total += byteLength.call(item);
     }

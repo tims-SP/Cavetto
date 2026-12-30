@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {outOfRange} from "./buffer-read.ts";
+import {isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
@@ -17,11 +17,11 @@ function invalidNumber(name: string, value: unknown): TypeError {
 }
 
 function bytes(value: unknown, name: string): Uint8Array {
-  if (!(value instanceof Uint8Array)) throw invalidArgType(name,value);
+  if (!isByteArray(value)) throw invalidArgType(name,value);
   return value;
 }
 
-function bounds(value: unknown, name: string, max: number, fallback: number): number {
+function bounds(value: unknown, name: string, max: number, fallback: number = max): number {
   if (value === undefined) return fallback;
   if (typeof value !== "number") throw invalidNumber(name, value);
   if (!Number.isInteger(value)) throw outOfRange(name,"an integer",value);
@@ -31,20 +31,16 @@ function bounds(value: unknown, name: string, max: number, fallback: number): nu
   return value;
 }
 
-function bytesOf(view: ArrayBufferView): Uint8Array {
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-}
-
 function compareBytes(
-  source: ArrayBufferView,
-  target: ArrayBufferView,
-  targetStart: number,
-  targetEnd: number,
-  sourceStart: number,
-  sourceEnd: number
+  source: Uint8Array,
+  target: Uint8Array,
+  targetStart: number = 0,
+  targetEnd: number = Infinity,
+  sourceStart: number = 0,
+  sourceEnd: number = Infinity
 ): number {
-  const a = bytesOf(source);
-  const b = bytesOf(target);
+  const a = rawBytes(source);
+  const b = rawBytes(target);
   const aEnd = Math.min(sourceEnd, a.length);
   const bEnd = Math.min(targetEnd, b.length);
   const aLength = Math.max(0, aEnd - sourceStart);
@@ -65,17 +61,18 @@ function compareBytes(
 
 function compare(this: Uint8Array, target: unknown, targetStart?: number, targetEnd?: number, sourceStart?: number, sourceEnd?: number) {
   const other = bytes(target,"target");
+  if (arguments.length === 1) return compareBytes(this,other);
   return compareBytes(this,other,
     bounds(targetStart,"targetStart",Number.MAX_SAFE_INTEGER,0),
-    bounds(targetEnd,"targetEnd",other.byteLength,other.byteLength),
+    bounds(targetEnd,"targetEnd",other.length),
     bounds(sourceStart,"sourceStart",Number.MAX_SAFE_INTEGER,0),
-    bounds(sourceEnd,"sourceEnd",this.byteLength,this.byteLength));
+    bounds(sourceEnd,"sourceEnd",this.length));
 }
 
 function staticCompare(buf1: unknown, buf2: unknown) {
   const a = bytes(buf1,"buf1");
   const b = bytes(buf2,"buf2");
-  return compareBytes(a,b,0,b.byteLength,0,a.byteLength);
+  return compareBytes(a,b);
 }
 
 function equals(this: Uint8Array, other: unknown) {
