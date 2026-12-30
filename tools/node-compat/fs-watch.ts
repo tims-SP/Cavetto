@@ -55,7 +55,7 @@ function byteName(path: WatchPath) {
   return /[^\x00-\x7f]/.test(path) ? Buffer.from(path).toString("latin1") : path;
 }
 function absoluteKey(path: WatchPath) {
-  return resolve("/",byteName(path));
+  return path === "" ? "" : resolve("/",byteName(path));
 }
 function snapshotMap(snapshot: Snapshot) {
   const entries = new Map<string,Entry>();
@@ -486,8 +486,8 @@ type FileStat = import("node:fs").Stats | import("node:fs").BigIntStats;
 type StatListener = (current: FileStat, previous: FileStat) => void;
 type WatchOptions = {interval?: number; persistent?: boolean; bigint?: boolean};
 type StatProvider = {
-  statSync(path: string,options: {throwIfNoEntry:false; bigint:boolean}): FileStat | undefined;
-  promises: {stat(path: string, options: {bigint:boolean}): Promise<FileStat>};
+  statSync(path: WatchPath,options: {throwIfNoEntry:false; bigint:boolean}): FileStat | undefined;
+  promises: {stat(path: WatchPath, options: {bigint:boolean}): Promise<FileStat>};
 };
 export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
@@ -504,12 +504,16 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     // unreferenced handle. Carry the actual timer state across poll cycles.
     #refCount = 1;
     #maxRefCount = 1;
-    readonly #path: string;
+    readonly #path: WatchPath;
+    readonly #key: string;
     readonly #interval: number;
     readonly #bigint: boolean;
-    constructor(path: string, options: WatchOptions) {
+    constructor(path: WatchPath, key: string, options: WatchOptions) {
       super();
-      this.#path = path;
+      // A binary provider marker already holds its original byte sequence.
+      // Root-relative strings need a leading slash before later stat calls.
+      this.#path = typeof path === "string" && path && !path.startsWith("/") ? "/" + path : path;
+      this.#key = key;
       this.#interval = Math.max(1,options.interval ?? 5007);
       this.#bigint = !!options.bigint;
       this.#referenced = !!options.persistent;
@@ -527,7 +531,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         });
         this.#schedule();
       } catch (error) {
-        if (files.get(this.#path) === this) files.delete(this.#path);
+        if (files.get(this.#key) === this) files.delete(this.#key);
         if (this.#closed) throw error;
         this.#closed = true;
         try { if (this.#timer) clearTimeout(this.#timer); }
@@ -566,7 +570,9 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       if (this.#closed) return;
       const prev = this.#previous;
       this.#previous = next;
-      if (next?.ino !== prev?.ino || next?.size !== prev?.size || next?.mtimeMs !== prev?.mtimeMs ||
+      const modified = next && prev && "mtimeNs" in next && "mtimeNs" in prev
+        ? next.mtimeNs !== prev.mtimeNs : next?.mtimeMs !== prev?.mtimeMs;
+      if (next?.dev !== prev?.dev || next?.ino !== prev?.ino || next?.size !== prev?.size || modified ||
           next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
         this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
       try { this.#schedule(); }
@@ -605,7 +611,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     stop() {
       if (this.#closed) return;
       this.#closed = true;
-      if (files.get(this.#path) === this) files.delete(this.#path);
+      if (files.get(this.#key) === this) files.delete(this.#key);
       const notify = () => {
         try { this.#scope.run(() => this.emit("stop")); }
         finally { this.#scope.end(); }
@@ -621,13 +627,13 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       }
     }
   }
-  function watchFile(file: string, options: WatchOptions | StatListener = {}, listener?: StatListener) {
+  function watchFile(file: WatchPath, options: WatchOptions | StatListener = {}, listener?: StatListener) {
     if (typeof options === "function") {listener=options; options={};}
     if (typeof listener !== "function" || !options || typeof options !== "object")
       throw Object.assign(new TypeError("Expected a change listener and options"),{code:"ERR_INVALID_ARG_TYPE"});
-    const path = resolve(file);
+    const key = absoluteKey(file);
     const settings = {interval:5007, persistent:true, ...options};
-    let watcher = files.get(path);
+    let watcher = files.get(key);
     if (!watcher) {
       if (files.size >= maxWatchers) throw Object.assign(Error("Watcher limit"),{code:"EMFILE"});
       const {interval} = settings;
@@ -637,16 +643,16 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         throw Object.assign(new RangeError("Invalid polling interval"),{code:"ERR_OUT_OF_RANGE"});
       // An init hook can watch or unwatch the same path. Reserve one slot
       // first so nested callers share this watcher and cannot orphan a timer.
-      watcher = new StatWatcher(path,settings);
-      files.set(path,watcher);
+      watcher = new StatWatcher(file,key,settings);
+      files.set(key,watcher);
       initialize(watcher,listener);
       return watcher;
     }
     watcher[adjustRefs]("add");
     return watcher.on("change",listener);
   }
-  function unwatchFile(file: string, listener?: StatListener) {
-    const watcher = files.get(resolve(file));
+  function unwatchFile(file: WatchPath, listener?: StatListener) {
+    const watcher = files.get(absoluteKey(file));
     if (!watcher) return;
     if (typeof listener === "function") {
       const count = watcher.listenerCount("change");
