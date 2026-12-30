@@ -342,19 +342,24 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     }
     boundRequest(action, {id: entry.id}, binding.cursor);
   }
-  function readExcerpt(key: string, part: "first" | "prev" | "next") {
-    // A new fragment can arrive without changing the selected reference.
-    const shown = state().excerpt;
+  // The fragment owns its text and both navigation buttons. A normal
+  // state echo keeps that owner, even when the provider cloned the value.
+  const excerptPart = createMemo<BoardState["excerpt"]>(previous => {
+    const next = state().excerpt;
+    if (!next) return;
+    return previous?.id === next.id && previous.offset === next.offset && previous.next === next.next &&
+      previous.total === next.total && previous.text === next.text ? previous : next;
+  });
+  function readExcerpt(key: string, part: "first" | "prev" | "next", shown?: BoardState["excerpt"]) {
     const binding = currentBinding(key);
     const entry = item();
     if (!binding || entry?.id !== binding.id || entry.kind !== "excerpt" || !entry.canRead) return;
-    const current = state().excerpt;
+    const current = excerptPart();
     let offset = 0;
     if (part === "first") {
       if (current?.id === binding.id) return;
     } else {
-      if (current?.id !== binding.id || shown?.id !== binding.id ||
-          shown.offset !== current.offset || shown.next !== current.next) return;
+      if (!current || current.id !== binding.id || shown !== current) return;
       if (part === "prev") {
         if (current.offset === 0) return;
         if (excerptHistory?.id === binding.id) offset = excerptHistory.previous.get(current.offset) ?? 0;
@@ -621,23 +626,23 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
               </Show>
               <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
                 <label id="board-excerpt-source" color={theme().muted}>{item()?.chapter + " · passage " + item()?.passage + (item()?.metadataTruncated ? " · source label shortened" : "")}</label>
-                <Show when={state().excerpt?.id === item()?.id} fallback={
+                <Show when={excerptPart()?.id === item()?.id && excerptPart()} keyed fallback={
                   <Action id="board-excerpt-read" onClick={() => readExcerpt(key, "first")}>Read excerpt</Action>
                 }>
-                  <Show when={JSON.stringify([state().excerpt?.id, state().excerpt?.offset, state().excerpt?.next, state().excerpt?.total, state().excerpt?.text])} keyed>{_excerpt => (
-                    <label id="board-excerpt-text" width="full" color={theme().ink} selectable>{state().excerpt?.text}</label>
-                  )}</Show>
-                  <Show when={(state().excerpt?.offset ?? 0) > 0 || (state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
-                    <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
-                  </Show>
-                  <row gap={8} flexWrap={true}>
-                    <Show when={(state().excerpt?.offset ?? 0) > 0}>
-                      <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev")}>Previous part</Action>
+                  {fragment => <>
+                    <label id="board-excerpt-text" width="full" color={theme().ink} selectable>{fragment.text}</label>
+                    <Show when={fragment.offset > 0 || fragment.next < fragment.total}>
+                      <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
                     </Show>
-                    <Show when={(state().excerpt?.next ?? 0) < (state().excerpt?.total ?? 0)}>
-                      <Action id="board-excerpt-next" onClick={() => readExcerpt(key, "next")}>Next part</Action>
-                    </Show>
-                  </row>
+                    <row gap={8} flexWrap={true}>
+                      <Show when={fragment.offset > 0}>
+                        <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev", fragment)}>Previous part</Action>
+                      </Show>
+                      <Show when={fragment.next < fragment.total}>
+                        <Action id="board-excerpt-next" onClick={() => readExcerpt(key, "next", fragment)}>Next part</Action>
+                      </Show>
+                    </row>
+                  </>}
                 </Show>
                 <Show when={item()?.canSave === false}><label color={theme().muted}>Saving this source is unavailable.</label></Show>
               </Show>
