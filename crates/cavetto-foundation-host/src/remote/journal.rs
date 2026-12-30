@@ -296,3 +296,6 @@ pub(super) fn is_current(root: &Path, record: &Record) -> bool {
         && current.outcome == record.outcome
         && same_file(&current.file, &record.file).unwrap_or(false)
 }
+
+#[cfg(test)]
+mod tests;
