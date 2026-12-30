@@ -545,7 +545,7 @@ module.exports=function install(http){
    let options=typeof port==='object'&&port!==null?port:undefined;
    const handle=options instanceof bound.BoundSocket?options:options?.handle;
    let binding;
-   if(handle!==undefined){
+   if(handle!=null){
     if(!(handle instanceof bound.BoundSocket)){
      throw Object.assign(TypeError('Expected a BoundSocket handle'),{code:'ERR_INVALID_ARG_TYPE'});
     }
