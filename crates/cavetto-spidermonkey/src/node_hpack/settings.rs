@@ -190,12 +190,17 @@ impl Frames {
     }
 }
 
+struct PeerUpdate {
+    fields: Value,
+    following_ack: Option<Value>,
+}
+
 pub(super) struct Exchange {
     pings: super::ping::Capture,
     sent: Frames,
     received: Frames,
     local: Option<Value>,
-    remote: std::collections::VecDeque<Value>,
+    remote: std::collections::VecDeque<PeerUpdate>,
     notify: Box<dyn Fn(Value) + Send + Sync>,
 }
 
@@ -233,11 +238,21 @@ impl Exchange {
                 if self.remote.len() >= 32 {
                     overflow = true;
                 } else {
-                    self.remote.push_back(fields);
+                    self.remote.push_back(PeerUpdate {
+                        fields,
+                        following_ack: None,
+                    });
                 }
             } else if matches!(update, Control::Ack) {
                 if let Some(settings) = self.local.take() {
-                    (self.notify)(serde_json::json!({"localSettings":settings}));
+                    // A peer SETTINGS and the ACK of our own settings can
+                    // share a read. Keep that order without publishing the
+                    // peer update before h2 has accepted and ACKed it.
+                    if let Some(peer) = self.remote.back_mut() {
+                        peer.following_ack = Some(settings);
+                    } else {
+                        (self.notify)(serde_json::json!({"localSettings":settings}));
+                    }
                 }
             }
         });
@@ -253,8 +268,11 @@ impl Exchange {
         self.sent.consume(bytes, |update| match update {
             Control::Settings(fields) => self.local = Some(fields),
             Control::Ack => {
-                if let Some(settings) = self.remote.pop_front() {
-                    (self.notify)(serde_json::json!({"remoteSettings":settings}));
+                if let Some(peer) = self.remote.pop_front() {
+                    (self.notify)(serde_json::json!({"remoteSettings":peer.fields}));
+                    if let Some(settings) = peer.following_ack {
+                        (self.notify)(serde_json::json!({"localSettings":settings}));
+                    }
                 }
             }
             Control::Ping { ack: false, bytes } => self.pings.sent(bytes),
