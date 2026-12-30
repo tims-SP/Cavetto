@@ -166,32 +166,50 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return finishRead(target,data,o);
   }finally{if(own)await releaseTemporary(fd)}
  }
- const attached=new WeakSet();
+ // Hold the original handle independently of the public stream fields.
+ // A stream may still have corked data before its first descriptor job.
+ const attached=new WeakMap();
+ let attachStream,detachStream;
  // The public constructor alone cannot grant a reserved cleanup slot.
  const managed=Symbol('managed file');
  class FileHandle extends require('events').EventEmitter{
    #fd;#closePromise;#pending=0;#finishClose;#managed;#retryClose;
-   static { require("./file-transfer.ts").registerFiles({
-     fd(value) {
-       if (!value || typeof value !== "object" || !(#fd in value)) return undefined;
-       if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || activeFileStream(value) || attached.has(value)) return -1;
-       return value.#fd;
-     },
-     // Worker readFile may fill a caller's buffer exactly. Probe the
-     // current offset without consuming a byte on a too-small destination.
-     probe(value) {
-       return value.#run('read',async fd=>{
-         const at=Number(await call('seek',fd,['0',1]));
-         return (await call('read',fd,[1,pos(at)])).length>0;
-       });
-     },
-     move(value) {
-       const moved = new FileHandle(value.#fd,value.#managed?managed:undefined);
-       collectedFiles.unregister(value);
-       value.#fd = -1;
-       return moved;
-     },
-   }); }
+   #streams=new Set();
+   static {
+     attachStream=(owner,handle)=>{
+       if(!(#fd in handle)||handle.#fd<0||handle.#closePromise){
+         throw Object.assign(Error('file closed'),{code:'EBADF',syscall:'open'});
+       }
+       handle.#streams.add(owner);
+       attached.set(owner,handle);
+       return handle.#fd;
+     };
+     detachStream=(owner,handle)=>{
+       attached.delete(owner);
+       if(handle.#streams.delete(owner))handle.#finishClose?.();
+     };
+     require("./file-transfer.ts").registerFiles({
+       fd(value) {
+         if (!value || typeof value !== "object" || !(#fd in value)) return undefined;
+         if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || activeFileStream(value) || value.#streams.size) return -1;
+         return value.#fd;
+       },
+       // Worker readFile may fill a caller's buffer exactly. Probe the
+       // current offset without consuming a byte on a too-small destination.
+       probe(value) {
+         return value.#run('read',async fd=>{
+           const at=Number(await call('seek',fd,['0',1]));
+           return (await call('read',fd,[1,pos(at)])).length>0;
+         });
+       },
+       move(value) {
+         const moved = new FileHandle(value.#fd,value.#managed?managed:undefined);
+         collectedFiles.unregister(value);
+         value.#fd = -1;
+         return moved;
+       },
+     });
+   }
    constructor(fd,source=undefined){
      super();
      this.#fd=id(fd);
@@ -274,20 +292,28 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        this.#retryClose=undefined;
        return this.#closePromise=this.#release(fd);
      }
-     if(this.#fd<0)return Promise.resolve();
      if(this.#closePromise)return this.#closePromise;
+     if(this.#fd<0)return Promise.resolve();
      if(!this.#managed)collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
        this.#finishClose=()=>{
+         if(this.#pending||this.#streams.size)return;
          this.#finishClose=undefined;
          this.#fd=-1;
          this.#release(fd).then(resolve,reject);
        };
-       if(this.#pending===0)this.#finishClose();
      });
+     // Publish one promise before any stream can release its reference.
+     // Readers stop now. Writers finish their queued writes and optional
+     // flush before releasing the descriptor, including autoClose:false.
+     this.#finishClose();
      stopFileStream(this);
-     this.emit(closing);
+     for(const owner of this.#streams){
+       if(owner instanceof WriteStream){
+         try{endWriteStream(owner)}catch(error){owner.destroy(error)}
+       }else owner.destroy();
+     }
      this.emit('close');
      return this.#closePromise;
    }
@@ -526,7 +552,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  // Stream adapters use the public callback hooks when replaced by the app.
  // Keep the direct Rust-owned buffer path for unmodified reads.
  const nativeRead=fs.read,nativeOpen=fs.open,nativeClose=fs.close;
- const closing=Symbol('file handle closing');
  const ownedDescriptors=new WeakMap();
  function invokeMethod(io,fn,...args){
    return new Promise((resolve,reject)=>{
@@ -605,13 +630,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    owner.mode=o.mode??0o666;
    owner.start=o.start;
    if(existing!=null){
-     owner.fd=existing instanceof FileHandle?existing.fd:existing;
      if(existing instanceof FileHandle){
-       owner.handle=existing;
-       attached.add(existing);
-       existing.once(closing,()=>owner.destroy());
+       owner.fd=attachStream(owner,existing);
+       return Promise.resolve(existing);
      }
-     return Promise.resolve(owner.handle);
+     owner.fd=existing;
+     return Promise.resolve();
    }
    owner.path=typeof p==='object'&&p?.protocol==='file:'?name(p):p;
    if(!custom)name(p);
@@ -645,17 +669,21 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    }));
  }
  async function closeStream(owner){
-   try{await owner.opening}catch{return}
-   if(owner.fd==null){ownedDescriptors.delete(owner);return}
+   const handle=attached.get(owner);
+   try{await owner.opening}catch{if(!handle)return}
+   if(!handle&&owner.fd==null){ownedDescriptors.delete(owner);return}
    try{
      if(owner instanceof WriteStream&&owner.flush){
-       if(owner.handle)await owner.handle.sync();
+       if(handle)await handle.sync();
        else await invoke(owner.io,'fsync',owner.fd);
      }
    }finally{
      try{
-       if(owner.handle)await owner.handle.close();
-       else{
+       if(handle){
+         // close() may already be waiting for this very stream.
+         detachStream(owner,handle);
+         await handle.close();
+       }else{
          const io=owner.io,close=io.close,fd=owner.fd;
          if(io===fs&&close===nativeClose&&fd!=null&&ownedDescriptors.get(owner)===fd){
            ownedDescriptors.delete(owner);
@@ -828,7 +856,19 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  WriteStream.prototype.open=writeOpen;
  WriteStream.prototype._final=function(cb){this.opening.then(()=>cb(),cb)};
  WriteStream.prototype._destroy=destroyStream;
- WriteStream.prototype.close=function(cb){if(this.closed){if(cb)process.nextTick(cb);return}if(cb)this.once('close',cb);this.options.autoClose=true;if(this.writableFinished)this.destroy();else{this.once('finish',()=>this.destroy());this.end()}};
+ function endWriteStream(owner){
+   if(owner.destroyed)return;
+   // autoDestroy covers both finish and a write failing after end().
+   // A previously failed non-auto-closing stream will never emit finish.
+   owner.autoClose=true;
+   if(owner.writableFinished||owner.errored)owner.destroy();
+   else if(!owner.writableEnded)owner.end();
+ }
+ WriteStream.prototype.close=function(cb){
+   if(this.closed){if(cb)process.nextTick(cb);return}
+   if(cb)this.once('close',cb);
+   endWriteStream(this);
+ };
  for(const [Class,key] of [[ReadStream,'_readableState'],[WriteStream,'_writableState']]){
    Object.defineProperties(Class.prototype,{
      pending:{configurable:true,get(){return this.fd===null}},
