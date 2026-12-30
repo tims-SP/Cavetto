@@ -51,7 +51,14 @@ export function service(from:number,frame:Request|NetRequest|FileRequest|Descend
       const key=from+":"+frame.id;
       if(pending.size<512) {
         pending.set(key,{from,to:frame.to,id:frame.id});
-        if(reply(frame.to,{kind:"message",from,id:frame.id,text:frame.text})) return;
+        try {
+          if(reply(frame.to,{kind:"message",from,id:frame.id,text:frame.text})) return;
+        } catch (error) {
+          pending.delete(key);
+          // A local caller can observe the original exception. A remote
+          // sender is already awaiting its receipt and needs a failed reply.
+          if(from===0) throw error;
+        }
         pending.delete(key);
       }
       reply(from,{kind:"result",id:frame.id,status:"FAILED"});
