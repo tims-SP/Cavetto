@@ -181,10 +181,25 @@ class ArticleWebDAV(unittest.TestCase):
                 const receipt = files.restore(entry);
                 return [receipt.status, Boolean(files.project(null, receipt, false).remoteCheck)];
               };
+              window.replaceCheck = entry => {
+                const receipt = files.restore(entry);
+                const id = files.project(null, receipt, false).remoteCheck.id;
+                const claimed = files.claim(id, null, receipt, () => true);
+                const before = claimed.live();
+                const replaced = files.restore(entry);
+                const next = files.project(null, replaced, false).remoteCheck.id;
+                const picker = {};
+                const choice = files.project(picker, replaced, false).remoteOffer.id;
+                files.restore(null);
+                return [before, claimed.live(), next !== id,
+                  files.project(picker, null, false).remoteOffer.id === choice];
+              };
             }""")
             page.get_by_role("button", name="Choose WebDAV folder").click()
             page.get_by_role("button", name="Allow for this tab").click()
             version = dict(webdav=1, bytes=len(DATA), sha256=DIGEST)
+            self.assertEqual(page.evaluate("replaceCheck", dict(version, result=None)),
+                             [True, False, True, True])
             for result in (None, {"status": "unknown"}, {"status": "saved"}, {"status": "recovered"}):
                 self.assertEqual(page.evaluate("restore", dict(version, result=result)), ["unknown", True])
             for status in ("conflict", "failed", "cancelled"):

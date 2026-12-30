@@ -66,6 +66,8 @@ export function filesWebDAV(changed) {
   const ui = locationPanel;
   /** @param {unknown} record */
   function restore(record) {
+    // Retire verification of the old journal, not a new save's chooser.
+    if (pending && offer?.candidate === pending) offer = null;
     const version = journalVersion(record);
     if (version?.status && terminal.has(version.status)) {
       pending = null;
@@ -107,7 +109,9 @@ export function filesWebDAV(changed) {
     const verify = picker ? null : pending;
     const purposes = verify ? ["verify"] : ["create", "readback"];
     function live() {
-      return !grant.signal.aborted && ui.current?.signal === grant.signal;
+      // An already claimed check belongs to one restored entry. A later
+      // restore can contain the same digest, size and status.
+      return (!verify || pending === verify) && !grant.signal.aborted && ui.current?.signal === grant.signal;
     }
     return {
       verify, live,
