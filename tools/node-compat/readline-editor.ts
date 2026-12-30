@@ -171,7 +171,11 @@ export class TerminalEditor {
     if (c && (n === "u" || (key.shift && n === "backspace"))) { this.#delete(0, this.#cursor, true); return true; }
     if (c && (n === "k" || (key.shift && n === "delete"))) { this.#delete(this.#cursor, L, true); return true; }
     if ((c && n === "w") || ((c || m) && n === "backspace")) { this.#delete(this.#wordBackward(this.#cursor), this.#cursor); return true; }
-    if ((m && n === "d") || ((c || m) && n === "delete")) { this.#delete(this.#cursor, this.#wordForward(this.#cursor)); return true; }
+    if ((m && n === "d") || ((c || m) && n === "delete")) {
+      const match = /^(?:\s+|\W+|\w+)\s*/.exec(this.line.slice(this.#cursor));
+      if (match) this.#delete(this.#cursor, this.#cursor + match[0].length);
+      return true;
+    }
     if (c && n === "d") {
       if (!L) return false;
       this.#delete(this.#cursor, this.#step(this.#cursor, 1));
