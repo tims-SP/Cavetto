@@ -35,7 +35,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
   const exposed = new WeakSet<Handle>();
   const schedules = new Map<number, (early?: boolean) => Generator<void>>();
   const deadlines = new TimerDeadlines();
-  const firing = new Set<Handle>();
+  const firing = new Map<number, Handle>();
   class Handle {
     readonly #id = allocate();
     #schedule = this.#id;
@@ -130,12 +130,12 @@ export function createTimers(rpc: Control, allocate: () => number) {
       if (!resource) return;
       if (!this.#repeat) {
         this.#remove();
-        if (!this.#immediate) firing.add(this);
+        if (!this.#immediate) firing.set(this.#id, this);
       }
       try {
         resource.runInAsyncScope(this.#callback, this, ...this.#args);
       } finally {
-        firing.delete(this);
+        firing.delete(this.#id);
         if (!this.#repeat) resource.emitDestroy();
         if (!this.#repeat && !this.#immediate && !this.#closed && !this.#resource && typeof this._repeat === "number" && this._repeat > 0) {
           this.#duration = coerceDelay(this._repeat);
@@ -156,7 +156,7 @@ export function createTimers(rpc: Control, allocate: () => number) {
     ref() { return this.#reference(true); }
     unref() { return this instanceof Handle ? this.#reference(false) : this; }
     get _idleTimeout() { return this.#duration; }
-    get _destroyed() { return !this.#resource; }
+    get _destroyed() { return this.#closed || (!this.#resource && !firing.has(this.#id)); }
     hasRef() { return this.#referenced; }
     activeName() {
       if (!this.#referenced || this.#closed) return undefined;
@@ -219,14 +219,14 @@ export function createTimers(rpc: Control, allocate: () => number) {
     else if (typeof value === "number" || typeof value === "string") {
       const id = +value;
       if (typeof value === "string" && String(id) !== value) return;
-      const handle = handles.get(id);
+      const handle = handles.get(id) ?? firing.get(id);
       if (handle instanceof Timeout && exposed.has(handle)) handle.close();
     }
   }
 
   function activeTimers(internal: WeakSet<object>) {
     const active = [];
-    for (const handle of new Set([...handles.values(), ...firing])) {
+    for (const handle of new Set([...handles.values(), ...firing.values()])) {
       if (internal.has(handle)) continue;
       const name = handle.activeName();
       if (name) active.push(name);
