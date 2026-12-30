@@ -77,6 +77,8 @@ impl NodeIo {
                 socket.set_keepalive(enabled).map_err(err)?;
                 if enabled {
                     let delay = value[1].as_u64().filter(|&n| n >= 1000);
+                    #[cfg(target_os = "linux")]
+                    let delay = delay.filter(|&n| n / 1000 <= 32767);
                     let mut config = socket2::TcpKeepalive::new();
                     if let Some(delay) = delay {
                         config = config.with_time(std::time::Duration::from_secs(delay / 1000));
@@ -84,9 +86,10 @@ impl NodeIo {
                     let apply = delay.is_some();
                     #[cfg(target_os = "linux")]
                     let apply = {
-                        let interval = value[2].as_u64().filter(|&n| n >= 1000);
+                        let interval = value[2].as_u64()
+                            .filter(|&n| (1..=32767).contains(&(n / 1000)));
                         let count = value[3].as_u64()
-                            .filter(|&n| n > 0 && n <= u32::MAX as u64);
+                            .filter(|&n| (1..=127).contains(&n));
                         if let Some(interval) = interval {
                             config = config.with_interval(std::time::Duration::from_secs(interval / 1000));
                         }
