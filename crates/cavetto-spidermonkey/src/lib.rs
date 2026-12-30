@@ -16,7 +16,10 @@ mod node_binary;
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod node_cipher;
-#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod node_codec;
 #[cfg(any(
     all(feature = "node-compat", not(target_os = "wasi")),

@@ -120,6 +120,8 @@ impl Brotli {
                     StandardAlloc::default(),
                     Arc::unwrap_or_clone(std::mem::take(dictionary)).into(),
                 ));
+                // Keep RFC 7932's 24-bit window ceiling (16 MiB history)
+                // even for tiny inputs claiming a large-window extension.
                 decoder.large_window = false;
                 State::Decode {
                     decoder,

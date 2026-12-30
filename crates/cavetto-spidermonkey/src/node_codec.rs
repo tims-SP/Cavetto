@@ -1,5 +1,10 @@
 //! Shared bounded codec state. The caller owns stream lifetimes and scheduling.
 mod brotli_stream;
+#[cfg(target_os = "wasi")]
+mod web;
+#[cfg(target_os = "wasi")]
+pub(crate) use web::WebBrotli;
+
 use crate::node_binary::MAX_BINARY;
 pub(crate) use brotli_stream::Brotli;
 use serde_json::Value;
