@@ -21,7 +21,13 @@ for (const plus of ["", "+"]) {
 
 export function stringToFlags(value: unknown): number {
   if (value == null) return flags.O_RDONLY;
-  if (typeof value === "number" && Number.isSafeInteger(value)) return value;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) {
+      const range = Number.isInteger(value) ? ">= -2147483648 && <= 2147483647" : "an integer";
+      throw Object.assign(new RangeError('The value of "flags" is out of range. It must be ' + range + '. Received ' + require("util").inspect(value)), {code: "ERR_OUT_OF_RANGE"});
+    }
+    return value + 0;
+  }
   const bits = typeof value === "string" ? modes.get(value) : undefined;
   if (bits === undefined) throw Object.assign(new TypeError("The argument 'flags' is invalid. Received " + require("util").inspect(value)), {code: "ERR_INVALID_ARG_VALUE"});
   return bits;
