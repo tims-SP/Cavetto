@@ -8,6 +8,9 @@ use std::io::{BufRead, Cursor, Seek};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "bmp", "webp"];
 pub const MAX_FILE: u64 = 48 * 1024 * 1024;
+pub const INLINE_PNG_LIMIT: usize = 288 * 1024;
+const INLINE_EDGE: u32 = 256;
+const INLINE_PREFIX: &str = "data:image/png;base64,";
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Edits {
@@ -150,6 +153,53 @@ fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
     Ok(png.into_inner())
 }
 
+/// Validate a private preview in the PNG representation emitted by this crate.
+/// The caller owns file access, bounded reading and authorization checks.
+pub fn checked_inline_png(data: &[u8]) -> Result<String, String> {
+    if data.is_empty() || data.len() > INLINE_PNG_LIMIT {
+        return Err("invalid inline PNG size".into());
+    }
+    if !data.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+        || !data.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+    {
+        return Err("invalid inline PNG header".into());
+    }
+    let mut reader = ImageReader::with_format(Cursor::new(data), ImageFormat::Png);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(INLINE_EDGE);
+    limits.max_image_height = Some(INLINE_EDGE);
+    limits.max_alloc = Some(2 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder().map_err(err)?;
+    let (width, height) = decoder.dimensions();
+    if !(1..=INLINE_EDGE).contains(&width)
+        || !(1..=INLINE_EDGE).contains(&height)
+        || decoder.color_type() != image::ColorType::Rgba8
+        || decoder.total_bytes() > u64::from(INLINE_EDGE).pow(2) * 4
+    {
+        return Err("inline PNG exceeds decoded limits".into());
+    }
+    // Validate the complete image, then keep the exact bytes. A change of
+    // encoder compression settings must not invalidate existing previews.
+    DynamicImage::from_decoder(decoder).map_err(err)?;
+    Ok(format!("{INLINE_PREFIX}{}", STANDARD.encode(data)))
+}
+
+/// Extract the already-rendered preview without re-encoding or opening a file.
+pub fn inline_png_bytes(uri: &str) -> Result<Vec<u8>, String> {
+    let body = uri
+        .strip_prefix(INLINE_PREFIX)
+        .ok_or("invalid preview type")?;
+    if body.len() > INLINE_PNG_LIMIT.div_ceil(3) * 4 {
+        return Err("invalid inline PNG size".into());
+    }
+    let bytes = STANDARD.decode(body).map_err(err)?;
+    if checked_inline_png(&bytes)? != uri {
+        return Err("invalid inline preview".into());
+    }
+    Ok(bytes)
+}
+
 pub fn thumbnail(data: &[u8]) -> Result<Vec<u8>, String> {
     encode_png(&decode(data)?.thumbnail(80, 80))
 }
@@ -187,17 +237,16 @@ impl Preview {
 
     /// Keep room in the application message for library metadata.
     pub fn inline(&self) -> Result<String, String> {
-        const MAX_EDGE: u32 = 256;
-        let pixels = if self.0.width().max(self.0.height()) > MAX_EDGE {
-            self.0.thumbnail(MAX_EDGE, MAX_EDGE).into_rgba8()
+        let pixels = if self.0.width().max(self.0.height()) > INLINE_EDGE {
+            self.0.thumbnail(INLINE_EDGE, INLINE_EDGE).into_rgba8()
         } else {
             self.0.to_rgba8()
         };
         let bytes = encode_png(&DynamicImage::ImageRgba8(pixels))?;
-        if bytes.len() > 288 * 1024 {
+        if bytes.len() > INLINE_PNG_LIMIT {
             return Err("image preview exceeds the inline size limit".into());
         }
-        Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+        Ok(format!("{INLINE_PREFIX}{}", STANDARD.encode(bytes)))
     }
 }
 
@@ -253,6 +302,37 @@ mod tests {
         );
         assert!(Preview::new(b"invalid image", &Edits::default()).is_err());
     }
+    #[test]
+    fn checked_inline_png_accepts_producer_output_and_rejects_invalid_files() {
+        let image = DynamicImage::new_rgba8(256, 256);
+        let png = encode_png(&image).unwrap();
+        let uri = Preview(image).inline().unwrap();
+        assert_eq!(checked_inline_png(&png).unwrap(), uri);
+        assert_eq!(inline_png_bytes(&uri).unwrap(), png);
+        assert!(inline_png_bytes("data:image/jpeg;base64,AAAA").is_err());
+        assert!(checked_inline_png(&[]).is_err());
+        assert!(checked_inline_png(uri.as_bytes()).is_err());
+        assert!(checked_inline_png(&png[..png.len() - 1]).is_err());
+        let mut damaged = png.clone();
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        assert!(checked_inline_png(&damaged).is_err());
+        let mut trailing = png.clone();
+        trailing.push(0);
+        assert!(checked_inline_png(&trailing).is_err());
+        trailing.resize(288 * 1024 + 1, 0);
+        assert!(checked_inline_png(&trailing).is_err());
+        for (width, height) in [(257, 1), (1, 257)] {
+            let oversized = encode_png(&DynamicImage::new_rgba8(width, height)).unwrap();
+            assert!(checked_inline_png(&oversized).is_err());
+        }
+        let mut bmp = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut bmp, ImageFormat::Bmp)
+            .unwrap();
+        assert!(checked_inline_png(bmp.get_ref()).is_err());
+    }
+
     #[test]
     fn transforms_work_and_bad_input_fails() {
         let mut source = image::RgbImage::new(4, 2);
