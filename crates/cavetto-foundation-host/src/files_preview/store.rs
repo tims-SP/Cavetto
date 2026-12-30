@@ -1,0 +1,152 @@
+//! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md.
+//! Host-private indexes. When both are required, hold the policy first and
+//! the receiver second. Never block the desktop waiting for another writer.
+use crate::storage;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io,
+    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    path::{Path, PathBuf},
+};
+
+const POLICY: &str = "files-board-sharing.json";
+const POLICY_LIMIT: u64 = 1024;
+const SNAPSHOTS: &str = "board-file-snapshots.json";
+const SNAPSHOT_LIMIT: u64 = 256 * 1024;
+const MAX_GENERATION: u64 = (1 << 53) - 1;
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Policy {
+    version: u8,
+    pub(super) generation: u64,
+    pub(super) blocked: bool,
+}
+
+pub(super) struct Index {
+    root: PathBuf,
+    directory: File,
+    path: PathBuf,
+    limit: u64,
+    previous: Option<Vec<u8>>,
+    writable: bool,
+}
+
+fn same_file(a: &File, b: &File) -> io::Result<bool> {
+    let a = a.metadata()?;
+    let b = b.metadata()?;
+    Ok(a.dev() == b.dev() && a.ino() == b.ino() && a.nlink() == 1 && b.nlink() == 1)
+}
+
+impl Index {
+    pub(super) fn snapshots(root: &Path, writable: bool) -> io::Result<Self> {
+        Self::open(root, SNAPSHOTS, SNAPSHOT_LIMIT, writable)
+    }
+
+    fn open(root: &Path, name: &str, limit: u64, writable: bool) -> io::Result<Self> {
+        if !root.symlink_metadata()?.is_dir() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let directory = File::open(root)?;
+        if writable {
+            directory.try_lock()?;
+        } else {
+            directory.try_lock_shared()?;
+        }
+        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+        let mut index = Self {
+            root: root.to_owned(),
+            directory,
+            path,
+            limit,
+            previous: None,
+            writable,
+        };
+        index.check_directory()?;
+        index.previous = storage::read_index(&index.path, limit)?;
+        index.check_directory()?;
+        Ok(index)
+    }
+
+    fn check_directory(&self) -> io::Result<()> {
+        let current = self.root.symlink_metadata()?;
+        let pinned = self.directory.metadata()?;
+        if !current.is_dir() || current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn current(&self) -> bool {
+        self.check_directory().is_ok()
+            && storage::read_index(&self.path, self.limit).is_ok_and(|raw| raw == self.previous)
+    }
+
+    pub(super) fn bytes(&self) -> Option<&[u8]> {
+        self.previous.as_deref()
+    }
+
+    pub(super) fn commit(&self, data: &[u8], authorized: impl Fn() -> bool) -> io::Result<()> {
+        if !self.writable || data.len() as u64 > self.limit || !authorized() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let written = storage::write_private_checked_file(&self.path, data, || {
+            if !self.current() || !authorized() {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(())
+        })?;
+        self.check_directory()?;
+        let live = storage::open_regular(&self.path, self.limit, true)?;
+        if !same_file(&written, &live)? || !authorized() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+}
+
+impl Policy {
+    fn decode(index: &Index) -> io::Result<Self> {
+        let Some(raw) = index.bytes() else {
+            return Ok(Self {
+                version: 1,
+                generation: 0,
+                blocked: false,
+            });
+        };
+        if raw.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let policy: Self = serde_json::from_slice(raw)?;
+        if policy.version != 1 || !(1..=MAX_GENERATION).contains(&policy.generation) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(policy)
+    }
+
+    pub(super) fn read(root: &Path) -> io::Result<Self> {
+        Self::decode(&Index::open(root, POLICY, POLICY_LIMIT, false)?)
+    }
+
+    pub(super) fn guard(self, root: &Path) -> io::Result<Index> {
+        let index = Index::open(root, POLICY, POLICY_LIMIT, false)?;
+        if self.blocked || self != Self::decode(&index)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(index)
+    }
+
+    pub(super) fn toggle(self, root: &Path, authorized: impl Fn() -> bool) -> io::Result<()> {
+        let index = Index::open(root, POLICY, POLICY_LIMIT, true)?;
+        if self.generation == MAX_GENERATION || self != Self::decode(&index)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let next = Self {
+            version: 1,
+            generation: self.generation + 1,
+            blocked: !self.blocked,
+        };
+        index.commit(&serde_json::to_vec(&next)?, authorized)
+    }
+}
