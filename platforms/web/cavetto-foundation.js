@@ -1158,12 +1158,36 @@ export async function openLibrary(installation, authority) {
       backend:"OPFS",
       boardItems:{
         async list(kind) { return boardItemIds(await boardItemDirectory(kind, false)); },
-        async read(kind, id) {
+        async read(kind, id, capture) {
           if (!boardSnapshotId(id)) return;
           const dir = await boardItemDirectory(kind, false);
           const item = dir && await existing(dir, id);
-          if (item) return boardItemBlob(kind, await item.getFile());
+          if (!item) return;
+          const file = await item.getFile();
+          if (authority === packages) capture?.({entry:item, modified:file.lastModified});
+          return boardItemBlob(kind, file);
         },
+        ...(authority === packages && {
+          remove({kind, id, entry, modified, size, sha256}, live, signal) {
+            return navigator.locks.request(lock, {signal}, async () => {
+              if (!entry || !Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return false;
+              const dir = await boardItemDirectory(kind, false);
+              const selected = async () => {
+                const current = dir && await existing(dir, id);
+                if (!current || !await current.isSameEntry(entry)) return;
+                const file = await current.getFile();
+                if (file.size === size && file.lastModified === modified) return boardItemBlob(kind, file);
+              };
+              const blob = await selected();
+              if (!blob || !live() || await digest(await blob.arrayBuffer()) !== sha256) return false;
+              // Keep the cooperative writer lock through the final identity
+              // check and remove only this leaf of the receiver's sandbox.
+              if (!await selected() || !live()) return false;
+              await dir.removeEntry(id);
+              return true;
+            });
+          },
+        }),
         append(kind, id, data, live, claim, source) {
           const blob = boardItemBlob(kind, data);
           return navigator.locks.request(lock, async () => {
@@ -1503,6 +1527,15 @@ export async function openLibrary(installation, authority) {
       tx.onabort = () => reject(tx.error || Error("Library cleanup aborted"));
     });
   };
+  // Run each continuation in a live IDB request callback. Querying a key
+  // retains the transaction without repeatedly cloning a potentially large
+  // value while the browser reads a Blob or the user considers a selection.
+  function retainKey(table, key, again) {
+    const request = table.getKey(key);
+    request.onsuccess = () => {
+      if (again(request.result === key)) retainKey(table, key, again);
+    };
+  }
   const boardItemPrefix = kind => boardItemPath(kind).join("/") + "/";
   const boardItemRange = prefix => IDBKeyRange.bound(prefix, prefix.slice(0, -1) + "0", false, true);
   return {
@@ -1520,6 +1553,48 @@ export async function openLibrary(installation, authority) {
         const data = await read("state", boardItemPrefix(kind) + id);
         if (data !== undefined) return boardItemBlob(kind, data);
       },
+      ...(authority === packages && {
+        remove({kind, id, size, sha256}, live, signal) {
+          if (!Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return Promise.resolve(false);
+          const key = boardItemPrefix(kind) + id;
+          return new Promise((resolve, reject) => {
+            const tx = db.transaction("state", "readwrite");
+            const table = tx.objectStore("state");
+            const current = table.get(key);
+            let removed = false, failure;
+            const abort = () => {
+              try { tx.abort(); } catch { /* Already committed or aborted. */ }
+            };
+            signal.addEventListener("abort", abort, {once:true});
+            tx.oncomplete = () => {
+              signal.removeEventListener("abort", abort);
+              resolve(removed);
+            };
+            tx.onabort = () => {
+              signal.removeEventListener("abort", abort);
+              reject(failure || tx.error || Error("Board snapshot removal aborted"));
+            };
+            current.onsuccess = () => {
+              const blob = current.result;
+              if (!(blob instanceof Blob) || blob.size !== size || !live()) return;
+              let hash;
+              blob.arrayBuffer().then(digest).then(value => { hash = value; }, error => {
+                failure = error;
+                abort();
+              });
+              retainKey(table, key, present => {
+                if (!present || !live()) return false;
+                if (hash === undefined) return true;
+                if (hash === sha256) {
+                  table.delete(key);
+                  removed = true;
+                }
+                return false;
+              });
+            };
+          });
+        },
+      }),
       append(kind, id, data, live, claim, source) {
         if (!boardSnapshotId(id) || !live()) return Promise.resolve(false);
         const blob = boardItemBlob(kind, data);
@@ -1675,22 +1750,18 @@ export async function openLibrary(installation, authority) {
           void done.catch(reject);
         });
       }
-      function retain() {
-        const request = files.getKey(key);
-        request.onsuccess = () => {
-          if (request.result !== key || active.aborted) {
+      metadata.onsuccess = () => {
+        if (metadata.result !== undefined || active.aborted) fail(Error("Home file changed"));
+        else retainKey(files, key, present => {
+          if (!present || active.aborted) {
             fail(Error("Home file changed"));
-            return;
+            return false;
           }
           const next = step;
           step = undefined;
           if (next) next();
-          if (!failure && !finishing) retain();
-        };
-      }
-      metadata.onsuccess = () => {
-        if (metadata.result !== undefined || active.aborted) fail(Error("Home file changed"));
-        else retain();
+          return !failure && !finishing;
+        });
       };
       try {
         await nextRequest();
