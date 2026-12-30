@@ -1,5 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
+import {requireTransfer} from "./signal-transfer.ts";
+import {isWorkerKey} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkTransfer,checkClone} from "./clone-policy";
 export function encodeMessage(value: unknown, transfer: readonly unknown[] = []): string {
@@ -24,4 +26,99 @@ export function encodeMessage(value: unknown, transfer: readonly unknown[] = [])
   const text = JSON.stringify(value);
   if (text.length > 65536) throw fail();
   return text;
+}
+
+// Ordinary Worker ⇄ parentPort messages use SpiderMonkey's structured clone.
+// The service and loader protocols above deliberately remain bounded JSON.
+const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
+const viewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
+const typedBuffer = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "buffer")!.get!;
+
+function unsupported():never {
+  throw Object.assign(new TypeError("Unsupported or oversized worker message"), {
+    name:"DataCloneError", code:"ERR_WORKER_UNSUPPORTED_DATA",
+  });
+}
+
+export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown {
+  const seen = new Map<object,unknown>();
+  let left = Math.min(remaining,65_536);
+  function charge(size:number) {
+    if (size > left) unsupported();
+    left -= size;
+  }
+  function binary(buffer:object) {
+    if (seen.has(buffer)) return;
+    if (!(buffer instanceof ArrayBuffer)) unsupported();
+    // Charge the complete backing buffer once, not each view's visible slice.
+    charge(bufferSize.call(buffer));
+    seen.set(buffer,buffer);
+  }
+  function visit(value:unknown, depth:number):unknown {
+    if (depth > 64) unsupported();
+    charge(8);
+    if (value == null || typeof value === "boolean" || typeof value === "number") return value;
+    if (typeof value === "string") {
+      charge(value.length);
+      return value;
+    }
+    if (typeof value === "bigint") {
+      // Bound conversion before asking for the size of a potentially huge integer.
+      if (BigInt.asIntN(left * 8, value) !== value) unsupported();
+      charge(Math.ceil(value.toString(16).length / 2));
+      return value;
+    }
+    if (typeof value !== "object") unsupported();
+    checkClone(value);
+    if (seen.has(value)) return seen.get(value);
+    requireFileTransfer(value);
+    requireTransfer(value);
+    if (isWorkerKey(value)) unsupported();
+    if (value instanceof ArrayBuffer) {
+      binary(value);
+      return value;
+    }
+    if (ArrayBuffer.isView(value)) {
+      binary((value instanceof DataView ? viewBuffer : typedBuffer).call(value));
+      seen.set(value,value);
+      return value;
+    }
+    if (value instanceof Date) {
+      seen.set(value,value);
+      return value;
+    }
+    if (value instanceof Map) {
+      const copy = new Map<unknown,unknown>();
+      seen.set(value,copy);
+      Map.prototype.forEach.call(value, (item:unknown,key:unknown) => {
+        copy.set(visit(key,depth + 1),visit(item,depth + 1));
+      });
+      return copy;
+    }
+    if (value instanceof Set) {
+      const copy = new Set<unknown>();
+      seen.set(value,copy);
+      Set.prototype.forEach.call(value, (item:unknown) => copy.add(visit(item,depth + 1)));
+      return copy;
+    }
+    // Materialize own enumerable values once, before crossing the native
+    // boundary. Getters cannot substitute unchecked values on a second read.
+    let copy:object;
+    if (Array.isArray(value)) {
+      if (value.length > 65_536) unsupported();
+      copy = new Array(value.length);
+    } else {
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== null && prototype !== Object.prototype) unsupported();
+      copy = Object.create(null);
+    }
+    seen.set(value,copy);
+    for (const key of Object.keys(value)) {
+      charge(key.length);
+      const child = visit(Reflect.get(value,key), depth + 1);
+      Object.defineProperty(copy,key,{value:child,enumerable:true,configurable:true,writable:true});
+    }
+    return copy;
+  }
+  return visit(input,0);
 }

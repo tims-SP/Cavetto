@@ -166,8 +166,8 @@ import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
-import {rpc, startWorker, workerEvents} from "./bridge.cjs";
-import {encodeMessage} from "./thread-message.ts";
+import {postWorkerMessage, rpc, startWorker, workerEvents} from "./bridge.cjs";
+import {encodeMessage, prepareWorkerMessage} from "./thread-message.ts";
 
 interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean; resourceLimits?: unknown }
 
@@ -215,6 +215,7 @@ let nextThreadId = 1;
 export class Worker extends EventEmitter {
   #id = nextThreadId++;
   #stopping = false;
+  readonly #loader:boolean;
   readonly #name: string;
   readonly #stdin: StdioWriter | null;
   readonly #stdout: StdioReader;
@@ -229,6 +230,7 @@ export class Worker extends EventEmitter {
     }
     // Exact lookup in the host's digest-checked worker table. No runtime compilation.
     if(options.eval)filename="[worker eval]\n"+filename;
+    this.#loader = filename === "cavetto:module-hooks";
     if(options.name!=null && typeof options.name!=="string")
       throw Object.assign(new TypeError("Expected a worker name"),{code:"ERR_INVALID_ARG_TYPE"});
     this.#name=options.name?.trim() || "WorkerThread";
@@ -333,7 +335,11 @@ export class Worker extends EventEmitter {
   postMessage(value: unknown, transferList: readonly unknown[] = []) {
     if (this.#stopping || this.#id===-1) return;
     if (transferList.length) postBindings(this.#id,value,transferList);
-    else rpc("worker_post", this.#id, encodeMessage(value));
+    else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value));
+    else {
+      const message = prepareWorkerMessage(value);
+      if (!this.#stopping && this.#id !== -1) postWorkerMessage(this.#id, message);
+    }
   }
   /**
    * Sample the worker's own JS thread CPU time. The request travels over the

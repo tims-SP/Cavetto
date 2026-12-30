@@ -14,7 +14,7 @@ import {netBusy,receiveNet,unpackTransfer,setupNet,sendBack} from "./child-net-c
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
-import {encodeMessage} from "./thread-message.ts";
+import {encodeMessage,prepareWorkerMessage} from "./thread-message.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 type CpuRequest = {kind: "cpu"; request: number};
 
@@ -93,7 +93,16 @@ class ParentPort extends EventEmitter {
   postMessage(value: unknown, transfer: readonly unknown[] = []) {
     if (closed) return;
     if(transfer.length) return sendBack(value,transfer,frame=>transmit("service",encodeMessage(frame)));
-    transmit("post",encodeMessage(value));
+    // Loader registration is a synchronous, private JSON exchange.
+    if (isInternalThread) return transmit("post",encodeMessage(value));
+    if (count >= 128 || size >= 262144) throw new Error("Worker outbox full");
+    const snapshot = prepareWorkerMessage(value,262144 - size);
+    // An enumerable getter may itself have sent messages or closed the port.
+    if (closed) return;
+    if (count >= 128 || size >= 262144) throw new Error("Worker outbox full");
+    const bytes = post("post_clone",snapshot,262144 - size);
+    count++;
+    size += bytes;
   }
   close() { closed = true; }
 }

@@ -9,6 +9,8 @@ type Codec = {
 };
 let keys: Codec | undefined;
 export function registerWorkerKeys(codec: Codec) { keys = codec; }
+// Runtime messages never carry the startup protocol's native key leases.
+export function isWorkerKey(value:object):boolean { return keys?.id(value) !== undefined; }
 
 type Ref = {slot: number; key: boolean};
 export type Payload = null | string | number | boolean | Ref |

@@ -52,6 +52,19 @@ function pump(standalone){
 function* dispatchBatch(standalone){
  for(const sample of iterations)sample();
  const events=rpc('poll');
+ // Materialize native clones before callbacks or timer yields can start
+ // another poll. This includes final messages batched with worker exit.
+ for(let i=0;i<events.length;i++){
+   const [kind,id,frame]=events[i];
+   if(kind!=='worker'||frame[0]!=='clone')continue;
+   try{
+     frame[1]=control('["worker_take_clone",[]]',id,frame[1]);
+     frame[0]='message';
+   }catch(error){
+     frame[0]='messageerror';
+     frame[1]=error;
+   }
+ }
  let timerPhase=false;
  // Preserve pending unref notifications if beforeExit schedules new work.
  // A last I/O completion can be ready even when the reference count is zero.
@@ -133,6 +146,9 @@ function* dispatchBatch(standalone){
  } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
+function postWorkerMessage(id,value){
+ return result(control(JSON.stringify(["worker_post_clone",[id]]),value));
+}
 function startWorker(id,filename,input,ids,buffers,shareEnv){
  return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
 }
@@ -151,4 +167,4 @@ function activeResources() {
  for(const count of watchResources.values())for(let i=0;i<count;i++)active.push('FSEventWrap');
  return active.concat(activeTimers(watchTimers));
 }
-module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,postWorkerMessage,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
