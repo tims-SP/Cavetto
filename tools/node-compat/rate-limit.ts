@@ -1,4 +1,6 @@
 // Spec: docs/specs/node-compat.md
+import {resistAbort} from "./abort.ts";
+
 type Work = (...args: unknown[]) => unknown;
 type Options = {signal?: AbortSignal};
 type Job = {args: unknown[]; promise: Promise<unknown>; resolve: (result: unknown) => void; reject: (error: unknown) => void};
@@ -22,29 +24,52 @@ function validate(fn: Work, delay: number, options: Options, flags: unknown[]) {
   if (typeof fn !== "function" || !options || typeof options !== "object" || Array.isArray(options)) invalid();
   range(delay,0,0x7fffffff);
   for (const flag of flags) if (flag !== undefined && typeof flag !== "boolean") invalid();
-  if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) invalid();
-  if (options.signal?.aborted) throw cancelled(options.signal.reason);
+  const {signal} = options;
+  if (signal !== undefined && !(signal instanceof AbortSignal)) invalid();
+  if (signal?.aborted) throw cancelled(signal.reason);
+  return signal;
 }
 
 class Queue {
   jobs: Job[] = [];
   timer: NodeJS.Timeout | undefined;
   referenced = true;
+  #abortError: Error | undefined;
+  readonly #signal: AbortSignal | undefined;
+  readonly #reset: (() => void) | undefined;
+  constructor(signal: AbortSignal | undefined, reset?: () => void) {
+    this.#signal = signal;
+    this.#reset = reset;
+  }
+  listen() {
+    if (this.#signal && !this.abortError) resistAbort(this.#signal, () => this.#abort());
+  }
+  #abort() {
+    if (this.#abortError) return;
+    this.#abortError = cancelled(this.#signal?.reason);
+    this.#cancel(this.#abortError);
+  }
+  get abortError() {
+    // A preceding abort listener may re-enter this wrapper before ours runs.
+    if (this.#signal?.aborted) this.#abort();
+    return this.#abortError;
+  }
   schedule(fn: () => void, delay: number) {
     this.timer = setTimeout(() => {this.timer = undefined; fn();}, delay);
-    if (!this.referenced) this.timer.unref();
+    if (this.abortError) this.clear();
+    else if (!this.referenced) this.timer.unref();
   }
   clear() {
     clearTimeout(this.timer);
     this.timer = undefined;
   }
-  cancel(reason: unknown) {
+  #cancel(error: Error) {
     this.clear();
-    const error = cancelled(reason);
+    this.#reset?.();
     for (const entry of this.jobs.splice(0)) entry.reject(error);
   }
-  attach(fn: Work, wrapper: Work, signal: AbortSignal | undefined, cancel: (cause?: unknown) => void) {
-    signal?.addEventListener("abort", () => cancel(signal.reason), {once:true});
+  attach(fn: Work, wrapper: Work) {
+    const cancel = (reason?: unknown) => this.#cancel(cancelled(reason));
     Object.defineProperties(wrapper, {
       name:{value:fn.name}, length:{value:fn.length},
       pending:{get:() => this.jobs.at(-1)?.promise ?? null},
@@ -58,9 +83,9 @@ class Queue {
 }
 
 export function debounce(fn: Work, delay: number, options: Options & {leading?: boolean; rejectOnCancel?: boolean} = {}) {
-  validate(fn, delay, options, [options?.leading,options?.rejectOnCancel]);
-  const {signal,leading,rejectOnCancel} = options;
-  const queue = new Queue();
+  const signal = validate(fn, delay, options, [options?.leading,options?.rejectOnCancel]);
+  const {leading,rejectOnCancel} = options;
+  const queue = new Queue(signal);
   let deadline = 0;
   function run(batch: Job[]) {
     try {
@@ -72,7 +97,7 @@ export function debounce(fn: Work, delay: number, options: Options & {leading?: 
   }
   function flush() {
     if (!queue.jobs.length) return;
-    if (signal?.aborted) return queue.cancel(signal.reason);
+    if (queue.abortError) return;
     queue.clear();
     run(queue.jobs.splice(0));
   }
@@ -82,38 +107,43 @@ export function debounce(fn: Work, delay: number, options: Options & {leading?: 
     else flush();
   }
   function wrapper(...args: unknown[]) {
-    if (signal?.aborted) return Promise.reject(cancelled(signal.reason));
+    if (queue.abortError) return Promise.reject(queue.abortError);
     const first = !queue.timer;
     deadline = performance.now()+delay;
     if (first) queue.schedule(expire,delay);
+    if (queue.abortError) return Promise.reject(queue.abortError);
     const item = job(args);
-    if (leading && first) run([item]);
+    if (queue.abortError) item.reject(queue.abortError);
+    else if (leading && first) run([item]);
     else {
       const previous = queue.jobs.at(-1);
       if (previous) {
         // Only the latest promise in a batch owns an unhandled rejection.
         void previous.promise.catch(() => undefined);
-        if (rejectOnCancel) queue.jobs.pop()!.reject(cancelled(undefined));
+        if (rejectOnCancel) queue.jobs.pop()?.reject(cancelled(undefined));
       }
-      queue.jobs.push(item);
+      if (queue.abortError) item.reject(queue.abortError);
+      else queue.jobs.push(item);
     }
     return item.promise;
   }
-  return Object.assign(queue.attach(fn,wrapper,signal,reason=>queue.cancel(reason)),{flush});
+  const debounced = Object.assign(queue.attach(fn,wrapper),{flush});
+  queue.listen();
+  return debounced;
 }
 
 type Limit = Options & {strict?: boolean; maxPending?: number; overflow?: "drop"|"queue"; concurrency?: number};
 export function throttle(fn: Work, limit: number, interval: number, options: Limit = {}) {
-  validate(fn,interval,options,[options?.strict]);
+  const signal = validate(fn,interval,options,[options?.strict]);
   range(limit,1);
-  const {signal,strict,concurrency=Infinity,maxPending=Infinity,overflow="queue"} = options;
+  const {strict,concurrency=Infinity,maxPending=Infinity,overflow="queue"} = options;
   if (overflow !== "drop" && overflow !== "queue")
     throw Object.assign(new TypeError("Invalid overflow"), {code:"ERR_INVALID_ARG_VALUE"});
   if (concurrency !== Infinity) range(concurrency,1);
   if (maxPending !== Infinity) range(maxPending,0);
-  const queue = new Queue();
   let active = 0, used = 0, until = 0;
   const starts: number[] = [];
+  const queue = new Queue(signal, () => { starts.length = used = until = 0; });
   function wait(now: number) {
     if (strict) {
       while (starts.length && starts[0]! + interval <= now) starts.shift();
@@ -123,7 +153,7 @@ export function throttle(fn: Work, limit: number, interval: number, options: Lim
     return used >= limit ? until - now : 0;
   }
   function hasImmediateCapacity() {
-    return !signal?.aborted && !queue.jobs.length && active < concurrency && !wait(performance.now());
+    return !queue.abortError && !queue.jobs.length && active < concurrency && !wait(performance.now());
   }
   async function start(item: Job) {
     active++;
@@ -136,7 +166,7 @@ export function throttle(fn: Work, limit: number, interval: number, options: Lim
     if (draining) return;
     draining = true;
     try {
-      while (queue.jobs.length && active < concurrency && !signal?.aborted) {
+      while (queue.jobs.length && active < concurrency && !queue.abortError) {
         const now = performance.now();
         const remaining = wait(now);
         if (remaining > 0) {
@@ -149,14 +179,11 @@ export function throttle(fn: Work, limit: number, interval: number, options: Lim
       }
     } finally {draining = false;}
   }
-  function cancel(reason?: unknown) {
-    starts.length = used = until = 0;
-    queue.cancel(reason);
-  }
   function wrapper(...args: unknown[]) {
-    if (signal?.aborted) return Promise.reject(cancelled(signal.reason));
+    if (queue.abortError) return Promise.reject(queue.abortError);
     const item = job(args);
-    if (!hasImmediateCapacity() && (overflow === "drop" || queue.jobs.length >= maxPending)) {
+    if (queue.abortError) item.reject(queue.abortError);
+    else if (!hasImmediateCapacity() && (overflow === "drop" || queue.jobs.length >= maxPending)) {
       item.reject(Object.assign(new Error("The call was dropped by the throttled function"), {code:"ERR_THROTTLED"}));
       void item.promise.catch(() => undefined);
     } else {
@@ -166,5 +193,7 @@ export function throttle(fn: Work, limit: number, interval: number, options: Lim
     return item.promise;
   }
   Object.defineProperty(wrapper,"activeCount",{get:()=>active});
-  return Object.assign(queue.attach(fn,wrapper,signal,cancel),{hasImmediateCapacity});
+  const throttled = Object.assign(queue.attach(fn,wrapper),{hasImmediateCapacity});
+  queue.listen();
+  return throttled;
 }
