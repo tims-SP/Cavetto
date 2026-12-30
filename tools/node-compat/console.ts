@@ -39,24 +39,30 @@ class Output {
     const options:Options = stream && typeof stream==="object" && "stdout" in stream ?
       stream : {stdout: stream as Sink, stderr,ignoreErrors};
     this.#options=options;
-    this._stdout=options.stdout;
-    this._stderr=options.stderr ?? options.stdout;
+    const {stdout,stderr:errorStream=stdout}=options;
+    this._stdout=stdout;
+    this._stderr=errorStream;
     for (const [name,sink] of [["stdout",this._stdout],["stderr",this._stderr]] as const) {
       if(typeof sink?.write!=="function") throw Object.assign(
         new TypeError("Console expects a writable stream instance for "+name), {code:"ERR_CONSOLE_WRITABLE_STREAM"});
     }
-    const inspect=options.inspectOptions;
-    if(inspect!==undefined && (typeof inspect!=="object" || !inspect)) throw optionError("options.inspectOptions",inspect);
     const {colorMode,groupIndentation=2}=options;
     if(colorMode!==undefined && colorMode!=="auto" && typeof colorMode!=="boolean") {
       throw Object.assign(new TypeError("The argument 'colorMode' must be one of: 'auto', true, false. Received "+display(colorMode,{})),{code:"ERR_INVALID_ARG_VALUE"});
     }
-    if(colorMode!==undefined && inspect && !(inspect instanceof Map) && inspect.colors!==undefined) {
-      throw Object.assign(new TypeError('Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"'),{code:"ERR_INCOMPATIBLE_OPTION_PAIR"});
-    }
     if(typeof groupIndentation!=="number") throw Object.assign(new TypeError("groupIndentation must be a number"),{code:"ERR_INVALID_ARG_TYPE"});
     if(!Number.isInteger(groupIndentation)||groupIndentation<0||groupIndentation>1000) {
       throw Object.assign(new RangeError("groupIndentation must be an integer >= 0 && <= 1000"),{code:"ERR_OUT_OF_RANGE"});
+    }
+    const inspect=options.inspectOptions;
+    if(inspect!==undefined) {
+      if(!inspect || typeof inspect!=="object" || Array.isArray(inspect)) throw optionError("options.inspectOptions",inspect);
+      const settings=inspect instanceof Map ? Map.prototype.values.call(inspect) : [inspect];
+      for(const entry of settings) {
+        if(entry.colors!==undefined && colorMode!==undefined) {
+          throw Object.assign(new TypeError('Option "options.inspectOptions.color" cannot be used in combination with option "colorMode"'),{code:"ERR_INCOMPATIBLE_OPTION_PAIR"});
+        }
+      }
     }
     this.#indent=groupIndentation;
     for(const name of Object.getOwnPropertyNames(Output.prototype)){

@@ -36,6 +36,14 @@ const script = String.raw`{
   const {Writable}=process.getBuiltinModule("stream");
   const sink=new Writable({write(data,encoding,done){writes.push(String(data));done();}});
   sink.isTTY=true;
+  for(const construct of [
+    ()=>new Console(sink,null),
+    ()=>new Console({stdout:sink,stderr:null}),
+    ()=>new Console({stdout:sink,inspectOptions:[]}),
+    ()=>new Console({stdout:sink,colorMode:"auto",inspectOptions:new Map([[sink,{colors:false}]])}),
+  ]){
+    try{construct();writes.push("accepted");}catch(error){writes.push(error.code);}
+  }
   const logger=new Console(sink);
   sink.getColorDepth=()=>{throw Error("plain string requested color depth");};
   logger.log("plain");
@@ -44,6 +52,10 @@ const script = String.raw`{
   logger.log(sample);
   sink.getColorDepth=()=>8;
   logger.log(sample);
+  let probes=0;
+  sink.getColorDepth=()=>{probes++;return 1;};
+  new Console({stdout:sink,inspectOptions:{colors:true}}).log(sample);
+  writes.push("probes="+probes);
   const output = {columns:80,rows:24,write(data) {writes.push(data);return true;}};
   stream.cursorTo.call(output,2,4);
   stream.moveCursor.call(output,3,-1);
