@@ -27,18 +27,39 @@ impl Workspace {
         runtime: &mut Runtime,
         request: HomeTextRequest,
     ) -> Result<(), String> {
-        if !request.current(self) {
+        if !request.current(self)
+            || !self.home_worker_current(runtime, FILES)
+            || !self.home_role_current(FILES)
+        {
             return Err(DENIED.into());
         }
         if self.handle_home_text(runtime, request.intent).is_err() {
             self.home_files.clear_selection();
             self.home_files.notice = Some("Could not use this file. Select it again.".into());
         }
-        self.publish(runtime)
+        let result = self.publish(runtime);
+        // A shortcut belongs only to the attempted navigation. Never retain
+        // it through a failed publication for a different Board visit.
+        self.home_files.focus = None;
+        result
     }
 
     fn handle_home_text(&mut self, runtime: &mut Runtime, intent: Intent) -> Result<(), String> {
         let owner = self.home_actor(FILES).ok_or(DENIED)?.clone();
+        let needs_board = matches!(
+            intent,
+            Intent::Share(_) | Intent::Open(_) | Intent::Policy(_)
+        ) || (matches!(intent, Intent::Confirm(_))
+            && self
+                .home_files
+                .pending
+                .as_ref()
+                .is_some_and(|review| matches!(review.decision, Decision::Share { .. })));
+        if needs_board
+            && (!self.home_worker_current(runtime, BOARD) || !self.home_role_current(BOARD))
+        {
+            return Err(DENIED.into());
+        }
         match intent {
             Intent::Close => self.home_files.clear_selection(),
             Intent::Preview(id) => {
@@ -165,9 +186,9 @@ impl Workspace {
                 {
                     return Err(DENIED.into());
                 }
+                self.open_app(BOARD)?;
                 self.home_files.focus = self.home_files.selected.take();
                 self.home_files.clear_selection();
-                self.active = BOARD;
             }
         }
         Ok(())
@@ -191,14 +212,19 @@ impl Workspace {
             .map_err(|_| DENIED)?;
         let root = self.core.data_dir(&recipient.board)?;
         let index = Index::snapshots(&root, true).map_err(|_| DENIED)?;
-        let active =
-            || self.home_ready() && guard.current() && self.share_current(selected, policy);
+        let active = |runtime: &Runtime| {
+            self.home_ready()
+                && self.home_worker_current(runtime, FILES)
+                && self.home_worker_current(runtime, BOARD)
+                && guard.current()
+                && self.share_current(selected, policy)
+        };
         board::append(
             runtime,
             self.apps[&BOARD].target,
             &index,
             snapshot,
-            selected.text.text(),
+            selected.text.text(owner).ok_or(DENIED)?,
             active,
         )
     }

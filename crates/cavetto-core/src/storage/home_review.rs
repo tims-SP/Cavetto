@@ -158,8 +158,8 @@ impl HomeTextReview {
 
 impl HomeText {
     #[must_use]
-    pub fn text(&self) -> &str {
-        &self.text
+    pub fn text(&self, owner: &Subject) -> Option<&str> {
+        self.is_current(owner).then_some(self.text.as_str())
     }
 
     #[must_use]

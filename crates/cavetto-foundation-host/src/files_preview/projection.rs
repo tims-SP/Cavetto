@@ -4,6 +4,37 @@ use super::*;
 use crate::{bundled_manifest, APPS};
 
 impl Workspace {
+    pub(super) fn home_role_current(&self, role: usize) -> bool {
+        let Some(app) = self.apps.get(&role) else {
+            return false;
+        };
+        match role {
+            FILES => crate::remote::current_files_role(self, app.subject.version()),
+            BOARD => bundled_manifest(APPS[BOARD]).is_ok_and(|manifest| {
+                self.core.matches_active_package(
+                    &app.subject,
+                    &manifest,
+                    b"staging-board:staging-board:foundation",
+                ) == Ok(true)
+            }),
+            _ => false,
+        }
+    }
+
+    pub(super) fn home_worker_current(&self, runtime: &Runtime, role: usize) -> bool {
+        let binding = match role {
+            FILES => &self.home_files.files,
+            BOARD => &self.home_files.board,
+            _ => return false,
+        };
+        binding.as_ref().is_some_and(|binding| {
+            self.apps.get(&role).is_some_and(|app| binding.current(app))
+                && runtime
+                    .subject(binding.target)
+                    .is_ok_and(|worker| worker == &binding.worker)
+        })
+    }
+
     fn bind_home_actor(&self, runtime: &mut Runtime, role: usize) -> Option<Binding> {
         let app = self.apps.get(&role)?;
         let worker = runtime.subject(app.target).ok()?.clone();
@@ -16,21 +47,12 @@ impl Workspace {
         {
             return None;
         }
+        if !self.home_role_current(role) {
+            return None;
+        }
         let (message, expected) = if role == FILES {
-            if !crate::remote::current_files_role(self, app.subject.version()) {
-                return None;
-            }
             ("files_home_protocol", json!({"version":1}))
         } else {
-            let manifest = bundled_manifest(APPS[BOARD]).ok()?;
-            if self.core.matches_active_package(
-                &app.subject,
-                &manifest,
-                b"staging-board:staging-board:foundation",
-            ) != Ok(true)
-            {
-                return None;
-            }
             (
                 "board_file_text_protocol",
                 json!({"version":1,"openShared":true,"document":true}),
@@ -55,22 +77,16 @@ impl Workspace {
             self.home_files.focus = None;
             return;
         }
-        if !self.home_files.files.as_ref().is_some_and(|binding| {
-            self.apps
-                .get(&FILES)
-                .is_some_and(|app| binding.current(app))
-        }) {
+        if !self.home_worker_current(runtime, FILES) {
             self.home_files.leave();
             self.home_files.focus = None;
             self.home_files.files = self.bind_home_actor(runtime, FILES);
         }
-        if !self.home_files.board.as_ref().is_some_and(|binding| {
-            self.apps
-                .get(&BOARD)
-                .is_some_and(|app| binding.current(app))
-        }) {
-            self.home_files.leave();
-            self.home_files.focus = None;
+        if !self.home_worker_current(runtime, BOARD) {
+            if self.home_files.board.take().is_some() {
+                self.home_files.leave();
+                self.home_files.focus = None;
+            }
             self.home_files.board = self.bind_home_actor(runtime, BOARD);
         }
         if !visible.contains(&FILES) {
@@ -132,6 +148,19 @@ impl Workspace {
             self.home_files.clear_selection();
             self.home_files.notice = Some("The selected file changed. Preview it again.".into());
         }
+        if self
+            .home_files
+            .selected
+            .as_ref()
+            .and_then(|s| s.recipient.as_ref())
+            .is_some_and(|recipient| !recipient.current(self))
+        {
+            if let Some(selection) = &mut self.home_files.selected {
+                selection.recipient = None;
+                selection.shared = None;
+            }
+            self.home_files.receipt = None;
+        }
         if self.home_files.pending.as_ref().is_some_and(|review| {
             Instant::now() >= review.expires
                 || match &review.decision {
@@ -155,7 +184,9 @@ impl Workspace {
             payload["filePreviewEpoch"] = json!(frame.epoch);
         }
         if let Some(selected) = &self.home_files.selected {
-            payload["filePreview"] = json!({"file":selected.file,"text":selected.text.text()});
+            if let Some(text) = selected.text.text(&owner) {
+                payload["filePreview"] = json!({"file":selected.file,"text":text});
+            }
         }
         if let Some(policy) = policy {
             let mut sharing = json!({"generation":policy.generation,"blocked":policy.blocked});
@@ -214,10 +245,11 @@ impl Workspace {
                         .into_iter()
                         .flatten()
                         .filter(|row| row["snapshotId"] == *id);
-                    if matches
-                        .next()
-                        .is_some_and(|row| row["text"] == selected.text.text())
-                        && matches.next().is_none()
+                    if matches.next().is_some_and(|row| {
+                        self.home_actor(FILES)
+                            .and_then(|owner| selected.text.text(owner))
+                            .is_some_and(|text| row["text"] == text)
+                    }) && matches.next().is_none()
                     {
                         payload["fileSnapshotFocus"] = json!(id);
                     }
@@ -237,8 +269,10 @@ impl Workspace {
         if index.bytes().is_none() {
             return Ok(json!([]));
         }
-        board::rows(runtime, self.apps[&BOARD].target, &index, || {
-            self.home_actor(BOARD) == Some(owner) && storage.permits(owner)
+        board::rows(runtime, self.apps[&BOARD].target, &index, |runtime| {
+            self.home_worker_current(runtime, BOARD)
+                && self.home_actor(BOARD) == Some(owner)
+                && storage.permits(owner)
         })
     }
 }

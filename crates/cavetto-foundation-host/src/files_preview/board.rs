@@ -19,17 +19,17 @@ pub(super) fn rows(
     runtime: &mut Runtime,
     target: Target,
     index: &Index,
-    authorized: impl Fn() -> bool,
+    authorized: impl Fn(&Runtime) -> bool,
 ) -> Result<Value, String> {
     let (value, rows) = previous(index)?;
-    if !authorized() {
+    if !index.current() || !authorized(runtime) {
         return Err(DENIED.into());
     }
     let reply = runtime.message(target, &json!({"type":"board_file_text","value":value}))?;
     if reply["status"] != "ready"
         || reply["rows"].as_array() != Some(&rows)
         || !index.current()
-        || !authorized()
+        || !authorized(runtime)
     {
         return Err(DENIED.into());
     }
@@ -42,15 +42,15 @@ pub(super) fn append(
     index: &Index,
     id: &str,
     text: &str,
-    authorized: impl Fn() -> bool,
+    authorized: impl Fn(&Runtime) -> bool,
 ) -> Result<Value, String> {
     let (mut value, mut rows) = previous(index)?;
     value["append"] = json!({"snapshotId":id,"text":text});
-    if !authorized() {
+    if !index.current() || !authorized(runtime) {
         return Err(DENIED.into());
     }
     let reply = runtime.message(target, &json!({"type":"board_file_text","value":value}))?;
-    if !authorized() {
+    if !index.current() || !authorized(runtime) {
         return Err(DENIED.into());
     }
     match reply["status"].as_str() {
@@ -74,6 +74,8 @@ pub(super) fn append(
         return Err(DENIED.into());
     }
     let data = serde_json::to_vec(&expected).map_err(|_| DENIED)?;
-    index.commit(data, authorized).map_err(|_| DENIED)?;
+    index
+        .commit(data, || authorized(runtime))
+        .map_err(|_| DENIED)?;
     Ok(json!({"status":"received","ordinal":ordinal}))
 }
