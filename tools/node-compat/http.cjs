@@ -12,12 +12,10 @@ const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {rpc}=require('./bridge.cjs');
 const {HTTPParser}=require('http-parser-js');
 const {IncomingMessage:UpstreamIncomingMessage}=require('./vendor/gjsify-http/incoming-message.ts');
-const {STATUS_CODES,METHODS:UPSTREAM_METHODS}=require('./vendor/gjsify-http/constants.ts');
-const {validateHeaderValue,isValidHeaderName,isValidHeaderValue,distinct,joined,trailers}=require('./http-headers.ts');
-const {validateHeaderName}=require('./vendor/gjsify-http/validators.ts');
+const {STATUS_CODES,METHODS,maxHeaderSize,validateHeaderName,validateHeaderValue,
+ isValidHeaderName,isValidHeaderValue,distinct,joined,trailers}=require('./http-headers.ts');
 const net=require('./net.cjs'),tls=require('./tls.cjs'),dns=require('./dns.cjs');
 const {URL}=require('whatwg-url');
-const METHODS=[...UPSTREAM_METHODS.filter(m=>m!=='PRI'),'QUERY'].sort();
 // The pool belongs to this bootstrap, never to the process or another app.
 let maxIdleParsers=1000;
 const idleParsers=[];
@@ -30,7 +28,7 @@ function setMaxIdleHTTPParsers(max){
 function acquireParser(){
  const parser=idleParsers.pop()||new HTTPParser();
  parser.initialize(HTTPParser.RESPONSE);
- parser.maxHeaderSize=16384;
+ parser.maxHeaderSize=maxHeaderSize;
  return parser;
 }
 function releaseParser(parser){
@@ -734,7 +732,7 @@ class ClientRequest extends OutgoingMessage {
 function requestFor(protocol,input,o,cb){if(typeof input==='function'){cb=input;input={}}if(typeof o==='function'){cb=o;o={}}return new ClientRequest(parseOptions(input,o,protocol),cb)}
 const request=(input,o,cb)=>requestFor('http:',input,o,cb);
 function get(...args){const r=request(...args);r.end();return r}
-module.exports={setGlobalProxyFromEnv,setMaxIdleHTTPParsers,isValidHeaderName,isValidHeaderValue,maxHeaderSize:16384,request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
+module.exports={setGlobalProxyFromEnv,setMaxIdleHTTPParsers,isValidHeaderName,isValidHeaderValue,maxHeaderSize,request,get,requestFor,Agent,globalAgent,ClientRequest,OutgoingMessage,IncomingMessage,STATUS_CODES,METHODS,validateHeaderName,validateHeaderValue};
 Object.assign(module.exports,require('./http-server.cjs')(module.exports));
 const {MessageEvent,CloseEvent}=require("./message-events.ts");
 Object.assign(module.exports,{MessageEvent,CloseEvent,WebSocket:require("./websocket.ts").WebSocket});

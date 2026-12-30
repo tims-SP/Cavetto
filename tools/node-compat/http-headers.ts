@@ -1,5 +1,10 @@
 // Spec: docs/specs/node-compat.md
 import {validateHeaderValue as validate} from "./vendor/gjsify-http/validators.ts";
+import {METHODS as upstreamMethods} from "./vendor/gjsify-http/constants.ts";
+export {STATUS_CODES} from "./vendor/gjsify-http/constants.ts";
+export {validateHeaderName} from "./vendor/gjsify-http/validators.ts";
+export const METHODS = [...upstreamMethods.filter(method => method !== "PRI"), "QUERY"].sort();
+export const maxHeaderSize = 16384;
 
 export function isValidHeaderName(name: unknown) {
   return typeof name === "string" && /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name);
