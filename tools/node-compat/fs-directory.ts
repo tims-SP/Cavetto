@@ -86,10 +86,17 @@ export class Dir<T extends DirentLike> {
 
   processReadResult(path:string,result:readonly (string|Uint8Array|number)[]) {
     if(!this.#entries) throw closed();
-    for(let i=0;i<result.length;i+=2) {
-      const name=result[i],kind=result[i+1];
-      if(name===undefined||typeof name==="number"||typeof kind!=="number") throw new TypeError("Invalid directory record");
-      this.#entries.push(this.#makeEntry(path,name,kind));
+    const entries=this.#entries;
+    const start=entries.length;
+    try {
+      for(let i=0;i<result.length;i+=2) {
+        const name=result[i],kind=result[i+1];
+        if(name===undefined||typeof name==="number"||typeof kind!=="number") throw new TypeError("Invalid directory record");
+        entries.push(this.#makeEntry(path,name,kind));
+      }
+    } catch(error) {
+      entries.length=start;
+      throw error;
     }
   }
   readSyncRecursive(dirent:T) {
@@ -105,8 +112,9 @@ export class Dir<T extends DirentLike> {
   #fill(batch:Batch) {
     const end=Math.min(batch.items.length,batch.cursor+2*this.#batchSize);
     if(end===batch.cursor) return false;
-    this.processReadResult(batch.path,batch.items.slice(batch.cursor,end));
+    const result=batch.items.slice(batch.cursor,end);
     batch.cursor=end;
+    this.processReadResult(batch.path,result);
     return true;
   }
   #next() {
