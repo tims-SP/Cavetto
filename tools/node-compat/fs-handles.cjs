@@ -563,7 +563,19 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  // Stream adapters use the public callback hooks when replaced by the app.
  // Keep the direct Rust-owned buffer path for unmodified reads.
  const nativeRead=fs.read,nativeOpen=fs.open,nativeClose=fs.close;
- const ownedDescriptors=new WeakMap();
+ const ownedDescriptors=new WeakMap(),openings=new WeakMap();
+ function streamEndpoint(owner){
+   const fd=ownedDescriptors.get(owner);
+   // An internally opened stream keeps the same provider and descriptor
+   // through read/write, optional fsync and close. Public fd is descriptive.
+   return fd===undefined?{io:owner.io,fd:owner.fd}:{io:fs,fd};
+ }
+ function startStream(owner,p,o,flags){
+   const opening=streamHandle(owner,p,o,flags);
+   openings.set(owner,opening);
+   opening.catch(error=>owner.destroy(error));
+   owner.opening=opening;
+ }
  function invokeMethod(io,fn,...args){
    return new Promise((resolve,reject)=>{
      Reflect.apply(fn,io,[...args,(err,value)=>err?reject(err):resolve(value)]);
@@ -573,7 +585,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return invokeMethod(io,io[method],...args);
  }
  async function openStream(owner,native){
-   const io=owner.io,open=io.open;
+   const io=native?fs:owner.io,open=io.open;
    if(!native||io!==fs||open!==nativeOpen){
      return invokeMethod(io,open,owner.path,owner.flags,owner.mode);
    }
@@ -675,18 +687,20 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        return;
      }
      openStream(owner,native).then(fd=>{
-       owner.fd=fd;resolve();owner.emit('open',fd);owner.emit('ready');
+       try{owner.fd=fd}catch(error){reject(error);return}
+       resolve();owner.emit('open',fd);owner.emit('ready');
      },reject);
    }));
  }
  async function closeStream(owner){
    const handle=attached.get(owner);
-   try{await owner.opening}catch{if(!handle)return}
-   if(!handle&&owner.fd==null){ownedDescriptors.delete(owner);return}
+   try{await openings.get(owner)}catch{if(!handle&&!ownedDescriptors.has(owner))return}
+   const {io,fd}=handle?{}:streamEndpoint(owner);
+   if(!handle&&fd==null)return;
    try{
      if(owner instanceof WriteStream&&owner.flush){
        if(handle)await handle.sync();
-       else await invoke(owner.io,'fsync',owner.fd);
+       else await invoke(io,'fsync',fd);
      }
    }finally{
      try{
@@ -695,8 +709,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
          detachStream(owner,handle);
          await handle.close();
        }else{
-         const io=owner.io,close=io.close,fd=owner.fd;
-         if(io===fs&&close===nativeClose&&fd!=null&&ownedDescriptors.get(owner)===fd){
+         const close=io.close;
+         if(io===fs&&close===nativeClose&&ownedDescriptors.has(owner)){
            ownedDescriptors.delete(owner);
            await releaseTemporary(fd);
          }else await invokeMethod(io,close,fd);
@@ -716,26 +730,27 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      this.fd=null;this.bytesRead=0;this.pos=o.start===undefined?undefined:offset(o.start,'start');
      this.end=o.end===undefined||o.end===Infinity?Infinity:offset(o.end,'end');
      if(this.end<this.pos)throw Object.assign(RangeError('The value of "start" is out of range. It must be <= "end" (here: '+this.end+'). Received '+this.pos),{code:'ERR_OUT_OF_RANGE'});
-     this.opening=streamHandle(this,p,o,'r');this.opening.catch(e=>this.destroy(e));
+     startStream(this,p,o,'r');
  }
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
  const streamIO=new WeakMap();
  async function readChunk(stream,size){
-   await stream.opening;
+   await openings.get(stream);
    if(stream.destroyed)return;
    const handle=attached.get(stream);
    // An omitted start limits this stream without seeking the descriptor.
    const count=Math.min(Math.max(size,1),65536,stream.end-(stream.pos??stream.bytesRead)+1);
    if(count<=0)return;
-   if(!handle&&stream.io===fs&&fs.read===nativeRead){
+   const {io,fd}=handle?{}:streamEndpoint(stream);
+   if(!handle&&io===fs&&fs.read===nativeRead){
      // The stream owns this Rust-backed buffer. No second copy is needed.
-     const bytes=await call('read',stream.fd,[count,pos(stream.pos)]);
+     const bytes=await call('read',fd,[count,pos(stream.pos)]);
      return Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
    }
    const target=Buffer.alloc(count);
    const {bytesRead,buffer}=handle ? await handle.read(target,0,count,stream.pos) :
      await new Promise((resolve,reject)=>{
-       stream.io.read(stream.fd,target,0,count,stream.pos,(error,bytesRead,buffer=target)=>{
+       io.read(fd,target,0,count,stream.pos,(error,bytesRead,buffer=target)=>{
          if(error)reject(error);
          else resolve({bytesRead,buffer});
        });
@@ -774,7 +789,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    // The descriptor may be owned by a custom fs provider. Never close it
    // until its outstanding read or write settles, even after cancellation.
    const pending=streamIO.get(this);
-   Promise.resolve().then(()=>pending??this.opening).catch(ioError=>{error||=ioError})
+   Promise.resolve().then(()=>pending??openings.get(this)).catch(ioError=>{error||=ioError})
      .then(()=>closeStream(this))
      .then(()=>done(error),closeError=>done(error||closeError));
  }
@@ -790,24 +805,24 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      this.fd=null;this.bytesWritten=0;this.flush=o.flush??false;
      this.pos=o.start===undefined?undefined:offset(o.start,'start');
      this.position=this.pos??null;
-     this.opening=streamHandle(this,p,o,'w');this.opening.catch(e=>this.destroy(e));
+     startStream(this,p,o,'w');
  }
  Object.setPrototypeOf(WriteStream.prototype,Writable.prototype);
  async function writeChunks(owner,input,vector){
    const views=vector?input.map(item=>item.chunk):input;
    return writeStreamChunks(owner,views,MAX,async()=>{
-     await owner.opening;
+     await openings.get(owner);
      const handle=attached.get(owner);
-     const io=owner.io;
+     const {io,fd}=handle?{}:streamEndpoint(owner);
      const useVector=handle?vector:(vector&&io.writev)||!io.write;
      if(useVector){
        return {method:'writev',write:async(batch,position)=>handle?
          (await handle.writev(batch,position)).bytesWritten:
-         invoke(io,'writev',owner.fd,batch,position)};
+         invoke(io,'writev',fd,batch,position)};
      }
      return {method:'write',write:async(chunk,position)=>handle?
        (await handle.write(chunk,0,chunk.length,position)).bytesWritten:
-       invoke(io,'write',owner.fd,chunk,0,chunk.length,position)};
+       invoke(io,'write',fd,chunk,0,chunk.length,position)};
    });
  }
  function beginWrite(owner,chunks,vector,cb){
@@ -829,7 +844,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  };
  ReadStream.prototype.open=readOpen;
  WriteStream.prototype.open=writeOpen;
- WriteStream.prototype._final=function(cb){this.opening.then(()=>cb(),cb)};
+ WriteStream.prototype._final=function(cb){openings.get(this).then(()=>cb(),cb)};
  WriteStream.prototype._destroy=destroyStream;
  function endWriteStream(owner){
    if(owner.destroyed)return;
