@@ -808,6 +808,9 @@ module.exports=function install(http){
     b.rpc('http_abort',id);return;
    }
    const req=new (this.options.IncomingMessage||IncomingMessage)();
+   if(!this._http2&&(incoming?.destroyed||incoming?._endedBeforeRequest)){
+    b.rpc('http_abort',id);return;
+   }
    if(m.upgrade&&incoming){
     // The upgrade stream now owns the transport. Retire the HTTP facade
     // without ending or aborting the transferred connection.
