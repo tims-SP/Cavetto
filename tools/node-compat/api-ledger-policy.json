@@ -924,7 +924,8 @@
         "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道。Linux 的 stat、lstat、fstat 和 FileHandle.stat 支持 bigint 选项，纳秒时间通过十进制字符串传给 BigIntStats。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
         "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
-        "Linux 的 glob 按虚拟根或当前目录解释模式，支持排除子树、目录匹配与可选跟随符号链接。跟随时逐分支核对设备号和 inode。cp 在复制前核对目标的实际祖先，支持在子项完成后恢复目录时间。"
+        "Linux 的 glob 保留绝对和相对模式，分别处理 ** 的条目排除与子目录剪枝。cp 可在虚拟根内跟随文件或目录链接，按分支核对设备号、inode 和目标祖先，复制完成后可恢复目录时间。覆盖前先有界读取并复核目标身份，再解除旧目录项并独占创建。此替换不保证原子性。",
+        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1018,7 +1019,8 @@
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
         "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
-        "Linux 的 glob 按虚拟根或当前目录解释模式，支持排除子树、目录匹配与可选跟随符号链接。跟随时逐分支核对设备号和 inode。cp 在复制前核对目标的实际祖先，支持在子项完成后恢复目录时间。"
+        "Linux 的 glob 保留绝对和相对模式，分别处理 ** 的条目排除与子目录剪枝。cp 可在虚拟根内跟随文件或目录链接，按分支核对设备号、inode 和目标祖先，复制完成后可恢复目录时间。覆盖前先有界读取并复核目标身份，再解除旧目录项并独占创建。此替换不保证原子性。",
+        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1090,7 +1092,7 @@
         "Web Preview 只提供 METHODS、STATUS_CODES、maxHeaderSize 以及请求头名称和值的四个检查函数。没有请求、监听或网络代理。"
       ],
       "restrictions": [
-        "Linux 默认 HTTP、HTTPS Agent 启用连接复用，使用后进先出调度和 5 秒套接字超时。应用交给 connection 的 Duplex 仅解析单个普通请求，正文上限 1 MiB。原生连接收到对端写半关闭时，最多额外等待 100 毫秒，便于已排队的响应结束。",
+        "Linux HTTP、HTTPS Agent 默认启用连接复用，后进先出，套接字超时 5 秒。达到总数上限时可回收其他来源的空闲连接。原生连接收到对端写半关闭后最多等待 100 毫秒，以便已排队的响应结束。",
         "服务端分块上传最多 8 MiB，普通请求体缓冲上限 1 MiB。响应尾字段最多 100 个、16 KiB。HTTP/1 请求头和尾字段在采集结果与 Hyper 解析结果一致时保留原始拼写和顺序，响应字段顺序仍由 Hyper 决定。显式宽松模式只放宽普通字段值，未覆盖所有 llhttp 宽松选项。",
         "严格 CSP 下 Fastify 5.6 因 new Function 被拒绝",
         "分块上传按读取需求传递数据，可在请求结束前读取响应。Linux 独立兼容宿主可通过授权的 socketPath 通信",
@@ -1098,7 +1100,8 @@
         "独立兼容宿主要求代理和目标在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。",
         "WebSocket 每条消息和待发字节各限 8 MiB，发送队列最多 4096 项。未协商压缩扩展，未对照 wss 和自定义 dispatcher。",
         "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权",
-        "WebSocket 升级响应允许首帧紧跟 101 响应头，首次写入合计不超过 16 KiB。拒绝和未答复的升级随 HTTP 请求终止。服务端没有通用 CONNECT 隧道。"
+        "WebSocket 升级响应允许首帧紧跟 101 响应头，首次写入合计不超过 16 KiB。拒绝和未答复的升级随 HTTP 请求终止。服务端没有通用 CONNECT 隧道。",
+        "应用交给 connection 的 Duplex 解析单个请求，正文上限 1 MiB。支持 checkContinue、checkExpectation、CONNECT 和通过 shouldUpgradeCallback 选择的 upgrade。协议切换交还同批首段数据，HTTP/1.1 仍按 requireHostHeader 检查 Host。原生监听器保留原有协议与授权范围。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -2024,13 +2027,14 @@
       "target_phase": "R11.2",
       "platform_limits": [],
       "restrictions": [
-        "finished 与 pipeline 基于 readable-stream，支持取消和函数目标，预查可静态识别的 Web 目标锁。未覆盖任意自定义流的互操作行为。"
+        "finished 可复用 fromWeb 或调用者已取得的公开读写锁的 closed，无需再加锁。缺少完成通知时返回 ENOTSUP。pipeline 会拒绝已锁定或重复的 Web 写入端，并预查已关闭的 Node 管道目标。未覆盖任意自定义流。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/stream-promises.cjs",
         "tools/node-compat/stream-install.cjs",
-        "tools/node-compat/stream-from-web.ts"
+        "tools/node-compat/stream-from-web.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2048,7 +2052,8 @@
       "platform_limits": [],
       "restrictions": [
         "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
-        "Linux 和 Web Preview 支持 gzip、deflate、deflate-raw 和 Brotli 增量处理，每条流累计输入、输出各限 8 MiB。Web 的前三种格式复用 pako，Brotli 走共享 Rust 实现并与 node:zlib 的 Brotli、Zstd 共用两个槽位。CompressionStream 没有新增 Zstd 格式。"
+        "Linux 和 Web Preview 支持 gzip、deflate、deflate-raw 和 Brotli 增量处理，每条流累计输入、输出各限 8 MiB。Web 的前三种格式复用 pako，Brotli 走共享 Rust 实现并与 node:zlib 的 Brotli、Zstd 共用两个槽位。CompressionStream 没有新增 Zstd 格式。",
+        "ReadableStreamTee 可以为第二分支结构化克隆普通流的数据，字节流沿用默认分流。克隆失败会向分支报告错误并取消源流。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2668,7 +2673,8 @@
         "线程 CPU 统计只在 Linux 原生端验证，采样在子线程处理请求时发生。",
         "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。",
         "Linux 普通 Worker 在 parentPort 暂无消息监听时另存至多 16 条消息，按接收顺序交付。超限报告 messageerror，丢弃的移交票据交回宿主。内部加载器不启用此队列。",
-        "Linux 和 Web 的本地端口共用一张事件监听表，提供 Node 监听方法和 EventTarget 接口。应用内结构化克隆支持移交本地端点及其未读消息。"
+        "Linux 和 Web 的本地端口共用一张事件监听表，提供 Node 监听方法和 EventTarget 接口。应用内结构化克隆支持移交本地端点及其未读消息。",
+        "Linux 可通过已连接端口向同一直属链路投递新的本地端口。同步收取维持队首顺序。仅传值的场合回收未嵌入数据的端口，DOM 消息回调保留 event.ports。释放通知因队列已满而未送达时，按链路合并并有限重试。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
