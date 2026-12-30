@@ -205,3 +205,14 @@ class LockManager {
   get [Symbol.toStringTag]() { return "LockManager"; }
 }
 export const locks=new LockManager(secret);
+
+// The browser application has one owner. Reuse the same queue, cancellation
+// and release rules as native workers, without a cross-application relay.
+export function localLocks() {
+  const hub = new LockHub((_owner, reply) => {
+    lockResult(reply);
+    return true;
+  });
+  connectLocks(frame => hub.accept(0, frame));
+  return locks;
+}

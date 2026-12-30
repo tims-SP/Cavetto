@@ -16,7 +16,7 @@ function exportName(key){
 // so both CJS and named ESM imports expose only the implemented operations.
 const webExports={
   worker_threads:["MessageChannel","MessagePort","receiveMessageOnPort","BroadcastChannel",
-    "isMainThread","isInternalThread","threadName","threadId","workerData","parentPort","resourceLimits",
+    "isMainThread","isInternalThread","threadName","threadId","workerData","parentPort","resourceLimits","locks",
     "getEnvironmentData","setEnvironmentData","markAsUntransferable","isMarkedAsUntransferable","markAsUncloneable"],
   http:["METHODS","STATUS_CODES","maxHeaderSize","validateHeaderName","validateHeaderValue","isValidHeaderName","isValidHeaderValue"],
   http2:["constants","sensitiveHeaders","getDefaultSettings","getPackedSettings","getUnpackedSettings"],

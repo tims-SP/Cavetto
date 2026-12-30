@@ -172,6 +172,7 @@ if (__CAVETTO_WEB__) {
     worker_threads: {
       ...require("./thread-main.ts"), ...require("./message-port.ts"), ...require("./clone-policy.ts"),
       BroadcastChannel: require("./broadcast.ts").BroadcastChannel,
+      locks: require("./web-locks.ts").localLocks(),
     },
     net: require("./net-address.ts"),
     http: require("./http-headers.ts"),
@@ -185,7 +186,8 @@ if (__CAVETTO_WEB__) {
       return [key,source[key]];
     }));
   }
-  const {MessageChannel,MessagePort,BroadcastChannel}=modules.worker_threads;
+  const {MessageChannel,MessagePort,BroadcastChannel,locks}=modules.worker_threads;
+  Object.defineProperty(globalThis,"navigator",{value:{locks},configurable:true});
   const {Event,EventTarget,CustomEvent,MessageEvent,CloseEvent}=require("./message-events.ts");
   Object.assign(globalThis,{MessageChannel,MessagePort,BroadcastChannel,Event,EventTarget,CustomEvent,MessageEvent,CloseEvent});
 } else {
