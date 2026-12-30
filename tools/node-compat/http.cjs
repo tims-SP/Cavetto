@@ -72,6 +72,18 @@ class IncomingMessage extends UpstreamIncomingMessage {
     }
     return this._abortController.signal;
   }
+  setTimeout(ms,cb){
+    if(this.httpVersionMajor===2||!this.socket?.setTimeout)return super.setTimeout(ms,cb);
+    if(cb)this.on('timeout',cb);
+    this.socket.setTimeout(ms);
+    return this;
+  }
+  push(chunk,encoding){
+    // Hyper streams request bodies straight to IncomingMessage. No net
+    // 'data' event runs for those chunks to refresh the socket deadline.
+    if(this.socket?._httpMessage?.req===this)this.socket._touch?.();
+    return super.push(chunk,encoding);
+  }
   _read(){this.socket?.resume()}
   destroy(e){
     const done=this.complete&&(this.req?.res!==this||this.readableEnded);
@@ -524,6 +536,7 @@ class ClientRequest extends OutgoingMessage {
    }
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
+   const responseTimeout=()=>{if(socket._httpMessage===this)res.emit('timeout')};
    const fail=e=>{
      if(socket._httpMessage!==this||this.#errorEmitted)return;
      if(done&&res?.complete){
@@ -561,10 +574,12 @@ class ClientRequest extends OutgoingMessage {
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       res.req=this;
+      socket.on('timeout',responseTimeout);
       this.#fetchTiming?.headersReceived(info.statusCode);
       const release=()=>{
         if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
         socket.removeListener('timeout',timeout);
+        socket.removeListener('timeout',responseTimeout);
         const keepAlive=canPool&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
           !/(?:^|,)\s*close\s*(?:,|$)/i.test(String(this.getHeader('connection')))&&
           parser.state==='RESPONSE_LINE'&&!parser.line;
@@ -639,6 +654,7 @@ class ClientRequest extends OutgoingMessage {
      socket.removeListener('end',onEnd);
      socket.removeListener('error',fail);
      socket.removeListener('timeout',timeout);
+     socket.removeListener('timeout',responseTimeout);
      socket.removeListener('close',onClose);
      const finished=parser;
      parser=null;

@@ -101,6 +101,7 @@ module.exports=function install(http){
   destroy(e){if(!this.destroyed){this.destroyed=true;this.writable=this.readable=false;if(this.id!==null)b.rpc('http_abort',this.id);if(e&&this.listenerCount('error'))this.emit('error',e);this.emit('close',!!e)}return this}
   setTimeout(ms,callback){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid socket timeout');
+   if(this.server)return super.setTimeout(ms,callback);
    this.timeout=ms;this._activeAt=performance.now();
    if(callback)this.once('timeout',callback);
    return this;
@@ -248,7 +249,8 @@ module.exports=function install(http){
     if(this._nativeClosed)failure=fail('ECONNRESET','response transport already closed');
     else{
      if(!this.headersSent)this._implicitHeader();
-     this.socket._activeAt=performance.now();
+     if(this.socket instanceof RequestSocket&&this.socket.server)this.socket._touch();
+     else this.socket._activeAt=performance.now();
      if(this.req.method!=='HEAD'&&this.statusCode!==204&&this.statusCode!==304&&chunk.length!==0){
       if(!this._chunked)return this._sendBody(chunk,cb);
       this.socket.write(this._wireHead+chunk.byteLength.toString(16),'latin1');
@@ -330,7 +332,7 @@ module.exports=function install(http){
     this[checkingInterval]=setInterval(()=>{
      const now=performance.now();
      for(const socket of this._connections){
-      if(!socket.timeout||now-socket._activeAt<socket.timeout)continue;
+      if(socket._timeoutMs||!socket.timeout||now-socket._activeAt<socket.timeout)continue;
       socket._activeAt=now;
       const handled=socket.emit('timeout');
       if(!this.emit('timeout',socket)&&!handled)socket.destroy();
@@ -360,6 +362,23 @@ module.exports=function install(http){
     this.close(err=>err?reject(err):resolve());
    });
   }
+  _watchTimeout(req,res){
+   // Reuse the socket's one-shot inactivity timer. A short setTimeout()
+   // must not wait for the server's periodic connection scan.
+   const socket=req.socket;
+   if(socket instanceof RequestSocket)socket.server=this;
+   const onTimeout=()=>{
+    const incoming=!req.complete&&req.emit('timeout',socket);
+    const outgoing=res.socket===socket&&res.emit('timeout',socket);
+    if(!this.emit('timeout',socket)&&!incoming&&!outgoing)socket.destroy();
+   };
+   socket.prependListener('timeout',onTimeout);
+   socket.once('close',()=>{
+    socket.removeListener('timeout',onTimeout);
+    if(socket instanceof RequestSocket)socket.setTimeout(0);
+   });
+   if(socket instanceof RequestSocket||this.timeout)socket.setTimeout(socket.timeout??this.timeout);
+  }
   // An application may hand an already accepted Duplex to the HTTP
   // server. Native listeners always go through Hyper. This bounded parser
   // handles a single message without assuming any native socket handle.
@@ -384,6 +403,7 @@ module.exports=function install(http){
     req.rawHeaders=info.headers.slice();
     req.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;
     res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;
+    if(socket.setTimeout)this._watchTimeout(req,res);
     traceRequest(this,req,res);
     if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
      res.writeHead(400,{Connection:'close'});res.end();return;
@@ -425,7 +445,13 @@ module.exports=function install(http){
    this._incoming.delete(key);
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
   }
-  _closed(){for(const k of this._incoming.keys())this._disconnected(k);clearInterval(this[checkingInterval]);this._connections.clear();this.listening=false;this._address=null;this._id=null;this.emit('close')}
+  _closed(){
+   for(const k of this._incoming.keys())this._disconnected(k);
+   clearInterval(this[checkingInterval]);
+   for(const socket of this._connections)if(socket._timeoutMs)socket.setTimeout(0);
+   this._connections.clear();
+   this.listening=false;this._address=null;this._id=null;this.emit('close');
+  }
   _pushResponse(output,m,fields,callback){
    const [id,streamId]=b.rpc('h2_push',output._id,fields);
    const rawHeaders=Object.entries(fields).filter(([key])=>!key.startsWith(':')).flat();
@@ -446,9 +472,11 @@ module.exports=function install(http){
    if(m.upgrade){req.complete=true;req.push(null);b.sockets.set(id,req.socket);if(!this.emit('upgrade',req,req.socket,Buffer.alloc(0))){b.sockets.delete(id);req.socket.destroy()}return}
    const res=new (this.options.ServerResponse||ServerResponse)(req);res._validation=this._validation;b.responses.set(id,res);
    const data=m.body?b.read(id,m.body):null;if(m.body&&!data){b.rpc('http_abort',id);b.responses.delete(id);return}
-   req.socket.setTimeout(this.timeout);
-   this._connections.add(req.socket);
-   req.socket.once('close',()=>this._connections.delete(req.socket));
+   const socket=req.socket;
+   if(this._http2)socket.setTimeout(this.timeout);
+   else this._watchTimeout(req,res);
+   this._connections.add(socket);
+   socket.once('close',()=>this._connections.delete(socket));
    if(m.streaming){
     req._read=()=>{if(!req.complete&&!b.rpc('http_read',id))req.destroy()};
     req.once('close',()=>{if(!req.complete)b.rpc('http_abort',id)});
