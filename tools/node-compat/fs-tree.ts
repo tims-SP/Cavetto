@@ -13,6 +13,7 @@ type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?
   filter?: (src: string, dest: string) => Maybe<boolean>};
 type Glob = {cwd?: string | URL; followSymlinks?: boolean; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
 type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
+type CopyFile = (src: string, dest: string, mode: number, replace?: BigIntStats) => Maybe<void>;
 type IO = {
   copyStat(file: string, follow: boolean): Maybe<BigIntStats | undefined>;
   follow(file: string): Maybe<BigIntStats | undefined>;
@@ -22,10 +23,9 @@ type IO = {
   realpath(file: string): Maybe<string | undefined>;
   list(dir: string): Maybe<Dirent[]>;
   mkdir(dir: string): Maybe<unknown>;
-  unlink(file: string): Maybe<unknown>;
   times(file:string,stat:Stats | BigIntStats): Maybe<unknown>;
   chmod(file:string,mode:number): Maybe<unknown>;
-  copy(src: string,dest: string,mode: number): Maybe<unknown>;
+  copy: CopyFile;
 };
 function failure(code: string, file: string) {
   return Object.assign(new Error(code+": "+file), {code,path:file});
@@ -203,12 +203,12 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
         if (within(ancestor.output,input)) throw failure("ERR_FS_CP_EINVAL",target);
       }
       if (!existing) yield io.mkdir(path.dirname(outputPath));
-      const mode=opt.mode ?? 0;
-      // Replace a destination link, never truncate its referent. Fail if
-      // another entry appears between unlink and exclusive creation.
-      const replaceLink=destEntry?.isSymbolicLink() && (mode & 4)===0;
-      if (replaceLink) yield io.unlink(outputPath);
-      yield io.copy(input,outputPath,replaceLink ? mode | 1 : mode);
+      // cp replaces the directory entry. In particular, truncating a file
+      // in place would also change every hard link to its old inode.
+      const replace=destEntry?.isSymbolicLink() || (process.platform==="linux" && destEntry?.isFile())
+        ? destEntry : undefined;
+      const mode=(opt.mode ?? 0) | (!destEntry && process.platform==="linux" ? 1 : 0);
+      yield io.copy(input,outputPath,mode,replace);
       if (opt.preserveTimestamps) yield io.times(outputPath,source);
     }
   }
@@ -432,7 +432,9 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
 
 export function tree(
   fs: typeof import("node:fs"), promises: typeof import("node:fs/promises"),
-  name: (p: unknown) => string, links: {sync: CopyLink; async: CopyLink}, entryFrom: EntryFactory,
+  name: (p: unknown) => string,
+  copies: {sync: CopyLink; async: CopyLink; syncFile: CopyFile; asyncFile: CopyFile},
+  entryFrom: EntryFactory,
 ) {
   const sync: IO={
     copyStat:(file,follow)=>follow
@@ -442,7 +444,7 @@ export function tree(
       try { return fs.statSync(file,{bigint:true}); }
       catch (error) { return missingTarget(error); }
     },
-    copyLink:links.sync,
+    copyLink:copies.sync,
     times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
     chmod:(file,mode)=>fs.chmodSync(file,mode),
     statTarget:file=>fs.statSync(file,{bigint:true,throwIfNoEntry:false}),
@@ -453,23 +455,21 @@ export function tree(
     stat:file=>fs.lstatSync(file,{throwIfNoEntry:false}),
     list:dir=>fs.readdirSync(dir,{withFileTypes:true}),
     mkdir:dir=>fs.mkdirSync(dir,{recursive:true}),
-    unlink:file=>fs.unlinkSync(file),
-    copy:(src,dest,mode)=>fs.copyFileSync(src,dest,mode),
+    copy:copies.syncFile,
   };
   const asyncIO: IO={
     copyStat:(file,follow)=>follow
       ? promises.stat(file,{bigint:true}).catch(missingPath)
       : promises.lstat(file,{bigint:true}).catch(missingPath),
     follow:file=>promises.stat(file,{bigint:true}).catch(missingTarget),
-    copyLink:links.async,
+    copyLink:copies.async,
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
     chmod:(file,mode)=>promises.chmod(file,mode),
     stat:file=>promises.lstat(file).catch(missingPath),
     realpath:file=>promises.realpath(file).catch(missingPath),
     list:dir=>promises.readdir(dir,{withFileTypes:true}),
     mkdir:dir=>promises.mkdir(dir,{recursive:true}),
-    unlink:file=>promises.unlink(file),
-    copy:(src,dest,mode)=>promises.copyFile(src,dest,mode),
+    copy:copies.asyncFile,
   };
   function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
     const work=copy(sync,name(src),name(dest),normalizeCopy(opt));

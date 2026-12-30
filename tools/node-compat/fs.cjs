@@ -136,14 +136,43 @@ function copyError(error,src,dest){
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
 }
+// Only cp supplies a replacement identity. Finish the bounded read and
+// mode checks before removing anything, then create exclusively to avoid
+// following a link installed between unlink and open.
+function verifyReplacement(expected,current){
+ if(current.dev!==expected.dev||current.ino!==expected.ino||
+    !(current.isFile()||current.isSymbolicLink())){
+  throw Object.assign(Error('copy destination changed'),{code:'EACCES'});
+ }
+}
 // Creation honors the application and host masks. A subsequent chmod
 // is owner-only, so avoid it when the destination mode already matches.
-async function copyAsync(src,dest,options){
+function copySync(src,dest,options,replace){
+ try{
+  requireCopySupport(options);
+  const data=fs.readFileSync(src);
+  const bits=fs.statSync(src).mode&0o777;
+  if(replace){
+   verifyReplacement(replace,fs.lstatSync(dest,{bigint:true}));
+   fs.unlinkSync(dest);
+  }
+  const fd=fs.openSync(dest,replace?'wx':options.flag,bits);
+  try{
+   fs.writeFileSync(fd,data);
+   if((fs.fstatSync(fd).mode&0o777)!==bits)fs.fchmodSync(fd,bits&0o700);
+  }finally{fs.closeSync(fd)}
+ }catch(error){throw copyError(error,src,dest)}
+}
+async function copyAsync(src,dest,options,replace){
  try{
   requireCopySupport(options);
   const data=await promises.readFile(src);
   const mode=(await promises.stat(src)).mode&0o777;
-  const handle=await promises.open(dest,options.flag,mode);
+  if(replace){
+   verifyReplacement(replace,await promises.lstat(dest,{bigint:true}));
+   await promises.unlink(dest);
+  }
+  const handle=await promises.open(dest,replace?'wx':options.flag,mode);
   try{
    await handle.writeFile(data);
    if(((await handle.stat()).mode&0o777)!==mode)await handle.chmod(mode&0o700);
@@ -290,19 +319,7 @@ const fs={
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
- copyFileSync(p,q,mode){
-  const [src,dest,options]=copyArgs(p,q,mode);
-  try{
-   requireCopySupport(options);
-   const data=fs.readFileSync(src);
-   const bits=fs.statSync(src).mode&0o777;
-   const fd=fs.openSync(dest,options.flag,bits);
-   try{
-    fs.writeFileSync(fd,data);
-    if((fs.fstatSync(fd).mode&0o777)!==bits)fs.fchmodSync(fd,bits&0o700);
-   }finally{fs.closeSync(fd)}
-  }catch(error){throw copyError(error,src,dest)}
- },
+ copyFileSync(p,q,mode){return copySync(...copyArgs(p,q,mode))},
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
@@ -527,6 +544,8 @@ module.exports=fs;
 const tree=require('./fs-tree.ts').tree(fs,promises,name,{
  sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
  async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
+ syncFile:(src,dest,mode,replace)=>copySync(src,dest,copyOptions(mode),replace),
+ asyncFile:(src,dest,mode,replace)=>copyAsync(src,dest,copyOptions(mode),replace),
 },(stats,parent,leaf)=>new Dirent(stats,parent,leaf));
 fs.cpSync=tree.cpSync;
 fs.globSync=tree.globSync;
