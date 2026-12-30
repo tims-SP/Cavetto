@@ -132,6 +132,10 @@ const modules = {
 };
 globalThis.URLPattern = modules.url.URLPattern;
 if (__CAVETTO_WEB__) {
+  for (const name of ["endianness","homedir","hostname","platform"]) {
+    const fn = optional.os[name];
+    fn[Symbol.toPrimitive] = () => fn();
+  }
   // Web uses the same in-memory Blob, File and signal transfer adapter.
   // Only the native bootstrap provides a histogram clone operation.
   require("./blob-storage.ts").installBlobClone();
