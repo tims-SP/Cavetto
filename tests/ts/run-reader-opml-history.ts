@@ -220,7 +220,7 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
     const view = {
       TextDecoder, crypto, AbortSignal: {timeout: () => deadline.signal},
       closed: false, canOpenOpml: true, opmlUnavailable: false, opmlBusy: false,
-      opmlCatalog: original, feedTask: null, opmlTask: null, opmlStatus: "",
+      opmlCatalog: original, readerSite: undefined, feedTask: null, opmlTask: null, opmlStatus: "",
       opmlPreview: null as SubscriptionPreview | null,
       localFiles: {chooseLocalFile: () => ({result: Promise.resolve(choice)}), readLocalFeed: () => delayed},
       resources: {previewOpml() { parses++; return {entries: [b], skipped: 0}; }},
@@ -271,7 +271,7 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
   ] as const) {
     const writes: SubscriptionDirectory[] = [];
     const apply = vm.runInNewContext(source, {
-      canOpenOpml: true, task: null, feedTask: null, opmlTask: null, opmlBusy: false, opmlUnavailable: false,
+      canOpenOpml: true, task: null, readerSite: undefined, feedTask: null, opmlTask: null, opmlBusy: false, opmlUnavailable: false,
       opmlPreview: {token: "current", entries: [b, c]}, opmlSaved: original, opmlCatalog: original,
       OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144,
       library: {compareAndStore(_key: string, previous: unknown, next: SubscriptionDirectory) {
@@ -289,7 +289,7 @@ for (const id of ["reader-cancel-opml", "reader-confirm-opml"]) {
   for (const stored of [original, pair, undefined, null]) {
     let attempts = 0;
     const view = {
-      canOpenOpml: true, task: null, feedTask: null, opmlTask: null, opmlBusy: false,
+      canOpenOpml: true, task: null, readerSite: undefined, feedTask: null, opmlTask: null, opmlBusy: false,
       opmlUnavailable: false, opmlSaved: original, opmlCatalog: original, opmlStatus: "",
       OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144, AbortSignal, TextEncoder,
       library: {

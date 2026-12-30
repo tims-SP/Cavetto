@@ -79,7 +79,7 @@ async function open(feedSource: "local" | "override", articles: Article[]) {
       block("  async function apply(owner", "  async function applyImages(") +
       "\nreturn {updateReader, apply, status: () => status, setStatus: value => { status = value; }};})()", {
       entries: new Map(articles.map(reader => [reader.id, {reader}])), feedSource, library,
-      workspace: false, task: null,
+      workspace: false, task: null, readerSite: undefined,
       async message(index: number, message: { type: string; value: { feed: { titleAnchor: string | null } } }) {
         assert.equal(index, 1);
         assert.equal(message.type, "state");
