@@ -976,6 +976,7 @@ impl NodeHost {
                     &a[2],
                     a[3].as_str(),
                     a[4].as_bool() == Some(true),
+                    a[5].as_u64().unwrap_or(0),
                 )? {
                     self.io.adopt_upgrade(
                         id,

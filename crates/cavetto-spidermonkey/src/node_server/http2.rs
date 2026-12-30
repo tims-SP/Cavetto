@@ -288,7 +288,7 @@ impl NodeServer {
         settings: crate::node_hpack::settings::Settings,
         changes: mpsc::Receiver<Change>,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let grant = RequestGrant { listener: None, cancel, stop_accepting, flush: Some(flush) };
+        let grant = RequestGrant { listener: None, cancel, stop_accepting, flush: Some(flush), idle: None };
         serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new(), settings, Some(changes))
     }
 

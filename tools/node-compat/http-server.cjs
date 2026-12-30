@@ -274,12 +274,12 @@ module.exports=function install(http){
    }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
    const server=responseServers.get(this);
+   const timeout=server?.keepAliveTimeout;
    if(server&&!this.hasHeader('connection')&&!removedConnections.has(this)&&!this._removedConnection){
     const close=this.shouldKeepAlive===false||this.maxRequestsOnConnectionReached||/(?:^|,)\s*close\s*(?:,|$)/i.test(this.req.headers?.connection||'')||
      ((status===204||status===304)&&/\bchunked\b/i.test(this.getHeader('transfer-encoding')||''));
     pairs.push(['Connection',close?'close':'keep-alive']);
     if(!close&&!this.hasHeader('keep-alive')){
-     const timeout=server.keepAliveTimeout;
      if(Number.isFinite(timeout)&&timeout>0){
       const max=typeof server.maxRequestsPerSocket==="number"?~~server.maxRequestsPerSocket:0;
       pairs.push(['Keep-Alive','timeout='+Math.floor(timeout/1000)+(max>0?', max='+max:'')]);
@@ -304,7 +304,15 @@ module.exports=function install(http){
      this._wireHead='HTTP/1.1 '+status+' '+this.statusMessage+'\r\n'
        +pairs.map(([k,v])=>k+': '+v+'\r\n').join('')+'\r\n';
     }
-    b.rpc('http_head',this._id,status,this.req.httpVersion==='2.0'?markPairs(headers,pairs):pairs,null,true);
+    // Advertise only the requested interval. The grace period is local
+    // to this HTTP/1 transport and never changes the header deadline.
+    let idle=0;
+    if(Number.isFinite(timeout)&&timeout>0){
+     const buffer=server.keepAliveTimeoutBuffer;
+     const grace=Number.isFinite(buffer)&&buffer>=0?buffer:1000;
+     idle=Math.min(2147483647,Math.max(1,Math.floor(timeout+grace)));
+    }
+    b.rpc('http_head',this._id,status,this.req.httpVersion==='2.0'?markPairs(headers,pairs):pairs,null,true,idle);
     this._pendingHead=true;
    }
    this.headersSent=true;return this

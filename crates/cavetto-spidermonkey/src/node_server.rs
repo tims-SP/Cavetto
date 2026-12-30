@@ -249,6 +249,7 @@ type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
 // All network requests keep the original grant and revalidate it on delivery.
 #[derive(Clone)]
 struct RequestGrant {
+    idle: Option<Arc<HttpIdle>>,
     flush: Option<FlushQueue>,
     listener: Option<Arc<ListenerGrant>>,
     cancel: watch::Sender<bool>,
@@ -260,6 +261,7 @@ impl From<Arc<ListenerGrant>> for RequestGrant {
             cancel: listener.cancel.clone(),
             stop_accepting: listener.stop_accepting.clone(),
             listener: Some(listener),
+            idle: None,
             flush: None,
         }
     }
@@ -788,19 +790,34 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
 // so the server can send a 408 after Hyper relinquishes the connection.
 // The lock is never held across await or shared between concurrent writers.
 type Prefix = Arc<Mutex<chunked::Capture>>;
+#[derive(Default)]
+struct HttpIdle {
+    millis: AtomicU64,
+    activity: AtomicU64,
+    flushed: std::sync::atomic::AtomicBool,
+}
+impl HttpIdle {
+    fn busy(&self) {
+        self.flushed.store(false, Ordering::Release);
+    }
+    fn progress(&self) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
+    }
+}
 struct HttpTransport<I> {
     io: Arc<Mutex<I>>,
     prefix: Prefix,
     relaxed: bool,
     active: Weak<()>,
     eof_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    idle_state: Option<Arc<HttpIdle>>,
     casing: Option<field_case::Writer>,
     output: chunked::Output,
 }
 
 impl<I> HttpTransport<I> {
     fn new(io: Arc<Mutex<I>>, prefix: Prefix) -> Self {
-        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, casing: None, output: chunked::Output::default() }
+        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, idle_state: None, casing: None, output: chunked::Output::default() }
     }
 }
 
@@ -837,6 +854,10 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
                     return Poll::Pending;
                 }
             }
+            if let Some(idle) = &self.idle_state {
+                idle.busy();
+                if dst.filled().len() > before { idle.progress(); }
+            }
             let mut capture=self.prefix.lock().unwrap_or_else(|e| e.into_inner());
             capture.read(&mut dst.filled_mut()[before..],self.relaxed);
         }
@@ -847,21 +868,37 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(casing) = this.casing.as_mut() else {
-            return Pin::new(&mut *io).poll_write(cx, src);
+        if let Some(idle) = &this.idle_state { idle.busy(); }
+        let result = if let Some(casing) = this.casing.as_mut() {
+            let prepared = casing.prepare(src, &mut this.output);
+            let result = this.output.write(&mut *io, cx, prepared);
+            if let Poll::Ready(Ok(written)) = result {
+                casing.advance(written);
+            }
+            result
+        } else {
+            Pin::new(&mut *io).poll_write(cx, src)
         };
-        let prepared = casing.prepare(src, &mut this.output);
-        let result = this.output.write(&mut *io, cx, prepared);
-        if let Poll::Ready(Ok(written)) = result {
-            casing.advance(written);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
+            if let Some(idle) = &this.idle_state { idle.progress(); }
         }
         result
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(idle) = &this.idle_state { idle.busy(); }
         std::task::ready!(this.output.drain(&mut *io, cx))?;
-        Pin::new(&mut *io).poll_flush(cx)
+        std::task::ready!(Pin::new(&mut *io).poll_flush(cx))?;
+        drop(io);
+        // Interim replies use a separate writer. Only Hyper's main flush
+        // proves its frame buffer and the casing adapter have both drained.
+        if let Some(idle) = &this.idle_state {
+            if this.casing.is_some() && this.active.strong_count() == 1 {
+                idle.flushed.store(true, Ordering::Release);
+            }
+        }
+        Poll::Ready(Ok(()))
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
@@ -956,12 +993,18 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let prefix = Prefix::default();
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
+    let idle_state = Arc::<HttpIdle>::default();
+    let response_state = idle_state.clone();
+    let idle_prefix = prefix.clone();
+    let idle_active = Arc::downgrade(&active);
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     // An ordinary close drains in-flight replies. Revocation always wins.
     macro_rules! drive_connection {
         ($conn:ident) => {{
+            use std::future::Future;
             tokio::pin!($conn);
+            let mut idle_deadline: Option<(u64, u64, Pin<Box<tokio::time::Sleep>>)> = None;
             tokio::select! {
                 biased;
                 _ = cancelled(&mut cancel) => false,
@@ -984,7 +1027,32 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     }
                     false
                 },
-                result = &mut $conn => result.is_err_and(|e| e.is_timeout()),
+                timed_out = std::future::poll_fn(|cx| {
+                    if let Poll::Ready(result) = $conn.as_mut().poll(cx) {
+                        return Poll::Ready(result.is_err_and(|e| e.is_timeout()));
+                    }
+                    // Poll Hyper first so new input wins a deadline tie.
+                    // Incomplete headers and bodies keep their normal limits.
+                    let ms = idle_state.millis.load(Ordering::Acquire);
+                    let generation = idle_state.activity.load(Ordering::Relaxed);
+                    if ms == 0 || !idle_state.flushed.load(Ordering::Acquire)
+                        || idle_active.strong_count() != 1
+                        || !matches!(&*idle_prefix.lock().unwrap_or_else(|e| e.into_inner()),
+                            chunked::Capture::Start | chunked::Capture::Fixed(0))
+                    {
+                        idle_deadline = None;
+                        return Poll::Pending;
+                    }
+                    if !matches!(&idle_deadline, Some((g, duration, _)) if *g == generation && *duration == ms) {
+                        idle_deadline = Some((generation, ms, Box::pin(tokio::time::sleep(Duration::from_millis(ms)))));
+                    }
+                    if let Some((_, _, deadline)) = &mut idle_deadline {
+                        if deadline.as_mut().poll(cx).is_ready() {
+                            return Poll::Ready(false);
+                        }
+                    }
+                    Poll::Pending
+                }) => timed_out,
             }
         }};
     }
@@ -994,9 +1062,11 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let activity = Arc::downgrade(&active);
     let casing = Some(field_case::Writer::default());
     let names = casing.as_ref().map(|writer| writer.names.clone());
+    let request_idle = idle_state.clone();
     let svc = service_fn(move |req: Request<Incoming>| {
         let writer = if req.version() == hyper::Version::HTTP_11 {
-            let stream = HttpTransport::new(response_io.clone(), Prefix::default());
+            let mut stream = HttpTransport::new(response_io.clone(), Prefix::default());
+            stream.idle_state = Some(response_state.clone());
             Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
         } else {
             None
@@ -1007,14 +1077,15 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         let field_names = names.clone();
         let close_on_abort = Some(stop_socket.clone());
         let busy = active.clone();
-        let grant = grant.clone();
+        let mut grant: RequestGrant = grant.clone().into();
+        grant.idle = Some(request_idle.clone());
         let events = events.clone();
         let metrics = metrics.clone();
         let lease = weak.clone();
         async move {
             let response = service(
                 req, None, None, close_on_abort, busy, writer, prefix, field_names,
-                connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
+                connection, server, local, peer, encrypted, grant, events, metrics, lease,
             ).await;
             serving.send_replace(false);
             Ok::<_, Infallible>(response)
@@ -1031,6 +1102,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let timed_out = {
         let mut transport = HttpTransport::new(io.clone(), prefix);
         transport.active = activity;
+        transport.idle_state = Some(idle_state.clone());
         transport.relaxed = relaxed;
         transport.casing = casing;
         let conn = builder
@@ -1552,6 +1624,7 @@ impl NodeServer {
         headers: &Value,
         rejection: Option<&str>,
         defer: bool,
+        idle_ms: u64,
     ) -> Result<Option<UpgradeTicket>, String> {
         let slot = self
             .requests
@@ -1683,6 +1756,9 @@ impl NodeServer {
         } else {
             None
         };
+        if let Some(idle) = &slot.grant.idle {
+            idle.millis.store(idle_ms, Ordering::Release);
+        }
         // Queue a validated header until flushHeaders, the first write, or end.
         // Hyper can then transmit headers and the first payload in the same poll.
         let flush = !defer || ticket.is_some() || rejection.is_some();
