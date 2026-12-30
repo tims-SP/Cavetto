@@ -199,6 +199,25 @@ fn element(
     let rendered_text = |value: String| {
         #[cfg(target_arch = "wasm32")]
         view.observe_text(&value);
+        #[cfg(target_os = "linux")]
+        if view.review_fonts
+            && node.name == "label"
+            && node.children.is_empty()
+            && !value.is_empty()
+            && !value.is_ascii()
+            && node.attrs.get("label").and_then(Value::as_str) == Some(value.as_str())
+            && rune::text::system_fonts_enabled()
+        {
+            if let Some(family) = node
+                .attrs
+                .get("data-review-family")
+                .and_then(Value::as_str)
+                .filter(|family| !family.trim().is_empty())
+            {
+                let len = value.len();
+                return font.text(value).span_family(0..len, family);
+            }
+        }
         font.text(value)
     };
     let mut el = match (category, run) {

@@ -20,6 +20,8 @@ mod shared_proxy;
 mod trajectory;
 mod virtual_list;
 
+#[cfg(target_os = "linux")]
+pub use backend::LabelCoverage;
 #[cfg(not(target_family = "wasm"))]
 pub use backend::RuneUiBackend;
 pub use trajectory::replay_trajectory;
@@ -52,6 +54,8 @@ enum DrawState {
 pub struct RuneView {
     #[cfg(target_os = "ios")]
     ios_anchor: ios_anchor::Anchor,
+    #[cfg(target_os = "linux")]
+    review_fonts: bool,
     scene: Scene,
     generation: u64,
     shared: SharedHost,
@@ -94,6 +98,8 @@ impl RuneView {
         let mut state = Self {
             #[cfg(target_os = "ios")]
             ios_anchor: ios_anchor::Anchor::new(),
+            #[cfg(target_os = "linux")]
+            review_fonts: false,
             generation: 0,
             scene: Scene::default(),
             shared,

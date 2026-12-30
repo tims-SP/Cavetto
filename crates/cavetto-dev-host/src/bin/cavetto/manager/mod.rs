@@ -536,7 +536,8 @@ pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) ->
             let shared = shared.clone();
             move || serve(manager, shared, input, wake)
         })?;
-    let result = RuneUiBackend::for_application(DESKTOP_ID).run_window(
+    let backend = RuneUiBackend::for_application(DESKTOP_ID).with_review_fonts();
+    let result = backend.run_window(
         UiWindowSpec {
             title: "Manage apps — Cavetto".into(),
             width_px: 820.,

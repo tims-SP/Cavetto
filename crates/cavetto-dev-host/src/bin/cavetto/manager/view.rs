@@ -121,6 +121,51 @@ impl Tree {
 
     fn identity(&mut self, parent: u64, info: &AppInfo) {
         self.app_name(parent, &info.name, 20);
+        self.identity_details(parent, info);
+    }
+
+    fn review_identity(&mut self, parent: u64, review: &Review) {
+        let info = review.app();
+        #[cfg(target_os = "linux")]
+        if !info.name.is_ascii() {
+            use cavetto_rune_host_renderer::LabelCoverage;
+
+            match RuneUiBackend::review_label(&info.name, 20, 600) {
+                LabelCoverage::Default => self.text(parent, &info.name, 20, INK),
+                LabelCoverage::Installed(family) => {
+                    self.element(
+                        parent,
+                        "label",
+                        json!({
+                            "label": &info.name, "color": INK, "fontSize": 20,
+                            "fontWeight": "semibold", "width": "full", "flexShrink": 0,
+                            "data-review-family": family,
+                        }),
+                    );
+                }
+                LabelCoverage::Unresolved => {
+                    self.text(parent, &info.name, 20, INK);
+                    self.text(
+                        parent,
+                        "Some characters in the signed app name may be missing. Check the app ID and the full publisher fingerprint.",
+                        14,
+                        ALERT,
+                    );
+                }
+            }
+            self.text(
+                parent,
+                "If you can't read the full app name, cancel, install a font for its language, and reopen Cavetto.",
+                14,
+                DIM,
+            );
+            self.identity_details(parent, info);
+            return;
+        }
+        self.identity(parent, info);
+    }
+
+    fn identity_details(&mut self, parent: u64, info: &AppInfo) {
         self.text(
             parent,
             &format!("{}   ·   Version {}", info.id, info.version),
@@ -452,15 +497,7 @@ impl Tree {
                 14,
                 SUCCESS,
             );
-            self.identity(card, review.app());
-            if cfg!(target_os = "linux") && !review.app().name.is_ascii() {
-                self.text(
-                    card,
-                    "If you can't read the full app name, cancel, install a font for its language, and reopen Cavetto.",
-                    14,
-                    DIM,
-                );
-            }
+            self.review_identity(card, review);
             if let Some(origin) = draft.origin() {
                 self.text(card, &format!("Downloaded from http://{origin}"), 14, DIM);
             }
