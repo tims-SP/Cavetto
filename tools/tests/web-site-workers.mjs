@@ -62,7 +62,7 @@ async function trialView(initializing, {
   root = {instanceId:"scene:1:rev:2", bounds:{x:1, y:1, width:8, height:8}},
 } = {}) {
   const window = new EventTarget();
-  const frameElement = {getBoundingClientRect:() => ({left:0, top:0})};
+  const frameElement = {isConnected:true, contentWindow:window, getBoundingClientRect:() => ({left:0, top:0})};
   const context = vm.createContext({
     window, frameElement, innerWidth:64, innerHeight:64,
     requestAnimationFrame:animation?.request ?? queueMicrotask, cancelAnimationFrame:animation?.cancel,
@@ -88,7 +88,7 @@ async function trialView(initializing, {
     for (const [key, value] of Object.entries(bindings)) this.setExport(key, value);
   }, {context}));
   await view.evaluate();
-  return {window, paint:(session, signal) => frameElement.paintTrial(null, 42, [[], []], 2, session, signal),
+  return {window, frameElement, paint:(session, signal) => frameElement.paintTrial(null, 42, [[], []], 2, session, signal),
     revision:() => revision};
 }
 
@@ -446,6 +446,25 @@ export function siteWorkerTests() {
         assert.equal(freed, 1);
       }
     }
+  });
+
+  test("a detached installed view cannot dispatch its queued input before pagehide", async () => {
+    const view = await trialView();
+    const session = new AbortController();
+    let dispatched = 0, freed = 0;
+    const proof = view.paint({signal:session.signal, stop:() => session.abort(),
+      dispatch() { dispatched++; }});
+    await setImmediate();
+    view.window.__cavettoWebHostOnFrame(1n, 2n, true);
+    await proof;
+    view.window.__cavettoWebHostOnEvents("", {
+      resolve:() => '[{"scene_revision":2}]', free:() => { freed++; },
+    });
+    view.frameElement.isConnected = false;
+    await setImmediate();
+    assert.equal(session.signal.aborted, true);
+    assert.equal(dispatched, 0);
+    assert.equal(freed, 1);
   });
 
   test("leaving an installed app iframe stops queued inputs and retires a late reply", async () => {

@@ -68,22 +68,31 @@ function interactive(session, revision) {
     if (pending.delete(input)) input.free();
   };
   const fail = () => session.stop();
+  // Removal can detach the frame before the queued pagehide callback runs.
+  const owner = frameElement;
+  function current() {
+    if (session.signal.aborted) return false;
+    if (owner?.isConnected && frameElement === owner && owner.contentWindow === window) return true;
+    fail();
+    return false;
+  }
+  if (!current()) throw Error("Retired view");
   addEventListener("runepanic", fail, {once:true, signal:session.signal});
   addEventListener("pagehide", fail, {once:true, signal:session.signal});
   function commit(turn) {
-    if (!turn || session.signal.aborted || !frameElement) return;
+    if (!current() || !turn) return;
     if (turn.batches.length) revision = commitBatches(turn.batches, false).sceneRevision;
     if (revision !== turn.revision) fail();
   }
   // Claim the *current* physical gesture synchronously. Its activation
   // still needs the exact LocalInput and the Worker's direct button check.
-  const capture = session.bindPicker?.(frameElement, () => {
+  const capture = session.bindPicker?.(owner, () => {
     queue = queue.then(async () => {
-      if (!session.signal.aborted) commit(await session.poll());
+      if (current()) commit(await session.poll());
     }).catch(fail);
   });
   function receive(json, input) {
-    if (session.signal.aborted || pending.size >= 32) {
+    if (!current() || pending.size >= 32) {
       input.free();
       if (!session.signal.aborted) fail();
       return;
@@ -91,20 +100,28 @@ function interactive(session, revision) {
     let gesture;
     try { gesture = capture?.(JSON.parse(json)); }
     catch { input.free(); fail(); return; }
+    if (!current()) return input.free();
     pending.add(input);
     queue = queue.then(async () => {
-      if (session.signal.aborted) return;
+      if (!current()) return;
       let events;
       try { events = JSON.parse(input.resolve()); }
       catch { return; } // the input's painted origin was retired
       if (!events.length || events.some(event => event.scene_revision !== revision)) return;
-      commit(await session.dispatch(events, gesture));
+      if (current()) commit(await session.dispatch(events, gesture));
     }).catch(fail).finally(() => release(input));
   }
+  if (!current()) throw Error("Retired view");
   window.__cavettoWebHostOnEvents = receive;
   // A discarded iframe may never run the queued promise continuations.
   session.signal.addEventListener("abort", () => {
-    if (window.__cavettoWebHostOnEvents === receive) window.__cavettoWebHostOnEvents = discardInput;
+    if (window.__cavettoWebHostOnEvents === receive) {
+      window.__cavettoWebHostOnEvents = discardInput;
+      if (document.body) {
+        document.body.inert = true;
+        document.body.style.pointerEvents = "none";
+      }
+    }
     pending.forEach(release);
   }, {once:true});
   document.body.inert = false;
