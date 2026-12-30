@@ -204,7 +204,8 @@ impl Drop for Context<'_> {
 pub(super) struct State {
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
     storage: Option<crate::web_storage::Storage>,
-    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    pub(super) picker_generation: Option<u64>,
     picker: crate::picker::PickerTurn,
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     child: Option<worker_data::Child>,
@@ -246,8 +247,13 @@ pub(super) struct State {
 
 impl State {
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
-    pub(super) fn with_storage(mut self, storage: Option<crate::web_storage::Storage>) -> Self {
+    pub(super) fn with_web_access(
+        mut self,
+        storage: Option<crate::web_storage::Storage>,
+        picker_generation: Option<u64>,
+    ) -> Self {
         self.storage = storage;
+        self.picker_generation = picker_generation;
         self
     }
 
@@ -390,7 +396,6 @@ pub(crate) enum Input {
         argument: String,
         delivery: Box<crate::native::Delivery>,
     },
-    #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
     PickerEvents(String),
     Events(String),
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
@@ -576,7 +581,7 @@ pub(super) fn run(
             #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
             let install_callback = !state.isolated();
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
-            let install_callback = state.storage.is_some();
+            let install_callback = state.storage.is_some() || state.picker_generation.is_some();
             #[cfg(not(target_os = "wasi"))]
             if state.host.as_ref().is_some_and(|host| host.confirmed_install)
                 && api::JS_DefineFunction(
@@ -1041,7 +1046,6 @@ pub(super) fn run(
                 unsafe { api::JS_GC(cx, js::GCReason::API) };
                 Ok(String::new())
             }
-            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
             Input::PickerEvents(payload) => {
                 // A failed listener can leave partially updated state and an
                 // outstanding Promise. Retire this VM exactly as for Events.
@@ -1364,23 +1368,24 @@ unsafe extern "C" fn capability(cx: *mut RawJSContext, argc: u32, vp: *mut Value
         let response = if linux_only && !cfg!(target_os = "linux") {
             serde_json::json!({"status":"unsupported"})
         } else if id == "file.picker" {
-            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
-            {
-                #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
-                let paused = _state
-                    .debug
-                    .as_ref()
-                    .is_some_and(|debug| debug.is_paused_flag());
-                #[cfg(any(target_os = "wasi", not(feature = "devtools")))]
-                let paused = false;
-                if argc == 3 && !paused {
-                    _state.picker.request(&action, payload.as_deref())
-                } else {
-                    serde_json::json!({"status":"denied"})
-                }
-            }
+            #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
+            let paused = _state
+                .debug
+                .as_ref()
+                .is_some_and(|debug| debug.is_paused_flag());
+            #[cfg(any(target_os = "wasi", not(feature = "devtools")))]
+            let paused = false;
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
-            serde_json::json!({"status":"unsupported"})
+            let supported = _state.picker_generation.is_some();
+            #[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
+            let supported = true;
+            if !supported {
+                serde_json::json!({"status":"unsupported"})
+            } else if argc == 3 && !paused {
+                _state.picker.request(&action, payload.as_deref())
+            } else {
+                serde_json::json!({"status":"denied"})
+            }
         } else {
             #[cfg(not(target_os = "wasi"))]
             let result = _state

@@ -10,6 +10,8 @@ fn main() -> Result<(), String> {
         source: String,
         #[cfg(not(feature = "devtools"))]
         storage: Option<cavetto_spidermonkey::WebStorageGrant>,
+        #[cfg(not(feature = "devtools"))]
+        picker: Option<cavetto_spidermonkey::WebPickerGrant>,
     }
     // Release stdin between records. During a turn the synchronous capability
     // callback owns its own request/reply, before the next semantic input.
@@ -24,7 +26,9 @@ fn main() -> Result<(), String> {
     let line = read_record()?.ok_or("missing boot record")?;
     let boot: Boot = serde_json::from_str(&line).map_err(|e| e.to_string())?;
     #[cfg(not(feature = "devtools"))]
-    let bundle = Bundle::from_web_boot(&boot.manifest, boot.source, boot.storage)?;
+    let mut picker = boot.picker.is_some();
+    #[cfg(not(feature = "devtools"))]
+    let bundle = Bundle::from_web_boot(&boot.manifest, boot.source, boot.storage, boot.picker)?;
     #[cfg(feature = "devtools")]
     let bundle = Bundle::from_trusted_manifest(&boot.manifest, boot.source)?;
     drop(line);
@@ -63,16 +67,18 @@ fn main() -> Result<(), String> {
     #[cfg(not(feature = "devtools"))]
     {
         cavetto_spidermonkey::run_worker(bundle, |engine, scene, batches, reply| {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "engine": engine,
-                    "revision": scene.revision(),
-                    "nodes": scene.node_count(),
-                    "batches": batches,
-                    "reply": reply,
-                })
-            );
+            let mut msg = serde_json::json!({
+                "engine": engine,
+                "revision": scene.revision(),
+                "nodes": scene.node_count(),
+                "batches": batches,
+                "reply": reply,
+            });
+            if picker {
+                msg["installedPickerProtocol"] = serde_json::json!(1);
+                picker = false;
+            }
+            println!("{msg}");
             io::stdout().flush().map_err(|e| e.to_string())?;
             read_next()
         })

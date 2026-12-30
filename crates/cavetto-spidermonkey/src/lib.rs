@@ -37,17 +37,16 @@ mod node_hpack;
 mod node_server;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;
-#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
-mod picker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_threads;
+mod picker;
 mod spidermonkey;
 #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
 mod web_storage;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 pub use node_host::{NodeConfig, NodeEntry, NodeObserver};
 #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
-pub use web_storage::WebStorageGrant;
+pub use web_storage::{WebPickerGrant, WebStorageGrant};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
@@ -127,6 +126,8 @@ fn storage_request_projects_only_the_bounded_key_and_value() {
 pub struct Bundle {
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
     storage: Option<web_storage::Storage>,
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    picker_generation: Option<u64>,
     node_compat: bool,
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]
@@ -138,19 +139,23 @@ pub struct Bundle {
 
 impl Bundle {
     /// Only a verified static host can opt in. Neither a manifest nor a
-    /// declaration alone selects the page's private storage callback.
+    /// declaration alone enables storage or a one-use picker activation.
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
     pub fn from_web_boot(
         manifest: &str,
         source: String,
         storage: Option<WebStorageGrant>,
+        picker: Option<WebPickerGrant>,
     ) -> Result<Self, String> {
         let mut bundle = Self::from_trusted_manifest(manifest, source)?;
+        if bundle.requires_node() && (storage.is_some() || picker.is_some()) {
+            return Err("web capability denied".into());
+        }
         if let Some(grant) = storage {
-            if bundle.requires_node() {
-                return Err("storage denied".into());
-            }
             bundle.storage = Some(grant.bind(manifest)?);
+        }
+        if let Some(grant) = picker {
+            bundle.picker_generation = Some(grant.bind(manifest, bundle.storage.as_ref())?);
         }
         Ok(bundle)
     }
@@ -203,6 +208,8 @@ impl Bundle {
         Ok(Self {
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
             storage: None,
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            picker_generation: None,
             #[cfg(not(target_os = "wasi"))]
             installation: m
                 .installation
@@ -265,9 +272,10 @@ impl WebDevCall {
 pub enum WebInput {
     Events(Vec<HostEvent>),
     /// Delivered only by the browser application's trusted input coordinator.
-    #[cfg(feature = "devtools")]
     PickerEvents {
         picker_events: Vec<HostEvent>,
+        #[cfg(not(feature = "devtools"))]
+        picker_generation: u64,
     },
     Message {
         message: serde_json::Value,
@@ -311,7 +319,7 @@ fn run_worker_inner(
     #[cfg(not(feature = "node-compat-web"))]
     let state = spidermonkey::State::default();
     #[cfg(not(feature = "devtools"))]
-    let state = state.with_storage(bundle.storage);
+    let state = state.with_web_access(bundle.storage, bundle.picker_generation);
     #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
     let mut dev_turn = false;
     spidermonkey::run(
@@ -341,8 +349,15 @@ fn run_worker_inner(
                 WebInput::Events(events) => {
                     spidermonkey::Input::Events(encode_events(&scene, &events)?)
                 }
-                #[cfg(feature = "devtools")]
-                WebInput::PickerEvents { picker_events } => {
+                WebInput::PickerEvents {
+                    picker_events,
+                    #[cfg(not(feature = "devtools"))]
+                    picker_generation,
+                } => {
+                    #[cfg(not(feature = "devtools"))]
+                    if state.picker_generation != Some(picker_generation) {
+                        return Err("retired picker generation".into());
+                    }
                     let payload = encode_events(&scene, &picker_events)?;
                     if picker::direct_button(&scene, &picker_events) {
                         spidermonkey::Input::PickerEvents(payload)
