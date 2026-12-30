@@ -248,6 +248,8 @@ pub(super) struct HostServices {
     pub mounts: Option<crate::desktop::save_mounts::DesktopSaveMounts>,
     #[cfg(feature = "node-compat")]
     pub node_artifacts: Vec<String>,
+    #[cfg(feature = "node-compat")]
+    pub node_http_evidence: Option<cavetto_capability_gateway::network::HttpEvidence>,
     #[cfg(feature = "devtools")]
     pub tools: DevTools,
     #[cfg(feature = "devtools")]
@@ -1095,6 +1097,10 @@ pub(super) fn spawn(
                 drop(services.source);
                 let spaces = Workspace::native_spaces(root, system_root)?;
                 let mut core = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(3))?;
+                #[cfg(feature = "node-compat")]
+                if let Some(evidence) = services.node_http_evidence {
+                    core.set_node_http_evidence(evidence);
+                }
                 #[cfg(feature = "node-compat")]
                 let selected = services.node_artifacts;
                 #[cfg(feature = "node-compat")]

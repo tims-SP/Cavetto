@@ -1784,6 +1784,8 @@ fn start_configured(
             mounts: options.mounts,
             #[cfg(feature = "node-compat")]
             node_artifacts,
+            #[cfg(feature = "node-compat")]
+            node_http_evidence: Some(services.node_http_evidence(&session)),
             #[cfg(feature = "devtools")]
             tools: tools.clone(),
             #[cfg(feature = "devtools")]

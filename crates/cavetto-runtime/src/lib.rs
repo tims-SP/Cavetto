@@ -167,7 +167,7 @@ pub use visual::{
 
 use cavetto_capability_gateway::{
     AppLifecyclePhase, CapabilityBackend, DynamicPermissionEngine, GrantScope, HttpRequestSpec,
-    NetworkGateway,
+    NetworkGateway, network::HttpEvidence,
 };
 use cavetto_evidence_store::{
     EvidenceStoreBackend, InterventionKind, OriginActor, OriginChannel, PersistenceClass,
@@ -299,6 +299,16 @@ pub struct RuntimeServices {
 }
 
 impl RuntimeServices {
+    /// Share the existing evidence destination before the JS owner starts.
+    /// The application gateway supplies its own generation and trace.
+    pub fn node_http_evidence(&self, session: &SessionState) -> HttpEvidence {
+        HttpEvidence::for_session(
+            Arc::clone(&self.evidence),
+            &session.runtime_process_instance_id,
+            &session.session_id,
+        )
+    }
+
     pub fn open(
         data_dir: &Path,
         grants_path: Option<std::path::PathBuf>,
