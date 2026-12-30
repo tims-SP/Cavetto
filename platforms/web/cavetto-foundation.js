@@ -32,6 +32,12 @@ function fileSharePolicy(value) {
 
 const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(path);
 
+const bookMarkdown = path => /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
+// Books originally stored TextEncoder output directly. Only its own export
+// paths may hold a Uint8Array in place of the Files provider's ArrayBuffer.
+const homeReadBuffer = (path, data) => data instanceof ArrayBuffer ||
+  (bookMarkdown(path) && data instanceof Uint8Array);
+
 async function existing(dir, name) {
   try { return await dir.getFileHandle(name); }
   catch (error) {
@@ -808,7 +814,7 @@ function fileManagerNames(paths, extensions) {
         allowed = Object.values(FOLDERS).includes(folder) && /^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name);
       }
     } else if (parts.length === 3) {
-      allowed = /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path) ||
+      allowed = bookMarkdown(path) ||
         /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
     }
     if (!allowed) continue;
@@ -1048,9 +1054,9 @@ export async function openLibrary(installation, authority) {
     const versionPath = async relative => ["system", "home-versions",
       await digest(new TextEncoder().encode(relative)) + ".json"];
     const homeRecord = async relative => readPath(root, await versionPath(relative), undefined, 1024);
-    const rememberHome = async (relative, file, sha256, guard) => {
+    const rememberHome = async (relative, file, sha256, guard, version = crypto.randomUUID()) => {
       const path = await versionPath(relative);
-      const record = {version:crypto.randomUUID(), sha256, bytes:file.size, modified:file.lastModified};
+      const record = {version, sha256, bytes:file.size, modified:file.lastModified};
       await writePath(root, path, record, 1024, guard);
       return record;
     };
@@ -1064,7 +1070,8 @@ export async function openLibrary(installation, authority) {
       const saved = await homeRecord(relative);
       if (saved !== undefined && (!validHomeVersion(saved) || saved.bytes !== selected.size ||
           saved.modified !== selected.lastModified)) throw Error("Home file changed");
-      return use(saved?.version ?? crypto.randomUUID(), guard => navigator.locks.request(lock, {signal}, async () => {
+      const version = saved?.version ?? crypto.randomUUID();
+      return use(version, guard => navigator.locks.request(lock, {signal}, async () => {
         const current = await find();
         const metadata = await homeRecord(relative);
         if (saved) {
@@ -1081,7 +1088,7 @@ export async function openLibrary(installation, authority) {
         const sha256 = await digest(bytes);
         requireScopeGuard(guard);
         if (saved && saved.sha256 !== sha256) throw Error("Home file changed");
-        const record = saved ?? await rememberHome(relative, file, sha256, guard);
+        const record = saved ?? await rememberHome(relative, file, sha256, guard, version);
         requireScopeGuard(guard);
         capture?.({...record, entry});
         return bytes;
@@ -1868,7 +1875,7 @@ export async function openLibrary(installation, authority) {
               const request = files.get(key);
               request.onsuccess = () => {
                 const data = request.result;
-                if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > limit) {
+                if (!homeReadBuffer(key, data) || !data.byteLength || data.byteLength > limit) {
                   const error = Error("Invalid file contents");
                   reject(error);
                   fail(error);
@@ -1928,7 +1935,7 @@ export async function openLibrary(installation, authority) {
             file.onsuccess = () => {
               try {
                 requireScopeGuard(guard);
-                if (!(file.result instanceof ArrayBuffer) || file.result.byteLength !== selected.bytes) {
+                if (!homeReadBuffer(key, file.result) || file.result.byteLength !== selected.bytes) {
                   throw Error("Home file changed");
                 }
                 result = new Uint8Array(file.result);
@@ -2646,6 +2653,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     op?.controller.abort();
   }
 
+  function filesDownloadAvailable() {
+    return filesDownloadActor && filesDownloadActor === vms[3] && !filesDownloadActor.signal.aborted;
+  }
+
   function currentFilesDownload(source) {
     return source && filesDownload === source && source.actor === filesDownloadActor &&
       source.actor === vms[3] && !source.actor.signal.aborted && !closed && filesRead &&
@@ -2663,7 +2674,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     filesDownloadOperation = op;
     filesDownloadStatus = undefined;
     const current = () => filesDownloadOperation === op && !signal.aborted && currentFilesDownload(source) &&
-      source.published && filesVisible() ? source.preview.text : undefined;
+      source.published && filesVisible() ? source.markdown ?? source.preview.text : undefined;
     async function download() {
       if (current() === undefined) return;
       const name = source.preview.file.split("/").at(-1);
@@ -2724,7 +2735,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const [epoch, index, extra] = candidateId.split(":");
     if (epoch !== filesFrame.epoch || !/^(0|[1-9]\d{0,3})$/.test(index ?? "") || extra !== undefined) return;
     const file = filesFrame.files[Number(index)];
-    if (!file || !readableExport(file)) return;
+    const markdown = bookMarkdown(file);
+    if (!file || !(readableExport(file) || (markdown && filesDownloadAvailable()))) return;
     clearFilesPreview();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, vms[3].signal, AbortSignal.timeout(65000)]);
@@ -2736,16 +2748,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       op.version = version;
       op.read = read;
       return filesRead({candidateId, requestId:op.requestId, maxBytes:FILE_PREVIEW_LIMIT, signal});
-    }, selected => { pin = selected; }).then(bytes => {
+    }, selected => { pin = selected; }).then(async bytes => {
       if (filesOperation !== op || signal.aborted || !filesVisible()) return;
+      if (markdown) {
+        // The short filename cannot identify a file by itself. Verify this
+        // exact approved Home snapshot, including legacy unversioned exports.
+        if (!validHomeVersion(pin) || pin.version !== op.version || pin.bytes !== bytes.byteLength ||
+            pin.bytes > FILE_PREVIEW_LIMIT || file !== excerptExportPath(pin.sha256) ||
+            await digest(bytes) !== pin.sha256) throw Error("Home file changed");
+        if (filesOperation !== op || signal.aborted || !filesVisible() || !filesDownloadAvailable() ||
+            op.frame !== filesFrame || op.requestId !== filesRequest) return;
+      }
       const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
       filesPreview = {file, text};
-      if (filesDownloadActor && filesDownloadActor === vms[3] && !filesDownloadActor.signal.aborted && op.frame === filesFrame &&
-          op.requestId === filesRequest) {
+      if (filesDownloadAvailable() && op.frame === filesFrame && op.requestId === filesRequest) {
         filesDownload = {actor:filesDownloadActor, frame:op.frame, requestId:op.requestId,
-          preview:Object.freeze(filesPreview), selection:crypto.randomUUID(), published:false};
+          preview:Object.freeze(filesPreview), markdown:markdown ? bytes : undefined,
+          selection:crypto.randomUUID(), published:false};
       }
-      if (pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
+      if (!markdown && pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
         requestId:op.requestId, selection:crypto.randomUUID()};
     }).catch(error => {
       if (filesOperation !== op || !filesVisible()) return;
@@ -4138,6 +4159,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           status:result ? resources.filesBoardMessage(result) : filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
+        if (data.files.some(bookMarkdown) && filesDownloadAvailable()) projected.fileMarkdownPreview = true;
         if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
           const offered = {...projected, fileDownload:filesDownload.selection};
           if (filesDownloadStatus) {
@@ -5255,7 +5277,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const sha256 = await digest(bytes);
       const name = excerptExportPath(sha256);
       try {
-        await library.writeHome(name, bytes);
+        await library.writeHome(name, bytes, sha256);
         books.receipt = await mediaExportReceipt(indexes.books, books, {file:name, bytes:bytes.byteLength, sha256});
         books.status = books.receipt.status === "saved" ? "Excerpt exported" : unconfirmed;
       } catch (error) {

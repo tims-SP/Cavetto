@@ -107,9 +107,10 @@ function confirmLocalFileAction(heading, name, action, signal, download = undefi
       }
       let url;
       try {
-        const text = download();
-        if (typeof text !== "string" || signal.aborted) throw new Error();
-        url = URL.createObjectURL(new Blob([text], {type:"text/plain;charset=utf-8"}));
+        const content = download();
+        if ((typeof content !== "string" && !(content instanceof Uint8Array)) || signal.aborted) throw new Error();
+        const type = content instanceof Uint8Array ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8";
+        url = URL.createObjectURL(new Blob([content], {type}));
         allow.setAttribute("href", url);
         setTimeout(() => URL.revokeObjectURL(url), 60000);
         committed = true;
@@ -220,7 +221,8 @@ const BOARD_SHARE_PROMPTS = {
 function filesDownloadConfirmation(lifetime) {
   let pending = false;
   return async function confirmFilesDownload({name, gesture, signal, current} = {}) {
-    if (pending || typeof name !== "string" || !/^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name) ||
+    const markdown = typeof name === "string" && /^excerpt-[0-9a-f]{12}\.md$/.test(name);
+    if (pending || typeof name !== "string" || !(markdown || /^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name)) ||
         typeof gesture !== "function" || typeof current !== "function" || !(signal instanceof AbortSignal) ||
         typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function" ||
         document.querySelector("dialog[open]")) return false;
@@ -238,9 +240,13 @@ function filesDownloadConfirmation(lifetime) {
         if (!ready()) retire();
       }, {signal:watch.signal});
       if (!ready() || gesture() !== true) return false;
-      if (typeof current() !== "string" || !ready() || document.querySelector("dialog[open]")) return false;
-      return await confirmLocalFileAction("Download this preview as a text file?", name, "Download once", active,
-        () => ready() ? current() : undefined);
+      const content = current();
+      if (markdown ? !(content instanceof Uint8Array) || !content.byteLength || content.byteLength > 64 * 1024
+                   : typeof content !== "string") return false;
+      if (!ready() || document.querySelector("dialog[open]")) return false;
+      const heading = markdown ? "Download this Markdown excerpt?" : "Download this preview as a text file?";
+      return await confirmLocalFileAction(heading, name, "Download once", active,
+        () => ready() && current() === content ? content : undefined);
     } catch {
       return false;
     } finally {

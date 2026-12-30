@@ -52,6 +52,7 @@ interface FileState {
   listError?: string;
   fileHomeReview?: { id: string; step: "read" | "share"; file: string };
   filePreviewEpoch?: string;
+  fileMarkdownPreview?: boolean;
   filePreview?: { file: string; text: string };
   fileDownload?: string;
   filePreviewStatus?: string;
@@ -74,6 +75,10 @@ interface FileState {
 // request has no public handle, so retain only its original frame.
 function importChoice(frame: FileState) {
   return frame.importCancelId || (frame.importPending ? frame : undefined);
+}
+
+function isBookMarkdown(file: string) {
+  return /^Documents\/books\/excerpt-[a-f0-9]{12}\.md$/.test(file);
 }
 
 function isHomeTextExport(file: string) {
@@ -303,7 +308,7 @@ start<FileState>({ files: [] }, (state, request) => {
   function exportCategory(file: string): Exclude<Category, "All"> | undefined {
     if (/^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) return "Article";
     if (/^(Documents|Archive)\/excerpt-[a-f0-9]{16}\.txt$/.test(file) ||
-        /^Documents\/books\/excerpt-[a-f0-9]{12}\.md$/.test(file)) return "Excerpt";
+        isBookMarkdown(file)) return "Excerpt";
     if (/^Documents\/images\/image-[a-f0-9]{16}\.png$/.test(file)) return "Image export";
   }
   const showCategories = createMemo(() => category() !== "All" ||
@@ -337,7 +342,7 @@ start<FileState>({ files: [] }, (state, request) => {
     if (!epoch || frame.listError) return [];
     const visible = new Set(matches());
     return frame.files.flatMap((file, index) => visible.has(file) &&
-      isHomeTextExport(file)
+      (isHomeTextExport(file) || (frame.fileMarkdownPreview === true && isBookMarkdown(file)))
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
   const previewPageSize = 32;
