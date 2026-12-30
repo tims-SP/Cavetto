@@ -142,7 +142,7 @@ fn only_an_exact_read_and_private_commit_certify_external_creation() {
                 sha256: format!("{:x}", Sha256::digest(vec![7_u8; CHUNK + 3])),
             }),
             Reply::Conflict => Status::Failed(SaveError::Conflict),
-            _ => UNKNOWN,
+            _ => Status::Failed(SaveError::UnknownOutcome),
         };
         assert_eq!(snapshot.status, expected, "{reply:?}");
         drop(tasks);
@@ -191,7 +191,7 @@ fn cancellation_is_definite_only_before_the_create_boundary() {
         let result = tasks.watch(&files, &id).unwrap().wait(WAIT).unwrap();
         match phase {
             Phase::Prepare => assert_eq!(result.status, Status::Cancelled),
-            Phase::Create => assert_eq!(result.status, UNKNOWN),
+            Phase::Create => assert_eq!(result.status, Status::Failed(SaveError::UnknownOutcome)),
             Phase::Finish => assert!(matches!(result.status, Status::ExternalSucceeded(_))),
         }
         assert_eq!(
