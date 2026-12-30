@@ -193,20 +193,12 @@ async function start() {
     const timeout = new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error("Workspace download timed out")), 60000);
     });
-    const application = await Promise.race([import("./application.js"), hidden, timeout])
-      .catch(error => {
-        if (signal.aborted || navigator.onLine !== false || !retry.hasAttribute("hidden")) throw error;
-        fail("Could not load the workspace while offline. Reconnect and try again.");
-        window.addEventListener("online", () => {
-          if (!signal.aborted) statusLine.textContent = "Your browser is back online. Try opening the workspace again.";
-        }, {once:true, signal});
-        return undefined;
-      })
-      .finally(() => clearTimeout(timer));
-    if (!application || signal.aborted) return;
     // Offer recovery immediately, but never admit a writer during cleanup.
     let retiring;
     try {
+      const application = await Promise.race([import("./application.js"), hidden, timeout])
+        .finally(() => clearTimeout(timer));
+      if (!application || signal.aborted) return;
       await application.launch(warn, fail, signal, pending => {
         retiring = pending.catch(() => {
           fail("Could not close the workspace. Reopen Cavetto to continue.");
@@ -218,7 +210,14 @@ async function start() {
       if (retry.hasAttribute("hidden")) startup.setAttribute("hidden", "");
       await hidden;
     } catch {
-      fail();
+      // launch() still needs the host, engine and built-in bundles after
+      // the module graph has loaded. Keep a more specific startup failure.
+      if (signal.aborted || !retry.hasAttribute("hidden")) return;
+      if (navigator.onLine !== false) return fail();
+      fail("Could not load the workspace while offline. Reconnect and try again.");
+      window.addEventListener("online", () => {
+        if (!signal.aborted) statusLine.textContent = "Your browser is back online. Try opening the workspace again.";
+      }, {once:true, signal});
     } finally {
       await retiring;
     }
