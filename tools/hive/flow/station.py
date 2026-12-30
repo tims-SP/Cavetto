@@ -360,6 +360,8 @@ def inspect_task(name,db=DB):
         data=nodes(c,label(run))
         item=next((n for n in data['nodes'] if n['id']==name),None)
         if not item:raise Halt('unknown task')
+        import admission_log
+        admission_log.attach(c,[item])
         # Event notes can include agent replies, so leave them in private storage.
         events=[dict(r) for r in c.execute('SELECT at,state,attempt FROM event WHERE id=? ORDER BY rowid',(name,))]
         return dict(run=run,base=data['base'],revision=data['revision'],item=item,events=events)

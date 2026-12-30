@@ -163,7 +163,11 @@ class Admission:
                 # Local jobs must still be able to refill a recovered budget.
                 if self.applied >= LIMIT:
                     self.stable = 0
-                self.target, reason = min(self.target, LIMIT), 'provider'
+                # Local leases also obey a tighter resource vote while the
+                # model service is recovering. Keep that pressure visible.
+                if reason != 'pressure' or self.target > LIMIT:
+                    reason = 'provider'
+                self.target = min(self.target, LIMIT)
             self.pending = False
             self.reasons[reason] += 1
             self._finish_vote(self.observed_at)

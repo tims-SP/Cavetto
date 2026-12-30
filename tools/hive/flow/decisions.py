@@ -19,6 +19,33 @@ TOKEN=re.compile(r'[-.A-Za-z0-9_]{1,80}')
 def safe(value):
     return isinstance(value,str) and TOKEN.fullmatch(value) and not value.startswith('oc_sk_')
 
+ADMISSION_ACTIONS={
+    'capacity':'总并发已满，等待执行租约释放',
+    'model_capacity':'模型并发已满，等待模型租约释放',
+    'quota':'额度受限，核对额度窗口和恢复时间',
+    'provider':'模型通道受限，核对共享退避和恢复探测',
+    'dependency':'等待依赖，核对前置任务验收状态',
+    'writer':'等待写入资源，核对当前写入占用',
+    'cooldown':'处于冷却期，等待下次调度',
+    'width':'达到派发宽度，核对本轮派发范围',
+    'priority':'等待优先任务，核对队列顺序',
+}
+
+def admission_waits(data,group):
+    import admission_log
+    if group.get('stage')!='active':
+        return []
+    gated=data.get('barriers',{}).get(group['name'])
+    waits=defaultdict(list)
+    for node in group['nodes']:
+        if node.get('state') not in ('ready','waiting'):continue
+        reason=('dependency' if gated or node['state']=='waiting' else
+                admission_log.current_wait(node,data.get('now')))
+        if reason in ADMISSION_ACTIONS:
+            waits[reason].append(node['id'].split(':',1)[-1])
+    return [(ADMISSION_ACTIONS[reason],waits[reason]) for reason in ADMISSION_ACTIONS if reason in waits]
+
+
 def inbox(data):
     result=[]
     groups={g['name']:g for g in data['groups']}
@@ -37,6 +64,13 @@ def inbox(data):
             label=label or LABEL[kind],batch=name,revision=revision,keys=sorted(set(keys)),
             blocked=downstream,current=revision==head,follow=follow)
         result.append(row)
+    if data.get('ordinary'):
+        import admission_log
+        from collections import Counter
+        reasons=Counter(admission_log.current_wait(n,data.get('now')) for n in data['ordinary'])
+        details=[f'{reasons[r]} 项{text}' for r,text in ADMISSION_ACTIONS.items() if reasons[r]]
+        if details:
+            record('pending','普通任务池等待调度','。'.join(details)+'。',label='等待调度')
     provider=data.get('provider',{})
     if provider.get('failures'):
         record('retry','模型通道正在退避','仅允许一次恢复探测，本机检查可以继续。')
@@ -49,7 +83,13 @@ def inbox(data):
         if follow:
             record('history','已有后续批次','原始结论保留。请到后续批次查看独立结果。',source=g,follow=follow)
             continue
-        if state=='review':
+        if state=='active' and g['revision']==head:
+            waits=admission_waits(data,g)
+            if waits:
+                keys=[key for _,items in waits for key in items]
+                summary='。'.join(f'{len(items)} 项{action}' for action,items in waits)
+                record('pending',f'{len(keys)} 项等待调度',summary+'。',source=g,keys=keys,label='等待调度')
+        elif state=='review':
             ids=[n['id'].split(':',1)[-1] for n in g['nodes'] if n.get('role')=='audit-part' and n.get('decision')=='repair']
             record('review',f'{len(ids)} 个分片建议复查','在对应提交查证建议。分片意见不能代替复核人裁决。',source=g,keys=ids)
         elif state=='incomplete':

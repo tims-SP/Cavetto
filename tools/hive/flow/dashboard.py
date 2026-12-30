@@ -7,6 +7,7 @@ from ledger import LEASE_ROLES,lease_state,report,proof_listing
 from workshop import exclusive
 
 from decisions import LINKS,inbox
+import admission_log
 TITLES={
  'pair-v1':'保存路径的边界与反例','admit-v1':'签名挂载与保存确认','journeys-v2':'桌面与浏览器实测',
  'work-r2':'故障定位与验证方案','checks-r2':'应用与运行时测试','coverage-r2':'首轮测试覆盖',
@@ -35,6 +36,7 @@ def public(data):
             selected['active_by_role']=values
     selected['lease_peak']=data.get('lease_peak')
     selected['inbox']=inbox(data)
+    selected['dispatch']=admission_log.summary(data)
     selected['provider']={k:v for k,v in data['provider'].items() if k in ('name','model','leases','cause','until','probing','failures')}
     for source,target in ((data,selected),(data['provider'],selected['provider'])):
         target['timing']={k:v for k,v in (source.get('timing') or {}).items() if k in ('calls','peak','slots','p50','p95')}
@@ -52,6 +54,11 @@ def public(data):
         for item in g['nodes']:
             brief={k:item.get(k) for k in ('id','role','state','risk','parent','attempt','attempts','unlocks','path','wait','after','requires','topic','goal','scope','platform','decision','tests','verdict','pending','commit','resources')}
             brief['proofs']=[v for v in item['proofs'] if visible(v)]
+            if sample:=admission_log.public(item.get('admission')):
+                brief['admission']=sample
+                history=item.get('admission_history')
+                if isinstance(history,list):
+                    brief['admission_history']=[s for v in history if (s:=admission_log.public(v))]
             if item['state']=='running':
                 brief['state']=lease_state(item.get('until_time'),data['now'])
             if item['state']=='blocked':

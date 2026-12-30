@@ -59,6 +59,17 @@ function init(){
   const known = Number.isSafeInteger(models) && models >= 0 && models <= data.active;
   breakdown("mix", [`模型租约 ${known ? models : "—"}`, `其余 ${known ? data.active - models : "—"}`, `过期 ${data.expired}`]);
   set("live", pending);
+  const dispatch=data.dispatch;
+  if(dispatch){
+    const reasons=Object.entries(dispatch.waits).map(([reason,count])=>admissionReasons[reason]+" "+count);
+    for(const [vote,count] of Object.entries(dispatch.pressure)){
+      reasons.push("其中前台观察到"+admissionVotes[vote]+" "+count);
+    }
+    if(dispatch.idle)reasons.push("暂无待派节点");
+    if(dispatch.unobserved)reasons.push("缺少近期调度记录 "+dispatch.unobserved);
+    if(dispatch.unstarted)reasons.push("登记待启动 "+dispatch.unstarted);
+    breakdown("dispatch",reasons);
+  }
   breakdown("held", [`已执行 ${data.counts.done ?? 0}`, `无前置就绪 ${ready.length}`, `阻塞 ${data.counts.blocked ?? 0}`]);
   set("tasks",data.catalog.length);set("blocked","可推进 "+work.length+" · 等待 "+(data.catalog.length-work.length));
   set("commits",captures.length);set("base","基线 "+data.base+"　候选 "+data.revision);
@@ -180,6 +191,12 @@ function describeBatch(g){
   if(g.lease_peak!=null)results.unshift("本批次租约峰值 "+g.lease_peak);
   return results.join("。");
 }
+/** @type {Readonly<Record<string, string>>} */
+/** @type {Readonly<Record<string, string>>} */
+const admissionReasons={claimed:"已领取",capacity:"等待全局容量",model_capacity:"等待模型容量",quota:"等待额度",provider:"等待模型通道",dependency:"等待依赖",writer:"等待独占写入",cooldown:"等待冷却结束",width:"等待调度宽度名额",priority:"等待优先任务"};
+/** @type {Readonly<Record<string, string>>} */
+/** @type {Readonly<Record<string, string>>} */
+const admissionVotes={fixed:"固定",peer:"其他前台",unknown:"未知",pressure_cpu:"CPU 压力",pressure_memory:"内存压力",pressure_process:"进程压力",provider:"模型通道",hold:"维持",idle:"空闲",missing:"缺少数据",grow:"增加",sampling:"采样中",resume:"恢复"};
 function tasks(g,box){
   box.append(row(make("h2","",g.title),batchBadge(g)),make("div","meta",g.name+" · "+g.revision));
   const note=make("div","summary",describeBatch(g));
@@ -207,6 +224,27 @@ function tasks(g,box){
     entry.setAttribute("aria-expanded","false");
     const first=make("div",""), key=n.id.slice(g.name.length+1);
     first.append(make("strong","",key),make("span","sub",n.role+" · 风险 "+n.risk+" · 可解除 "+n.unlocks));
+    const admission=n.admission;
+    if(admission){
+      const result=admissionReasons[admission.reason];
+      const vote=admissionVotes[admission.vote];
+      if(result && vote){
+        first.append(make("span","sub",`最近调度记录 · 第 ${admission.attempt} 次 · ${result}`));
+        const observed=new Date(admission.at*1000).toLocaleString("zh-CN",{hour12:false});
+        for(const [label,text] of [
+          ["调度观测",`${observed} · 第 ${admission.attempt} 次 · ${result}`],
+          ["当时容量",`派工后租约 ${admission.active} / 目标 ${admission.target} · 模型租约 ${admission.models} / 上限 ${admission.model_cap}`],
+          ["本前台投票",`${vote}（仅供参考）`],
+          ["历次等待",Array.from(new Set((n.admission_history||[])
+            .filter((/** @type {{reason:string}} */ item)=>item.reason!=="claimed")
+            .map((/** @type {{reason:string,vote:string}} */ item)=>admissionReasons[item.reason]+" · "+admissionVotes[item.vote]))).join("、")||"无记录"]
+        ]){
+          const line=make("p","");
+          line.append(make("small","",label+"　"),document.createTextNode(String(text)));
+          more.append(line);
+        }
+      }
+    }
     const value=n.verdict||n.decision;
     entry.append(first,badge(n.state),make("code","",n.attempt+"/"+n.attempts),value?badge(value):make("span","sub","—"));
     const values=[["任务",n.goal||n.topic],["范围",n.scope],["执行环境",n.platform],["待补条件",n.requires||n.reason],["等待节点",n.wait],["前置与子项",n.after],["独占资源",n.resources],["本地提交",n.commit],["证据索引",n.proofs]];

@@ -5,6 +5,7 @@ import json,os,sqlite3,time,sys,re,math
 from pathlib import Path
 from graph import I,label,encode,Spec,rank,topo
 from ready import open_queue
+import admission_log
 from capacity import WINDOW,LIMIT,ADAPTIVE_MAX,current as admission_limit
 from agents import N,digest,git
 from investigate import BASE
@@ -164,7 +165,7 @@ def lease_activity(c,now):
         remote+=model
     return counts,remote,expired
 
-def lease_history(c,*,observe=None,tagged=False):
+def lease_history(c,*,observe=None,tagged=False,has_runs=True):
     """Replay committed transitions once, including non-flow jobs in the shared peak."""
     active={}
     counts,peaks=Counter(),Counter()
@@ -172,11 +173,13 @@ def lease_history(c,*,observe=None,tagged=False):
     models=set() if tagged else None
     marker='k.remote' if tagged else 'NULL'
     join='LEFT JOIN flow_lease_kind k ON k.event_row=e.rowid AND k.at=e.at' if tagged else ''
+    run_name='n.run' if has_runs else 'NULL'
+    runs='LEFT JOIN flow_node n USING(id)' if has_runs else ''
     # Events in one transaction can share a timestamp. A paused run keeps its
     # leases until finish or expiry, which the queue records as job transitions.
     for key,run,attempt,state,at,remote in c.execute(f"""
-            SELECT e.id,n.run,e.attempt,e.state,e.at,{marker} FROM event e
-            LEFT JOIN flow_node n USING(id) {join} ORDER BY e.rowid"""):
+            SELECT e.id,{run_name},e.attempt,e.state,e.at,{marker} FROM event e
+            {runs} {join} ORDER BY e.rowid"""):
         # The holders before this transition occupied the preceding interval.
         if observe is not None:
             args=key,attempt,state,at,len(active)
@@ -469,6 +472,8 @@ def unstarted_development(c, run=None):
     sql = """SELECT p.name, r.revision, r.base, r.state FROM flow_plan p LEFT JOIN flow_run r USING(name)
              WHERE NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.run=p.name)
                AND (? IS NULL OR p.name=?) ORDER BY p.name"""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_node'").fetchone():
+        sql="SELECT name,NULL,NULL,NULL FROM flow_plan WHERE (? IS NULL OR name=?) ORDER BY name"
     result = {}
     for name, revision, base, state in c.execute(sql, (run,run)):
         try:
@@ -491,10 +496,15 @@ def report(db=DB,run=None,*,include_catalog=True):
         now=time.time()
         active_by_role,remote,expired=lease_activity(c,now)
         target=admission_limit(c,now)
-        names=[run] if run else [x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
+        has_runs=bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_node'").fetchone())
+        names=[run] if run else []
+        if has_runs and not run:
+            names=[x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         development=unstarted_development(c,run)
         groups=[nodes(c,n) for n in names if n not in development]
-        lease_peak,peaks=lease_history(c)
+        admission_log.attach(c,(node for group in groups for node in group['nodes']))
+        ordinary=[] if run else admission_log.ordinary_jobs(c,has_runs)
+        lease_peak,peaks=lease_history(c,has_runs=has_runs)
         for group in groups:group['lease_peak']=peaks[group['name']]
         from graph import requirements
         barriers={}
@@ -520,7 +530,8 @@ def report(db=DB,run=None,*,include_catalog=True):
                 active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
                 declarations=declarations,unstarted_proposals=proposals,
-                unstarted_development=development,timing=call_stats(calls))
+                unstarted_development=development,ordinary=ordinary,timing=call_stats(calls))
+    result['dispatch']=admission_log.summary(result)
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
 

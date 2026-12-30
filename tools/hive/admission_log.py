@@ -63,3 +63,97 @@ def record(c, now, entries, controller, active, target, models, model_cap, *, fo
                         AND a.at>flow_admission.at)""",
         ((digest(key), batch or '', attempt, reason, vote, now, now, active, target, models, model_cap, TTL / 2)
          for key, (batch, attempt, reason) in entries.items() if reason in REASONS))
+
+
+def public(sample):
+    """Whitelist the same bounded values for status and offline board exports."""
+    if not isinstance(sample, dict):
+        return None
+    reason, vote = sample.get('reason'), sample.get('vote')
+    if type(reason) is not str or reason not in REASONS or type(vote) is not str or vote not in VOTES:
+        return None
+    times = {k: sample.get(k) for k in ('at', 'first_at')}
+    if not all(type(n) in (int, float) and 0 <= n <= 8640000000000 for n in times.values()):
+        return None
+    counts = {k: sample.get(k) for k in ('target', 'active', 'models', 'model_cap', 'attempt')}
+    if not all(type(n) is int and 0 <= n < 2**53 for n in counts.values()) or not counts['attempt']:
+        return None
+    return dict(reason=reason, vote=vote, **times, **counts)
+
+
+def current_wait(node, now):
+    if node.get('state') != 'ready':
+        return None
+    if node.get('wait'):
+        return 'dependency'
+    latest = public(node.get('admission'))
+    if (latest and latest['reason'] != 'claimed' and type(node.get('attempt')) is int
+            and latest['attempt'] == node['attempt'] + 1
+            and type(now) in (float, int) and 0 <= now - latest['at'] < TTL):
+        # The graph can resolve a dependency between two admission polls.
+        if latest['reason'] == 'dependency' and 'wait' in node:
+            return None
+        return latest['reason']
+    return None
+
+
+def attach(c, items, *, ordinary=False):
+    """Bind only to existing queue rows. Historical gaps are not zero waits."""
+    if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_admission'").fetchone():
+        return
+    for item in items:
+        slot = digest(item['id'])
+        history = []
+        for row in c.execute("""SELECT slot,batch,attempt,reason,vote,first_at,at,active,target,models,model_cap
+                   FROM flow_admission WHERE slot=? AND (batch<>'')=?
+                   ORDER BY at,attempt,reason='claimed'""", (slot, ordinary)):
+            sample = public(dict(row))
+            if sample is None:
+                continue
+            if ordinary:
+                roster = row['batch']
+                if (type(roster) is not str or len(roster) != 64
+                        or any(ch not in '0123456789abcdef' for ch in roster)):
+                    continue
+                sample['batch'] = roster[:16]
+            history.append(sample)
+        if history:
+            item['admission'] = history[-1]
+            item['admission_history'] = history
+
+
+def ordinary_jobs(c, has_runs):
+    where = " WHERE NOT EXISTS (SELECT 1 FROM flow_node n WHERE n.id=j.id)" if has_runs else ""
+    rows = [dict(row) for row in c.execute("SELECT id,state,attempt FROM job j"+where)]
+    attach(c, rows, ordinary=True)
+    for row in rows:
+        row['slot'] = digest(row.pop('id'))[:16]
+    return rows
+
+
+def summary(data):
+    """Count only the selected queue. Missing telemetry never means idle."""
+    from collections import Counter
+    waits = Counter()
+    pressure = Counter()
+    unknown = 0
+    groups = [(g['nodes'], bool(data.get('barriers', {}).get(g['name'])))
+              for g in data['groups'] if g['stage'] == 'active']
+    groups.append((data.get('ordinary', ()), False))
+    for nodes, gated in groups:
+        for node in nodes:
+            if node.get('state') not in ('ready', 'waiting'):
+                continue
+            if gated or node['state'] == 'waiting':
+                waits['dependency'] += 1
+            elif reason := current_wait(node, data.get('now')):
+                waits[reason] += 1
+                if reason in ('capacity', 'model_capacity') and not node.get('wait'):
+                    vote = node['admission']['vote']
+                    if vote.startswith('pressure_'):
+                        pressure[vote] += 1
+            else:
+                unknown += 1
+    unstarted = len(data.get('unstarted_development', {})) + len(data.get('unstarted_proposals', {}))
+    return dict(waits=dict(waits), pressure=dict(pressure), unobserved=unknown, unstarted=unstarted,
+                idle=not (waits or unknown or unstarted))

@@ -29,6 +29,47 @@ class LeaseHistoryTest(unittest.TestCase):
         with patch.multiple(ledger,I=self.root,WINDOW=self.window),patch.object(ledger,'git',return_value='a'*40):
             return ledger.report(self.db,run,include_catalog=False)
 
+    def test_ordinary_pool_can_report_without_a_flow_or_an_admission_table(self):
+        pool=Pool(self.db,[Job('private-person/name','private-role',str)],limit=1)
+        with pool.transaction() as c:
+            c.execute('DROP TABLE flow_admission')
+        before=self.db.read_bytes()
+        data=self.report()
+        self.assertEqual(self.db.read_bytes(),before)
+        self.assertEqual(data['dispatch']['unobserved'],1)
+        self.assertFalse(data['dispatch']['idle'])
+        self.assertNotIn('private-',json.dumps(data['ordinary']))
+
+    def test_live_wait_is_not_a_permanent_decision_or_a_lease(self):
+        from decisions import inbox
+        from capacity import TTL
+        p=self.flow('observed',2)
+        with patch('ready.time.time',return_value=1000):
+            first,=p.claim_many(1)
+            data=dict(self.report(),catalog=[])
+            self.assertTrue(p.finish(first,Result({})))
+        self.assertEqual(data['dispatch']['waits'],{'width':1})
+        self.assertEqual(data['active'],1)
+        todo,=inbox(data)
+        self.assertEqual((todo['batch'],todo['stage']),('observed','pending'))
+        with patch('ready.time.time',return_value=1000+TTL):
+            stale=self.report()
+        self.assertFalse(inbox(stale))
+        self.assertEqual(stale['dispatch']['unobserved'],1)
+        second,=p.claim_many(1)
+        self.assertEqual(second[1],1)
+        fresh=dict(self.report(),catalog=[])
+        self.assertFalse(inbox(fresh))
+        self.assertTrue(fresh['dispatch']['idle'])
+        item=next(n for n in fresh['groups'][0]['nodes'] if n['id']==second[0].key)
+        self.assertEqual([s['reason'] for s in item['admission_history']],['width','claimed'])
+        item['admission']['extra']='private-path'
+        item['admission_history'][0]['vote']='private-vote'
+        view=public(fresh)
+        self.assertNotIn('private-',json.dumps(view))
+        self.assertEqual(len(next(n for n in view['groups'][0]['nodes']
+                                  if n['id']==second[0].key)['admission_history']),1)
+
     def test_dashboard_rechecks_receipts_on_each_export(self):
         self.flow('proofs',2)
         data=dict(self.report(),catalog=[])

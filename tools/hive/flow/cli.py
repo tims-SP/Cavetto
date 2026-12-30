@@ -134,6 +134,7 @@ def publish():
 def status(a):
     v=report(run=getattr(a,'run',None))
     if getattr(a,'json',False):display(v);return
+    from decisions import admission_waits, ADMISSION_ACTIONS
     stats=v['timing']
     print('候选',v['revision'],' 基线',v['base'])
     print('全局有效租约 %s/%s  待回收 %s  历史租约峰值 %s  已记录调用重叠峰值 %s'%(
@@ -145,6 +146,15 @@ def status(a):
         label_text={'rolling':'5 小时额度','weekly':'周额度','monthly':'月额度'}.get(provider.get('meter'),provider.get('cause','429'))
         next_check=time.strftime('%Y-%m-%d %H:%M:%S %Z',time.localtime(provider['until']))
         print('模型通道',label_text,'恢复探测中' if provider['probing'] else '共享退避中，最早探测时间 '+next_check)
+    dispatch=v.get('dispatch')
+    if dispatch:
+        if dispatch['idle']:print('所选队列暂无待派节点')
+        if dispatch['unobserved']:print('尚无近期调度依据',dispatch['unobserved'],'项')
+        for reason,count in dispatch['waits'].items():
+            print('等待调度',count,'项，'+ADMISSION_ACTIONS[reason])
+        for vote,count in dispatch['pressure'].items():
+            label_text={'pressure_cpu':'CPU','pressure_memory':'内存','pressure_process':'进程'}[vote]
+            print('其中',count,'项等待容量时本前台记录到'+label_text+'压力')
     print('任务目录',len(v['catalog']),dict(Counter(x['ready'] for x in v['catalog'])))
     for name,plan in v.get('unstarted_development',{}).items():
         state='实施待启动' if plan['revision']==v['revision'] else '旧版实施未开始'
@@ -155,6 +165,8 @@ def status(a):
         if row.get('outcome'):print('  ',encode(row['outcome']))
         if row.get('supplement'):print('  已由同版补验',row['supplement'])
         if row['review_changes']:print('  分片建议复查',row['review_changes'])
+        for action,keys in admission_waits(v,row):
+            print(f'  {len(keys)} 项{action}。')
 
 def print_batches(plan):
     labels={'diagnose':'验收排错','verify':'集中验证','analyze':'确认不确定性','implement':'业务实施'}
