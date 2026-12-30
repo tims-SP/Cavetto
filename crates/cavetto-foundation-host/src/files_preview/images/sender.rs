@@ -100,7 +100,13 @@ impl Workspace {
         // Keep the selection counter synchronized when Board is unavailable.
         // An empty object grants no delivery action.
         payload["imageSharing"] = json!({});
-        if !self.image_controls_ready(IMAGES) {
+        // While Images is visible the destination can be offscreen. Observe
+        // its permission revision before admission, including a denied grant,
+        // so a revoke or regrant can retire the panel without a second click.
+        if payload["selected"].as_str().is_none()
+            || !self.image_controls_ready(IMAGES)
+            || !self.permits_projection(BOARD)
+        {
             self.retire_image_selection();
             return;
         }
@@ -117,6 +123,10 @@ impl Workspace {
         let Some(selected) = &mut sender.selection else {
             return;
         };
+        if payload["selected"] != selected.item {
+            sender.selection = None;
+            return;
+        }
         if selected.review.as_ref().is_some_and(|r| !r.current()) {
             selected.review = None;
             selected.notice = Some("changed");
@@ -132,6 +142,15 @@ impl Workspace {
             sharing["notice"] = json!(notice);
         }
         payload["imageSharing"] = sharing;
+    }
+
+    pub(crate) fn image_approval_expired(&self) -> bool {
+        self.home_files
+            .sender
+            .selection
+            .as_ref()
+            .and_then(|selected| selected.review.as_ref())
+            .is_some_and(|review| !review.current())
     }
 
     pub(super) fn sender_epoch(

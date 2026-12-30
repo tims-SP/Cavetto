@@ -100,6 +100,16 @@ impl Workspace {
         Ok(())
     }
 
+    pub(crate) fn image_removal_expired(&self) -> bool {
+        self.home_files
+            .gallery
+            .view
+            .as_ref()
+            .and_then(|view| view.opened.as_ref())
+            .and_then(|opened| opened.review.as_ref())
+            .is_some_and(|review| !review.current())
+    }
+
     pub(super) fn gallery_epoch(&self, intent: &ImageIntent) -> Option<&str> {
         let view = self.home_files.gallery.view.as_ref()?;
         if !view.recipient.current(self) {

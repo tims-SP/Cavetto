@@ -1325,7 +1325,7 @@ impl Workspace {
     /// Whether the host should keep observing provider work during idle turns.
     pub fn needs_poll(&self) -> bool {
         #[cfg(target_os = "linux")]
-        if self.remote.checking() { return true; }
+        if self.remote.checking() || self.image_approval_expired() || self.image_removal_expired() { return true; }
         #[cfg(target_os = "android")]
         if self.camera.is_some() {
             return true;
@@ -2136,6 +2136,14 @@ impl Workspace {
                 }
             }
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
+            #[cfg(target_os = "linux")]
+            if (owner == IMAGES && matches!(&action, Action::ImagesConfirmShare { .. } | Action::ImagesCancelShare { .. })
+                && self.image_approval_expired())
+                || (owner == BOARD && matches!(&action, Action::ConfirmBoardItemRemoval { .. } | Action::CancelBoardItemRemoval { .. })
+                    && self.image_removal_expired())
+            {
+                return self.publish(runtime);
+            }
             self.check_library_gesture(owner, first, &action)?;
             if let Action::TitleAnchor { id } = action {
                 if owner != READER || reading::article_index(&self.articles, &id).is_none() {
@@ -3189,7 +3197,7 @@ impl Workspace {
         // A decoder transition must never starve completion of a save.
         let changed = self.poll_video();
         #[cfg(target_os = "linux")]
-        let changed = remote_changed || changed;
+        let changed = remote_changed || changed || self.image_approval_expired() || self.image_removal_expired();
         #[cfg(target_os = "android")]
         let changed = self.poll_camera() || changed;
         let library = self.poll_library();
