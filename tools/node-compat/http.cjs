@@ -172,19 +172,30 @@ class OutgoingMessage extends Writable {
    return this;
  }
  appendHeader(name,value){
-   const previous=this.getHeader(name);
-   if(previous===undefined)return this.setHeader(name,value);
-   return this.setHeader(this.headers.get(name.toLowerCase()).name,[].concat(previous,value));
+   if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot append headers after they are sent to the client');
+   validateHeaderName(name);
+   const entry=this.headers.get(name.toLowerCase());
+   if(!entry)return this.setHeader(name,value);
+   // Take a snapshot before mutating an existing array, including when
+   // the caller appends the result of getHeader() back to itself.
+   const values=Array.isArray(value)?Array.prototype.slice.call(value):[value];
+   for(const field of values)checkField(this._validation,name,field);
+   if(!Array.isArray(entry.value))entry.value=[entry.value];
+   for(const field of values)entry.value.push(field);
+   return this;
  }
  setHeaders(fields){
    if(this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','headers already sent');
    if(!(fields instanceof Map || fields instanceof Headers))throw Object.assign(TypeError('Expected Headers or Map'),{code:'ERR_INVALID_ARG_TYPE'});
-   const cookies=[];
+   let cookies=null;
    for(const [key,value] of fields){
-     if(typeof key==='string'&&key.toLowerCase()==='set-cookie')cookies.push(...[].concat(value));
-     else this.setHeader(key,value);
+     if(key==='set-cookie'){
+       cookies??=[];
+       if(Array.isArray(value))cookies.push(...value);
+       else cookies.push(value);
+     }else this.setHeader(key,value);
    }
-   if(cookies.length){
+   if(cookies!==null){
      const raw=fields.raw?.()||{};
      const values=fields.getSetCookie?.()??raw[Object.keys(raw).find(k=>k.toLowerCase()==='set-cookie')]??cookies;
      this.setHeader('set-cookie',values);
