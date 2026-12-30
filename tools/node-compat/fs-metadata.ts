@@ -1,9 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
 
-export function statfsCounters(input: Record<string,string>, options?: {bigint?: boolean}) {
+export function statfsCounters(input: Record<string,string>, bigint: boolean) {
   return Object.fromEntries(Object.entries(input).map(([name,count]) =>
-    [name,options?.bigint ? BigInt(count) : Number(count)]));
+    [name,bigint ? BigInt(count) : Number(count)]));
 }
 
 export function numberInRange(value: unknown, label: string, max: number, min=0) {

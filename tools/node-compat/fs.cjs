@@ -115,22 +115,33 @@ function listing(root, entries, options, stack=false) {
   return new Dirent(metadata,parent,encoded(leaf,options));
  });
 }
+function missingEntry(error){
+ return error.code==='ENOENT'||error.code==='ENOTDIR';
+}
 async function statAsync(op,p,options){
- abort(options?.signal);
- try{
-   const metadata=await a(op,p,options?.bigint===true);
-   abort(options?.signal);
-   return Stats.fromMetadata(metadata,options);
- }catch(error){
-   if(op==='stat'&&options?.throwIfNoEntry===false&&error.code==='ENOENT')return undefined;
+ const path=name(p),signal=options?.signal;
+ abort(signal);
+ const bigint=options?.bigint===true;
+ // Only stat offers throwIfNoEntry for the callback and promise forms.
+ const optional=op==='stat'&&options?.throwIfNoEntry===false;
+ let metadata;
+ try{metadata=await namedAsync(op,path,bigint)}
+ catch(error){
+   if(optional&&missingEntry(error))return undefined;
    throw error;
  }
+ abort(signal);
+ return Stats.fromMetadata(metadata,{bigint});
 }
-function statOptions(run, options) {
- try {return Stats.fromMetadata(run(),options)} catch(e) {
-  if(options?.throwIfNoEntry===false && e.code==='ENOENT') return undefined;
-  throw e;
+function statPathSync(op,p,options){
+ const path=name(p),bigint=options?.bigint===true,optional=options?.throwIfNoEntry===false;
+ let metadata;
+ try{metadata=namedSync(op,path,bigint)}
+ catch(error){
+   if(optional&&missingEntry(error))return undefined;
+   throw error;
  }
+ return Stats.fromMetadata(metadata,{bigint});
 }
 const COPYFILE_EXCL=1;
 const COPYFILE_FICLONE_FORCE=4;
@@ -392,7 +403,10 @@ const fs={
  readlinkSync(path,options){assertEncoding(options);return pathResult(s('readlink',path),options)},
  chownSync(path,uid,gid){s('chown',name(path),...ownership(uid,gid))},
  lchownSync(path,uid,gid){s('lchown',name(path),...ownership(uid,gid))},
- statfsSync(p,o){return statfsCounters(s('statfs',p),o)},
+ statfsSync(p,o){
+  const path=name(p),bigint=o?.bigint===true;
+  return statfsCounters(namedSync('statfs',path),bigint);
+ },
  utimesSync(p,at,mt){s('utimes',p,timestamp(at),timestamp(mt))},
  lutimesSync(p,at,mt){s('lutimes',p,timestamp(at),timestamp(mt))},
  chmodSync(p,mode){s('chmod',p,permissions(mode))},
@@ -401,8 +415,8 @@ const fs={
  readFileSync(p,o){return output(s('read',p),o)},
  writeFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag??'w',creationMode(o?.mode,0o666)],toBytes(d,o))},
  appendFileSync(p,d,o){taskSync('fs.write',[name(p),o?.flag??'a',creationMode(o?.mode,0o666)],toBytes(d,o))},
- statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
- lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
+ statSync(p,o){return statPathSync('stat',p,o)},
+ lstatSync(p,o){return statPathSync('lstat',p,o)},
  mkdirSync(p,o){return s('mkdir',p,...mkdirOptions(o))??undefined},
  readdirSync(p,o){
   const options=directoryOptions(o),path=boundPath(p);
@@ -437,7 +451,10 @@ const promises={
  async readlink(path,options){assertEncoding(options);return pathResult(await a('readlink',path),options)},
  async chown(path,uid,gid){await a('chown',name(path),...ownership(uid,gid))},
  async lchown(path,uid,gid){await a('lchown',name(path),...ownership(uid,gid))},
- async statfs(p,o){return statfsCounters(await a('statfs',p),o)},
+ async statfs(p,o){
+  const path=name(p),bigint=o?.bigint===true;
+  return statfsCounters(await namedAsync('statfs',path),bigint);
+ },
  async utimes(p,at,mt){await a('utimes',p,timestamp(at),timestamp(mt))},
  async lutimes(p,at,mt){await a('lutimes',p,timestamp(at),timestamp(mt))},
  async chmod(p,mode){await a('chmod',p,permissions(mode))},

@@ -249,7 +249,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    stat(o){
      if(!this||typeof this!=='object'||!(#fd in this))return Promise.reject(Object.assign(
        Error('handle must be an instance of FileHandle'),{code:'ERR_INTERNAL_ASSERTION'}));
-     return this.#run('fstat',async fd=>Stats.fromMetadata(await call('stat',fd,[o?.bigint===true]),o))}
+     return this.#run('fstat',async fd=>{
+       const bigint=o?.bigint===true;
+       return Stats.fromMetadata(await call('stat',fd,[bigint]),{bigint});
+     });
+   }
    truncate(length=0){return this.#run('ftruncate',async fd=>{await call('truncate',fd,[lengthOption(length)])})}
    sync(){return this.#run('fsync',async fd=>{await call('sync',fd)})}
    datasync(){return this.#run('fdatasync',async fd=>{await call('datasync',fd)})}
@@ -372,12 +376,16 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      descriptor(fd);const times=[timestamp(at),timestamp(mt)];
      wrapVoid(()=>call('utimes',fd,times),cb);
    },
-   fstatSync(fd,o){return Stats.fromMetadata(standardStats(fd)??sync('stat',fd,[o?.bigint===true]),o)},
+   fstatSync(fd,o){
+     const bigint=o?.bigint===true;
+     return Stats.fromMetadata(standardStats(fd)??sync('stat',fd,[bigint]),{bigint});
+   },
    fstat(fd,o,cb){
-     if(typeof o==='function')cb=o;
+     if(typeof o==='function'){cb=o;o=undefined}
      const standard=standardStats(fd);
      if(!standard)id(fd);
-     wrap(()=> (standard?Promise.resolve(standard):call('stat',fd,[o?.bigint===true])).then(m=>Stats.fromMetadata(m,o)),cb);
+     const bigint=o?.bigint===true;
+     wrap(()=> (standard?Promise.resolve(standard):call('stat',fd,[bigint])).then(m=>Stats.fromMetadata(m,{bigint})),cb);
    },
    ftruncateSync(fd,n=0){sync('truncate',id(fd),[lengthOption(n)])},
    ftruncate(fd,n,cb){
