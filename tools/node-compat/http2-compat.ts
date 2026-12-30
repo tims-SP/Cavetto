@@ -30,6 +30,7 @@ type Http2Stream = Duplex & FileMethods & {
   sentTrailers?:Fields;
   sendTrailers(headers:Fields):void;
   additionalHeaders(fields:Fields):void;
+  readonly pushAllowed:boolean;
   pushStream(fields:Fields,callback:(err:Error|null,stream?:Http2Stream)=>void):void;
   pushResponse(fields:Fields,cb:PushCallback):void;
   setTimeout(ms:number, callback?:()=>void):void;
@@ -470,7 +471,11 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   stream.session=sessionFor(this,meta.connection,input.socket);
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
+  Object.defineProperty(stream,"pushAllowed",{get:()=>!stream.destroyed && !stream.closed &&
+    !stream.session.closed && !stream.session.destroyed && !!stream.session.remoteSettings.enablePush});
   stream.pushStream=(fields,callback)=>{
+    if (!stream.pushAllowed) throw error("ERR_HTTP2_PUSH_DISABLED","HTTP/2 client has disabled push streams");
+    if (meta.pushed) throw error("ERR_HTTP2_NESTED_PUSH","A push stream cannot initiate another push stream");
     stream.pushResponse(fields,(err,res)=>callback(err,res?.stream));
   };
   stream.pushResponse=(fields,cb)=>{

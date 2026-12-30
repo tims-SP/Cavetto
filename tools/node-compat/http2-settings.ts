@@ -127,6 +127,7 @@ export class SessionSettings {
   #localView: Settings | undefined;
   #remoteView: Settings | undefined;
   #initial = true;
+  #connectionWindow: number | undefined;
   #active: Pending | undefined;
   #queued: Pending[] = [];
 
@@ -156,6 +157,14 @@ export class SessionSettings {
     if (!Number.isInteger(size) || size < 0 || size > 0x7fffffff) {
       throw Object.assign(new RangeError("Invalid windowSize"), {code:"ERR_OUT_OF_RANGE"});
     }
+    if (this.owner.connecting) this.#connectionWindow = size;
+    else this.send("localWindowSize", size);
+  }
+
+  connected(): void {
+    if (this.#connectionWindow === undefined) return;
+    const size = this.#connectionWindow;
+    this.#connectionWindow = undefined;
     this.send("localWindowSize", size);
   }
 

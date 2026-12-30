@@ -164,7 +164,8 @@ class ClientSession extends EventEmitter {
       this.#transport=bindDuplex(socket,false,settings);
       this.#id=this.#transport.id;
       this.#transport.attach(this);
-      this.connecting=false;
+      // The supplied transport uses the same host Connected notification
+      // as TCP. Keep requests queued until h2 has written its preface.
       return;
     }
     if (options.rejectUnauthorized === false) throw failure("EACCES");
@@ -185,6 +186,7 @@ class ClientSession extends EventEmitter {
   }
   hostConnected() {
     this.connecting = false;
+    this.#settings.connected();
     for (const [stream, args] of this.#queue) this.submit(stream,...args);
     this.#queue.clear();
     this.emit("connect", this, this.socket);
