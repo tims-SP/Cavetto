@@ -122,7 +122,11 @@ fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
 fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>) -> [bool; 2] {
     let relative = |v| matches!(v, Some(LengthValue::Full | LengthValue::Percent(_)));
     let absolute = layout.position == Some(PositionProp::Absolute);
-    let pixel = |v| matches!(v, Some(LengthValue::Px(n)) if n.is_finite());
+    let pinned = |v| match v {
+        Some(LengthValue::Px(n) | LengthValue::Percent(n)) => n.is_finite(),
+        Some(LengthValue::Full) => true,
+        _ => false,
+    };
     let edges = [(layout.left, layout.right), (layout.top, layout.bottom)];
     let sizes = [
         (layout.width, layout.min_width, layout.max_width),
@@ -143,11 +147,11 @@ fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>
             Some(LengthValue::Px(_)) => true,
             Some(LengthValue::Full | LengthValue::Percent(_)) => parent[axis],
             Some(LengthValue::Auto) | None => {
-                // Rune pin() resolves opposite edges against the parent's
+                // Rune resolves pixel and fractional edges against the parent's
                 // padding box before measuring the child. Read the allocated
                 // frame so inset, padding and min/max rules are applied once.
                 let (start, end) = edges[axis];
-                grows || (absolute && parent[axis] && pixel(start) && pixel(end))
+                grows || (absolute && parent[axis] && pinned(start) && pinned(end))
             }
         }
     })

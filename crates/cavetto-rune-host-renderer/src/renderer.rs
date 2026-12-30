@@ -474,16 +474,22 @@ fn place(mut el: El, l: &LayoutProps) -> El {
             }
         };
         el = el.pin(px(l.left), px(l.top), px(l.right), px(l.bottom));
-        if let Some(LengthValue::Percent(n)) = l.left {
+        // Scene normalizes "100%" to Full for insets as well as sizes.
+        let fraction = |v| match v {
+            Some(LengthValue::Percent(n)) => Some(n),
+            Some(LengthValue::Full) => Some(1.),
+            _ => None,
+        };
+        if let Some(n) = fraction(l.left) {
             el = el.left_frac(n);
         }
-        if let Some(LengthValue::Percent(n)) = l.right {
+        if let Some(n) = fraction(l.right) {
             el = el.right_frac(n);
         }
-        if let Some(LengthValue::Percent(n)) = l.top {
+        if let Some(n) = fraction(l.top) {
             el = el.top_frac(n);
         }
-        if let Some(LengthValue::Percent(n)) = l.bottom {
+        if let Some(n) = fraction(l.bottom) {
             el = el.bottom_frac(n);
         }
     }
