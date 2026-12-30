@@ -152,10 +152,13 @@ export class Server extends EventEmitter {
       }
     } finally { this.#starting=false; }
     this.#ticket=ticket;
-    this.#pipeName=typeof ticket.address==="string"?ticket.address:undefined;
     route(ticket.id,frame=>{
+      if(this.#ticket!==ticket) return;
       switch(frame.event) {
         case "listening":
+          // Commit only a host-confirmed address, even if close() raced
+          // with the acknowledgement and suppresses the public event.
+          this.#pipeName=typeof ticket.address==="string"?ticket.address:undefined;
           if(!this.#closing) {
             this.#listening=true;
             listener=undefined;
