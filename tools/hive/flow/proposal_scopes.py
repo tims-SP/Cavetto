@@ -51,6 +51,13 @@ CORE = 'crates/cavetto-core/src/'
 INSTALL = CORE+'install/'
 NODE = 'tools/node-compat/'
 NODE_FORMAT = NODE+'util-format.ts'
+NODE_ENGINE = 'crates/cavetto-spidermonkey/src/'
+NODE_TASKS = NODE_ENGINE+'node_tasks.rs'
+NODE_FILES = NODE_ENGINE+'node_files.rs'
+WASI = NODE+'wasi.ts'
+WASI_PATH = NODE+'wasi-path.ts'
+WASI_POLL = NODE+'wasi-poll.ts'
+WASI_HOST = NODE_ENGINE+'node_tasks/wasi.rs'
 
 IMPLEMENTATION = (
     ('M1-SAVE', 'board.articles', '文章编辑前后的选择、撤权与重排，保留用户主动翻页，防止旧会话写入',
@@ -227,6 +234,14 @@ IMPLEMENTATION = (
      (NODE+'assert-error.ts', NODE+'assert-promises.ts', NODE+'assertions.ts')),
     ('M3-NODE', 'node.compression', '核对压缩选项、同步结果与异步回调的公开语义，保留现有字节上限、任务协议及可移植回退',
      (NODE+'zlib-native.cjs', NODE+'zlib.cjs', NODE+'codec-options.ts')),
+    ('M3-NODE', 'node.wasi_imports', '核对 Linux 原生 WASI 两套导入的内存增长、描述符重编号和权限收窄，保留实例隔离和现有错误码，不扩展 Web 能力',
+     (WASI,)),
+    ('M3-NODE', 'node.wasi_paths', '核对 Linux WASI 路径参数、双目录授权和打开后描述符的归属，保持预开放根、实际访问模式及权限只减不增',
+     (WASI_PATH,)),
+    ('M3-NODE', 'node.wasi_poll', '核对 Linux WASI 订阅和事件布局、时钟到期与普通文件就绪，保留单次等待、执行预算、中断和撤权边界，不忙等或假报成功',
+     (WASI_POLL,)),
+    ('M3-NODE', 'node.wasi_host', '核对 Linux WASI 已有目录操作在宿主的参数转换和目标身份，保留目录锚定、文件额度、链接限制和既有任务协议，不新增能力',
+     (WASI_HOST,)),
     ('M3-NODE', 'node.inspect', '核对 util.inspect 和 format 的深度、循环引用、属性读取与输出截断，保留用户自定义展示行为',
      (NODE_FORMAT,)),
     ('M1-PROFILE', 'profile.desktop', 'Windows 和 macOS 桌面发行与开发套件隔离，产物选择、失败清理、清单和文件一致',
@@ -340,6 +355,13 @@ PICKER_TURN = (('crates/cavetto-spidermonkey/src/picker.rs', 'fn direct_button('
 RELEASE_MODE = ('tools/package_core.py', 'if args.dev_kit or (args.release and args.target == "linux"):')
 
 NODE_MODULES = (NODE+'bootstrap.cjs', ('const modules = {', '};'))
+WASI_BOOT = (NODE+'bootstrap.cjs', ('Object.assign(modules, {', '});'))
+WASI_ENTRY = ((WASI, 'function rights('), (WASI, 'function setRights('),
+              (WASI, 'this.wasiImport[name] = (...args) => {'))
+WASI_DISPATCH = ((NODE_TASKS, 'let bound = op'), (NODE_TASKS, 'pub(super) fn file_path('),
+                 (NODE_TASKS, 'fn checked_components('))
+WASI_STATUS = (NODE_FILES, '"fs.fd.status" => {')
+WASI_CALLS = (WASI, 'const calls: Record<')
 
 CALLERS = {
     'video.desktop': (*VIDEO_TICK, (BUNDLED_APP, 'fn bind_video_output('),
@@ -862,6 +884,19 @@ CALLERS = {
                             (NODE+'util-functions.ts', 'export function deprecate('), (NODE+'argument-errors.ts', '')),
     'node.assertions': ((NODE+'assert-match.ts', ''), (NODE+'util-diff.ts', ''), (NODE+'argument-errors.ts', '')),
     'node.compression': (NODE_MODULES, (NODE+'argument-errors.ts', '')),
+    'node.wasi_imports': (WASI_BOOT, (WASI_PATH, 'const pathSignatures:'), (WASI_PATH, 'function close('),
+                          (WASI_PATH, 'function move('), (WASI_PATH, 'function invoke('),
+                          (WASI_POLL, ''), WASI_STATUS, (NODE_FILES, '"fs.fd.seek" => {')),
+    'node.wasi_paths': (*WASI_ENTRY, WASI_CALLS, (WASI_HOST, ''), *WASI_DISPATCH),
+    'node.wasi_poll': (*WASI_ENTRY, WASI_CALLS, (WASI, 'function transfer('), (WASI_PATH, 'function open('),
+                       WASI_STATUS, (NODE_FILES, 'fn get<R>(&self,'),
+                       (NODE_ENGINE+'spidermonkey.rs', 'let r = if req[0] == "wasi_clock_wait"'),
+                       (NODE_ENGINE+'spidermonkey/worker.rs', 'fn wait_wasi_clock('),
+                       (NODE_ENGINE+'spidermonkey/worker.rs', 'fn request(&self)')),
+    'node.wasi_host': ((WASI_PATH, ''), *WASI_DISPATCH, (NODE_TASKS, 'pub(super) fn virtual_path('),
+                       (NODE_TASKS, '"fs.chmod" | "fs.utimes" | "fs.lutimes" => {'),
+                       (NODE_FILES, 'struct WasiOpen {'), (NODE_FILES, 'pub(super) fn open('),
+                       (NODE_TASKS, 'pub(super) fn open_regular_mode(')),
     'node.inspect': ((NODE+'console.ts', '#print(sink:Sink,'), (NODE+'console-table.ts', 'function cell(')),
     'profile.desktop': ((DESKTOP+'bundled.rs', ''), (BUNDLED_APP, 'fn bundled_release('),
                         ('crates/cavetto-dev-host/Cargo.toml', ''), ('crates/cavetto-foundation-host/Cargo.toml', ''),
