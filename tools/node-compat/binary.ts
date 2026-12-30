@@ -208,7 +208,16 @@ function takeBytes(bytes: Uint8Array): Uint8Array {
   // An overridden slice can retain its output. Move the entire ordinary
   // backing store as Node does, and snapshot shared or non-movable data.
   const {buffer} = bytes;
-  if (transfer && types.isArrayBuffer(buffer)) return new Uint8Array(transfer.call(buffer));
+  if (transfer && types.isArrayBuffer(buffer)) {
+    let moved: ArrayBuffer;
+    try {
+      moved = transfer.call(buffer);
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      return new Uint8Array(bytes);
+    }
+    return new Uint8Array(moved);
+  }
   return new Uint8Array(bytes);
 }
 
