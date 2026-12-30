@@ -458,7 +458,7 @@ class ClientRequest extends OutgoingMessage {
    if(pooled&&socket instanceof net.Socket)socket._scope=requestScope;
    socket._httpMessage=this;
    const timeout=this.timeoutCb=()=>this.emit('timeout');
-   socket.on('timeout',timeout);
+   socket.once('timeout',timeout);
    if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
    const earlyClose=()=>this.destroy(error('ECONNRESET','socket hang up'));
    if(!pooled)socket.once('error',earlyError);
