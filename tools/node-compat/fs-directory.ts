@@ -98,38 +98,45 @@ export function orderedEntries<T extends RawEntry>(entries: T[], stack = false) 
     items.sort((a, b) => Buffer.compare(a.bytes, b.bytes)).map(({entry}) => entry));
 }
 
-type Entry={name:string|Uint8Array;prefix:string;file:boolean;directory:boolean;symlink:boolean;socket:boolean};
-type DirentLike={parentPath:string;name:string|Uint8Array;isDirectory():boolean};
-type Batch={path:string;items:(string|Uint8Array|number)[];cursor:number};
+type Path=string|Buffer;
+type Entry={name:Path;prefix:Path;file:boolean;directory:boolean;symlink:boolean;socket:boolean};
+type DirentLike={parentPath:Path;name:string|Uint8Array;isDirectory():boolean};
+type Batch={path:Path;prefix:string;items:(string|Uint8Array|number)[];cursor:number};
+type MakeEntry<T>=(path:Path,name:string|Uint8Array,type:number,prefix?:string)=>T;
+const rawKey=(name:string|Uint8Array)=>
+  (typeof name==="string"?Buffer.from(name):Buffer.from(name.buffer,name.byteOffset,name.byteLength)).toString("latin1");
 
 export class Dir<T extends DirentLike> {
-  readonly #path: string;
+  readonly #path: Path;
   readonly #batchSize:number;
   readonly #recursive:boolean;
   readonly #root:Batch;
   readonly #children=new Map<string,Batch>();
   readonly #queue:Batch[]=[];
-  readonly #makeEntry:(path:string,name:string|Uint8Array,type:number)=>T;
+  readonly #makeEntry:MakeEntry<T>;
+  readonly #subdirectories=new WeakMap<T,string>();
   #entries: T[] | undefined=[];
   #cursor = 0;
   #operations: (() => void)[] | undefined;
 
-  constructor(path:string,entries:Entry[],options:{bufferSize?:number;recursive?:boolean},
-    makeEntry:(path:string,name:string|Uint8Array,type:number)=>T) {
+  constructor(path:Path,entries:Entry[],options:{bufferSize?:number;recursive?:boolean},
+    makeEntry:MakeEntry<T>) {
     if(path===undefined)throw Object.assign(new TypeError('The "handle" argument must be specified'),{code:"ERR_MISSING_ARGS"});
     this.#path=path;
     this.#makeEntry=makeEntry;
     this.#batchSize=options.bufferSize??32;
     this.#recursive=options.recursive===true;
-    this.#root={path,items:[],cursor:0};
+    this.#root={path,prefix:"",items:[],cursor:0};
     // Keep the Rust snapshot and its aggregate byte and entry limits. Split
     // the snapshot into the per-directory batches used by Node's Dir reader.
     for(const e of entries) {
       let batch=this.#root;
       if(e.prefix) {
-        const parent=posix.join(path,e.prefix);
-        batch=this.#children.get(parent)??{path:parent,items:[],cursor:0};
-        this.#children.set(parent,batch);
+        // A printable path can lose bytes. Key the snapshot by the original
+        // names and defer choosing its public spelling until the parent is read.
+        const prefix=rawKey(e.prefix);
+        batch=this.#children.get(prefix)??{path,prefix,items:[],cursor:0};
+        this.#children.set(prefix,batch);
       }
       batch.items.push(e.name,e.file?1:e.directory?2:e.symlink?3:e.socket?5:0);
     }
@@ -192,7 +199,10 @@ export class Dir<T extends DirentLike> {
     process.nextTick(callback,null);
   }
 
-  processReadResult(path:string,result:readonly (string|Uint8Array|number)[]) {
+  processReadResult(path:Path,result:readonly (string|Uint8Array|number)[]) {
+    this.#append(path,result);
+  }
+  #append(path:Path,result:readonly (string|Uint8Array|number)[],prefix?:string) {
     if(!this.#entries) throw closed();
     const entries=this.#entries;
     const start=entries.length;
@@ -200,7 +210,12 @@ export class Dir<T extends DirentLike> {
       for(let i=0;i<result.length;i+=2) {
         const name=result[i],kind=result[i+1];
         if(name===undefined||typeof name==="number"||typeof kind!=="number") throw new TypeError("Invalid directory record");
-        entries.push(this.#makeEntry(path,name,kind));
+        const entry=this.#makeEntry(path,name,kind,prefix);
+        if(this.#recursive&&prefix!==undefined&&entry.isDirectory()) {
+          const key=rawKey(name);
+          this.#subdirectories.set(entry,prefix?prefix+"/"+key:key);
+        }
+        entries.push(entry);
       }
     } catch(error) {
       entries.length=start;
@@ -209,11 +224,16 @@ export class Dir<T extends DirentLike> {
   }
   readSyncRecursive(dirent:T) {
     if(!this.#entries) throw closed();
+    if(typeof dirent.parentPath!=="string")throw invalidType("path","string",dirent.parentPath);
     if(typeof dirent.name!=="string")throw invalidType("path","string",dirent.name);
     const path=posix.join(dirent.parentPath,dirent.name);
-    const batch=this.#children.get(path);
+    const key=this.#subdirectories.get(dirent)??
+      (typeof this.#path==="string"?rawKey(posix.relative(this.#path,path)):undefined);
+    if(key===undefined)return;
+    const batch=this.#children.get(key);
     if(batch) {
-      this.#children.delete(path);
+      this.#children.delete(key);
+      batch.path=path;
       this.#queue.push(batch);
     }
   }
@@ -222,7 +242,7 @@ export class Dir<T extends DirentLike> {
     if(end===batch.cursor) return false;
     const result=batch.items.slice(batch.cursor,end);
     batch.cursor=end;
-    this.processReadResult(batch.path,result);
+    this.#append(batch.path,result,batch.prefix);
     return true;
   }
   #prepare() {
