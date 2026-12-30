@@ -11,6 +11,14 @@ from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATIO
 # that owner another disjoint interval, e.g. its Solid handlers and their UI.
 # Unnamed Rust test modules are never editable.
 REGIONS = {
+    'paint.renderer': (RUNE + 'renderer.rs', (
+        ('tree', None),
+        (None, '#[cfg(test)]\nmod message_scroll_tests;'),
+        ('tree', 'mod rounded_clip;'),
+        ('style', 'fn apply_layout(mut el: El, l: &LayoutProps) -> El {'),
+        ('tree', 'fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) -> El {'),
+        (None, '#[cfg(all(test, not(target_family = "wasm")))]\n#[test]\nfn numeric_labels_reach_role_queries() {'),
+    )),
     'workspace.desktop': (DESK, (
         ('scan', None),
         ('resource', '/// An internal action whose IDs come from the Workspace\'s trusted request.'),
@@ -58,6 +66,8 @@ PARENTS = {f'{key}.{name}': key for key, (_, marks) in REGIONS.items() for name,
 
 
 GOALS = {
+    'paint.renderer.tree': '不同节点类型的绘制、滚动裁剪、命中和激活保持一致，避免投影节点重复接收输入',
+    'paint.renderer.style': '布局与视觉样式在缩放、嵌套变形和折叠时保持真实绘制与点击坐标一致',
     'workspace.desktop.scan': '目录扫描、迟到结果和子进程关闭重开只更新当前可见工作空间，保留扫描失败退避',
     'workspace.desktop.resource': '资源复核、确认、取消和轮询绑定当前挂载目标与请求，禁止跨代交付或复用许可',
     'profile.linux.package': '构建、暂存和组装可移植包与 Debian 包时只发布本次核验的发行文件，隔离开发套件',
@@ -78,6 +88,10 @@ FILES = APP + 'file-manager.tsx'
 MOTION = RUNE + 'motion.rs'
 DOMAIN = 'crates/cavetto-motion/src/domain.rs'
 REFERENCES = {
+    'paint.renderer.tree': ((RUNE + 'renderer.rs', 'fn subtree_transform('),
+                            (RUNE + 'renderer/rounded_clip.rs', 'fn clip_masks('),
+                            (RUNE + 'renderer/custom_paint.rs', 'fn element(')),
+    'paint.renderer.style': ((RUNE + 'renderer.rs', 'fn element('),),
     'workspace.desktop.scan': ((DESK, 'fn resource_action('),
                                (BUNDLED+'workspace.rs', 'fn take_desktop_request(')),
     'workspace.desktop.resource': ((DESK, 'fn finish_dispatch('), (DESK, 'struct Desktop {'),
