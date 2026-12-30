@@ -167,5 +167,11 @@ export function attachCluster(emitter: EventEmitter, launchId: number): void {
     target.connected = false;
   };
   graceful.set(target,()=>{voluntary=true;disconnect("disconnect");});
-  target.disconnect=()=>disconnect(launchId===0?"disconnect":"forced");
+  target.disconnect=()=>{
+    if(!connected){
+      target.emit("error",Object.assign(new Error("IPC channel is already disconnected"),{code:"ERR_IPC_DISCONNECTED"}));
+      return;
+    }
+    disconnect(launchId===0?"disconnect":"forced");
+  };
 }
