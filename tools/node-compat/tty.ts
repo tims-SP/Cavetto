@@ -68,6 +68,13 @@ export class WriteStream extends Writable {
       catch (error) { done(error instanceof Error ? error : new Error(String(error))); return; }
       done();
     };
+    this._writev = (chunks, done) => {
+      try {
+        for (const {chunk} of chunks) output(chunk);
+      } catch (error) { done(error instanceof Error ? error : new Error(String(error))); return; }
+      done();
+    };
+    this._final = done => done();
     this.fd = fd;
   }
   getWindowSize(this:{columns:number;rows:number}) { return [this.columns,this.rows]; }
