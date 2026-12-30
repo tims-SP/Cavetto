@@ -117,10 +117,12 @@ class AsyncResource {
   #destroyed = false;
   static {
     executionAsyncId = function executionAsyncId() {
-      return snapshot().get(currentResource)?.#id ?? 1;
+      const current = snapshot().get(currentResource);
+      return current == null ? 1 : current.#id;
     };
     triggerAsyncId = function triggerAsyncId() {
-      return snapshot().get(currentResource)?.#trigger ?? 0;
+      const current = snapshot().get(currentResource);
+      return current == null ? 0 : current.#trigger;
     };
   }
   constructor(type, options = Object.create(null)) {
