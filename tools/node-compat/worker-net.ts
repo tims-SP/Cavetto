@@ -4,7 +4,7 @@
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
-import {command,route,forget,reference,BoundSocket,consume,copy} from "./child-net-channel.ts";
+import {command,route,forget,reference,BoundSocket,listenBound,copy} from "./child-net-channel.ts";
 import {chunkLimit,type Address,type NetReply,type Ticket} from "./thread-net-protocol.ts";
 export {BoundSocket};
 export {isIP,isIPv4,isIPv6} from "./net-address.ts";
@@ -97,27 +97,38 @@ type Listener=(socket:Socket)=>void;
 export class Server extends EventEmitter {
   #ticket:Ticket|undefined;
   #listening=false;
+  #starting=false;
   #ref=true;
   readonly #options:Options;
   constructor(options:Options|Listener={},listener?:Listener) {
     super();
     if(typeof options==="function") {listener=options;options={};}
-    this.#options=options;
-    if(listener) this.on("connection",listener);
+    // Snapshot user getters before adopting any reservation or connection.
+    this.#options={...options};
+    if(typeof listener==="function") this.on("connection",listener);
   }
   listen(handle:BoundSocket,listener?:()=>void) {
-    if(this.#ticket) throw Object.assign(Error("Server already listening"),{code:"ERR_SERVER_ALREADY_LISTEN"});
+    if(this.#ticket || this.#starting) throw Object.assign(Error("Server already listening"),{code:"ERR_SERVER_ALREADY_LISTEN"});
     if(!(handle instanceof BoundSocket)) throw Object.assign(Error("Expected transferred BoundSocket"),{code:"EACCES"});
-    const ticket=consume(handle);
     const allowHalfOpen=!!this.#options.allowHalfOpen;
+    const pauseOnConnect=!!this.#options.pauseOnConnect;
+    this.#starting=true;
+    let ticket: Ticket;
+    try {
+      if(listener) this.once("listening",listener);
+      try { ticket=listenBound(handle); }
+      catch (error) {
+        if(listener) this.off("listening",listener);
+        throw error;
+      }
+    } finally { this.#starting=false; }
     this.#ticket=ticket;
-    if(listener) this.once("listening",listener);
     route(ticket.id,frame=>{
       switch(frame.event) {
         case "listening":this.#listening=true;this.emit("listening");break;
         case "connection": {
           const socket=new Socket(accepted,frame,allowHalfOpen);
-          if(this.#options.pauseOnConnect) socket.pause();
+          if(pauseOnConnect) socket.pause();
           if(!this.emit("connection",socket)) socket.destroy();
           else if(!socket.destroyed&&!socket.isPaused()) socket.read(0);
           break;
@@ -131,8 +142,10 @@ export class Server extends EventEmitter {
           break;
       }
     });
-    command({kind:"net",id:ticket.id,op:"listen"});
-    if(!this.#ref) reference(ticket.id,false);
+    if(!this.#ref) {
+      try { reference(ticket.id,false); }
+      catch (error) { this.#ref=true; throw error; }
+    }
     return this;
   }
   get listening(){return this.#listening;}
@@ -147,7 +160,7 @@ export class Server extends EventEmitter {
     command({kind:"net",id:this.#ticket.id,op:"close"});
     return this;
   }
-  ref(){this.#ref=true;if(this.#ticket) reference(this.#ticket.id,true);return this;}
-  unref(){this.#ref=false;if(this.#ticket) reference(this.#ticket.id,false);return this;}
+  ref(){if(this.#ticket) reference(this.#ticket.id,true);this.#ref=true;return this;}
+  unref(){if(this.#ticket) reference(this.#ticket.id,false);this.#ref=false;return this;}
 }
 export function createServer(options?:Options|Listener,listener?:Listener){return new Server(options,listener);}

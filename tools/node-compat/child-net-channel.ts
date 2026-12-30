@@ -34,8 +34,8 @@ export function forget(id:number) {receivers.delete(id);}
 export function reference(id:number,referenced:boolean) {
   const target=receivers.get(id);
   if(!target || target.referenced===referenced) return;
-  target.referenced=referenced;
   send({kind:"net",op:referenced?"ref":"unref",id});
+  target.referenced=referenced;
 }
 export function netBusy() {
   for(const entry of receivers.values()) if(entry.referenced) return true;
@@ -110,10 +110,22 @@ function live(handle:BoundSocket) {
     {code:"ERR_SOCKET_HANDLE_ADOPTED"});
   return ticket;
 }
-export function consume(handle:BoundSocket) {
+function consume(handle:BoundSocket) {
   const ticket=live(handle);
   cleanup.unregister(handle);
   held.delete(handle);
+  return ticket;
+}
+export function listenBound(handle:BoundSocket) {
+  // Reserve against reentrant adoption, then commit only after admission.
+  // No service reply can run until this synchronous send returns.
+  const ticket=consume(handle);
+  try { send({kind:"net",id:ticket.id,op:"listen"}); }
+  catch (error) {
+    held.set(handle,ticket);
+    cleanup.register(handle,ticket,handle);
+    throw error;
+  }
   return ticket;
 }
 export function copy(address:Address) {
