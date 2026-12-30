@@ -40,10 +40,12 @@ class ModuleHooks {
     this.resolve=resolve;
     this.load=load;
     this[hookId]=Symbol("module-hook-"+serial++);
+    if(resolve || load)registry.push(this);
     Object.freeze(this);
   }
   deregister(){
-    const index=registry.indexOf(this);
+    const id=this[hookId];
+    const index=registry.findIndex(entry=>entry[hookId]===id);
     if(index>=0)registry.splice(index,1);
   }
 }
@@ -54,9 +56,7 @@ export function registerHooks(hooks:Hooks) {
   const {resolve,load}=hooks;
   if(resolve && typeof resolve!=="function")throw invalidType("hooks.resolve","function",resolve);
   if(load && typeof load!=="function")throw invalidType("hooks.load","function",load);
-  const entry=new ModuleHooks(resolve,load);
-  registry.push(entry);
-  return entry;
+  return new ModuleHooks(resolve,load);
 }
 
 Object.defineProperty(registerHooks,"name",{value:"registerHooks",configurable:true});
