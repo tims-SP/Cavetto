@@ -590,7 +590,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  function streamHandle(owner,p,o,flags){
    const existing=o.fd,custom=o.fs;
-   owner.options={autoClose:o.autoClose,flush:flags==='w'&&o.flush===true};
+   owner.options={autoClose:o.autoClose};
    owner.io=custom||fs;
    // O_RDONLY is zero. A WriteStream must never promote it to O_TRUNC.
    owner.flags=o.flags===undefined?flags:o.flags;
@@ -636,11 +636,11 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      },reject);
    }));
  }
- async function closeStream(owner,o){
+ async function closeStream(owner){
    try{await owner.opening}catch{return}
    if(owner.fd==null){ownedDescriptors.delete(owner);return}
    try{
-     if(o.flush){
+     if(owner instanceof WriteStream&&owner.flush){
        if(owner.handle)await owner.handle.sync();
        else await invoke(owner.io,'fsync',owner.fd);
      }
@@ -727,7 +727,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    // until its outstanding read or write settles, even after cancellation.
    const pending=streamIO.get(this);
    Promise.resolve().then(()=>pending??this.opening).catch(ioError=>{error||=ioError})
-     .then(()=>closeStream(this,this.options))
+     .then(()=>closeStream(this))
      .then(()=>done(error),closeError=>done(error||closeError));
  }
  ReadStream.prototype._destroy=destroyStream;
@@ -739,7 +739,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(!(this instanceof WriteStream))return new WriteStream(p,o);
      o=streamOptions(o,false);
      Writable.call(this,{highWaterMark:o.highWaterMark??65536,autoDestroy:o.autoClose!==false,emitClose:o.emitClose!==false,defaultEncoding:o.encoding,signal:o.signal});
-     this.fd=null;this.bytesWritten=0;this.position=o.start===undefined?null:offset(o.start,'start');
+     this.fd=null;this.bytesWritten=0;this.flush=o.flush??false;
+     this.pos=o.start===undefined?undefined:offset(o.start,'start');
+     this.position=this.pos??null;
      this.opening=streamHandle(this,p,o,'w');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(WriteStream.prototype,Writable.prototype);
@@ -747,13 +749,19 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    // Keep a private view over each chunk. Short writes must advance over
    // the same bytes used for the request size, even with a Buffer subclass.
    const chunks=[];
+   let position=owner.pos,total=0;
    for(const item of input){
      const bytes=view(vector?item.chunk:item);
      if(bytes.length)chunks.push(bytes);
+     total+=bytes.length;
    }
+   // pos reserves the submitted range. A partial write only consumes
+   // bytes within that range, regardless of changes to the public pos.
+   if(position!==undefined)owner.pos=position+total;
    const handle=await owner.opening;
    const io=owner.io;
-   const method=!handle&&((vector&&io.writev)||!io.write)?'writev':'write';
+   const useVector=handle?vector:(vector&&io.writev)||!io.write;
+   const method=useVector?'writev':'write';
    let index=0,retries=0;
    while(index<chunks.length){
      if(owner.destroyed)throw streamDestroyed(method);
@@ -761,8 +769,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      let requested=size;
      let written;
      try{
-       if(handle)written=(await handle.write(chunk,0,size,owner.position)).bytesWritten;
-       else if(method==='writev'){
+       if(useVector){
          const batch=[];
          let left=MAX;
          for(let i=index;i<chunks.length;i++){
@@ -772,8 +779,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
            if(left<=0)break;
          }
          requested=MAX-left;
-         written=await invoke(io,'writev',owner.fd,batch,owner.position);
-       }else written=await invoke(io,'write',owner.fd,chunk,0,size,owner.position);
+         written=handle?(await handle.writev(batch,position)).bytesWritten:
+           await invoke(io,'writev',owner.fd,batch,position);
+       }else written=handle?(await handle.write(chunk,0,size,position)).bytesWritten:
+         await invoke(io,'write',owner.fd,chunk,0,size,position);
      }catch(error){
        if(error?.code!=='EAGAIN')throw error;
        written=0;
@@ -782,7 +791,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      retries=checkStreamWrite(method,owner.destroyed,written,requested,retries);
      if(!written)continue;
      owner.bytesWritten+=written;
-     if(owner.position!==null)owner.position+=written;
+     if(position!==undefined){
+       position+=written;
+       owner.position=position;
+     }
      while(index<chunks.length&&written>=chunks[index].length)written-=chunks[index++].length;
      if(written&&index<chunks.length)chunks[index]=chunks[index].subarray(written);
    }
