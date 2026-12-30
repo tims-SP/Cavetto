@@ -306,6 +306,11 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, timerW
   }
   function turn(send, timeout, expiresAt, devTurn = false) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
+    // A nested provider can also be asked for state by its workspace.
+    // Never replace a Node turn's receiver while it awaits a capability.
+    if (clock && worker.onmessage && worker.onmessage !== afterTurn) {
+      return Promise.reject(Error("SpiderMonkey Worker turn already in progress"));
+    }
     const now = performance.now();
     const turnDeadline = Math.min(now + timeout, Number.isFinite(expiresAt) ? expiresAt : Infinity);
     if (now >= turnDeadline) return Promise.reject(new Error("Worker command expired in the queue"));
@@ -550,8 +555,14 @@ export class SpiderMonkeyWorker {
         if (!await this.#recover(owner, error)) throw error;
         this.#send({type:"provider_stopped"});
       });
-      if (turn) this.#emit(turn);
-    }).catch(error => { if (!this.#closing) this.onerror(error); });
+      if (turn && owner === this.#vm) this.#emit(turn);
+    }).catch(error => {
+      if (this.#closing || owner !== this.#vm) return;
+      // A failed asynchronous publication must not create a stream of
+      // further timer turns against an uncommitted scene.
+      owner.enableTimers?.(false);
+      this.onerror(error);
+    });
   }
 
   async #recover(owner, error) {
