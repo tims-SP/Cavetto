@@ -4,7 +4,9 @@ import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { readArgs } from "./fs-read-args.cjs";
 import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
-import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
+import {
+  MAX, checkStreamWrite, fail, gatherBytes, pos, readvBuf, scatter, streamDestroyed, toBytes, writeArgs,
+} from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
 let retire: (ticket:FileTicket)=>void;
@@ -423,12 +425,18 @@ export class WriteStream extends Writable {
 
   async #write(chunk:Buffer) {
     const length = chunk.length;
-    let offset = 0;
+    let offset = 0, retries = 0;
     while (offset < length) {
-      if (this.destroyed) throw makeError("ERR_STREAM_DESTROYED");
+      if (this.destroyed) throw streamDestroyed("write");
       const count = Math.min(fileChunk,length-offset);
-      const {bytesWritten} = await this.#handle.write(chunk,offset,count,this.#position);
-      if (!bytesWritten) throw makeError("EIO","File write made no progress");
+      let bytesWritten = 0;
+      try {
+        ({bytesWritten} = await this.#handle.write(chunk,offset,count,this.#position));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== "EAGAIN") throw error;
+      }
+      retries = checkStreamWrite("write",this.destroyed,bytesWritten,count,retries);
+      if (!bytesWritten) continue;
       offset += bytesWritten;
       this.#written += bytesWritten;
       if (this.#position !== null) this.#position += bytesWritten;
