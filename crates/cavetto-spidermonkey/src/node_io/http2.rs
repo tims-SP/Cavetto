@@ -52,15 +52,28 @@ fn field(pair: &Value) -> Result<(hyper::header::HeaderName, hyper::header::Head
     Ok((name, value))
 }
 
+struct RequestControl {
+    cancel: oneshot::Sender<Reason>,
+    cancel_push: watch::Sender<u32>,
+    upload: Option<oneshot::Sender<Value>>,
+}
+
+struct RequestInput {
+    request: Value,
+    deferred: Option<oneshot::Receiver<Value>>,
+    cancelled_push: watch::Receiver<u32>,
+}
+
 async fn fetch(
     marks: Marks,
     sender: client::SendRequest<Bytes>,
     mut peer_settings: watch::Receiver<bool>,
-    request: Value,
-    deferred: Option<oneshot::Receiver<Value>>,
-    (emitter, socket): (Emitter, u64),
+    input: RequestInput,
+    emitter: Emitter,
+    socket: u64,
     opened: &mut Option<h2::SendStream<Bytes>>,
 ) -> Result<Value> {
+    let RequestInput { request, deferred, mut cancelled_push } = input;
     let request_id = request["id"].clone();
     let method = request["method"].as_str().context("missing method")?;
     let url = request["url"].as_str().context("missing URL")?;
@@ -160,7 +173,8 @@ async fn fetch(
                         // The success headers open extended CONNECT. Publish
                         // them now so a client can wait for the response
                         // before ending its bounded request body.
-                        let read = finish(head, promises, &marks, &emitter, socket, &request_id);
+                        let read = finish(head, promises, &marks, &emitter, socket,
+                            &request_id, &mut cancelled_push);
                         tokio::pin!(read);
                         return tokio::select! {
                             biased;
@@ -192,7 +206,7 @@ async fn fetch(
             receive.await?
         }
     };
-    finish(response, promises, &marks, &emitter, socket, &request_id).await
+    finish(response, promises, &marks, &emitter, socket, &request_id, &mut cancelled_push).await
 }
 
 // Every promised stream published to JS needs exactly one terminal event.
@@ -220,6 +234,7 @@ async fn finish(
     emitter: &Emitter,
     socket: u64,
     request_id: &Value,
+    cancelled_push: &mut watch::Receiver<u32>,
 ) -> Result<Value> {
     let pushed = async {
         let mut count = 0;
@@ -239,17 +254,28 @@ async fn finish(
             let key = json!(-(i64::from(id)));
             emitter.send(Event::Http2(
                 socket,
-                json!([key,{"promised":headers,"sensitive":marks.take(id,Kind::Request,req.headers())}]),
+                json!([key,{"promised":headers,"parent":request_id,
+                    "sensitive":marks.take(id,Kind::Request,req.headers())}]),
                 None,
             ));
             let mut completion = PushCompletion { emitter, socket, key, result: None };
-            let value = match result.await {
-                Ok(response) => deliver(response, marks, emitter, socket, &completion.key)
-                    .await
-                    .unwrap_or_else(stream_error),
-                Err(e) => stream_error(e.into()),
+            // Only one push per parent is published at a time. Its nonzero
+            // h2 ID is never reused, so a late notice cannot stop a sibling.
+            // PushedResponseFuture and RecvStream have no send_reset handle.
+            // Drop whichever receive is pending and let h2 release its state.
+            let receive = async {
+                match result.await {
+                    Ok(response) => deliver(response, marks, emitter, socket, &completion.key)
+                        .await
+                        .unwrap_or_else(stream_error),
+                    Err(e) => stream_error(e.into()),
+                }
             };
-            completion.result = Some(value);
+            completion.result = tokio::select! {
+                biased;
+                _ = cancelled_push.wait_for(|stopped| *stopped == id) => None,
+                value = receive => Some(value),
+            };
         }
         Ok::<_, anyhow::Error>(())
     };
@@ -386,8 +412,7 @@ pub(super) async fn drive(
     let mut pings = node_hpack::ping::Pings::new(connection.ping_pong(), capture);
     emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
     let mut active = FuturesUnordered::new();
-    let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
-    let mut cancellations = HashMap::<u64, oneshot::Sender<Reason>>::new();
+    let mut controls = HashMap::<u64, RequestControl>::new();
     // A clean GOAWAY can finish the connection before the per-stream
     // tasks publish their already received response frames. Drain those
     // tasks before Resource::drop announces the transport close.
@@ -423,27 +448,33 @@ pub(super) async fn drive(
                 }
                 Some(Command::Http2(request, None)) => {
                     let id = request["id"].as_u64().context("missing stream id")?;
-                    if request["cancel"] == true {
-                        if let Some(stop) = cancellations.remove(&id) {
+                    if let Some(push) = request.get("cancelPush") {
+                        let push_id = push.as_u64().and_then(|n| u32::try_from(n).ok());
+                        if let (Some(control), Some(push_id)) = (controls.get(&id), push_id) {
+                            let _ = control.cancel_push.send(push_id);
+                        }
+                    } else if request["cancel"] == true {
+                        if let Some(control) = controls.remove(&id) {
                             let reason = request["rstCode"].as_u64()
                                 .and_then(|n| u32::try_from(n).ok())
                                 .map(Reason::from)
                                 .unwrap_or(Reason::CANCEL);
-                            let _ = stop.send(reason);
+                            let _ = control.cancel.send(reason);
                         }
-                    } else if let Some(tx) = uploads.remove(&id) {
+                    } else if let Some(tx) = controls.get_mut(&id).and_then(|c| c.upload.take()) {
                         let _ = tx.send(request);
                     }
                 }
                 Some(Command::Http2(request, Some(permit))) => {
                     let id=request["id"].as_u64().context("missing stream id")?;
-                    let deferred=if request["deferred"]==true {
-                        let (tx,rx)=oneshot::channel();
-                        uploads.insert(id,tx);
-                        Some(rx)
-                    } else { None };
+                    let (upload, deferred) = if request["deferred"] == true {
+                        let (tx, rx) = oneshot::channel();
+                        (Some(tx), Some(rx))
+                    } else { (None, None) };
                     let (cancel, stop) = oneshot::channel();
-                    cancellations.insert(id, cancel);
+                    let (cancel_push, cancelled_push) = watch::channel(0);
+                    controls.insert(id, RequestControl { cancel, cancel_push, upload });
+                    let input = RequestInput { request, deferred, cancelled_push };
                     let sender = sender.clone();
                     let peer_settings = peer_settings.clone();
                     let marks = marks.clone();
@@ -452,8 +483,8 @@ pub(super) async fn drive(
                         let mut opened = None;
                         let result = {
                             let exchange = tokio::time::timeout(Duration::from_secs(15),
-                                fetch(marks, sender, peer_settings, request, deferred,
-                                    (emitter, socket), &mut opened));
+                                fetch(marks, sender, peer_settings, input,
+                                    emitter, socket, &mut opened));
                             tokio::select! {
                                 biased;
                                 reason = stop => Err(reason.unwrap_or(Reason::CANCEL)),
@@ -483,8 +514,7 @@ pub(super) async fn drive(
             },
             Some(result) = active.next(), if !active.is_empty() => {
                 let (id,value,permit) = result;
-                uploads.remove(&id);
-                cancellations.remove(&id);
+                controls.remove(&id);
                 emitter.send(Event::Http2(socket, json!([id,value]), Some(permit)));
             }
         }
