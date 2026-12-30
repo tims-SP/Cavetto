@@ -37,7 +37,8 @@ export function validStorage(release) {
 
 function sameRelease(a, b) {
   return a === b || Boolean(a && b && a.slot === b.slot && a.version === b.version &&
-    a.digest === b.digest && a.epoch === b.epoch && a.storage === b.storage && a.token === b.token);
+    a.digest === b.digest && a.epoch === b.epoch && a.storage === b.storage && a.picker === b.picker &&
+    a.confirmedEpoch === b.confirmedEpoch && a.token === b.token);
 }
 
 function identity(record, release) {
@@ -92,6 +93,7 @@ export async function appStorage(store, record, info, signal) {
       row.publisher === publisher && row.installation === installation &&
       (row.enabled === undefined || row.enabled === true) &&
       JSON.stringify(row.retained) === JSON.stringify(record.retained) &&
+      JSON.stringify(row.previous) === JSON.stringify(record.previous) &&
       JSON.stringify(row.publicKey) === JSON.stringify(record.publicKey) &&
       row.highest === record.highest && row.digest === record.digest &&
       row.state === (candidate ? "activating" : "stable") &&
@@ -138,6 +140,16 @@ export async function appStorage(store, record, info, signal) {
     }
   }
 
+  async function stageCopy(target) {
+    if (!await current() || pending || stopped()) throw Error("Storage session retired");
+    retired = true;
+    // Even unchanged values may no longer fit when the new epoch has more digits.
+    const data = {...identity(record, target), values};
+    if (exceeds(data, maxBusiness)) throw Error("Private app data exceeds storage limit");
+    await store.writeBusiness(id, installation, target.slot, data, maxBusiness);
+    signal.throwIfAborted();
+  }
+
   return {
     invoke,
     async close() {
@@ -145,12 +157,24 @@ export async function appStorage(store, record, info, signal) {
       await pending;
     },
     async stage() {
-      if (!candidate || !await current() || pending || stopped()) throw Error("Trial storage retired");
-      retired = true;
-      // Even unchanged values may no longer fit when the new epoch has more digits.
-      const data = {...snapshot, values};
-      if (exceeds(data, maxBusiness)) throw Error("Private app data exceeds storage limit");
-      await save(data);
+      if (!candidate) throw Error("Trial storage retired");
+      await stageCopy(candidate);
+    },
+    // Host-only. Copy the current values, never the previous app's stale
+    // private slot. The restored app receives no access until a new review.
+    async stageRollback(target) {
+      const prior = record.previous;
+      if (candidate || !prior || prior.installation !== installation || record.cleanup || record.retained ||
+          prior.slot !== (active.slot === "a" ? "b" : "a") || target.slot !== prior.slot ||
+          target.version !== prior.version || target.digest !== prior.digest ||
+          !Number.isSafeInteger(target.epoch) || target.epoch < 1 ||
+          target.epoch === active.epoch || target.epoch === prior.epoch ||
+          !["denied", "not_requested"].includes(target.storage) || target.picker !== "denied") {
+        throw Error("Invalid rollback storage target");
+      }
+      await stageCopy(target);
+      const staged = await readValues(store, {...record, active:target});
+      if (JSON.stringify(staged) !== JSON.stringify(values)) throw Error("Rollback copy changed");
       signal.throwIfAborted();
     },
   };

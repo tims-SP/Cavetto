@@ -51,6 +51,11 @@ function pickerNotice(capabilities, available, granted = false) {
     : "Feed requests (file.picker) are blocked. To allow them, use Settings → Privacy & security → Feed requests.";
 }
 
+function validConfirmation(release) {
+  return version(release.epoch) && version(release.revision) && version(release.frame) &&
+    (release.confirmedEpoch === undefined || (version(release.confirmedEpoch) && release.confirmedEpoch !== release.epoch));
+}
+
 function checkRecord(saved, id) {
   if (!validId(id) || saved?.schema !== 1 || saved.id !== id || !hash(saved.publisher) ||
       !Array.isArray(saved.publicKey) || saved.publicKey.length !== 32 ||
@@ -82,7 +87,7 @@ function checkRecord(saved, id) {
       (active.picker !== undefined && (!["granted", "denied"].includes(active.picker) ||
         !validInstallation(saved.installation))) ||
       (state === "stable" && saved.installation !== undefined && !validStorage(active)) ||
-      !version(active.epoch) || !version(active.revision) || !version(active.frame) ||
+      !validConfirmation(active) ||
       (active.version === saved.highest && active.digest !== saved.digest))) {
     throw Error("Invalid active release");
   }
@@ -91,8 +96,7 @@ function checkRecord(saved, id) {
       previous?.installation !== saved.installation || previous.slot !== (active.slot === "a" ? "b" : "a") ||
       !version(previous.version) || previous.version >= active.version ||
       !hash(previous.digest) || previous.digest === active.digest ||
-      !version(previous.epoch) || previous.epoch === active.epoch ||
-      !version(previous.revision) || !version(previous.frame) ||
+      !validConfirmation(previous) || previous.epoch === active.epoch ||
       typeof previous.archived !== "boolean" || (candidate && (!previous.archived || candidate.epoch === previous.epoch)) ||
       previous.storage !== undefined || previous.picker !== undefined || previous.token !== undefined)) {
     throw Error("Invalid rollback release");
@@ -162,7 +166,7 @@ async function cleanupSlots(store, record) {
   return complete;
 }
 
-async function changeInstallation(store, digest, verify, expected, action, signal) {
+async function reviewedInstallation(store, digest, expected, signal) {
   const {id} = expected;
   const row = await store.read(id);
   checkRecord(row, id);
@@ -170,16 +174,78 @@ async function changeInstallation(store, digest, verify, expected, action, signa
   const key = new Uint8Array(row.publicKey).buffer;
   if (await digest(key) !== row.publisher) throw Error("Publisher changed");
   signal.throwIfAborted();
+  return {row, key};
+}
+
+async function verifiedRelease(store, digest, verify, row, release, key, signal) {
+  const slot = release === row.previous && release.archived ? "previous" : release.slot;
+  const bytes = await store.load(row.id, slot, MAX_PACKAGE);
+  const info = await inspect(verify, digest, bytes, key, signal);
+  if (info.id !== row.id || info.publisher !== row.publisher ||
+      info.version !== release.version || info.digest !== release.digest) throw Error("Installed package changed");
+  return {info, bytes};
+}
+
+// Called under the package selection lock both for review and again for
+// confirmation. A prior slot alone is never evidence of a confirmed version.
+async function reviewRollback(store, digest, verify, expected, signal) {
+  const {row, key} = await reviewedInstallation(store, digest, expected, signal);
+  if (!row.previous || row.state !== "stable" || row.enabled === false || row.cleanup) {
+    throw Error("No rollback release");
+  }
+  const {info:active} = await verifiedRelease(store, digest, verify, row, row.active, key, signal);
+  const {info, bytes} = await verifiedRelease(store, digest, verify, row, row.previous, key, signal);
+  await requireSelection(store, row, signal);
+  return {row, active, info, bytes};
+}
+
+function newEpoch() {
+  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
+  return (high & 0xffff) * 2 ** 32 + low + 1;
+}
+
+async function rollback(store, digest, verify, expected, signal) {
+  const {row, active, info, bytes} = await reviewRollback(store, digest, verify, expected, signal);
+  const {id, previous} = row;
+  const {slot, version, revision, frame} = previous;
+  // Retain the original frame receipt separately from the new storage epoch.
+  // No VM starts and no grant survives the switch.
+  const restored = {slot, version, digest:info.digest, revision, frame,
+    confirmedEpoch:previous.confirmedEpoch ?? previous.epoch, epoch:newEpoch(),
+    storage:info.capabilities.includes("storage.app") ? "denied" : "not_requested", picker:"denied"};
+  const next = {...row, active:restored};
+  delete next.previous;
+  checkRecord(next, id);
+  const lease = await appStorage(store, row, active, signal);
+  try {
+    if (previous.archived) {
+      await requireSelection(store, row, signal);
+      if (await digest(await store.stage(id, slot, bytes)) !== info.digest) throw Error("Incomplete rollback");
+    }
+    await lease.stageRollback(restored);
+    if (await digest(await store.load(id, slot, MAX_PACKAGE)) !== info.digest ||
+        await digest(await store.load(id, row.active.slot, MAX_PACKAGE)) !== active.digest) {
+      throw Error("Package changed during rollback");
+    }
+    await requireSelection(store, row, signal);
+    // Only this pointer changes the selected release. The publisher, highest
+    // version and digest of that highest version stay pinned.
+    await store.select(id, next);
+  } finally {
+    await lease.close();
+  }
+}
+
+async function changeInstallation(store, digest, verify, expected, action, signal) {
+  if (action === "rollback") return rollback(store, digest, verify, expected, signal);
+  const {row, key} = await reviewedInstallation(store, digest, expected, signal);
+  const {id} = row;
   if (action === "retry" && row.cleanup) return cleanupSlots(store, row);
   if (row.cleanup || row.candidate) throw Error("Complete the pending operation first");
   if (row.active) {
-    const info = await inspect(verify, digest, await store.load(id, row.active.slot, MAX_PACKAGE), key, signal);
-    if (info.id !== id || info.version !== row.active.version || info.digest !== row.active.digest) {
-      throw Error("Installed package changed");
-    }
+    await verifiedRelease(store, digest, verify, row, row.active, key, signal);
   } else if (!row.retained || action !== "delete") throw Error("No installed app");
-  if (JSON.stringify(await store.read(id)) !== JSON.stringify(row)) throw Error("Stale confirmation");
-  signal.throwIfAborted();
+  await requireSelection(store, row, signal);
   if (action === "enable" || action === "disable") {
     return store.select(id, {...row, enabled:action === "enable"});
   }
@@ -311,8 +377,7 @@ async function install(store, digest, verify, trial, selection, signal, committi
   signal.throwIfAborted();
   const staged = await store.stage(id, slot, bytes);
   if (await digest(staged) !== info.digest) throw Error("Incomplete package");
-  const [high, low] = crypto.getRandomValues(new Uint32Array(2));
-  const epoch = (high & 0xffff) * 2 ** 32 + low + 1;
+  const epoch = newEpoch();
   if (epoch === previous?.active?.epoch) throw Error("Repeated trial generation");
   const storage = !info.capabilities.includes("storage.app") ? "not_requested" :
     selection.allowStorage === true ? "granted" : "denied";
@@ -359,6 +424,7 @@ async function install(store, digest, verify, trial, selection, signal, committi
       const prior = previous.active;
       stable.previous = {installation, archived:false, slot:prior.slot, version:prior.version,
         digest:prior.digest, epoch:prior.epoch, revision:prior.revision, frame:prior.frame};
+      if (prior.confirmedEpoch !== undefined) stable.previous.confirmedEpoch = prior.confirmedEpoch;
     }
     checkRecord(stable, id);
     await store.select(id, stable);
@@ -648,14 +714,38 @@ export function packageReview(store, digest, {
         button.dataset.action = action;
         button.textContent = label;
         controls.append(button);
-        button.addEventListener("click", event => {
+        button.addEventListener("click", async event => {
           if (!direct(event) || !button.isConnected || list.hidden) return;
-          pendingAction = {record, action};
           list.hidden = file.hidden = true;
+          let target;
+          if (action === "rollback") {
+            busy = true;
+            status.textContent = "Checking the installed and previous signed releases…";
+            try {
+              target = await select({ifAvailable:true}, async lock => {
+                if (!lock || signal.aborted) return;
+                return (await reviewRollback(store, digest, verify, record, signal)).info;
+              });
+              if (signal.aborted) return;
+              if (!target) return reset("Close the running app and try again.");
+            } catch {
+              if (!signal.aborted) reset("Could not verify both releases. No changes made.");
+              return;
+            } finally {
+              busy = false;
+            }
+          }
+          pendingAction = {record, action};
           if (info) describe("App", info.name);
           describe("App ID", id);
           describe("Version", String(active?.version ?? retained?.version ?? record.highest));
           describe("Publisher fingerprint (SHA-256)", record.publisher);
+          if (target) {
+            describe("Return to", target.name + " · v" + target.version);
+            describe("Previous package digest (SHA-256)", target.digest);
+            describe("Requested permissions", target.capabilities.join(", ") || "None");
+            describe("Minimum version for future installs", String(record.highest));
+          }
           details.hidden = confirm.hidden = cancelAction.hidden = false;
           confirm.dataset.action = action;
           confirm.textContent = label;
@@ -670,6 +760,10 @@ export function packageReview(store, digest, {
       if (active) {
         if (record.enabled === false) add("enable", "Enable", "Allow this app to open again with its existing permissions?");
         else add("disable", "Disable", "Prevent this app from opening? Its private data and permissions will be kept.");
+        if (record.previous && record.enabled !== false) {
+          add("rollback", "Return to v" + record.previous.version,
+            "Keep the latest private data and switch to this previous release? Permissions will be off. Review access again in Settings.");
+        }
         add("keep", "Uninstall and keep data", "Remove the app and its permissions? Reinstall from the same publisher to use the saved data again.");
       }
       add("delete", active ? "Uninstall and delete data" : "Delete retained data",
@@ -692,7 +786,8 @@ export function packageReview(store, digest, {
           try {
             await changeInstallation(store, digest, verify, record, action, signal);
             message = {enable:"App enabled.", disable:"App disabled.", keep:"Uninstalled. Private data kept.",
-              delete:"Private data deleted.", retry:"Cleanup finished."}[action];
+              delete:"Private data deleted.", retry:"Cleanup finished.",
+              rollback:"Restored the previous version. Private data kept. Permissions are off."}[action];
           } catch {
             message = "Could not confirm the change. Check the current app status and try again.";
           }
@@ -898,8 +993,10 @@ export function packageReview(store, digest, {
     select({signal}, async () => {
       const row = await store.read(item.id);
       checkRecord(row, item.id);
+      const listed = managed.get(item.id);
       if (row.state !== "stable" || row.enabled === false || row.active.digest !== item.digest ||
-          row.publisher !== item.publisher || row.active.version !== item.version) {
+          row.publisher !== item.publisher || row.active.version !== item.version ||
+          !review.installed.includes(item) || (listed && JSON.stringify(row) !== JSON.stringify(listed.record))) {
         throw Error("Installed release changed");
       }
       const approved = {...item, name:item.label};
@@ -925,8 +1022,7 @@ export function packageReview(store, digest, {
               info.digest !== item.digest || info.name !== item.label) throw Error("Stale access review");
           declarations = info.capabilities;
         } else {
-          const [high, low] = crypto.getRandomValues(new Uint32Array(2));
-          const epoch = (high & 0xffff) * 2 ** 32 + low + 1;
+          const epoch = newEpoch();
           if (epoch === row.active.epoch) throw Error("Repeated generation");
           lease = granted ? await appStorage(store, row, approved, signal) : null;
           startup.throwIfAborted();
@@ -1013,14 +1109,7 @@ export function packageReview(store, digest, {
       if (decision && !signal.aborted) {
         const latest = await store.read(item.id);
         checkRecord(latest, item.id);
-        if (latest.state !== "stable" || latest.enabled === false ||
-            latest.installation !== row.installation || latest.publisher !== item.publisher ||
-            latest.active.epoch !== row.active.epoch || latest.active.digest !== item.digest ||
-            latest.active.slot !== row.active.slot || latest.active.version !== item.version ||
-            latest.active.revision !== row.active.revision || latest.active.frame !== row.active.frame ||
-            JSON.stringify(latest.publicKey) !== JSON.stringify(row.publicKey) ||
-            latest.highest !== row.highest || latest.digest !== row.digest ||
-            latest.active.storage !== row.active.storage || latest.active.picker !== row.active.picker) {
+        if (!review.installed.includes(item) || JSON.stringify(latest) !== JSON.stringify(row)) {
           throw Error("Stale permission change");
         }
         signal.throwIfAborted();
