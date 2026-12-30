@@ -51,6 +51,13 @@ On Web, cancel the browser's file chooser to leave without selecting a file. Whi
 
 **Files** lists supported direct imports, saved articles named `article-<16 lowercase hex digits>.txt` in Documents or Archive, standalone Web excerpts saved from Board as `excerpt-<16 lowercase hex digits>.txt` in Documents or Archive, direct book exports named `excerpt-<12 lowercase hex>.md` in Documents/books, and images named `image-<16 lowercase hex>.png` in Documents/images. Existing Imports and articles remain visible, and other paths are not listed. Storage totals include other Home files. Media apps scan for their own formats separately. When multiple files are listed, filter by name and choose **Clear** to restore the list. Search matches canonically equivalent Unicode spellings and preserves distinct original paths. An Agent can use `act file-search --action input --value "笔记"`, read the decimal `value` of `file-matches` and the paths in `file-list`, then run `act file-clear` through Dev CLI in the same controller session. The list supports up to 4096 entries. Web Preview also limits the serialized list to 960 KiB to leave room for the rest of the Files state. An oversized list shows an error and leaves stored files intact.
 
+### Share an image preview on Linux
+
+1. In the installed desktop workspace, open **Images**, choose a picture and check the preview. Select **Load preview** if needed. The bundled Images and Board apps both need private storage access.
+2. Choose **Share to Board…**, then **Share preview once** or **Cancel share**. Board receives the displayed PNG with your current edits, up to 256 pixels on the longest side and 288 KiB. The original, file name, tags and source location stay private. Reselecting, editing, leaving Images or losing access retires the request. An approval expires after 65 seconds.
+3. Open **Board → Shared images** and select **Open image** with the number of a copy. Each confirmed share creates its own copy. You can still open it after removing the original from Images. If sharing could not be confirmed, check Board before trying again.
+4. Choose **Close shared item** to keep the copy. To free one of the 32 slots, choose **Remove this copy…** and **Remove copy** while that preview is still open. The source image and all other copies stay unchanged. The list can change order, so check the preview before confirming.
+
 ### Preview and share a saved text
 
 The installed Linux desktop with the bundled Files v1 or v2 and Board v1, and the standalone Web site, can preview plain article and excerpt exports. Choose a direct file in Documents or Archive named `article-<16 lowercase hex digits>.txt` or `excerpt-<16 lowercase hex digits>.txt`. The UTF-8 text must fit in 64 KiB.
