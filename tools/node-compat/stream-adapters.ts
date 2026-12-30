@@ -15,6 +15,14 @@ function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
 }
 
 function toWritable(stream: Writable) {
+  if (!stream || typeof stream.write !== "function" || typeof stream.on !== "function") {
+    invalidStreamArgument("streamWritable", stream, "an stream.Writable");
+  }
+  if (stream.destroyed || !stream.writable || stream.writableEnded) {
+    const closed = new WritableStream();
+    void closed.close();
+    return closed;
+  }
   let onError: (error: Error) => void;
   return new WritableStream({
     start(controller) {
@@ -117,15 +125,9 @@ export function installAdapters() {
       if (stream.destroyed) {
         const readable = type === "bytes" ? new ReadableStream({type}) : new ReadableStream();
         void readable.cancel();
-        const writable = new WritableStream();
-        void writable.close();
-        return {readable, writable};
+        return {readable, writable: toWritable(stream)};
       }
-      const readable = toReadable(stream, {type});
-      if (stream.writable) return {readable, writable: toWritable(stream)};
-      const writable = new WritableStream();
-      void writable.close();
-      return {readable, writable};
+      return {readable: toReadable(stream, {type}), writable: toWritable(stream)};
     },
     fromWeb(pair: {readable: ReadableStream; writable: WritableStream}, options?: {objectMode?: boolean; highWaterMark?: number}) {
       // readable-stream also accepts Node pairs, missing from @types/node 22.

@@ -20,7 +20,7 @@ function emit(state){
 }
 
 async function run(){
-  const {Readable,Duplex}=require("stream");
+  const {Readable,Duplex,Writable}=require("stream");
   const state={};
 
   try{Readable.toWeb(new Readable({read(){this.push(null);}}),{type:"wrong type"});}
@@ -119,6 +119,8 @@ async function run(){
   const invalidArg=(fn)=>{try{fn();return null;}catch(err){return {name:err.name,code:err.code};}};
   state.invalidArgs={
     streamNull:invalidArg(()=>Readable.toWeb(null)),
+    writableNull:invalidArg(()=>Writable.toWeb(null)),
+    invalidSink:invalidArg(()=>Writable.toWeb({write(){}})),
     optionsNull:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),null)),
     optionsArray:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),[])),
     strategyBad:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),{strategy:1})),
@@ -147,6 +149,18 @@ async function run(){
   await duAliasWeb.writable.getWriter().close();
   state.invalidArgs.duplex=invalidArg(()=>Duplex.toWeb({}));
   state.invalidArgs.duplexOptions=invalidArg(()=>Duplex.toWeb(new Duplex({read(){}}),null));
+  state.closedWriters=[];
+  for(const mode of ["destroyed","ended","disabled"]){
+    const stream = mode === "disabled"
+      ? new Duplex({writable:false,read(){this.push(null);}})
+      : new Writable({write(_c,_e,done){done();}});
+    if(mode==="destroyed")stream.destroy();
+    if(mode==="ended")stream.end();
+    const writer=Writable.toWeb(stream).getWriter();
+    await writer.closed;
+    state.closedWriters.push([mode,writer.desiredSize]);
+    writer.releaseLock();
+  }
   state.closedSides=[];
   for(const mode of ["destroyed","readableDisabled","writableDisabled"]){
     const pair=new Duplex({readable:mode!=="readableDisabled",writable:mode!=="writableDisabled",
