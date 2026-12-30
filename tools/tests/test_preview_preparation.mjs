@@ -122,10 +122,60 @@ test("a synchronous Worker send failure leaves no waiter or timer", async () => 
   assert.equal(timers.size, 0);
 });
 
+// Keep boot, dispatch and cancellation on the production sequence and
+// waiter map in each isolated runtime.
+const workerRuntime = [
+  section("let workerCmdSeq =", "let activePauseWaiter ="),
+  section("function callWorker(", "function handleCapabilityCallFromWorker("),
+  section("function bootWorker(", "async function runGatewayAndCapabilityChecks("),
+];
+
+test("retiring a Preview Worker cancels only its own pending commands", async () => {
+  const timers = new Set();
+  const page = {
+    window: { crossOriginIsolated: true }, runeHost: {}, workerReady: false,
+    frameSnapshot: () => ({}), sourceUrl: path => path, performance: { now: () => 0 },
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    updateMailboxUsage() {},
+    SpiderMonkeyWorker: class {
+      postMessage(command) {
+        if (command.type === "init") this.onmessage({ data: { type: "ready" } });
+        else this.command = command;
+      }
+    },
+  };
+  const {bootWorker, callWorker, workerWaiters} = new vm.Script([
+    ...workerRuntime, "({bootWorker, callWorker, workerWaiters})",
+  ].join("\n")).runInNewContext(page);
+  const first = new AbortController(), second = new AbortController();
+  await bootWorker("first", null, null, first.signal);
+  const old = page.runtimeWorker;
+  const retired = assert.rejects(callWorker("dispatch_events"), error => error === first.signal.reason);
+  await bootWorker("second", null, null, second.signal);
+  const current = page.runtimeWorker;
+  const live = callWorker("dispatch_events");
+  assert.equal(workerWaiters.size, 2);
+  assert.equal(timers.size, 2);
+  first.abort(new Error("Preview controller retired"));
+  await retired;
+  assert.equal(page.workerReady, true);
+  assert.equal(workerWaiters.has(old.command.id), false);
+  assert.equal(timers.size, 1);
+  const reply = { type: "cmd_result", id: current.command.id, ok: true };
+  old.onmessage({ data: {...reply, data:"retired"} });
+  assert.equal(workerWaiters.has(current.command.id), true);
+  current.onmessage({ data: {...reply, data:"current"} });
+  assert.equal(await live, "current");
+  assert.equal(workerWaiters.size, 0);
+  assert.equal(timers.size, 0);
+  second.abort();
+  assert.equal(page.workerReady, false);
+});
+
 const owner = new vm.Script([
   section("function recordHostError(", "function escapeHtml("),
   section("function flushTelemetrySoon(", "function prepareTelemetry("),
-  section("function bootWorker(", "async function runGatewayAndCapabilityChecks("),
+  ...workerRuntime,
   section("function waitForPaintedFrame(", "function checkedInputScene("),
   runtime.slice(start, entry), runtime.slice(entry + "export ".length),
 ].join("\n"), { filename: "cavetto-web-runtime.js" });
@@ -517,7 +567,7 @@ const inputRuntime = new vm.Script([
   section("function hasPendingTelemetry(", "function flushTelemetrySoon("),
   section("function prepareTelemetry(", "// Private recording is armed"),
   section("function previewHostOnFrame(", "function callWorker("),
-  section("function bootWorker(", "async function runGatewayAndCapabilityChecks("),
+  ...workerRuntime,
   section("function waitForPaintedFrame(", "function dispatchControlEvents("),
   section("async function handleBridgeCommand(", "function startMemoryReporting("),
   'latestBrowserReports.pageBootId = "fixture";',
