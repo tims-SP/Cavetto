@@ -157,8 +157,33 @@ module.exports=function install(http){
    super._destroy(e,cb);
   }
  }
+ function dispatchRequest(server,req,res,nativeContinue){
+  if(req.httpVersion==='1.1'){
+   let expect;
+   for(let i=0;i<req.rawHeaders.length;i+=2){
+    if(req.rawHeaders[i].toLowerCase()!=='expect')continue;
+    last=req.rawHeaders[i+1];
+    expect=expect===undefined?last:expect+', '+last;
+   }
+   if(expect!==undefined){
+    if(/(?:^|\W)100-continue(?:$|\W)/i.test(expect)){
+     res._expect_continue=true;
+     res._nativeContinue=nativeContinue;
+     if(server.listenerCount('checkContinue')){server.emit('checkContinue',req,res);return}
+     res.writeContinue();
+    }else{
+     if(server.listenerCount('checkExpectation'))server.emit('checkExpectation',req,res);
+     else{res.writeHead(417,{Connection:'close'});res.end()}
+     return;
+    }
+   }
+  }
+  if(!server.emit('request',req,res)){res.statusCode=404;res.end()}
+ }
  class ServerResponse extends OutgoingMessage{
-  constructor(req){super(true);this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket instanceof RequestSocket?req.socket.id:undefined;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}
+  constructor(req){super(true);
+   this._expect_continue=false;this._sent100=false;
+   this.req=req;this.socket=req.socket;this.statusCode=200;this.statusMessage=undefined;this.sendDate=true;this.finished=false;this._pending=new Map();this._id=req.socket instanceof RequestSocket?req.socket.id:undefined;this._nativeClosed=false;if(this._id!==undefined)this.socket._httpMessage=this}
   get writableLength(){return super.writableLength+(this._framingBytes||0)}
   assignSocket(socket){
    if(this.socket||socket._httpMessage)throw fail('ERR_HTTP_SOCKET_ASSIGNED','Socket already assigned');
@@ -190,7 +215,16 @@ module.exports=function install(http){
     this.socket.write('HTTP/1.1 '+code+' '+(STATUS_CODES[code]||'unknown')+'\r\n'+lines+'\r\n','latin1',callback);
    }
   }
-  writeContinue(callback){this.writeInformation(100,null,callback)}
+  writeContinue(callback){
+   if(this._nativeContinue){
+    if(this.headersSent)throw fail('ERR_HTTP_HEADERS_SENT','Final response already sent');
+    // The first body credit prompts Hyper to send 100. Sending a
+    // separate informational response here would write it twice.
+    this.req.read(0);
+    if(callback)process.nextTick(callback);
+   }else this.writeInformation(100,null,callback);
+   this._sent100=true;
+  }
   writeProcessing(callback){this.writeInformation(102,null,callback)}
   writeEarlyHints(hints,callback){
    if(!hints||typeof hints!=='object'||Array.isArray(hints))throw Object.assign(TypeError('Expected hints object'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -225,6 +259,10 @@ module.exports=function install(http){
    if(this.hasHeader('trailer')&&(this.hasHeader('content-length')||this.req.httpVersion==='1.0'||
       (this.hasHeader('transfer-encoding')&&!/\bchunked\b/i.test(this.getHeader('transfer-encoding'))))){
      throw fail('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
+   }
+   if(this._expect_continue&&!this._sent100){
+    this.shouldKeepAlive=false;
+    this.setHeader('Connection','close');
    }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
    if(this._id===undefined){
@@ -305,7 +343,10 @@ module.exports=function install(http){
     }
     this.flushHeaders();this.finished=true;
     if(this._id!==undefined)b.rpc('http_end',this._id,this._trailers);
-    else if(this._head)return this.socket.write(this._head,'latin1',cb);
+    else if((this._expect_continue&&!this._sent100)||(this.statusCode===417&&this.getHeader('connection')==='close')){
+     if(this._head)return this.socket.end(this._head,'latin1',cb);
+     return this.socket.end(cb);
+    }else if(this._head)return this.socket.write(this._head,'latin1',cb);
     cb()}catch(e){cb(e)}}
   _destroy(e,cb){
    if(!this.finished&&this._id!==undefined){
@@ -484,7 +525,7 @@ module.exports=function install(http){
     if(missingHost){
      res.writeHead(400,{Connection:'close'});res.end();return info.upgrade?2:undefined;
     }
-    if(!this.emit('request',req,res)){res.statusCode=404;res.end()}
+    dispatchRequest(this,req,res,false);
    };
    parser[HTTPParser.kOnBody]=(data,start,length)=>{
     bytes+=length;
@@ -584,11 +625,7 @@ module.exports=function install(http){
    if(req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host){
     res.writeHead(400,{Connection:'close'});res.end();return;
    }
-   if(/^100-continue$/i.test(req.headers.expect)&&req.httpVersion==='1.1'&&req.headers['content-length']==='0'){
-    if(this.listenerCount('checkContinue')){this.emit('checkContinue',req,res);return}
-    res.writeContinue();
-   }
-   if(!this.emit('request',req,res)){res.statusCode=404;res.end()}
+   dispatchRequest(this,req,res,!!m.nativeContinue);
   }
  }
  const callable=new Proxy(Server,{apply(target,_receiver,args){return Reflect.construct(target,args)}});

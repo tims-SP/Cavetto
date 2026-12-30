@@ -45,6 +45,7 @@ pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
 const REQUEST_LIMIT: usize = 1024 * 1024;
+const UPLOAD_LIMIT: usize = 8 * 1024 * 1024;
 const EVENT_LIMIT: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 static NEXT_ID: AtomicU64 = AtomicU64::new(SERVER_ID_BASE);
@@ -452,6 +453,7 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
     events: Events,
     output: SharedInput,
     original: Option<chunked::Request>,
+    upload_limit: usize,
 ) -> Result<(), ()> {
     let mut received = 0usize;
     loop {
@@ -489,7 +491,7 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
         };
         let n = data.len();
         received = received.checked_add(n).ok_or(())?;
-        if received > 8 * 1024 * 1024 || !reserve(&events.metrics, n) {
+        if received > upload_limit || !reserve(&events.metrics, n) {
             return Err(());
         }
         events.metrics.read.fetch_add(n as u64, Ordering::Relaxed);
@@ -588,9 +590,23 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         && transfers.iter().all(|value|value.as_bytes().eq_ignore_ascii_case(b"chunked"))) {
         return reject(StatusCode::BAD_REQUEST);
     }
-    let streaming = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+    let streamed_body = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
         && !original.as_ref().is_some_and(chunked::Request::complete))
         || (h2_reply.is_some() && !req.body().is_end_stream());
+    // Only pull an Expect upload once the application grants read credit.
+    // Keep buffered requests on their original, lower size budget.
+    let expect_upload = req.version() == hyper::Version::HTTP_11
+        && req.headers().contains_key(hyper::header::EXPECT)
+        && !req.body().is_end_stream();
+    if expect_upload && !streamed_body
+        && req.body().size_hint().lower() > REQUEST_LIMIT as u64
+    {
+        return reject(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let native_continue = expect_upload
+        && req.headers().get_all(hyper::header::EXPECT).iter().last()
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+    let streaming = streamed_body || expect_upload;
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
         consumed: None,
@@ -645,6 +661,9 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
         .unwrap_or_else(|| flat_fields(&parts.headers));
     let stream_id = h2_reply.as_ref().map(|r| r.id);
     let mut meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    if parts.version == hyper::Version::HTTP_11 {
+        meta["nativeContinue"] = json!(native_continue);
+    }
     // h2 keeps :protocol in request extensions. For extended CONNECT,
     // retain the peer's URI scheme independently of the socket's TLS state.
     if h2_reply.is_some() && parts.method == hyper::Method::CONNECT {
@@ -668,6 +687,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
             events.clone(),
             input.clone(),
             original,
+            if streamed_body { UPLOAD_LIMIT } else { REQUEST_LIMIT },
         );
         tokio::spawn(supervise_upload(
             upload,
@@ -2041,6 +2061,7 @@ mod event_tests {
                 events.clone(),
                 input.clone(),
                 None,
+                UPLOAD_LIMIT,
             );
             let (grant, revoked) = watch::channel(false);
             let (stop, stopped) = watch::channel(false);
@@ -2131,7 +2152,9 @@ mod event_tests {
             guard.finish();
             assert!(rx.try_recv().is_err());
             let body = http_body_util::Empty::<Bytes>::new();
-            let result = read_upload(body, requests, Some(completion), 7, events, input, None).await;
+            let result = read_upload(
+                body, requests, Some(completion), 7, events, input, None, UPLOAD_LIMIT,
+            ).await;
             assert!(result.is_ok());
             if read {
                 assert!(matches!(rx.try_recv(), Ok(Event::Data(7, 0))));
