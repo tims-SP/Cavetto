@@ -214,7 +214,7 @@ function renderSuite(node:Suite, data:Data, failure:boolean) {
       const message = error?.message ?? "";
       attrs += ` failure="${attribute(message)}"`;
       const type = attribute(error?.failureType || error?.code);
-      const trace = content(inspect(error,{colors:false,breakLength:Infinity}));
+      const trace = content(inspect(error,{colors:false,breakLength:Infinity})).replaceAll("]]>","]]&gt;");
       node.children.push(`${indent}\t<failure type="${type}" message="${attribute(message.trim())}">\n${trace}\n${indent}\t</failure>\n`);
     }
   }
