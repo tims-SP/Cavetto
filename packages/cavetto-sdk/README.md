@@ -70,16 +70,21 @@ Agent 可以在保存前执行 `"$cli" --ready-file "$ready" watch`，记下 `da
 
 使用 MCP 的 Agent 可以通过 `app.status` 读取 `telemetry.project_watch`。在同一会话内比较保存前后的 `sequence`，序号增大时检查 `outcome` 和 `active_code_revision`。初始为 `idle`，构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。
 
-Web Preview 需要确认某次保存已画出指定构建时，在新调试包生成后，读取 `dist/app.debug.js.manifest.json` 中的 `code_revision`。用保存前的游标和期望版本核对同一次结果。
+Linux 调试窗口和 Web Preview 都可以核对一次保存后实际绘制的工程版本。先选择一个目标，在保存前读取它的游标。若要同时观察两个目标，请在两个终端分别操作，保持各自的就绪文件和游标。
 
 ~~~sh
-ready=.cavetto/web-runtime-ready.json
+ready=.cavetto/native-runtime-ready.json
+# Web Preview 使用 ready=.cavetto/web-runtime-ready.json
+cursor=$("$cli" --ready-file "$ready" watch | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).data.cursor')
+# 现在保存工程，等 SDK 生成新的调试包
 revision=$(node -p 'require("./dist/app.debug.js.manifest.json").code_revision')
 "$cli" --ready-file "$ready" watch --after "$cursor" --expect-revision "$revision"
 "$cli" --ready-file "$ready" inspect-node --id save-note
 ~~~
 
-核对 `data.project_frame` 的 `generation`、`frame_seq` 比保存前大。MCP 的 `app.status` 返回同一时刻采样的 `telemetry.project_frame`，核对 `code_revision` 与 `ui.inspect_node` 的 `source.activeCodeRevision`。刷新页面时帧序号递增，应用代次可以保持原值。画面仍需通过 `act`、`query` 和 `trace --op` 核实实际交互和持久化结果。版本不符、浏览器断开或尚无当前画面时，带 `--expect-revision` 的检查返回非零退出码，保留游标。先检查 `app status`，避免重复提交业务操作。
+成功时，检查 `data.project_frame` 的 `generation`、`scene_revision`、`frame_seq` 与 `code_revision`。Linux 的 `source` 为 `linux`，宿主核对已提交的调试构建与当前窗口实际绘制的场景。Web Preview 还要求浏览器连接和 Worker 就绪。可通过 MCP 的 `app.status` 读取 `telemetry.project_frame`，对照 `ui.inspect_node` 的 `source.activeCodeRevision`。刷新浏览器时帧序号递增，应用代次可以保持原值。
+
+版本不符、浏览器断开或画面尚未确认时，带 `--expect-revision` 的检查返回非零退出码并保留新游标。先用 `app status` 查看当前构建和画面。若只有旧版 Linux 工具，更新配套的宿主与 CLI 后再检查。核对实际交互和持久化仍需 `act`、`query` 和 `trace --op`，请勿自动重发未确认的写入。
 
 在可写的笔记测试项目中，先确认保存按钮绑定的源码与当前版本一致，且当前提示不是 `Saved`。下面的操作会实际保存笔记。若已修改提示文本，请传入修改后的完整提示。
 

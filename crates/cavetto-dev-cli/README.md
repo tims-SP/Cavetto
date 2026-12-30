@@ -33,13 +33,13 @@ cavetto-dev --ready-file "$ready" watch --after "$cursor" --timeout-ms 30000
 
 直接读取成功时退出码为 0，即使上次保存失败。传入 `--after` 时只报告该会话中较新的最新结果，可能跳过中间保存。重载成功返回 0。新结果为 `WATCH_BUILD_FAILED` 或 `WATCH_RELOAD_FAILED` 时返回 2，仍从标准输出的 JSON 读取 `data.cursor` 和 `data.active_code_revision`。检查 SDK 终端诊断，修复后用新游标继续等待。并发编辑时须核对实际版本与控件状态。
 
-用 [Web Preview 的版本检查](../../packages/cavetto-sdk/README.md#连接本地开发工具)时，`watch --after "$cursor" --expect-revision "$revision"` 还会核对当前画面。版本不符、浏览器不可用、画面未确认分别返回 `WATCH_REVISION_MISMATCH`、`WATCH_BROWSER_UNAVAILABLE`、`WATCH_FRAME_UNCONFIRMED` 和退出码 2。可先用 `app status` 检查，无需重复保存。
+用 [Linux 调试窗口和 Web Preview 的版本检查](../../packages/cavetto-sdk/README.md#连接本地开发工具)时，`watch --after "$cursor" --expect-revision "$revision"` 还会核对当前画面。版本不符或画面未确认时，命令以退出码 2 返回 `WATCH_REVISION_MISMATCH` 或 `WATCH_FRAME_UNCONFIRMED`。Web Preview 未连接浏览器时返回 `WATCH_BROWSER_UNAVAILABLE`。Linux 须使用能报告 `telemetry.project_frame.source` 为 `linux` 的 SDK 调试宿主。可先用 `app status` 检查，无需重复保存。
 
 超时默认 30000 毫秒，允许 1 至 120000 毫秒。`WATCH_TIMEOUT` 可用原游标重试。`WATCH_STALE_CURSOR` 表示目标会话已变或序号回退，需重新确认目标并读取游标。`WATCH_UNAVAILABLE` 和 `WATCH_DISCONNECTED` 分别表示反馈不可用和监听器断开，检查 SDK 启动参数和进程状态。
 
 ### 核对操作结果
 
-在 [SDK Web Preview](../../packages/cavetto-sdk/README.md#连接本地开发工具) 中给 `act <目标 ID>` 同时传入 `--expect-revision`、`--expect-id`、`--expect-text`，可核对同一会话、构建和代次里的操作结果。结果控件可以在操作后才出现。CLI 检查新场景、新帧和唯一控件的完整名称或字符串值，并向 Evidence Store 查询对应的 `host.input.dispatched`。成功时 `data.verification` 含操作前后的画面和 `verified: true`。省略这三个参数时只请求一次 `host.input`。输入文字时，`act --action type` 和 `act --action input` 会原样传递 `--value`，包括 `42`、`true` 和 `null`。
+在 [SDK 的 Linux 调试窗口或 Web Preview](../../packages/cavetto-sdk/README.md#连接本地开发工具) 中给 `act <目标 ID>` 同时传入 `--expect-revision`、`--expect-id`、`--expect-text`，可核对同一会话、构建和代次里的操作结果。结果控件可以在操作后才出现。CLI 检查新场景、新帧和唯一控件的完整名称或字符串值，并向 Evidence Store 查询对应的 `host.input.dispatched`。成功时 `data.verification` 含操作前后的画面和 `verified: true`。省略这三个参数时只请求一次 `host.input`。输入文字时，`act --action type` 和 `act --action input` 会原样传递 `--value`，包括 `42`、`true` 和 `null`。
 
 - `ACT_FRAME_MISMATCH` 或 `ACT_ALREADY_MATCHED` 表示尚未派发。检查当前构建、画面或选择会改变的结果控件。
 - `ACT_DISPATCH_UNCONFIRMED`、`ACT_RESULT_UNCONFIRMED` 或 `ACT_RESULT_MISMATCH` 保留 `data.receipt`，分别表示派发证据不符、等待未获确认或最终画面与预期不符。用 `trace --op`、`query` 和 `app status` 查证。
