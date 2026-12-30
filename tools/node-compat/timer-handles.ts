@@ -152,30 +152,33 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
         else apply(this.#callback, this, this.#args);
       } finally {
         firing.delete(this.#id);
-        if (outermost) {
-          executing.delete(resource);
-          if (this.#resource !== resource) resource.emitDestroy();
-        }
-        if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule)) {
-          // User code can replace _repeat with a getter that closes or
-          // reschedules this handle. Neither action may be overwritten.
-          const prior = this.#schedule;
-          const repeat = this._repeat;
-          const duration = typeof repeat === "number" && repeat > 0 ? coerceDelay(repeat) : undefined;
-          if (!this.#closed && this.#schedule === prior && !schedules.has(prior)) {
-            if (duration !== undefined) {
-              this.#duration = duration;
-              this.#delay = Math.trunc(duration);
-              this.#repeat = true;
-              this.#schedule = allocate();
-              this.#start();
-            } else {
-              this.#expired = true;
-              if (this.#registeredId === this.#id && knownTimersById.get(this.#id)?.deref() === this) {
-                knownTimersById.delete(this.#id);
-                timerFinalizer.unregister(this);
+        try {
+          if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule)) {
+            // User code can replace _repeat with a getter that closes or
+            // reschedules this handle. Neither action may be overwritten.
+            const prior = this.#schedule;
+            const repeat = this._repeat;
+            const duration = typeof repeat === "number" && repeat > 0 ? coerceDelay(repeat) : undefined;
+            if (!this.#closed && this.#schedule === prior && !schedules.has(prior)) {
+              if (duration !== undefined) {
+                this.#duration = duration;
+                this.#delay = Math.trunc(duration);
+                this.#repeat = true;
+                this.#schedule = allocate();
+                this.#start();
+              } else {
+                this.#expired = true;
+                if (this.#registeredId === this.#id && knownTimersById.get(this.#id)?.deref() === this) {
+                  knownTimersById.delete(this.#id);
+                  timerFinalizer.unregister(this);
+                }
               }
             }
+          }
+        } finally {
+          if (outermost) {
+            executing.delete(resource);
+            if (this.#resource !== resource) resource.emitDestroy();
           }
         }
       }
