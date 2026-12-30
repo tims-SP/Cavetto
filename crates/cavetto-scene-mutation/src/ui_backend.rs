@@ -591,6 +591,25 @@ pub trait UiEventSink: Send + Sync {
         self.dispatch_events(generation, events, None)
     }
 
+    /// Deliver a range observation without granting input authority.
+    /// Queued sinks may call `on_stale` only when an accepted observation's
+    /// snapshot expires before consumption within the same generation.
+    /// Register the stable per-view `on_capacity` only on a full owner queue
+    /// and coalesce notifications when capacity returns. Never replay events.
+    ///
+    /// # Errors
+    /// Returns the sink's error if the observation cannot be queued.
+    fn dispatch_range_change_with_retry(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+        _on_stale: Box<dyn FnOnce() + Send + Sync>,
+        _on_capacity: Option<&std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
+        self.dispatch_range_change(generation, origin, events)
+    }
+
     /// Deliver a physical UI event with its immutable rendering snapshot.
     /// RPC and replay stay on the exact-revision path below.
     ///
