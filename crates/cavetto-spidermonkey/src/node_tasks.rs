@@ -542,6 +542,13 @@ impl Authority {
             match op {
                 #[cfg(target_os = "linux")]
                 "fs.wasi.open" => wasi::open(&self.files, dir, &p, args),
+                #[cfg(target_os = "linux")]
+                "fs.wasi.sync" => {
+                    // Reopen "." on the verified directory. A capability
+                    // handle may itself be O_PATH and unsuitable for fsync.
+                    dir.open(".").map_err(ioerr)?.sync_all().map_err(ioerr)?;
+                    empty(Value::Null)
+                }
                 "fs.read" => {
                     let mut options = OpenOptions::new();
                     options.read(true);

@@ -6,7 +6,7 @@ import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
-  uint64, validTimeFlags, type Directory, type Rights,
+  syncDirectory, uint64, validTimeFlags, type Directory, type Rights,
 } from "./wasi-path.ts";
 
 type Options = {
@@ -422,7 +422,11 @@ export class WASI {
         return withFile(fd,file=>writeStat(v,out,fs.fstatSync(file,{bigint:true})));
       },
       fd_filestat_set_size: (_v,fd,size)=>withFile(fd,file=>{ fs.ftruncateSync(file,size); return 0; }),
-      fd_sync: (_v,fd)=>withFile(fd,file=>{ fs.fsyncSync(file); return 0; }),
+      fd_sync(_v,fd) {
+        const dir = dirs.get(fd);
+        if (dir) return syncDirectory(dir);
+        return withFile(fd,file=>{ fs.fsyncSync(file); return 0; });
+      },
       fd_datasync: (_v,fd)=>withFile(fd,file=>{ fs.fdatasyncSync(file); return 0; }),
       proc_exit: (_view,code)=>process.exit(code),
       // Sending signals to the process shared by applications is unavailable.

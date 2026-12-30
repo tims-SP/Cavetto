@@ -61,6 +61,11 @@ export function directoryEntries(dir: Directory) {
   return taskSync("fs.wasi.readdir",target(dir,"."));
 }
 
+export function syncDirectory(dir: Directory) {
+  taskSync("fs.wasi.sync",target(dir,"."));
+  return 0;
+}
+
 // Preview 1 filestat includes padding between the file type and link count.
 export function writeStat(view: DataView, out: number, stat: BigIntStats) {
   const type = stat.isFile() ? 4 : stat.isDirectory() ? 3 : stat.isCharacterDevice() ? 2 :
