@@ -87,9 +87,15 @@ export function toReadable(
       detach();
       stream.pause();
     }
-    ctrl.error(error);
-    lifetime.complete();
+    fail(error);
   });
+
+  function fail(reason: unknown) {
+    const open = ctrl.desiredSize !== null;
+    ctrl.error(reason);
+    if (open && ctrl.desiredSize === null) lifetime.settle(reason);
+    else lifetime.complete();
+  }
 
   const detach = () => {
     if (!stream.listeners("error").includes(ignoreLateError)) stream.on("error", ignoreLateError);
@@ -124,12 +130,14 @@ export function toReadable(
         // EOF can split a multi-byte BYOB element. Keep the failure on
         // the Web reader, outside the Node stream's end event dispatch.
         ctrl.error(error);
+        lifetime.complete();
+        return;
       }
     } else {
       ctrl.close();
     }
     // A close request with buffered chunks is not yet a closed stream.
-    if (!supplied) lifetime.complete();
+    if (!supplied) lifetime.settle();
   };
 
   const onEnd = finish;
@@ -142,8 +150,7 @@ export function toReadable(
     if (canceled || closed) return;
     closed = true;
     detach();
-    ctrl.error(webStreamError(error));
-    lifetime.complete();
+    fail(webStreamError(error));
   };
 
   const attach = (controller: ReadableByteStreamController | ReadableStreamDefaultController<unknown>) => {
@@ -163,7 +170,7 @@ export function toReadable(
 
   const cancel = (reason: unknown) => {
     canceled = true;
-    lifetime.complete();
+    lifetime.settle();
     detach();
     stream.pause();
     destroyer(stream, reason);

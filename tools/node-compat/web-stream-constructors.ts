@@ -67,7 +67,7 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
           const callback = Reflect.get(source, key, source);
           if (!methods.includes(key)) return callback;
           if (typeof callback !== "function" &&
-            !(callback === undefined && (key === "start" || key === "cancel"))) return callback;
+            !(callback === undefined && (key === "start" || key === "cancel" || key === "abort"))) return callback;
           return (...values: unknown[]) => {
             if (key === "start") {
               const controller = values[0] as object;
@@ -77,6 +77,7 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
               controllers.set(controller, state);
             }
             if (key === "cancel") state.control.settle();
+            if (key === "abort") state.control.abortSink(values[0]);
             if (writable) state.pending = true;
             const result = callback === undefined ? undefined : Reflect.apply(callback, source, values);
             // Do not probe a thenable or change the promise returned to

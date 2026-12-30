@@ -11,6 +11,8 @@ export class WebControl {
   #listeners: Set<() => void> | undefined;
   #done = false;
   #terminal: {reason: unknown} | undefined;
+  #sinkAbort: {reason: unknown} | undefined;
+  #observingAbort = false;
 
   // Node's byte-readable hook deliberately does nothing on abort.
   constructor(stop?: (error: Error) => void) { this.#stop = stop; }
@@ -49,6 +51,25 @@ export class WebControl {
       throw error;
     }
     dispose();
+  }
+
+  // abort() can also fulfill on an already closed or errored stream.
+  // Only a call into the sink identifies the actual abort reason.
+  get sinkAborted() { return !!this.#sinkAbort; }
+  abortSink(reason: unknown) { this.#sinkAbort = {reason}; }
+
+  observeAbort(result: Promise<void>) {
+    if (this.#observingAbort) return;
+    this.#observingAbort = true;
+    const finish = () => {
+      const cause = this.#sinkAbort;
+      this.#sinkAbort = undefined;
+      // The sink's cleanup can reject with a different error. The closed
+      // promise rejects with the original reason only after that cleanup.
+      if (cause) this.settle(cause.reason);
+      else this.complete();
+    };
+    void result.then(finish, finish);
   }
 
   // Removing abort listeners alone does not prove how the stream ended.

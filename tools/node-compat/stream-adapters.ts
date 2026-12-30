@@ -20,7 +20,7 @@ function toWritable(stream: Writable) {
   if (stream.destroyed || !stream.writable || stream.writableEnded) {
     const closed = new WritableStream();
     const lifetime = new WebControl();
-    void closed.close().then(() => lifetime.complete());
+    void closed.close().then(() => lifetime.settle());
     return lifetime.bind(closed);
   }
   const objectMode = stream.writableObjectMode;
@@ -62,7 +62,7 @@ function toWritable(stream: Writable) {
           controller.error(reason);
           // No caller needs to hold a writer for the sink to fail. Pending
           // writes and closes still settle through their observed promises.
-          if (!drain && !closing) lifetime.complete();
+          if (!drain && !closing && !lifetime.sinkAborted) lifetime.settle(reason);
         }
         drain = closing = undefined;
       };
@@ -100,6 +100,7 @@ function toWritable(stream: Writable) {
       });
     },
     abort(reason) {
+      lifetime.abortSink(reason);
       destroyer(stream, reason);
     },
   }, strategy);
@@ -169,7 +170,7 @@ export function installAdapters() {
         const readable = type === undefined ? new ReadableStream() : new ReadableStream({type: "bytes"});
         const lifetime = new WebControl();
         void readable.cancel();
-        lifetime.complete();
+        lifetime.settle();
         return {readable: lifetime.bind(readable), writable: toWritable(stream)};
       }
       return {readable: toReadable(stream, {type}), writable: toWritable(stream)};

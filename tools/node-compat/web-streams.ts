@@ -161,13 +161,14 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
           if (busy) {
             throw Object.assign(new TypeError("Invalid state: " + name + " is locked"), {code: "ERR_INVALID_STATE"});
           }
+          const control = asynchronous ? webControl(this as object) : undefined;
+          // A reentrant abort inside the sink is already a no-op. Its
+          // immediately fulfilled promise cannot settle the original abort.
+          const aborting = key === "abort" && control?.sinkAborted;
           const result = Reflect.apply(original, this, args);
-          if (asynchronous) {
-            const control = webControl(this as object);
-            if (control) void (result as Promise<void>).then(() => {
-              if (key === "abort") control.complete();
-              else control.settle();
-            }, () => {
+          if (control && !aborting) {
+            if (key === "abort") control.observeAbort(result as Promise<void>);
+            else void (result as Promise<void>).then(() => control.settle(), () => {
               // cancel closes a readable before invoking the source. A
               // rejected close on an already-closing writer proves nothing.
               if (key === "cancel") control.complete();
@@ -371,7 +372,12 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
       }
     }
     const control = new WebControl(error => {
-      outputs[index]?.error(error);
+      const output = outputs[index];
+      if (output) {
+        const open = output.desiredSize !== null;
+        output.error(error);
+        if (open && output.desiredSize === null) control.settle(error);
+      }
       retire();
     });
     controls[index] = control;
