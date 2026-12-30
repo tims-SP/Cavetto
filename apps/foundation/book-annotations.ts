@@ -18,6 +18,11 @@ export function readPassageAnnotation(value: unknown): PassageAnnotation | undef
 export function passageAnnotationValue(value: PassageAnnotation): PassageAnnotation | null {
   const annotation = readPassageAnnotation(value);
   if (!annotation) throw new RangeError("Use at most 4096 UTF-8 bytes for this note.");
+  // Keep legacy notes readable as the expected value of a repair. Only
+  // new text must round-trip through the hosts' UTF-8 storage.
+  if (/[\uD800-\uDFFF]/u.test(annotation.note)) {
+    throw new RangeError("Replace invalid characters in this note and try again.");
+  }
   if (!annotation.highlight && !annotation.note) return null;
   // Both hosts bound the entire slot, including JSON escaping.
   if (utf8Bytes(JSON.stringify(annotation)) > 8192) {
