@@ -30,13 +30,13 @@ use cavetto_scene_mutation::contract::{
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct InputState {
     menu_search: menu::Search,
     pub(super) primary_starts: BTreeMap<u64, (rune::PointerKind, u64)>,
-    secondary_starts: BTreeSet<u64>,
+    secondary_starts: BTreeMap<u64, (rune::PointerKind, u64)>,
     generation: u64,
     scene: Scene,
     fields: BTreeMap<u64, fields::Field>,
@@ -492,7 +492,7 @@ pub(super) fn clipped_press(
                 tx,
                 move |view, _| {
                     if secondary {
-                        view.inputs.secondary_starts.insert(id);
+                        view.inputs.secondary_starts.insert(id, pointer);
                     } else {
                         view.inputs.primary_starts.insert(id, pointer);
                     }
@@ -541,10 +541,23 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
         // Keyboard and accessibility requests use a synthetic edge anchor.
         if tx.press_clicks() == 0 {
             open(view, point);
-        } else if !masked || p.touch() || view.inputs.secondary_starts.remove(&id) {
-            // Rune turns a touch hold into down and up at the same origin.
-            crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
+            return;
         }
+        if masked {
+            let pointer = (p.pointer_kind(), p.pointer_id());
+            // Rune turns a touch hold into down and up at the same origin.
+            // Retire only the matching tap, never a replacement capture.
+            if p.touch() && view.inputs.primary_starts.get(&id) == Some(&pointer) {
+                view.inputs.primary_starts.remove(&id);
+            }
+            let starts = &mut view.inputs.secondary_starts;
+            if starts.get(&id) == Some(&pointer) {
+                starts.remove(&id);
+            } else if !p.touch() {
+                return;
+            }
+        }
+        crate::renderer::if_inside_rounded_clips(view, id, point, tx, open);
     })
 }
 

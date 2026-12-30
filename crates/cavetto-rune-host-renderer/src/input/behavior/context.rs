@@ -201,9 +201,10 @@ fn stale_secondary_down_cannot_add_or_clear_current_press_origins() {
     rt.secondary_down(x + 80., y);
     rt.state.shared.0.lock().generation = 2;
     assert!(rt.state.refresh(false));
-    rt.state.inputs.secondary_starts.insert(3);
+    let pointer = (rune::PointerKind::Mouse, 7);
+    rt.state.inputs.secondary_starts.insert(3, pointer);
     rt.frame(0.);
-    assert!(rt.state.inputs.secondary_starts.contains(&3));
+    assert_eq!(rt.state.inputs.secondary_starts.get(&3), Some(&pointer));
     assert!(sink.0.lock().is_empty());
 }
 
