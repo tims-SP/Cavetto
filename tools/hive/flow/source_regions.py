@@ -4,6 +4,7 @@ from collections import defaultdict
 from agents import Invalid
 from graph import Halt
 from proposals import SOURCE_BYTES
+from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATION, RUNE, SCENE, WEB
 
 
 # Each exact line starts a region. A later occurrence of the same name gives
@@ -39,6 +40,45 @@ REGIONS = {
     )),
 }
 PARENTS = {f'{key}.{name}': key for key, (_, marks) in REGIONS.items() for name, _ in marks if name}
+
+
+GOALS = {
+    'board.workspace.shared': '打开、选择和再次确认移除共享副本时，只让当前身份和最新文档生效',
+    'board.workspace.article': '反复切换收藏文章和摘录后，搜索、片段定位和晚到操作只属于当前选择',
+    'files.manager.result': '核对本地和远程回执公开字段、失败恢复和定位结果，避免旧回执误指同名文件',
+    'files.manager.browse': '筛选、分页、定位文件和返回期间，区分相同列表重发与次序变化，保护当前选择',
+    'files.manager.action': '预览、转交、保存和复核均须当前操作确认；取消或换代时退役旧按钮',
+    'workspace.apps.installed': '查找并启动安装包或查看详情时，保留同版本焦点，拒绝换版、移位和删除后的旧动作',
+    'workspace.apps.access': '切换内置应用和连接后，复核、撤销与取消只能指向仍可用的当前方案',
+    'remount.motion.replay': '区分合成帧与私有场景代次，中断后只重放仍归属于当前可见场景的事件',
+    'remount.motion.owner': '新旧动画轨道交接时，控制、清理和最终绘制只作用于正确的所有者',
+}
+
+# These quotes are read-only even when another region owns the same file.
+FILES = APP + 'file-manager.tsx'
+MOTION = RUNE + 'motion.rs'
+DOMAIN = 'crates/cavetto-motion/src/domain.rs'
+REFERENCES = {
+    'board.workspace.shared': ((FOUNDATION, 'function handleRemoval('), (FOUNDATION, 'function removalProjection('),
+                               (APP + 'board-files-share-receiver.ts', 'function boardFileText(')),
+    'board.workspace.article': ((BOARD, 'function beforeBoardAction('), (BOARD, 'function writePending(')),
+    'files.manager.result': ((FILES, ('const publicResult = createMemo(() => {', '});')),
+                             (FILES, 'function findFile('), (FOUNDATION, 'function checkLocalCopy('),
+                             (WEB + 'site/files-webdav.js', 'function project(')),
+    'files.manager.browse': ((FILES, 'interface FileState {'), (FILES, 'function locate('),
+                             (BUNDLED + 'files_preview/projection.rs', 'fn home_files_payload(')),
+    'files.manager.action': ((FILES, 'interface FileState {'), (FILES, ('const check = createMemo(() => {', '});')),
+                             (FILES, ('const picker = createMemo(() => {', '});')),
+                             (WEB + 'site/files-webdav.js', 'function claim('), (FOUNDATION, 'function setFilesSharePolicy(')),
+    'workspace.apps.installed': ((DESK, 'fn launch('), (DESK, 'fn refresh('),
+                                 (APP + 'workspace-ui.tsx', 'interface ShellState ')),
+    'workspace.apps.access': ((BUILTIN_ACCESS, 'projection(invoker ='), (BUILTIN_ACCESS, 'async review('),
+                              (BUNDLED + 'provider_access.rs', 'fn exact_save(')),
+    'remount.motion.replay': ((DOMAIN, 'fn retire_surface('), (DOMAIN, 'fn retire_root('),
+                              (SCENE + 'surface.rs', 'fn mount_surfaces(')),
+    'remount.motion.owner': ((MOTION, 'fn ingest_providers('), (DOMAIN, 'fn scene_owner('),
+                             (DOMAIN, 'fn submit_tracks_with_clip_rect_targets(')),
+}
 
 
 def parent(key):

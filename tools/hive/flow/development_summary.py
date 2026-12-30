@@ -10,7 +10,7 @@ from ledger import catalog_progress
 from proposal_inbox import receipt_progress, workload
 
 
-def historical(path):
+def historical(path, *, source_only=False):
     """Validate the public projection only. No queue access or receipt reuse across checkouts."""
     from engine import unique_object
     try:
@@ -18,6 +18,10 @@ def historical(path):
         if not source.is_file():
             raise ValueError
         raw = json.loads(source.read_text(encoding='utf-8'), object_pairs_hook=unique_object)
+        # Source-only receipts are advisory. Only an explicitly selected
+        # source-only continuation can use them to avoid a duplicate visit.
+        if 'source_only' in raw and (not source_only or raw.pop('source_only') is not True):
+            raise ValueError
         if (raw['mode'] != 'develop' or raw['state'] != 'open' or raw['current'] is not True
                 or not re.fullmatch('[0-9a-f]{40}', raw['revision'])
                 or set(raw) - {'name','revision','mode','state','current','items','next_counts',
@@ -68,7 +72,8 @@ def summarize(current, prior):
     # History is caller-ordered. A missing reply supersedes an earlier answer
     # for that task/group, even when both batches use the same revision.
     latest = {}
-    for batch in chain(map(historical, prior), (current,)):
+    previous = (historical(path, source_only=current.get('source_only') is True) for path in prior)
+    for batch in chain(previous, (current,)):
         key = batch['revision'], batch['name']
         if key in seen:
             raise Halt('duplicate development batch')

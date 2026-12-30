@@ -148,15 +148,15 @@ def comparison_index(delta, paths):
     return index
 
 
-def changed(groups, revision, rows, since, *, visited=False, parse_registry=None):
+def changed(groups, revision, rows, since, *, visited=False, parse_registry=None, source_only=False):
     """Filter work by registered inputs only. Prior results never carry over."""
     if since is None:
         return groups
     return _changed(groups, revision, rows, since, comparison(since, revision),
-                    visited=visited, parse_registry=parse_registry)
+                    visited=visited, parse_registry=parse_registry, source_only=source_only)
 
 
-def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, registries=None):
+def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, registries=None, source_only=False):
     paths = delta.keys()
     if not groups:
         return groups
@@ -185,12 +185,11 @@ def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, r
     # sibling in those topics, without probing unrelated files in the old tree.
     topics = {topic for topic, _, _ in groups.values()}
     scoped = [row for row in prior if row['id'] in topics]
-    regional = bool(groups.keys() & regions.PARENTS.keys())
-    previous = available(since, scoped, source_only=regional)[0] if ready_topics(scoped) else {}
+    previous = available(since, scoped, source_only=source_only)[0] if ready_topics(scoped) else {}
     specs = any(path.startswith('docs/specs/') for path in paths)
     before = linked_contracts(since, groups) if specs else {}
     after = linked_contracts(revision, groups) if specs else {}
-    neighbors = {k for k in groups if any(p in paths for p, _ in CALLERS.get(regions.parent(k), ()))}
+    neighbors = {k for k in groups if any(p in paths for p, _ in caller_refs(k))}
     index = comparison_index(delta, caller_paths(neighbors) & paths)
     callers = {key: data.decode('utf-8') for key, data in read_blobs(index).items()}
 
@@ -205,12 +204,12 @@ def _changed(groups, revision, rows, since, delta, *, visited, parse_registry, r
         if before.get(key) != after.get(key):
             return True
         return any(excerpt(callers.get((0, path), ''), anchor) != excerpt(callers.get((1, path), ''), anchor)
-                   for path, anchor in CALLERS.get(regions.parent(key), ()) if path in paths)
+                   for path, anchor in caller_refs(key) if path in paths)
 
     return {key: group for key, group in groups.items() if affected(key, group)}
 
 
-def history_changes(comparisons, revision, rows):
+def history_changes(comparisons, revision, rows, *, source_only=False):
     """Share only exact registry objects within a bounded set of verified diffs."""
     parse = lru_cache(maxsize=8)(proposal_changes.inputs)
     commits = iter(comparisons)
@@ -219,7 +218,8 @@ def history_changes(comparisons, revision, rows):
     while batch := tuple(islice(commits, 16)):
         if len(batch) == 1:
             commit, = batch
-            yield commit, changed(comparisons[commit], revision, rows, commit, visited=True, parse_registry=parse)
+            yield commit, changed(comparisons[commit], revision, rows, commit, visited=True,
+                                  parse_registry=parse, source_only=source_only)
             continue
         deltas = {commit: comparison(commit, revision) for commit in batch}
         objects = {}
@@ -235,7 +235,7 @@ def history_changes(comparisons, revision, rows):
             registries = None
         for commit, delta in deltas.items():
             yield commit, _changed(comparisons[commit], revision, rows, commit, delta,
-                                   visited=True, parse_registry=parse, registries=registries)
+                                   visited=True, parse_registry=parse, registries=registries, source_only=source_only)
 
 
 def first_parent_order(revision):
@@ -249,10 +249,10 @@ def first_parent_order(revision):
     return {commit: index for index, commit in enumerate(chain)}
 
 
-def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reasons=None):
+def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reasons=None, source_only=False):
     """Use one comparison per last seen revision, then pin ordinary case names."""
     if not prior:
-        return changed(groups, revision, rows, since)
+        return changed(groups, revision, rows, since, source_only=source_only)
     if since is not None:
         raise Halt('choose --since or --prior-inbox')
     from development_summary import historical
@@ -260,7 +260,7 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reaso
     seen = set()
     previous = order = None
     for source in prior:
-        run = historical(source)
+        run = historical(source, source_only=source_only)
         commit, name = run['revision'], run['name']
         if (commit, name) in seen:
             raise Halt('duplicate development batch')
@@ -284,7 +284,7 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reaso
         if visit['develop'] is not None:
             comparisons[visit['revision']][key] = groups[key]
     skip = {}
-    for commit, delta in history_changes(comparisons, revision, rows):
+    for commit, delta in history_changes(comparisons, revision, rows, source_only=source_only):
         skip.update((key, latest[key]) for key in comparisons[commit] if key not in delta)
     if unchanged is not None:
         unchanged.update(skip)
@@ -363,13 +363,13 @@ def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(
     groups, issues = available(revision, rows, topics, cases=named, source_only=source_only, bindings=bindings)
     if not groups:
         raise Halt(next(iter(issues.values())))
-    groups = restrict(select_inputs(groups, revision, rows, since, prior, unchanged=unchanged), cases,
-                      source_only=source_only)
+    groups = select_inputs(groups, revision, rows, since, prior, unchanged=unchanged, source_only=source_only)
+    groups = restrict(groups, cases, source_only=source_only)
     if not groups:
         raise Halt('no changed implementation inputs')
     scripts = [Path(f).read_text() for f in (
         __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
-    callers = {key: CALLERS[regions.parent(key)] for key in groups if regions.parent(key) in CALLERS}
+    callers = {key: caller_refs(key) for key in groups if caller_refs(key)}
     bounds = {key: bindings[key] for key in groups if key in bindings}
     keys = sorted(groups) if cases or prior or bounds else ()
     base = architecture_base(revision, BASE)
@@ -451,8 +451,12 @@ def linked_contracts(revision, groups):
     return lines
 
 
+def caller_refs(key):
+    return regions.REFERENCES.get(key, ()) + CALLERS.get(regions.parent(key), ())
+
+
 def caller_paths(groups):
-    return set(source_paths({path for key in groups for path, _ in CALLERS.get(regions.parent(key), ())}))
+    return set(source_paths({path for key in groups for path, _ in caller_refs(key)}))
 
 
 def caller_text(revision, groups):
@@ -524,7 +528,7 @@ def context(p, *, coverage=None):
                                   cases=p.cases if p.since is None else (), source_only=True)
     else:
         candidates = selected(rows.values(), p.topics)
-    eligible = changed(candidates, p.revision, rows.values(), p.since)
+    eligible = changed(candidates, p.revision, rows.values(), p.since, source_only=p.source_only)
     groups = restrict(eligible, p.cases, source_only=p.source_only)
     contracts = linked_contracts(p.revision, groups)
     callers = caller_text(p.revision, groups)
@@ -542,6 +546,8 @@ def context(p, *, coverage=None):
             if pinned[path] != text.encode():
                 raise Halt('implementation files do not match the candidate')
         row = rows[topic]
+        if isinstance(source, regions.RegionSource):
+            goal = regions.GOALS[key]
         brief = (f"{topic} {row['title']}\n要求 {row['contract']}\n验收 {row['acceptance']}\n"
                  f"本组 {goal}。只据所给生产源码，不推断其他端。")
         if p.source_only:
@@ -556,16 +562,18 @@ def context(p, *, coverage=None):
                 brief += notes
                 room -= len(notes.encode())
                 spec_count = len(contracts[key])
-        refs = CALLERS.get(regions.parent(key), ())
+        refs = caller_refs(key)
         # Charge the shared instruction only when the first complete quote fits.
         header = '\n相邻生产代码摘录'
         previous = None
         skipped = []
         for position, (path, anchor) in enumerate(refs, 1):
             quote = excerpt(callers.get(path, ''), anchor)
-            if not quote or path in source:
+            own = path in source and (not isinstance(source, regions.RegionSource)
+                                      or any(quote in part for _, _, part in source.parts))
+            if not quote or own:
                 skipped.append(dict(position=position, path=path,
-                                    reason='editable' if path in source else 'unavailable'))
+                                    reason='editable' if own and quote else 'unavailable'))
                 continue
             # A skipped quote never selects a new file in the visible prompt.
             label = '同文件摘录' if path == previous else f'只读 {path}'
