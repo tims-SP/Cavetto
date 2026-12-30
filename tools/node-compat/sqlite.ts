@@ -539,14 +539,29 @@ export class DatabaseSync {
   } = {}) {
     const id = this.#handle();
     if (!(changeset instanceof Uint8Array)) throw invalid('The "changeset" argument must be a Uint8Array.');
-    checkOptions(options, {filter:"function", onConflict:"function"});
-    const {filter, onConflict} = options;
-    // Callbacks may transfer the original ArrayBuffer or close this database.
+    check(options, "options", "object");
+    // Node reads onConflict first, and only looks up an own filter. Retain
+    // each validated callback so accessors cannot substitute a different value.
+    const onConflict = options.onConflict;
+    if (onConflict !== undefined) check(onConflict, "options.onConflict", "function");
+    let filter: typeof options.filter;
+    if (Object.hasOwn(options, "filter")) {
+      filter = options.filter;
+      check(filter, "options.filter", "function");
+    }
+    if (this.#id !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
+    // A callback may transfer or overwrite the original ArrayBuffer.
     const bytes = new Uint8Array(changeset);
     const skip: string[] = [];
     if (filter) {
       const tables = this.#call("sqlite.tables", [id], bytes) as string[];
-      for (const name of tables) if (!filter(name)) skip.push(name);
+      const active = this.#active;
+      this.#active = "filter";
+      try {
+        for (const name of tables) if (!Reflect.apply(filter, null, [name])) skip.push(name);
+      } finally {
+        this.#active = active;
+      }
     }
     const decide = onConflict && ((kind: number) => {
       const action = Reflect.apply(onConflict, null, [kind]);
