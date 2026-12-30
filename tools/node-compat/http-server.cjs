@@ -2,6 +2,7 @@
 // HTTP framing, connection lifecycle, quotas, and revocation.
 const {EventEmitter}=require('events'),{Buffer}=require('buffer'),b=require('./bridge.cjs');
 const {promisify}=require('util');
+const bound=require('./net-bound.ts');
 const dc=require('./diagnostics.ts');
 const onRequestStartChannel=dc.channel('http.server.request.start');
 const onResponseCreatedChannel=dc.channel('http.server.response.created');
@@ -541,17 +542,32 @@ module.exports=function install(http){
   }
   #listen(port,host,callback,generation){
    if(typeof port==='function'){callback=port;port=0}
-   const options=typeof port==='object'&&port!==null?port:undefined;
+   let options=typeof port==='object'&&port!==null?port:undefined;
+   const handle=options instanceof bound.BoundSocket?options:options?.handle;
+   let binding;
+   if(handle!==undefined){
+    if(!(handle instanceof bound.BoundSocket)){
+     throw Object.assign(TypeError('Expected a BoundSocket handle'),{code:'ERR_INVALID_ARG_TYPE'});
+    }
+    binding=bound.reserved(handle);
+    if(!binding)throw fail('ERR_SOCKET_HANDLE_ADOPTED','The bound socket has already been adopted by a server or socket');
+    // Adopt the reserved endpoint exclusively. Other wrapper options are ignored.
+    const {address}=binding;
+    options=typeof address==='string'?{__proto__:null,path:address}:{__proto__:null,host:address.address,port:address.port};
+   }else if(options?.fd!==undefined||options?._handle!==undefined){
+    throw fail('ENOTSUP','Listening on an external handle is unavailable');
+   }
    const signal=options?.signal;
-   const channel=b.clusterEvents.get(0);
+   const channel=!binding&&b.clusterEvents.get(0);
    const announce=channel&&!options?.exclusive&&options?.reusePort!==true;
-   const path=typeof port==='string'&&!/^\d+$/.test(port)?port:port?.path;
-   if(typeof port==='object'&&port!==null){callback=typeof host==='function'?host:callback;host=port.host;port=port.port}
+   const path=typeof port==='string'&&!/^\d+$/.test(port)?port:options?.path;
+   if(options){callback=typeof host==='function'?host:callback;host=options.host;port=options.port}
    if(typeof host==='function'){callback=host;host=undefined}
    if(typeof port==='string'&&/^\d+$/.test(port))port=Number(port);
    if(path===undefined&&(!Number.isInteger(port)||port<0||port>65535))throw fail('ERR_SOCKET_BAD_PORT','invalid or unsupported listener port');
    let a;
-   if(path!==undefined&&this._http2)throw fail('ENOTSUP','Unix HTTP/2 unavailable');
+   const http2=!!this._http2;
+   if(path!==undefined&&http2)throw fail('ENOTSUP','Unix HTTP/2 unavailable');
    if(callback!=null&&typeof callback!=='function'){
     throw Object.assign(TypeError('The "listener" argument must be of type function'),{code:'ERR_INVALID_ARG_TYPE'});
    }
@@ -563,8 +579,18 @@ module.exports=function install(http){
     // An overridden addEventListener may have aborted before subscribing.
     if(signal.aborted)generation.aborted=true;
    }
-   try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout,this._validation):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout,this._validation,this._http2?{settings:this._h2Settings}:undefined); }
-   catch(e){
+   const tls=!!this._tls,headers=this.headersTimeout;
+   const timeout=path===undefined?this.requestTimeout:undefined;
+   const validation=this._validation;
+   const config=http2?{settings:this._h2Settings,reservation:binding?.id}:binding?.id;
+   if(binding)bound.transfer(handle,this);
+   try{
+    a=path!==undefined
+     ?b.rpc('unix_listen',path,false,tls,headers,validation,binding?.id)
+     :b.rpc('server_listen',host||'127.0.0.1',port,tls,false,http2,headers,timeout,validation,config);
+    if(binding)bound.consumed(this);
+   }catch(e){
+    if(binding)bound.release(this);
     if(e.code!=='EADDRINUSE')throw e;
     queueMicrotask(()=>this.emit('error',e));return this;
    }
@@ -589,7 +615,7 @@ module.exports=function install(http){
     try{b.rpc('server_close',a.id)}catch{}
     throw e;
    }
-   this._id=a.id;this._address=a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
+   this._id=a.id;this._address=binding?.address??a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
    this.#listenGeneration=generation;
    this.#closeGeneration={};
    if(callback&&!generation.aborted){
