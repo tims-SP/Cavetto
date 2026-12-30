@@ -147,8 +147,11 @@ impl Workspace {
             {
                 let task = self.recovered_task.clone();
                 record.bytes == Some(*bytes)
-                    && self.verified_recovery(record, task.as_ref()).is_some()
-                    && journal.check().is_ok()
+                    && self
+                        .verified_recovery(record, task.as_ref())
+                        .is_some_and(|(_, approval)| {
+                            journal.check().is_ok() && self.save_recovery_access() == Some(approval)
+                        })
             }
             Some((provider, record, journal))
                 if self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) =>
