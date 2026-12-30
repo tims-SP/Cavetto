@@ -85,10 +85,23 @@ impl Workspace {
     }
 
     pub(crate) fn restore_activity_row(&mut self) {
+        // Entering Activity explicitly adopts the current private selection.
         self.dashboard.activity = ActivityWatch::default();
+        self.refresh_activity_row();
+    }
+
+    pub(crate) fn refresh_activity_row(&mut self) {
         match self.take_activity_completion() {
-            Ok(result) => self.dashboard.activity.updated = result.is_some(),
-            Err(_) => self.dashboard.activity.error = true,
+            Ok(result) => {
+                self.dashboard.activity.updated = result.is_some();
+                self.dashboard.activity.error = false;
+            }
+            Err(_) => {
+                self.dashboard.activity = ActivityWatch {
+                    error: true,
+                    ..ActivityWatch::default()
+                };
+            }
         }
     }
 
@@ -335,7 +348,7 @@ impl Workspace {
         self.publish_recovery(&delivered, candidate);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
-            pending: !delivered.is_terminal(),
+            pending: (!delivered.is_terminal()).then_some(delivered.id),
             ..ActivityWatch::default()
         };
         Ok(())
@@ -349,13 +362,23 @@ impl Workspace {
     /// Unavailable storage, a stale selection or an inactive Activity view.
     pub fn take_activity_completion(&mut self) -> Result<Option<String>, String> {
         let (path, _guard) = self.activity_checkpoint()?;
+        let pending = self.dashboard.activity.pending.as_ref();
         let Some(cursor) =
             PrivateSnapshot::read(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
         else {
-            return Ok(None);
+            return if pending.is_some() {
+                Err(INVALID.into())
+            } else {
+                Ok(None)
+            };
         };
         let selected: Selection =
             serde_json::from_slice(cursor.bytes()).map_err(|_| UNAVAILABLE)?;
+        // The directory lock cannot detect a selection replaced before this
+        // refresh. Never spend another row's cursor on the pending delivery.
+        if pending.is_some_and(|id| id != &selected.task) {
+            return Err(INVALID.into());
+        }
         let label = selected.task.as_str().get(..8).ok_or(INVALID)?.to_owned();
         let row = self.activity_row(&label)?;
         if row.id != selected.task {
@@ -383,7 +406,7 @@ impl Workspace {
         cursor.check().map_err(|_| INVALID)?;
         self.publish_recovery(observed, candidate);
         self.dashboard.activity.selected = Some(label.clone());
-        self.dashboard.activity.pending = !observed.is_terminal();
+        self.dashboard.activity.pending = (!observed.is_terminal()).then(|| observed.id.clone());
         Ok(completion.map(|_| label))
     }
 }

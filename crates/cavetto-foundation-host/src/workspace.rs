@@ -178,7 +178,7 @@ pub(super) struct ActivityWatch {
     pub(super) updated: bool,
     pub(super) error: bool,
     #[serde(skip)]
-    pub(super) pending: bool,
+    pub(super) pending: Option<TaskId>,
 }
 
 #[derive(Default)]
@@ -885,11 +885,10 @@ impl Workspace {
                 .history(&self.apps[&FILES].subject)
                 .ok()
                 .map(|history| {
-                    let watch = &self.dashboard.activity;
-                    if activity && watch.pending && history.iter().any(|task| {
-                        task.is_terminal() && task.id.as_str().get(..8) == watch.selected.as_deref()
+                    if activity && self.dashboard.activity.pending.as_ref().is_some_and(|id| {
+                        history.iter().any(|task| task.is_terminal() && &task.id == id)
                     }) {
-                        self.restore_activity_row();
+                        self.refresh_activity_row();
                     }
                     history
                         .iter()
