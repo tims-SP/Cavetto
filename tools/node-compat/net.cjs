@@ -14,7 +14,7 @@ const netServerListen=dc.tracingChannel('net.server.listen');
 const {BlockList,SocketAddress,isIP,isIPv4,isIPv6}=require('./net-address.ts');
 const bound=require('./net-bound.ts');
 const {BoundSocket}=bound;
-const dns=require('./dns.cjs').promises;
+const {promises:dns,ADDRCONFIG}=require('./dns.cjs');
 function error(reason,code){
  const hostCode = /^(EACCES|ETIMEDOUT|EIO)(?:$|:)/.exec(String(reason))?.[1];
  return Object.assign(new Error(reason), {code: code || hostCode || 'ECONNRESET'});
@@ -46,8 +46,9 @@ function checkList(list){
 }
 function portNumber(port){
  if((typeof port!=='number' && typeof port!=='string') || String(port).trim()==='' ||
-    !Number.isInteger(+port) || +port<0 || +port>65535) throw error('invalid port','ERR_SOCKET_BAD_PORT');
- return Number(port);
+    !Number.isInteger(+port) || +port<0 || +port>65535)
+  throw Object.assign(RangeError('Port should be >= 0 and < 65536. Received '+received(port)+'.'),{code:'ERR_SOCKET_BAD_PORT'});
+ return +port+0;
 }
 function writeAfterFIN(data,encoding,callback){
  if(!this.writableEnded)return Duplex.prototype.write.call(this,data,encoding,callback);
@@ -101,23 +102,42 @@ class Socket extends Duplex{
  }
  connect(port,host,cb){
   let o;
-  if(typeof port==='object'){o=port;cb=typeof host==='function'?host:cb}
-  else if(typeof port==='string'&&!/^\d+$/.test(port)){o={path:port};cb=typeof host==='function'?host:cb}
+  if(port!==null&&typeof port==='object'){o=port;cb=typeof host==='function'?host:cb}
+  else if(typeof port==='string'&&!(Number(port)>=0)){o={path:port};cb=typeof host==='function'?host:cb}
   else{o={port,host:typeof host==='string'?host:undefined};cb=typeof host==='function'?host:cb}
   return this._connect(o,null,undefined,null,null,cb);
  }
  _connect(o,name,ca,alpnProtocols=null,session=null,onConnect){
   if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
+  const {path,localPort,localAddress}=o;
+  const pipe=path!=null;
+  const suppliedPort=pipe?undefined:o.port;
+  if(!pipe&&suppliedPort===undefined)
+   throw Object.assign(TypeError('The "options" or "port" or "path" argument must be specified'),{code:'ERR_MISSING_ARGS'});
   const reservation=bound.reserved(this);
   if(reservation){
-   if(o.localPort!==undefined||o.localAddress!==undefined)
+   if(localPort!==undefined||localAddress!==undefined)
     bound.invalidValue("Cannot specify localPort or localAddress with a bound socket");
-   if((o.path!==undefined)!==this._pipe)bound.invalidValue("Bound socket type does not match destination");
+   if(pipe!==this._pipe)bound.invalidValue("Bound socket type does not match destination");
   }
-  if(o.autoSelectFamily!==undefined&&typeof o.autoSelectFamily!=='boolean'){
+  const hostname=pipe?undefined:o.host;
+  const host=hostname||'localhost';
+  if(typeof host!=='string')throw optionType('host','of type string',host);
+  if(host.includes('\0'))throw Object.assign(TypeError("The property 'options.host' must be a string without null bytes. Received "+require('util').inspect(host)),{code:'ERR_INVALID_ARG_VALUE'});
+  if(!pipe&&localAddress&&!isIP(localAddress))throw Object.assign(TypeError('Invalid IP address: '+localAddress),{code:'ERR_INVALID_IP_ADDRESS'});
+  if(!pipe&&localPort!=null){
+   if(typeof localPort!=='number')throw optionType('localPort','of type number',localPort);
+   portNumber(localPort);
+  }
+  if(!pipe&&typeof suppliedPort!=='number'&&typeof suppliedPort!=='string')
+   throw optionType('port','of type number or string',suppliedPort);
+  const port=pipe?undefined:portNumber(suppliedPort);
+  const lookup=pipe||isIP(host)?undefined:o.lookup;
+  if(lookup!=null&&typeof lookup!=='function')throw optionType('lookup','of type function',lookup);
+  if(o.autoSelectFamily!=null&&typeof o.autoSelectFamily!=='boolean'){
    throw Object.assign(TypeError('autoSelectFamily must be of type boolean'),{code:'ERR_INVALID_ARG_TYPE'});
   }
-  this._attemptTimeout=o.autoSelectFamilyAttemptTimeout===undefined?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
+  this._attemptTimeout=o.autoSelectFamilyAttemptTimeout==null?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
   if(this.connecting||this._id!==null)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
   if(this.destroyed){
    this._undestroy();
@@ -128,12 +148,11 @@ class Socket extends Duplex{
    this._wantRead=false;
   }
   this._scope=context.snapshot();
-  this._pipe=o.path!==undefined;
+  this._pipe=pipe;
   if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
   if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
   const signal=o.signal===undefined?this.#signal:checkSignal(o.signal);
   const blockList=checkList(o.blockList??this.blockList);
-  const port=this._pipe?undefined:portNumber(o.port);
   if(onConnect)this.once('connect',onConnect);
   this.#signal=undefined;
   const attempt=this.#attempt={onConnect};
@@ -161,11 +180,10 @@ class Socket extends Duplex{
    if(this._wantRead)this._read();
   };
   if(this._pipe){
-   try{dial('unix_connect',o.path,name,ca,reservation?.id)}
+   try{dial('unix_connect',path,name,ca,reservation?.id)}
    catch(e){queueMicrotask(()=>fail(e))}
    return this;
   }
-  const host=o.host||'localhost';
   const open=(ip,family)=>{
    if(!current())return;
    const type=family===6?'IPv6':'IPv4';
@@ -174,9 +192,17 @@ class Socket extends Duplex{
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
     throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
-   dial('connect',ip,port,name,name!==null,false,ca,o.localAddress,o.rejectUnauthorized===false,null,o[route],reservation?.id,alpnProtocols,
-     name!==null && !!this._trace,session,name!==null && !!this.encrypted,
-     this._tlsVersion);
+   // A nonzero source port must come from a host-approved reservation.
+   // Both the source and the destination are checked by the native host.
+   const source=localPort?new BoundSocket({host:localAddress||(family===6?'::':'0.0.0.0'),port:localPort}):null;
+   try{
+    const id=source?bound.reserved(source).id:reservation?.id;
+    dial('connect',ip,port,name,name!==null,false,ca,source?undefined:localAddress,o.rejectUnauthorized===false,null,o[route],id,alpnProtocols,
+      name!==null && !!this._trace,session,name!==null && !!this.encrypted,
+      this._tlsVersion);
+   }finally{
+    if(source)bound.release(source);
+   }
   };
   const family=isIP(host);
   if(family){
@@ -185,7 +211,8 @@ class Socket extends Duplex{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
    const requested=o.family;
    const family=requested==='IPv4'?4:requested==='IPv6'?6:requested;
-   const all=(o.autoSelectFamily??selectFamily)&&!family&&!o.localAddress;
+   const all=!reservation&&(o.autoSelectFamily??selectFamily)&&!family&&!localAddress;
+   const hints=o.hints||(!family?ADDRCONFIG:0);
    // Install the wait before calling user lookup. It may synchronously
    // write, destroy and even start another connection on the same Socket.
    if(!current())return this;
@@ -212,12 +239,12 @@ class Socket extends Duplex{
    this._resolving??=pending;
    pending.then(()=>{if(current()&&this._resolving===pending)this._resolving=null},fail);
    try{
-    if(o.lookup===undefined){
+    if(lookup==null){
      // Implicit loopback needs no DNS capability, but still uses the lookup turn.
-     if(!o.host)resolve(family===6?{address:"::1",family:6}:{address:"127.0.0.1",family:4});
-     else resolve(dns.lookup(host,{family,hints:o.hints,all}));
+     if(!hostname)resolve(family===6?{address:"::1",family:6}:{address:"127.0.0.1",family:4});
+     else resolve(dns.lookup(host,{family,hints,all}));
     }else{
-     o.lookup(host,{family:family||0,hints:o.hints||0,all},(err,value,family)=>{
+     lookup(host,{family:family||0,hints,all},(err,value,family)=>{
       if(err)reject(err);
       else resolve(Array.isArray(value)?value:{address:value,family});
      });
