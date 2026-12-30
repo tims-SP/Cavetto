@@ -238,16 +238,16 @@ impl NetworkGateway {
             return Err("HTTP/2 origin must not contain a query or path".into());
         }
         let host = Self::validate_url_security(&parsed)?;
-        let redacted = Self::redact_url(&parsed);
         if !self.scopes.get().is_some_and(|scopes| {
             scopes
                 .iter()
                 .any(|scope| scope.covers_origin(&parsed, &host))
         }) {
-            self.emit_network_audit(ctx, "CONNECT", &redacted, "deny", "origin_denied", None);
+            self.emit_network_audit(ctx, "CONNECT", &parsed, "deny", "origin_denied", None);
             return Err("origin not authorized by an installed network scope".into());
         }
-        self.check_host(ctx, "CONNECT", &redacted, &host)?;
+        self.check_host(ctx, "CONNECT", &parsed, &host)?;
+        self.emit_network_audit(ctx, "CONNECT", &parsed, "allow", "permitted_origin", None);
         Ok(host)
     }
 
@@ -257,23 +257,22 @@ impl NetworkGateway {
         method: &str,
         url: &Url,
     ) -> Result<String, String> {
-        let redacted = Self::redact_url(url);
         let host = match Self::validate_url_security(url) {
             Ok(h) => h,
             Err(e) => {
-                self.emit_network_audit(ctx, method, &redacted, "deny", "ssrf_blocked", None);
+                self.emit_network_audit(ctx, method, url, "deny", "ssrf_blocked", None);
                 return Err(e);
             }
         };
 
         if let Some(scopes) = self.scopes.get() {
             if !scopes.iter().any(|scope| scope.matches(method, url, &host)) {
-                self.emit_network_audit(ctx, method, &redacted, "deny", "scope_denied", None);
+                self.emit_network_audit(ctx, method, url, "deny", "scope_denied", None);
                 return Err("request not authorized by an installed network scope".into());
             }
         }
 
-        self.check_host(ctx, method, &redacted, &host)?;
+        self.check_host(ctx, method, url, &host)?;
         Ok(host)
     }
 
@@ -281,14 +280,14 @@ impl NetworkGateway {
         &self,
         ctx: &ExecutionContext,
         method: &str,
-        redacted: &str,
+        url: &Url,
         host: &str,
     ) -> Result<(), String> {
         let perm = self
             .permissions
             .evaluate(ctx, CAP_NET_HTTP, Some(host), None, true);
         if !perm.allowed {
-            self.emit_network_audit(ctx, method, redacted, "deny", "permission_denied", None);
+            self.emit_network_audit(ctx, method, url, "deny", "permission_denied", None);
             return Err(format!(
                 "network permission denied ({:?}): {}",
                 perm.state, perm.reason
@@ -308,9 +307,8 @@ impl NetworkGateway {
         }
         reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "invalid HTTP method")?;
         let parsed = parse_scoped_url(url)?;
-        let redacted = Self::redact_url(&parsed);
         self.authorize_hop(ctx, method, &parsed)?;
-        self.emit_network_audit(ctx, method, &redacted, "allow", "permitted", None);
+        self.emit_network_audit(ctx, method, &parsed, "allow", "permitted", None);
         Ok(())
     }
 
@@ -362,19 +360,30 @@ impl NetworkGateway {
         &self,
         ctx: &ExecutionContext,
         method: &str,
-        url_redacted: &str,
-        decision: &str,
-        outcome: &str,
+        url: &Url,
+        decision: &'static str,
+        outcome: &'static str,
         status_code: Option<u16>,
     ) {
         if let Some(ref ev) = self.evidence {
+            // Response metadata may retain a path. Persistent evidence is
+            // stricter: only the HTTP origin and a fixed method vocabulary.
+            let origin = match url.scheme() {
+                "http" | "https" if url.has_host() => url.origin().ascii_serialization(),
+                _ => "[redacted]".to_owned(),
+            };
+            let method = match method {
+                "GET" | "HEAD" | "POST" | "PUT" | "DELETE" | "CONNECT" | "OPTIONS" | "TRACE"
+                | "PATCH" => method,
+                _ => "OTHER",
+            };
             let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
             let rec = make_event(
                 "network.gateway.request",
                 json!({
                     "capability_id": CAP_NET_HTTP,
                     "method": method,
-                    "url_redacted": url_redacted,
+                    "url_redacted": origin,
                     "decision": decision,
                     "outcome": outcome,
                     "status_code": status_code
@@ -474,7 +483,6 @@ impl NetworkGateway {
             .map_err(|e| format!("invalid HTTP method: {e}"))?;
 
         for hop in 0..=spec.max_redirects {
-            let redacted = Self::redact_url(&current_url);
             let host = self.authorize_hop(ctx, &method_upper, &current_url)?;
 
             enum HopOutcome {
@@ -635,7 +643,7 @@ impl NetworkGateway {
                     self.emit_network_audit(
                         ctx,
                         &method_upper,
-                        &redacted,
+                        &current_url,
                         "allow",
                         "transport_error",
                         None,
@@ -648,7 +656,7 @@ impl NetworkGateway {
                         self.emit_network_audit(
                             ctx,
                             &method_upper,
-                            &redacted,
+                            &current_url,
                             "allow",
                             "redirect_limit_exceeded",
                             Some(status),
@@ -682,7 +690,7 @@ impl NetworkGateway {
             self.emit_network_audit(
                 ctx,
                 &method_upper,
-                &redacted,
+                &current_url,
                 "allow",
                 "completed",
                 Some(status_u16),
@@ -690,7 +698,7 @@ impl NetworkGateway {
 
             return Ok(HttpResponseData {
                 status: status_u16,
-                final_url_redacted: redacted,
+                final_url_redacted: Self::redact_url(&current_url),
                 bytes_read: buf.len(),
                 // A byte limit can split a UTF-8 character. An incomplete
                 // readback is rejected by the caller before delivery.
