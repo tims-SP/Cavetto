@@ -87,13 +87,19 @@ function fork(env?:NodeJS.ProcessEnv) {
     cluster.emit("listening",worker,address);
   });
   child.on("online",()=>{worker.state="online";worker.emit("online");cluster.emit("online",worker);});
-  worker.on("message",(...args:unknown[])=>{cluster.emit("message",worker,...args);});
-  child.on("disconnect",()=>{worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;worker.state="disconnected";worker.emit("disconnect");cluster.emit("disconnect",worker);});
+  worker.on("message",(message:unknown,handle:unknown)=>{cluster.emit("message",worker,message,handle);});
+  child.once("disconnect",()=>{
+    if(worker.isDead() && cluster.workers[id]===worker) delete cluster.workers[id];
+    worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;
+    worker.state="disconnected";
+    worker.emit("disconnect");
+    cluster.emit("disconnect",worker);
+  });
   child.prependListener("error",()=>{if(!child.connected)delete cluster.workers[id];});
-  child.on("exit",(code:number|null,signal:string|null)=>{
+  child.once("exit",(code:number|null,signal:string|null)=>{
+    if(!worker.isConnected() && cluster.workers[id]===worker) delete cluster.workers[id];
     worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;
     worker.state="dead";
-    delete cluster.workers[String(id)];
     worker.emit("exit",code,signal);
     cluster.emit("exit",worker,code,signal);
   });
