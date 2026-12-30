@@ -28,6 +28,31 @@ export function workspaceCloseTests() {
     });
   }
 
+  test("a failed input release before the first frame cannot start the workspace", async () => {
+    const page = await open();
+    page.failOn("free");
+    page.click();
+    page.frame();
+    await setImmediate();
+    assert.equal(page.count("free"), 1);
+    assert.equal(page.count("resolve"), 0);
+    assert.equal(page.count("close"), 1);
+    assert.equal(page.get("#retry").hidden, false);
+    assert.equal(page.count("release"), 0);
+    page.fire("pagehide");
+    await setImmediate();
+    assert.equal(page.count("release"), 1);
+  });
+
+  test("an unsafe revision cannot complete the first frame", async () => {
+    const page = await open();
+    page.frame(BigInt(Number.MAX_SAFE_INTEGER) + 1n);
+    await setImmediate();
+    assert.equal(page.get("#retry").hidden, false);
+    assert.equal(page.count("close"), 1);
+    page.fire("pagehide");
+  });
+
   test("first-frame timeout offers retry while closing the accepted workspace", async () => {
     const page = await open("close");
     assert.equal(page.count("commit"), 1);

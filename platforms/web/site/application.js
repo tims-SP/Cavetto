@@ -565,7 +565,7 @@ export async function launch(warn, fail, page, retain) {
     }
     async function closeWorkspace() {
       for (const id of pending.keys()) releaseInput(id);
-      try { await runtime.closeWorkspace(); }
+      try { await runtime?.closeWorkspace(); }
       catch (error) { cleanupFailures.push(error); }
       // A queued turn can register work during close, including follow-up cleanup.
       while (resourceTasks.size) await Promise.allSettled(resourceTasks);
@@ -575,7 +575,9 @@ export async function launch(warn, fail, page, retain) {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       clearTimeout(timeout);
-      if (runtime) retain(closeWorkspace());
+      // Rune can deliver an input during host startup, before a workspace
+      // exists. A failed release still owns the writer lock until pagehide.
+      if (runtime || cleanupFailures.length) retain(closeWorkspace());
       if (!running) reject(new Error("The workspace could not start"));
       else if (!page.aborted) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
     }
@@ -594,8 +596,10 @@ export async function launch(warn, fail, page, retain) {
     window.addEventListener("runepanic", stop, {signal});
     window.__cavettoWebHostOnFrame = (_seq, revision, visible) => {
       if (signal.aborted) return;
-      if (visible) painted = Number(revision);
-      paint.drawn(Number(_seq), Number(revision), visible);
+      const drawn = Number(revision);
+      if (visible && !running && (!Number.isSafeInteger(drawn) || drawn < 0)) return stop();
+      if (visible) painted = drawn;
+      paint.drawn(Number(_seq), drawn, visible);
       queueMicrotask(() => {
         if (signal.aborted) return;
         try { runtime.mediaFrame(); }
@@ -610,6 +614,7 @@ export async function launch(warn, fail, page, retain) {
       pending.set(id, request);
       if (!running || signal.aborted) {
         releaseInput(id);
+        if (cleanupFailures.length) return stop();
         return;
       }
       let gesture;
