@@ -366,3 +366,15 @@ export CAVETTO_HIVE_PROVIDER=codex
 - **Linux**。TCP 监听地址按次复制，关闭开始即返回 `null`。普通 Worker 仅凭移交的 `BoundSocket` 监听。关闭后保留宿主最近确认的 Unix 路径，确认 TCP 后清除。HTTP 和 HTTPS 可接管预绑定的 TCP 或 Unix 套接字，HTTP/2 仅限 TCP。TLS 升级已有连接时，未使用的预留仍归调用方。回滚保留原错。`8bb3c0e9` 至 `3c0fda5c` 的 Node 增量无错误、7 条提示。原基线至产品提交仍有 1 项 GOV 错误、194 条提示。
 - **监工与调度**。七个管控席至 `h195-watchu` 交回 21 轮，`h195-resolveu` 补核审批、质量和交接三项，均同意继续。本轮两库按 `h195-` 汇总 155 组，1,333 份去重回执含实施 662 份、复核与管控 671 份。CLI 调用 1,334 次，一次超时后重试成功。首末调用间忙碌占比 18.021%，并发峰值 36。63 个开发组仅 6 组达到 25 项。合并重叠时窗后，70 次组间空档超过 60 秒，不能据此判断 CPU 是否空闲。
 - **接续**。`9df69dce`、`19e43bc2` 为 `flow status` 和看板增加空档统计，架构增量无错误或提示。先查当前提交、在途任务和登记范围。仅做源码提案时，按[前台连续实施说明](../../../flow/README.md#连续实施同一批生产功能)在登记和启动时都带 `--source-only`，用 `--follow-develop` 接入同版同主题、范围互斥的下一批。
+
+## 第 196 轮 Linux 与 Web 交接
+
+### 22:41 UTC 定高列表与 Node 兼容范围
+
+[PR #192](https://github.com/tims-SP/Cavetto/pull/192) 从 `c864ee9d` 到[产品版 `c413bc1f`](https://github.com/tims-SP/Cavetto/commit/c413bc1f882ad2535a948b8f53fb3c33002a3b38) 共 42 笔提交、27 批推送。本条交接另计。
+
+- **原始失败**。在 `c864ee9d`，[Web 作业](https://github.com/tims-SP/Cavetto/actions/runs/52841951169/job/163577738772) 报展示页选择器选项或无障碍名称不符。在 `7a9956d2`，[Linux 作业](https://github.com/tims-SP/Cavetto/actions/runs/52850205029/job/163605839734) 报图库偏移 3648 时首行是 151，预期 152。稀疏列表跳到 72000 却显示 `72006..72011`。[基线作业](https://github.com/tims-SP/Cavetto/actions/runs/52850204851/job/163605846527) 报远端日志锁 `WouldBlock`。
+- **源码调整**。展示页将名称移到分组，触发器读出所选项。日志租约结束时显式解锁。Rune 锁至 `fbcf2e9d`。定高列表按视口挂载，处理同代换根、零高跳转、溢出对齐与重挂。`c413bc1f` 为缺少几何信息的嵌套列表补布局。变高列表或总高度超过 2²⁴ 点的列表沿用 Rune 原路径。
+- **Node 24.24.0**。Linux 注册 54 个模块，均为部分兼容。启用 Node 的 Web Preview 注册 44 个。普通静态发布包按 `tools/package_web.py` 默认关闭 Node。本轮调整流监听清理、批量百分位和 HTTP/2 设置校验。`h196-nodeh-h2peer` 已复核 `2fcb76ca` 的源码。`console.table` 预览 Map 和 Set 迭代器仍会推进游标。
+- **监工**。七席共四轮，`h196-watchd` 三席同意继续、三席要求修改、一席指出缺证。Hive CLI 共 25 组、155 份回执，并发峰值 20 包含监控调用。至少一个调用在途的时间合计 407.82 秒。同一时段的回复数不能换算成已完成的功能数。
+- **证据与缺口**。产品版通过 TypeScript 编译检查，Linux 主程序编译和链接成功，SpiderMonkey WASI Worker 链接成功。保留原断言，未另跑实测或验收。整批架构检查仍有 1 项 GOV 治理分离错误、27 条复核提示。分四段检查均无错误，依次应用补丁重建了产品版提交树，待独立裁决。
