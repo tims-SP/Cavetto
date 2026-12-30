@@ -169,6 +169,10 @@ if (__CAVETTO_WEB__) {
   // Only the native bootstrap provides a histogram clone operation.
   require("./blob-storage.ts").installBlobClone();
   const local = {
+    worker_threads: {
+      ...require("./thread-main.ts"), ...require("./message-port.ts"), ...require("./clone-policy.ts"),
+      BroadcastChannel: require("./broadcast.ts").BroadcastChannel,
+    },
     net: require("./net-address.ts"),
     http: require("./http-headers.ts"),
     http2: require("./http2-settings.ts"),
@@ -181,6 +185,9 @@ if (__CAVETTO_WEB__) {
       return [key,source[key]];
     }));
   }
+  const {MessageChannel,MessagePort,BroadcastChannel}=modules.worker_threads;
+  const {Event,EventTarget,CustomEvent,MessageEvent,CloseEvent}=require("./message-events.ts");
+  Object.assign(globalThis,{MessageChannel,MessagePort,BroadcastChannel,Event,EventTarget,CustomEvent,MessageEvent,CloseEvent});
 } else {
   Object.assign(globalThis.process,require("./stdio.ts").stdio());
   const {Console} = require("./console.ts");

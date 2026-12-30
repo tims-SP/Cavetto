@@ -21,8 +21,10 @@ function reference(s:ChannelState,ref:boolean) {
 }
 let scheduled=false;
 export type BroadcastRequest={kind:"join";name:string;id:number}|{kind:"leave";id:number}|{kind:"broadcast";name:string;value:unknown};
-let send:(frame:BroadcastRequest)=>void;
-export function connectBroadcast(route:typeof send) { send=route; }
+// Delivery to other local channel instances never needs a thread transport.
+type Relay = (frame:BroadcastRequest)=>void;
+let send: Relay | undefined;
+export function connectBroadcast(route:Relay) { send=route; }
 export function activeBroadcasts() {
   return references>0;
 }
@@ -84,7 +86,7 @@ export class BroadcastChannel extends EventTarget {
     if(channels.size>=4096) throw Object.assign(new Error("Channel limit reached"),{code:"ENOBUFS"});
     name=`${name}`;
     const id=next++;
-    send({kind:"join",id,name});
+    send?.({kind:"join",id,name});
     states.set(this,{id,name,active:true,ref:false,inbox:[],message:null,messageerror:null});
     channels.set(id,this);
     reference(state(this),true);
@@ -99,7 +101,7 @@ export class BroadcastChannel extends EventTarget {
   close() {
     const s=state(this);
     if (!s.active) return;
-    send({kind:"leave",id:s.id});
+    send?.({kind:"leave",id:s.id});
     reference(s,false);
     s.active=false;
     s.inbox.length=0;
@@ -111,7 +113,7 @@ export class BroadcastChannel extends EventTarget {
     if(!s.active) throw new DomError("BroadcastChannel is closed.","InvalidStateError");
     const copied=clone(value);
     if(!s.active) throw new DomError("Message could not be posted.","Error");
-    send({kind:"broadcast",name:s.name,value:copied});
+    send?.({kind:"broadcast",name:s.name,value:copied});
     for (const [id,channel] of channels) {
       if (channel!==this && state(channel).name===s.name) enqueueBroadcast(id,clone(copied));
     }
