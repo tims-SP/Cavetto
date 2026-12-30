@@ -382,6 +382,19 @@ class LinuxDesktopPackageTests(unittest.TestCase):
 
         with patch.object(desktop, "ROOT", self.root):
             self.assertEqual(check(links, video), target / "release/cavetto")
+            output = target / "private"
+            private = self.cargo_artifact(self.root, output)
+            _, private_links = self.video_artifacts(self.root, output)
+
+            def split(binary, script):
+                rows = (engine, foundation, host, video, script, binary, done)
+                return desktop.cargo_release("\n".join(map(json.dumps, rows)), output, build_dir=target)
+
+            self.assertEqual(split(private, links), output / "release/cavetto")
+            with self.assertRaisesRegex(ValueError, "executable"):
+                split(artifact, links)
+            with self.assertRaisesRegex(ValueError, "native media archive"):
+                split(private, private_links)
             for pair in ((links,), (video,), (video, video, links), (video, links, links),
                          ({**video, "manifest_path": engine["manifest_path"]}, links),
                          (video, {**links, "package_id": "other#0.1.0"}),
@@ -703,6 +716,49 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             binary.symlink_to(stub)
             with self.assertRaisesRegex(ValueError, "executable"):
                 check()
+
+    def test_package_isolates_cargo_output_from_reusable_build_directory(self):
+        cache = self.root / "cache/desktop-v1"
+        shared = self.file(cache / "release/cavetto", b"first build")
+        outputs = []
+
+        def command(args, **kwargs):
+            if args[0] != "cargo":
+                return None
+            env = kwargs["env"]
+            output = Path(env["CARGO_TARGET_DIR"])
+            self.assertEqual(output.parent, cache)
+            self.assertTrue(output.is_dir())
+            self.assertNotIn(output, outputs)
+            outputs.append(output)
+            self.assertEqual(env["CARGO_BUILD_BUILD_DIR"], str(cache))
+            artifact = self.cargo_artifact(self.root, output)
+            rows = (self.adapter_artifact(self.root, "cavetto-spidermonkey"),
+                    self.adapter_artifact(self.root, "cavetto-foundation-host"),
+                    self.adapter_artifact(self.root, "cavetto-dev-host"), artifact,
+                    *self.video_artifacts(self.root, cache),
+                    {"reason": "build-finished", "success": True})
+            self.file(cache / "release/next", b"second build").replace(shared)
+            return subprocess.CompletedProcess(args, 0, stdout="\n".join(map(json.dumps, rows)))
+
+        def assemble(out, deb, bundle, arch, binary, **kwargs):
+            self.assertEqual(binary, outputs[-1] / "release/cavetto")
+            self.assertEqual(binary.read_bytes(), b"test binary")
+            self.assertEqual(kwargs["cargo_digest"], desktop.digest_file(binary))
+
+        with (patch.object(desktop, "ROOT", self.root),
+              patch.dict(os.environ, {"CARGO_TARGET_DIR": "cache"}, clear=True),
+              patch.object(desktop.platform, "machine", return_value="x86_64"),
+              patch.object(desktop, "media_sources", return_value={}),
+              patch.object(desktop, "verify_inputs", return_value={}),
+              patch.object(desktop.desktop_assets.mozjs, "load_manifest", return_value={"targets": {}}),
+              patch.object(subprocess, "run", side_effect=command),
+              patch.object(desktop, "_assemble", side_effect=assemble) as staged):
+            for _ in range(2):
+                desktop.package(self.root / "target/linux-desktop", False, verified_bundle)
+                self.assertFalse(outputs[-1].exists())
+                self.assertTrue(cache.is_dir())
+            self.assertEqual(staged.call_count, 2)
 
     def test_a_second_build_cannot_replace_the_executable_before_staging(self):
         binary = self.file("target/desktop-v1/release/cavetto", b"first build")

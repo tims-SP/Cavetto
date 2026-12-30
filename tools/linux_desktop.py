@@ -211,7 +211,7 @@ def deb_documents(guide):
     return {"README": original, "copyright": combined, **notices}
 
 
-def cargo_release(output, target_dir):
+def cargo_release(output, target_dir, *, build_dir=None):
     """Bind the package to Cargo's actual desktop binary from this successful build."""
     artifact = None
     required = {"cavetto_spidermonkey": (), "cavetto_foundation_host": (),
@@ -277,16 +277,23 @@ def cargo_release(output, target_dir):
     if (artifact.get("executable") != str(binary) or artifact.get("filenames") != [str(binary)]
             or binary.resolve() != binary or not binary.is_file() or not os.access(binary, os.X_OK)):
         raise ValueError("Unexpected or missing Cargo release executable")
-    verify_media_link(video, scripts, target_dir)
+    verify_media_link(video, scripts, target_dir if build_dir is None else build_dir)
     return binary
 
 
-def build(arch, verified_bundle):
-    env = os.environ.copy()
+def desktop_build_dir():
     # RUSTC_WRAPPER does not invalidate cached dependencies. Isolate remapped builds.
-    target = (ROOT / env.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
+    return (ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "desktop-v1").resolve()
+
+
+def build(arch, verified_bundle, *, package_target=None):
+    env = os.environ.copy()
+    build_dir = desktop_build_dir()
+    target = build_dir if package_target is None else package_target
     env["CARGO_TARGET_DIR"] = str(target)
-    desktop_assets.configure_mozjs(env, target, "linux-" + arch)
+    if package_target is not None:
+        env["CARGO_BUILD_BUILD_DIR"] = str(build_dir)
+    desktop_assets.configure_mozjs(env, build_dir, "linux-" + arch)
     subprocess.run(["node", "tools/build.mjs", "--foundation"], cwd=ROOT, check=True, env=env)
     assets = verify_inputs(verified_bundle)
     target.mkdir(parents=True, exist_ok=True)
@@ -297,7 +304,7 @@ def build(arch, verified_bundle):
              "-p", "cavetto-dev-host", "--no-default-features", "--features", "bundled-desktop",
              "--bin", "cavetto"], cwd=ROOT, check=True, env=env, stdout=subprocess.PIPE, encoding="utf-8",
         )
-    return cargo_release(result.stdout, target), assets
+    return cargo_release(result.stdout, target, build_dir=build_dir), assets
 
 
 def verify_linux_elf(binary, arch, cwd):
@@ -550,10 +557,13 @@ def package(out, deb, verified_bundle):
         raise ValueError("Build Linux desktop packages on native x86_64 or aarch64 Linux")
     desktop_assets.check_output(ROOT, ROLES, out)
     media = media_sources()
-    binary, assets = build(arch, verified_bundle)
-    # A second build can update the shared Cargo target during the remaining input checks.
-    _assemble(out, deb, verified_bundle, arch, binary, media=media, assets=assets,
-              cargo_digest=digest_file(binary))
+    build_dir = desktop_build_dir()
+    build_dir.mkdir(parents=True, exist_ok=True)
+    # Cargo releases its lock before we can digest and stage the executable.
+    with tempfile.TemporaryDirectory(prefix="build-", dir=build_dir) as directory:
+        binary, assets = build(arch, verified_bundle, package_target=Path(directory))
+        _assemble(out, deb, verified_bundle, arch, binary, media=media, assets=assets,
+                  cargo_digest=digest_file(binary))
 
 
 def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets, cargo_digest=None):
