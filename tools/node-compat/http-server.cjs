@@ -282,7 +282,8 @@ module.exports=function install(http){
     if(!close&&!this.hasHeader('keep-alive')){
      if(Number.isFinite(timeout)&&timeout>0){
       const max=typeof server.maxRequestsPerSocket==="number"?~~server.maxRequestsPerSocket:0;
-      pairs.push(['Keep-Alive','timeout='+Math.floor(timeout/1000)+(max>0?', max='+max:'')]);
+      const advertised=this._id!==undefined&&this.req.httpVersion!=='2.0'?Math.min(timeout,2147483647):timeout;
+      pairs.push(['Keep-Alive','timeout='+Math.floor(advertised/1000)+(max>0?', max='+max:'')]);
      }
     }
    }
