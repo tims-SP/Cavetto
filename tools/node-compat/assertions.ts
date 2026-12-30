@@ -140,7 +140,7 @@ export function installAssertions(strictEqual: Compare) {
         const keys = (obj: object) => Reflect.ownKeys(obj).filter(key =>
           Object.prototype.propertyIsEnumerable.call(obj,key) &&
           !((Array.isArray(obj) || ArrayBuffer.isView(obj)) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) &&
-            (!Array.isArray(obj) || Number(key) < 0xffffffff)));
+            Number(key) < 0xffffffff));
         const expectedKeys = keys(b);
         return (partial || keys(a).length === expectedKeys.length) &&
           expectedKeys.every(key => (Array.isArray(a) ? Object.prototype.propertyIsEnumerable.call(a,key) : Object.hasOwn(a,key)) &&
