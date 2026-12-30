@@ -62,7 +62,7 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 Rune 对当前场景中动画标识唯一的非滚动容器、行、列、按钮、画布（含 Chart）、独立图片和独立排版的文本[启用 `ClipRect`](../../crates/cavetto-rune-host-renderer/src/motion.rs)。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪，[合并到父元素的匿名片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs)没有独立的命中框，只随父元素裁剪。
 
-声明了高度（像素、百分比或满高）或正值 `flex` 的 `scroll` 和 `overflow="scroll"` 容器、行、列支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。依赖内容撑高的普通滚动布局和文本编辑器仍不接受该裁剪动画。
+`scroll` 和 `overflow="scroll"` 容器、行、列支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。未指定高度时，滚动内容、内边距和间距共同决定视口固有高度，再应用外框的尺寸约束。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。文本编辑器仍不接受该裁剪动画。
 
 子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。可点击容器、画布、独立图片和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
 

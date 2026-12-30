@@ -426,13 +426,18 @@ fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
 
 #[test]
 fn clip_stays_on_the_viewport_while_content_and_hits_scroll() {
-    for name in ["scroll", "column"] {
+    for (name, constraint) in [
+        ("scroll", "height"),
+        ("column", "height"),
+        ("scroll", "maxHeight"),
+        ("column", "maxHeight"),
+    ] {
         let (mut rt, clicks) = build_named(name, json!([]));
         rt.set_wheel_glide(false);
         let mut nodes = vec![
             json!(["event", 3, "click", false]),
             json!(["attr", 3, "width", 160]),
-            json!(["attr", 3, "height", 40]),
+            json!(["attr", 3, constraint, 40]),
         ];
         if name == "column" {
             nodes.push(json!(["attr", 3, "overflow", "scroll"]));

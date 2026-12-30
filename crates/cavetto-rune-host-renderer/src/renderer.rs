@@ -316,7 +316,15 @@ fn element(
         if let Some(transform) = visual.transform_2d.take() {
             frame = subtree_transform(view, frame, transform);
         }
-        el = el.grow(1.).shrink().min_w(0.).min_h(0.).flex_basis(0.);
+        // A row parent's flex only fixes the horizontal axis. Keep the
+        // scroller in flow so that its content, gap and padding can size
+        // an auto-height frame before min/max constraints take effect.
+        el = el.grow(1.).shrink().min_w(0.).min_h(0.);
+        if category == NodeCategory::VirtualList
+            || matches!(layout.height, Some(LengthValue::Px(_)))
+        {
+            el = el.flex_basis(0.);
+        }
         Some(frame)
     } else {
         el = place(el, &layout);

@@ -1,7 +1,6 @@
 //! Keep clipping and command hit tests in the same element or viewport space.
 use super::{
-    activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp, RuneView,
-    SceneNode, Tx,
+    activate, input, node_key, El, LayoutProps, NodeCategory, OverflowProp, RuneView, SceneNode, Tx,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -49,20 +48,13 @@ pub(crate) fn clip_placement(
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
     }
     if kind == NodeCategory::Scroll || layout.overflow == Some(OverflowProp::Scroll) {
-        // Leave intrinsic-height scrollers alone. A filling child cannot
-        // supply its wrapping parent's intrinsic size on the scrolling axis.
-        let bounded = matches!(
-            layout.height,
-            Some(LengthValue::Px(_) | LengthValue::Percent(_) | LengthValue::Full)
-        ) || layout.flex.is_some_and(|flex| flex > 0.);
-        return (bounded
-            && matches!(
-                kind,
-                NodeCategory::Scroll
-                    | NodeCategory::Container
-                    | NodeCategory::Row
-                    | NodeCategory::Column
-            ))
+        return matches!(
+            kind,
+            NodeCategory::Scroll
+                | NodeCategory::Container
+                | NodeCategory::Row
+                | NodeCategory::Column
+        )
         .then_some(ClipPlacement::Viewport);
     }
     ((node.kind != "text" || !node.data.is_empty())

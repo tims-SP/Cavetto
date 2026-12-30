@@ -4,14 +4,18 @@ use cavetto_motion::TrackState;
 use serde_json::{json, Value};
 
 fn panels() -> Scene {
+    owners("panel")
+}
+
+fn owners(name: &str) -> Scene {
     let mut scene = Scene::default();
     scene
         .apply_batch(&[
             json!(["create", 1, "fragment", "", ""]),
-            json!(["create", 2, "element", "panel", ""]),
+            json!(["create", 2, "element", name, ""]),
             json!(["attr", 2, "id", "hero"]),
             json!(["insert", 1, 2, null]),
-            json!(["create", 3, "element", "panel", ""]),
+            json!(["create", 3, "element", name, ""]),
             json!(["attr", 3, "id", "other"]),
             json!(["insert", 1, 3, null]),
         ])
@@ -297,7 +301,13 @@ fn a_late_cancel_does_not_remove_the_new_clip_declaration() {
 #[test]
 fn a_projected_clip_cannot_control_the_old_width_without_admission() {
     for supported in [false, true] {
-        let mut scene = panels();
+        // Auto-height panels now have a viewport. Scrollable buttons
+        // still reject the clip while retaining their width track.
+        let mut scene = if supported {
+            panels()
+        } else {
+            owners("button")
+        };
         let mut domain = domain();
         let mut stream = Stream::default();
         let epoch = Instant::now();
