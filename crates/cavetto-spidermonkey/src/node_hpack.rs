@@ -13,6 +13,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 mod order;
+pub(crate) mod ping;
 pub(crate) mod settings;
 const LIST_LIMIT: usize = 32768;
 const END_HEADERS: u8 = 4;
@@ -268,12 +269,14 @@ pub(crate) fn observe<I>(inner: I, server: bool) -> (Observed<I>, Marks) {
 }
 
 impl<I> Observed<I> {
-    pub(crate) fn on_settings(
+    pub(crate) fn on_control(
         &mut self,
         server: bool,
         notify: impl Fn(serde_json::Value) + Send + Sync + 'static,
-    ) {
-        self.settings = Some(settings::Exchange::new(server, notify));
+    ) -> ping::Capture {
+        let capture = ping::Capture::default();
+        self.settings = Some(settings::Exchange::new(server, notify, capture.clone()));
+        capture
     }
 }
 

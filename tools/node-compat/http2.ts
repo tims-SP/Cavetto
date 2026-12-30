@@ -1,11 +1,12 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
-import {packSessionSettings, SessionSettings, type Settings, type SettingsCallback, type SettingsUpdate} from "./http2-settings.ts";
+import {packSessionSettings, SessionControl, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
 import {resistAbort} from "./abort.ts";
+import type {PingCallback} from "./http2-ping.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
@@ -13,7 +14,7 @@ import {Duplex} from "node:stream";
 import {bindDuplex, type Transport} from "./http2-duplex.ts";
 import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, priority, disconnected, sessionFor, receiveSettings, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, priority, disconnected, sessionFor, receiveControl, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
@@ -137,14 +138,17 @@ class ClientSession extends EventEmitter {
   #streamId=1;
   #transport?:ReturnType<typeof bindDuplex>;
   readonly type=1;
-  #settings = new SessionSettings(this, (name, value) => {
+  #control = new SessionControl(this, (name, value) => {
     rpc("h2_update", this.#id, "client", name, value);
   });
-  settings(settings:Settings, callback?:SettingsCallback) { this.#settings.request(settings, callback); }
-  setLocalWindowSize(size:number) { this.#settings.setWindow(size); }
-  get localSettings() { return this.#settings.local; }
-  get remoteSettings() { return this.#settings.remote; }
-  get pendingSettingsAck() { return this.#settings.pending; }
+  ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
+    return this.#control.pings.ping(payload, callback);
+  }
+  settings(settings:Settings, callback?:SettingsCallback) { this.#control.request(settings, callback); }
+  setLocalWindowSize(size:number) { this.#control.setWindow(size); }
+  get localSettings() { return this.#control.local; }
+  get remoteSettings() { return this.#control.remote; }
+  get pendingSettingsAck() { return this.#control.pending; }
   get socket() { return this.#transport?.view; }
   get encrypted() { return this.socket ? !!this.socket.encrypted : this.origin.protocol==="https:"; }
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
@@ -186,14 +190,14 @@ class ClientSession extends EventEmitter {
   }
   hostConnected() {
     this.connecting = false;
-    this.#settings.connected();
+    this.#control.connected();
     for (const [stream, args] of this.#queue) this.submit(stream,...args);
     this.#queue.clear();
     this.emit("connect", this, this.socket);
   }
-  hostResponse([id, result]: [number, Result|SettingsUpdate|{promised:Headers;sensitive?:string[]}]) {
-    if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result) {
-      this.#settings.receive(result);
+  hostResponse([id, result]: [number, Result|SessionUpdate|{promised:Headers;sensitive?:string[]}]) {
+    if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result || "ping" in result || "pong" in result) {
+      this.#control.receive(result);
       return;
     }
     if("promised" in result) {
@@ -302,7 +306,7 @@ class ClientSession extends EventEmitter {
     const force=!this.closed || !!error;
     this.destroyed = true;
     this.closed = true;
-    this.#settings.cancel();
+    this.#control.cancel();
     if(this.#transport) this.#transport.release(force);
     else if (this.#id !== undefined) {
       sockets.delete(this.#id);
@@ -353,7 +357,7 @@ function server(tls: boolean, options: Options | Handler = {}, listener?: Handle
   const instance = Object.assign(new Server(), {
     _tls: tls, _http2: true, _h2Settings:packSessionSettings(options.settings,true),
     strictSingleValueFields:options.strictSingleValueFields!==false, dispatch, _disconnected: disconnected,
-    _settings: receiveSettings,
+    _http2Control: receiveControl,
     _session(this:Server, id:number, socket:import("node:net").Socket) {
       const session = sessionFor(this,id,socket);
       if (!session.destroyed) session.emit("connect",session,socket);

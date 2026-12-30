@@ -3,7 +3,8 @@
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream} from "node:stream";
 import {channel} from "./diagnostics.ts";
-import {SessionSettings, type Settings, type SettingsCallback, type SettingsUpdate} from "./http2-settings.ts";
+import {SessionControl, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
+import type {PingCallback} from "./http2-ping.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
@@ -70,16 +71,19 @@ function field(name:string, value:Value) {
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   readonly type=0;
-  #settings = new SessionSettings(this, (name, value) => {
+  #control = new SessionControl(this, (name, value) => {
     rpc("h2_update", this.connection, this.supplied ? "supplied" : "server", name, value);
   });
-  settings(settings:Settings, callback?:SettingsCallback) { this.#settings.request(settings, callback); }
-  setLocalWindowSize(size:number) { this.#settings.setWindow(size); }
-  get localSettings() { return this.#settings.local; }
-  get remoteSettings() { return this.#settings.remote; }
-  get pendingSettingsAck() { return this.#settings.pending; }
-  cancelSettings() { this.#settings.cancel(); }
-  hostSettings(update: SettingsUpdate) { this.#settings.receive(update); }
+  ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
+    return this.#control.pings.ping(payload, callback);
+  }
+  settings(settings:Settings, callback?:SettingsCallback) { this.#control.request(settings, callback); }
+  setLocalWindowSize(size:number) { this.#control.setWindow(size); }
+  get localSettings() { return this.#control.local; }
+  get remoteSettings() { return this.#control.remote; }
+  get pendingSettingsAck() { return this.#control.pending; }
+  cancelControl() { this.#control.cancel(); }
+  hostControl(update: SessionUpdate) { this.#control.receive(update); }
   readonly connecting=false;
   closed=false;
   destroyed=false;
@@ -95,7 +99,7 @@ class ServerSession extends Stream {
   destroy(reason?:Error) {
     if(this.destroyed) return;
     this.destroyed=this.closed=true;
-    this.#settings.cancel();
+    this.#control.cancel();
     clearTimeout(this[kTimeout]);
     rpc("http_destroy_connection",this.connection);
     if(reason) process.nextTick(()=>this.emit("error",reason));
@@ -109,15 +113,15 @@ class ServerSession extends Stream {
   }
 }
 const sessions=new WeakMap<Server,Map<number,ServerSession>>();
-export function receiveSettings(this:Server,connection:number,update:SettingsUpdate) {
-  sessions.get(this)?.get(connection)?.hostSettings(update);
+export function receiveControl(this:Server,connection:number,update:SessionUpdate) {
+  sessions.get(this)?.get(connection)?.hostControl(update);
 }
 export function disconnected(this:Server,connection:number) {
   const active=sessions.get(this);
   const session=active?.get(connection);
   if(session) {
     session.closed=session.destroyed=true;
-    session.cancelSettings();
+    session.cancelControl();
     clearTimeout(session[kTimeout]);
     active?.delete(connection);
     session.emit("close");

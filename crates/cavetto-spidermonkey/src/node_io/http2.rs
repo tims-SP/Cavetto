@@ -269,14 +269,15 @@ pub(super) async fn drive(
     }
     let (mut stream, marks) = node_hpack::observe(stream, false);
     let updates = emitter.clone();
-    stream.on_settings(false, move |settings| {
+    let capture = stream.on_control(false, move |settings| {
         // Stream zero is reserved by HTTP/2 for connection-level messages.
         updates.send(Event::Http2(socket, json!([0, settings]), None));
     });
-    let (sender, connection) = settings.client()
+    let (sender, mut connection) = settings.client()
         .handshake::<_, Bytes>(stream)
         .await
         .context("HTTP/2 handshake")?;
+    let mut pings = node_hpack::ping::Pings::new(connection.ping_pong(), capture);
     emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
     let mut active = FuturesUnordered::new();
     let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
@@ -294,10 +295,16 @@ pub(super) async fn drive(
                 result.context("HTTP/2 connection")?;
                 complete = true;
             },
+            pong = pings.complete() => emitter.send(Event::Http2(socket, json!([0, pong]), None)),
             msg = commands.recv() => match msg {
                 Some(Command::Http2Update(change)) => {
                     let conn = connection.as_mut().get_mut();
                     match change {
+                        Change::Ping => {
+                            if !pings.start() {
+                                emitter.send(Event::Http2(socket, json!([0, {"pong":null}]), None));
+                            }
+                        }
                         Change::StreamWindow(size) => {
                             if conn.set_initial_window_size(size).is_err() {
                                 emitter.send(Event::Http2(socket, json!([0, {"settingsError":true}]), None));

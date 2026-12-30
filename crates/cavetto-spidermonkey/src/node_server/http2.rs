@@ -109,8 +109,8 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let (mut stream,marks) = crate::node_hpack::observe(stream,true);
     let updates = events.clone();
     let owner = grant.clone();
-    stream.on_settings(true, move |settings| {
-        let _ = updates.send(Event::Http2Settings(server, connection, settings, owner.clone()));
+    let capture = stream.on_control(true, move |settings| {
+        let _ = updates.send(Event::Http2Control(server, connection, settings, owner.clone()));
     });
     let builder = settings.server();
     let mut conn = tokio::select! {
@@ -120,6 +120,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             Ok(Ok(conn))=>conn, _=>return,
         },
     };
+    let mut pings = crate::node_hpack::ping::Pings::new(conn.ping_pong(), capture);
     let (drain, mut session_close)=watch::channel(false);
     let (stop_socket, mut session_destroy)=watch::channel(false);
     let active=Arc::new(());
@@ -171,8 +172,18 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 conn.graceful_shutdown();
             },
             _=&mut deadline, if draining=>return,
+            pong=pings.complete()=>{
+                let _ = events.send(Event::Http2Control(server, connection, pong, grant.clone()));
+            },
             Some(update)=changes.recv()=>{
                 let result = match update {
+                    Change::Ping => {
+                        if !pings.start() {
+                            let _ = events.send(Event::Http2Control(server, connection,
+                                json!({"pong":null}), grant.clone()));
+                        }
+                        Ok(())
+                    }
                     Change::StreamWindow(size) => conn.set_initial_window_size(size),
                     Change::ExtendedConnect => conn.enable_connect_protocol(),
                     Change::ConnectionWindow(size) => {
@@ -181,7 +192,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     }
                 };
                 if result.is_err() {
-                    let _ = events.send(Event::Http2Settings(server, connection,
+                    let _ = events.send(Event::Http2Control(server, connection,
                         json!({"settingsError":true}), grant.clone()));
                 }
             },

@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
+import {SessionPings, type PingEvent} from "./http2-ping.ts";
 import {received} from "./argument-errors.ts";
 
 export const sensitiveHeaders = Symbol("nodejs.http2.sensitiveHeaders");
@@ -109,9 +110,9 @@ export function packSessionSettings(settings: Settings | undefined, server: bool
 }
 
 
-export type SettingsUpdate = {localSettings:Settings} | {remoteSettings:Settings} | {settingsError:true};
+export type SessionUpdate = PingEvent | {localSettings:Settings} | {remoteSettings:Settings} | {settingsError:true};
 export type SettingsCallback = (error:Error|null, settings?:Settings, duration?:number) => void;
-type Owner = {type:number; connecting:boolean; destroyed:boolean; emit(event:string, value:unknown):boolean};
+type Owner = {type:number; closed:boolean; connecting:boolean; destroyed:boolean; emit(event:string, value:unknown):boolean};
 type Send = (key:string, value:number|boolean) => void;
 type Pending = {key:string; value:number|boolean|undefined; callback:SettingsCallback|undefined; start:number};
 
@@ -119,7 +120,8 @@ function canceled() {
   return Object.assign(new Error("HTTP/2 settings canceled"), {code:"ERR_HTTP2_SETTINGS_CANCEL"});
 }
 
-export class SessionSettings {
+export class SessionControl {
+  readonly pings:SessionPings;
   // Keep authoritative values apart from the mutable snapshots handed out
   // to listeners. A user edit must never affect the next outbound frame.
   #local = getDefaultSettings();
@@ -131,7 +133,9 @@ export class SessionSettings {
   #active: Pending | undefined;
   #queued: Pending[] = [];
 
-  constructor(private readonly owner:Owner, private readonly send:Send) {}
+  constructor(private readonly owner:Owner, private readonly send:Send) {
+    this.pings = new SessionPings(owner, () => send("ping", true));
+  }
 
   get pending() {
     return !this.owner.destroyed && (this.#initial || !!this.#active || this.#queued.length > 0);
@@ -207,8 +211,9 @@ export class SessionSettings {
     }
   }
 
-  receive(update: SettingsUpdate): void {
+  receive(update: SessionUpdate): void {
     if (this.owner.destroyed) return;
+    if ("ping" in update || "pong" in update) return this.pings.receive(update);
     if ("remoteSettings" in update) {
       Object.assign(this.#remote, update.remoteSettings);
       this.#remoteView = undefined;
@@ -235,6 +240,7 @@ export class SessionSettings {
   }
 
   cancel(): void {
+    this.pings.cancel();
     if (this.#active) this.#queued.unshift(this.#active);
     this.#active = undefined;
     for (const {callback} of this.#queued.splice(0)) {

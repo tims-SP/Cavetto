@@ -92,11 +92,18 @@ impl Settings {
 }
 
 // h2 0.4 handles SETTINGS and ACK but exposes neither the transactions nor
-// their full contents. Observe only stream-zero SETTINGS, after TLS, in both
+// their full contents. Observe stream-zero control frames, after TLS, in both
 // directions. A peer update is reported when h2 writes its ACK. Our update is
 // reported only when the peer ACKs a frame we actually wrote.
+enum Control {
+    Settings(Value),
+    Ack,
+    Ping { ack: bool, bytes: [u8; 8] },
+}
+
 #[derive(Default)]
 struct Frames {
+    ping: Option<bool>,
     skip: usize,
     scratch: [u8; 9],
     used: usize,
@@ -105,7 +112,7 @@ struct Frames {
 }
 
 impl Frames {
-    fn consume(&mut self, mut bytes: &[u8], mut frame: impl FnMut(Option<Value>)) {
+    fn consume(&mut self, mut bytes: &[u8], mut frame: impl FnMut(Control)) {
         while !bytes.is_empty() {
             if self.skip != 0 {
                 let n = self.skip.min(bytes.len());
@@ -113,7 +120,13 @@ impl Frames {
                 bytes = &bytes[n..];
                 continue;
             }
-            let width = if self.remaining == 0 { 9 } else { 6 };
+            let width = if self.ping.is_some() {
+                8
+            } else if self.remaining == 0 {
+                9
+            } else {
+                6
+            };
             let n = (width - self.used).min(bytes.len());
             self.scratch[self.used..self.used + n].copy_from_slice(&bytes[..n]);
             bytes = &bytes[n..];
@@ -123,9 +136,19 @@ impl Frames {
             }
             self.used = 0;
             let data = &self.scratch;
+            if let Some(ack) = self.ping.take() {
+                let mut bytes = [0; 8];
+                bytes.copy_from_slice(&data[..8]);
+                frame(Control::Ping { ack, bytes });
+                continue;
+            }
             if width == 9 {
                 let len = u32::from_be_bytes([0, data[0], data[1], data[2]]) as usize;
                 let ack = data[4] & 1 != 0;
+                if data[3] == 6 && len == 8 && super::id(&data[5..]) == Some(0) {
+                    self.ping = Some(ack);
+                    continue;
+                }
                 if data[3] != 4
                     || super::id(&data[5..]) != Some(0)
                     || len % 6 != 0
@@ -135,7 +158,7 @@ impl Frames {
                     continue;
                 }
                 if ack {
-                    frame(None);
+                    frame(Control::Ack);
                     continue;
                 }
                 self.changes = serde_json::json!({});
@@ -161,13 +184,14 @@ impl Frames {
                 self.remaining -= 6;
             }
             if self.remaining == 0 {
-                frame(Some(self.changes.take()));
+                frame(Control::Settings(self.changes.take()));
             }
         }
     }
 }
 
 pub(super) struct Exchange {
+    pings: super::ping::Capture,
     sent: Frames,
     received: Frames,
     local: Option<Value>,
@@ -176,7 +200,11 @@ pub(super) struct Exchange {
 }
 
 impl Exchange {
-    pub(super) fn new(server: bool, notify: impl Fn(Value) + Send + Sync + 'static) -> Self {
+    pub(super) fn new(
+        server: bool,
+        notify: impl Fn(Value) + Send + Sync + 'static,
+        pings: super::ping::Capture,
+    ) -> Self {
         let preface = Frames {
             skip: 24,
             ..Default::default()
@@ -187,6 +215,7 @@ impl Exchange {
             (preface, Frames::default())
         };
         Self {
+            pings,
             sent,
             received,
             local: None,
@@ -198,7 +227,7 @@ impl Exchange {
     pub(super) fn read(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let mut overflow = false;
         self.received.consume(bytes, |update| {
-            if let Some(fields) = update {
+            if let Control::Settings(fields) = update {
                 // h2 ACKs each peer frame before processing another one. The
                 // transport can nevertheless supply several frames per read.
                 if self.remote.len() >= 32 {
@@ -206,8 +235,10 @@ impl Exchange {
                 } else {
                     self.remote.push_back(fields);
                 }
-            } else if let Some(settings) = self.local.take() {
-                (self.notify)(serde_json::json!({"localSettings":settings}));
+            } else if matches!(update, Control::Ack) {
+                if let Some(settings) = self.local.take() {
+                    (self.notify)(serde_json::json!({"localSettings":settings}));
+                }
             }
         });
         if overflow {
@@ -219,13 +250,15 @@ impl Exchange {
     }
 
     pub(super) fn written(&mut self, bytes: &[u8]) {
-        self.sent.consume(bytes, |update| {
-            if let Some(fields) = update {
-                // h2 enforces a single outstanding local configuration.
-                self.local = Some(fields);
-            } else if let Some(settings) = self.remote.pop_front() {
-                (self.notify)(serde_json::json!({"remoteSettings":settings}));
+        self.sent.consume(bytes, |update| match update {
+            Control::Settings(fields) => self.local = Some(fields),
+            Control::Ack => {
+                if let Some(settings) = self.remote.pop_front() {
+                    (self.notify)(serde_json::json!({"remoteSettings":settings}));
+                }
             }
+            Control::Ping { ack: false, bytes } => self.pings.sent(bytes),
+            Control::Ping { ack: true, bytes } => (self.notify)(serde_json::json!({"ping":bytes})),
         });
     }
 }
@@ -233,6 +266,7 @@ impl Exchange {
 /// The h2 public connection API permits only these live changes. Never
 /// inject an independent frame behind h2's flow-control or ACK state.
 pub(crate) enum Change {
+    Ping,
     StreamWindow(u32),
     ExtendedConnect,
     ConnectionWindow(u32),
@@ -240,6 +274,9 @@ pub(crate) enum Change {
 
 impl Change {
     pub(crate) fn decode(name: &str, value: &Value, server: bool) -> Result<Self, String> {
+        if name == "ping" && value == true {
+            return Ok(Self::Ping);
+        }
         if server && name == "enableConnectProtocol" && value == true {
             return Ok(Self::ExtendedConnect);
         }
