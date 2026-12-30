@@ -24,14 +24,11 @@ type Restore = ()=>void;
 function callable(value:unknown, name:string):asserts value is Callable {
   if (typeof value!=="function") invalid(name,"of type function",value);
 }
-function options(input:Options) {
+function functionTimes(input:Options) {
   if (!input || typeof input!=="object" || Array.isArray(input)) invalid("options","of type object",input);
-  if (input.times!==undefined && input.times!==Infinity) integer(input.times,"options.times",1);
-  for (const key of ["getter","setter"] as const) {
-    if (input[key]!==undefined && typeof input[key]!=="boolean") invalid("options."+key,"of type boolean",input[key]);
-  }
-  if (input.getter && input.setter) bad("The property 'options.setter' cannot be used with 'options.getter'");
-  return input;
+  const {times=Infinity}=input;
+  if (times!==Infinity) integer(times,"options.times",1);
+  return times;
 }
 function descriptor(obj:object, key:string|symbol, name:string) {
   if (!obj || (typeof obj!=="object" && typeof obj!=="function")) invalid("object","of type object",obj);
@@ -154,10 +151,12 @@ export class MockTracker {
   #timers:MockTimers|undefined;
   get timers() { return this.#timers ??= new MockTimers(); }
   #tracked: Restore[]=[];
-  fn(original:Callable|Options=function original(){},impl?:Callable|Options,opts:Options={}) {
-    if (original!==null && typeof original==="object") { opts=original; original=function original(){}; impl=undefined; }
-    if (impl!==null && typeof impl==="object") { opts=impl; impl=undefined; }
-    const {context,proxy}=MockFunctionContext.wrap(original,impl===undefined ? original : impl,options(opts).times);
+  fn(original:Callable|Options=function original(){},impl:Callable|Options=original,opts:Options={__proto__:null} as Options) {
+    if (original!==null && typeof original==="object") { opts=original; original=function original(){}; impl=original; }
+    else if (impl!==null && typeof impl==="object") { opts=impl; impl=original; }
+    callable(original,"original");
+    callable(impl,"implementation");
+    const {context,proxy}=MockFunctionContext.wrap(original,impl,functionTimes(opts));
     this.#tracked.push(restoreFunction.bind(context));
     return proxy;
   }
