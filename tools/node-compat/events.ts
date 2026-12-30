@@ -117,10 +117,10 @@ function privateQueue<T>(
   mapper: (args: unknown[]) => T,
 ) {
   const signal = onceSignal(options);
-  const close = options.close ?? [];
+  if (signal?.aborted) throw abortError(signal);
   const high = validateWatermark(options.highWaterMark ?? options.highWatermark ?? Number.MAX_SAFE_INTEGER, "highWaterMark");
   const low = validateWatermark(options.lowWaterMark ?? options.lowWatermark ?? 1, "lowWaterMark");
-  if (signal?.aborted) throw abortError(signal);
+  validateOnceTarget(target);
   const off: (() => void)[] = [];
   const queue: T[] = [];
   type Result = IteratorResult<T, undefined>;
@@ -135,7 +135,10 @@ function privateQueue<T>(
     paused = false;
     let cleanupFailed = false;
     let cleanupError: unknown;
-    for (const remove of off.splice(0)) {
+    // The abort subscription is registered last and disposed before the
+    // close, error and data listeners. Continue even if a remover throws.
+    while (off.length) {
+      const remove = off.pop()!;
       try {
         remove();
       } catch (error) {
@@ -190,9 +193,11 @@ function privateQueue<T>(
       }
     });
     if (!closed && name !== "error" && isEmitter(target)) register("error", error => finish(error));
-    for (const event of close) {
-      if (closed) break;
-      register(event, () => finish());
+    const close = options.close;
+    if (close?.length) {
+      for (let index = 0; !closed && index < close.length; index++) {
+        register(close[index]!, () => finish());
+      }
     }
     if (signal && !closed) {
       // newListener can abort during registration. addAbortListener also
@@ -221,7 +226,9 @@ function privateQueue<T>(
         }
         return {done: false, value};
       }
-      if (failure !== undefined) {
+      // A queued error is replayed only when truthy. A pending next()
+      // instead rejects immediately with the exact payload, even undefined.
+      if (failure) {
         const error = failure;
         failure = undefined;
         throw error;
@@ -252,7 +259,6 @@ function privateQueue<T>(
 }
 
 export function on(target: Emitter, name: Name, options: OnOptions = {}) {
-  validateOnceTarget(target);
   return privateQueue<unknown[]>(target, name, options, (args) => args);
 }
 
