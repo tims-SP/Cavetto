@@ -55,9 +55,18 @@ class Queue {
     return this.#abortError;
   }
   schedule(fn: () => void, delay: number) {
-    this.timer = setTimeout(() => {this.timer = undefined; fn();}, delay);
-    if (this.abortError) this.clear();
-    else if (!this.referenced) this.timer.unref();
+    try {
+      this.timer = setTimeout(() => {this.timer = undefined; fn();}, delay);
+      if (this.abortError) this.clear();
+      else if (!this.referenced) this.timer.unref();
+    } catch (error) {
+      // No timer can drain this batch. Reject it without refunding capacity
+      // already consumed by throttle calls that started successfully.
+      this.clear();
+      this.#rejectPending(error);
+      return {error};
+    }
+    return undefined;
   }
   clear() {
     clearTimeout(this.timer);
@@ -66,6 +75,9 @@ class Queue {
   #cancel(error: Error) {
     this.clear();
     this.#reset?.();
+    this.#rejectPending(error);
+  }
+  #rejectPending(error: unknown) {
     for (const entry of this.jobs.splice(0)) entry.reject(error);
   }
   attach(fn: Work, wrapper: Work) {
@@ -110,7 +122,10 @@ export function debounce(fn: Work, delay: number, options: Options & {leading?: 
     if (queue.abortError) return Promise.reject(queue.abortError);
     const first = !queue.timer;
     deadline = performance.now()+delay;
-    if (first) queue.schedule(expire,delay);
+    if (first) {
+      const failure = queue.schedule(expire,delay);
+      if (failure) return Promise.reject(failure.error);
+    }
     if (queue.abortError) return Promise.reject(queue.abortError);
     const item = job(args);
     if (queue.abortError) item.reject(queue.abortError);
