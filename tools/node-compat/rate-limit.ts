@@ -132,13 +132,14 @@ export function debounce(fn: Work, delay: number, options: Options & {leading?: 
     else if (leading && first) run([item]);
     else {
       const previous = queue.jobs.at(-1);
+      if (previous && rejectOnCancel) queue.jobs.pop();
+      queue.jobs.push(item);
       if (previous) {
+        if (rejectOnCancel) previous.reject(cancelled(undefined));
         // Only the latest promise in a batch owns an unhandled rejection.
-        void previous.promise.catch(() => undefined);
-        if (rejectOnCancel) queue.jobs.pop()?.reject(cancelled(undefined));
+        try {void previous.promise.catch(() => undefined);}
+        catch { /* A custom Promise species cannot unschedule the new call. */ }
       }
-      if (queue.abortError) item.reject(queue.abortError);
-      else queue.jobs.push(item);
     }
     return item.promise;
   }
@@ -200,7 +201,10 @@ export function throttle(fn: Work, limit: number, interval: number, options: Lim
     if (queue.abortError) item.reject(queue.abortError);
     else if (!hasImmediateCapacity() && (overflow === "drop" || queue.jobs.length >= maxPending)) {
       item.reject(Object.assign(new Error("The call was dropped by the throttled function"), {code:"ERR_THROTTLED"}));
-      void item.promise.catch(() => undefined);
+      try {void item.promise.catch(() => undefined);}
+      catch {
+        // Preserve the original ERR_THROTTLED rejection.
+      }
     } else {
       queue.jobs.push(item);
       drain();
