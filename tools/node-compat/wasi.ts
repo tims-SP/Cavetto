@@ -5,7 +5,7 @@ import {taskSync} from "./bridge.cjs";
 import {clockNow, pollOneoff} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
-  type Directory, type Rights,
+  uint64, validTimeFlags, type Directory, type Rights,
 } from "./wasi-path.ts";
 
 type Options = {
@@ -139,8 +139,6 @@ export class WASI {
       fd_filestat_set_times: 1n << 23n, fd_pread: 6n, fd_pwrite: 68n,
     };
     const reduced = new Map<number, Rights>();
-    const uint64 = (value: unknown): value is bigint =>
-      typeof value === "bigint" && value >= 0n && value <= 0xffffffffffffffffn;
     function rights(fd: number): Rights | undefined {
       const stored = reduced.get(fd);
       if (stored) return stored;
@@ -183,9 +181,7 @@ export class WASI {
       return action(file);
     }
     function setTimes(fd:number,at:unknown,mt:unknown,flags:number):number {
-      if (!Number.isInteger(flags) || flags < 0 || flags > 15 || (flags & 3) === 3 || (flags & 12) === 12) return INVAL;
-      if (typeof at !== "bigint" || at < 0n || at > 0xffffffffffffffffn) return INVAL;
-      if (typeof mt !== "bigint" || mt < 0n || mt > 0xffffffffffffffffn) return INVAL;
+      if (!validTimeFlags(flags) || !uint64(at) || !uint64(mt)) return INVAL;
       return withFile(fd,file=>{
         const current = fs.fstatSync(file,{bigint:true});
         const now = BigInt(Date.now()) * 1000000n;
@@ -329,7 +325,7 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "path_filestat_set_times","path_link","path_rename","path_symlink","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
+      "path_link","path_rename","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
     for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {

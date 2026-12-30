@@ -13,13 +13,22 @@ const BADF = 8, INVAL = 28, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
 const READLINK = 1n << 15n, OPEN = 1n << 13n, STAT = 1n << 18n;
 const CREATE_FILE = 1n << 10n, SET_SIZE = 1n << 19n;
 const WRITE_ACCESS = 1n | 64n | 256n | (1n << 22n);
-const pathSignatures: Record<string,readonly [bigint,number]> = {
-  path_create_directory: [1n << 9n,3], path_open: [OPEN,9], path_readlink: [READLINK,6],
+const pathSignatures: Record<string,readonly [right:bigint,arity:number,i64Pair?:number]> = {
+  path_create_directory: [1n << 9n,3], path_open: [OPEN,9,5], path_readlink: [READLINK,6],
   path_filestat_get: [STAT,5], path_remove_directory: [1n << 25n,3], path_unlink_file: [1n << 26n,3],
+  path_filestat_set_times: [1n << 20n,7,4], path_symlink: [1n << 24n,5],
 };
 export const pathNames = Object.keys(pathSignatures);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+
+export function uint64(value:unknown): value is bigint {
+  return typeof value === "bigint" && value >= 0n && value <= 0xffffffffffffffffn;
+}
+
+export function validTimeFlags(flags:number) {
+  return Number.isInteger(flags) && flags >= 0 && flags <= 15 && (flags & 3) !== 3 && (flags & 12) !== 12;
+}
 
 function relative(view: DataView, ptr:number, length:number): string | number {
   if (ptr >= view.byteLength || ptr + length > view.byteLength) return OVERFLOW;
@@ -101,8 +110,7 @@ export function pathOperations(
   function open(view:DataView, dir:Directory, current:Rights, name:string, follow:boolean,
                 flags:number, base:unknown, inheriting:unknown, fdflags:number, out:number) {
     if (out + 4 > view.byteLength) return OVERFLOW;
-    if (flags > 15 || fdflags > 31 || typeof base !== "bigint" || typeof inheriting !== "bigint" ||
-        base < 0n || inheriting < 0n || base > 0xffffffffffffffffn || inheriting > 0xffffffffffffffffn) return INVAL;
+    if (flags > 15 || fdflags > 31 || !uint64(base) || !uint64(inheriting)) return INVAL;
     // uvwasi requires these additional rights on the parent *before*
     // creating or truncating. Only the requested subset reaches the child.
     const create = flags & 1, truncate = flags & 8, append = fdflags & 1;
@@ -135,26 +143,41 @@ export function pathOperations(
   function invoke(op:string, view:DataView, args:(number|bigint)[]) {
     // Imports are also callable from JS. Do not coerce a missing or invalid
     // output pointer to address zero and then perform a filesystem mutation.
-    const [needed,arity] = pathSignatures[op]!;
+    const [needed,arity,i64Pair] = pathSignatures[op]!;
     if (args.length !== arity) return INVAL;
     for (let i=0;i<arity;i++) {
-      if (op === "path_open" && (i === 5 || i === 6)) continue;
+      if (i64Pair !== undefined && (i === i64Pair || i === i64Pair + 1)) continue;
       const value = args[i];
       if (typeof value !== "number" || !Number.isInteger(value) || value < -0x80000000 || value > 0xffffffff) return INVAL;
     }
     const at = (i:number)=>Number(args[i]) >>> 0;
-    const fd = at(0), current = rights(fd);
+    // path_symlink starts with the link target, before the directory fd.
+    const fdIndex = op === "path_symlink" ? 2 : 0;
+    const fd = at(fdIndex), current = rights(fd);
     if (!current) return BADF;
     if (!(current.base & needed)) return NOTCAPABLE;
     const dir = dirs.get(fd);
     if (!dir) return BADF;
-    const lookup = op === "path_open" || op === "path_filestat_get";
+    const lookup = op === "path_open" || op === "path_filestat_get" || op === "path_filestat_set_times";
     if (lookup && at(1) > 1) return INVAL;
-    const name = relative(view,lookup ? at(2) : at(1),lookup ? at(3) : at(2));
+    const first = fdIndex + (lookup ? 2 : 1);
+    const name = relative(view,at(first),at(first + 1));
     if (typeof name === "number") return name;
     switch (op) {
       case "path_filestat_get":
         return directoryStat(view,dir,at(4),name,at(1) === 1);
+      case "path_filestat_set_times": {
+        const access = args[4], modified = args[5], flags = at(6);
+        if (!uint64(access) || !uint64(modified) || !validTimeFlags(flags)) return INVAL;
+        taskSync("fs.wasi.times",[...target(dir,name),access.toString(),modified.toString(),flags,at(1) === 1]);
+        return 0;
+      }
+      case "path_symlink": {
+        const destination = relative(view,at(0),at(1));
+        if (typeof destination === "number") return destination;
+        taskSync("fs.wasi.symlink",[...target(dir,name),destination]);
+        return 0;
+      }
       case "path_open":
         return open(view,dir,current,name,at(1) === 1,at(4),args[5],args[6],at(7),at(8));
       case "path_readlink": {
