@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {MockTimers} from "./mock-timers.ts";
+import {invalidState} from "./mock-clock.ts";
 import {received} from "./argument-errors.ts";
 
 export function invalid(name:string, expected:string, actual:unknown):never {
@@ -146,12 +147,22 @@ class MockPropertyContext {
 
 const restoreFunction=MockFunctionContext.prototype.restore;
 const restoreProperty=MockPropertyContext.prototype.restore;
+const resetTimers=MockTimers.prototype.reset;
+const apply=Reflect.apply;
+
+// Keep the runner's teardown off the public, mockable tracker and its constructor.
+export let cleanupMocks: (tracker: MockTracker) => void;
 
 export class MockTracker {
   #timers:MockTimers|undefined;
   get timers() { return this.#timers ??= new MockTimers(); }
   #tracked: Restore[]=[];
+  #closing=false;
+  #checkOpen() {
+    if (this.#closing) invalidState("Cannot create mocks during test cleanup");
+  }
   fn(original:Callable|Options=function original(){},impl:Callable|Options=original,opts:Options={__proto__:null} as Options) {
+    this.#checkOpen();
     if (original!==null && typeof original==="object") { opts=original; original=function original(){}; impl=original; }
     else if (impl!==null && typeof impl==="object") { opts=impl; impl=original; }
     callable(original,"original");
@@ -161,6 +172,7 @@ export class MockTracker {
     return proxy;
   }
   method(obj:object,key:string|symbol,impl?:Callable|Options,opts:Options={}) {
+    this.#checkOpen();
     if (typeof key!=="string" && typeof key!=="symbol") invalid("methodName","one of type string or symbol",key);
     if (typeof obj!=="function" && (!obj || typeof obj!=="object" || Array.isArray(obj))) invalid("object","of type object",obj);
     if (impl!==null && typeof impl==="object") { opts=impl; impl=undefined; }
@@ -196,6 +208,7 @@ export class MockTracker {
     return this.#accessor("setter",obj,key,impl,opts);
   }
   property(obj:object,key:string|symbol,value?:unknown) {
+    this.#checkOpen();
     if (!obj || typeof obj!=="object" || Array.isArray(obj)) invalid("object","of type object",obj);
     if (typeof key!=="string" && typeof key!=="symbol") invalid("propertyName","one of type string or symbol",key);
     const desc=Object.getOwnPropertyDescriptor(obj,key);
@@ -205,17 +218,36 @@ export class MockTracker {
     return result.proxy;
   }
   restoreAll() {
-    let failure: {error: unknown}|undefined;
-    for (const restore of this.#tracked) {
-      try { restore(); } catch (error) { failure ??= {error}; }
-    }
-    if (failure) throw failure.error;
+    // A restore trap can call reset() and replace the array mid-iteration.
+    for (let i=0;i<this.#tracked.length;i++) this.#tracked[i]!();
   }
   reset() {
-    try { this.restoreAll(); }
-    finally {
-      this.#timers?.reset();
-      this.#tracked.length=0;
-    }
+    // A scope restore may still need the active timer descriptors.
+    if (this.#closing) return;
+    this.restoreAll();
+    this.#timers?.reset();
+    this.#tracked=[];
+  }
+  static {
+    cleanupMocks=tracker=>{
+      // Detach this scope's work before calling user traps. A nested reset
+      // cannot remove pending restores or extend the work during timer cleanup.
+      const tracked=tracker.#tracked;
+      tracker.#tracked=[];
+      tracker.#closing=true;
+      let failure: {error: unknown}|undefined;
+      try {
+        for (let i=0;i<tracked.length;i++) {
+          try { tracked[i]!(); } catch (error) { failure ??= {error}; }
+        }
+        if (tracker.#timers) {
+          try { apply(resetTimers,tracker.#timers,[]); }
+          catch (error) { failure ??= {error}; }
+        }
+      } finally {
+        tracker.#closing=false;
+      }
+      if (failure) throw failure.error;
+    };
   }
 }

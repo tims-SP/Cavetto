@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
 import {inspect} from "node:util";
-import {MockTracker,integer,invalid} from "./test-mock.ts";
+import {MockTracker,cleanupMocks,integer,invalid} from "./test-mock.ts";
 import {
   assertions, contextError, createAssertions, expectation, failureFor, snapshot, validateFailure,
   type Expectation, type Failure,
@@ -523,6 +523,9 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
     return;
   }
   if (options.plan!==undefined) context.plan(options.plan);
+  const mocks = context.mock;
+  let failure: Failure | undefined;
+  let cleanupFailure: Failure | undefined;
   let matched=false;
   try {
     await current.run(context, async () => {
@@ -597,6 +600,16 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       }
       if (children.failure) throw children.failure.error;
     });
+  } catch (error) {
+    failure = {error};
+  } finally {
+    try { cleanupMocks(mocks); }
+    catch (error) { cleanupFailure = {error}; }
+  }
+  try {
+    // TODO permits a test failure, but a failed restore can affect later tests.
+    if (cleanupFailure && (!failure || context.todoMode)) throw cleanupFailure.error;
+    if (failure) throw failure.error;
     if (context.skipped) return context.reportDirective("SKIP");
     if (context.todoMode) return context.reportDirective("TODO");
     if (matched) {
@@ -606,12 +619,10 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
     }
     context.output.write("PASS " + context.fullName);
   } catch (error) {
-    if (context.passed || !context.error) context.recordResult({error});
-    if (context.todoMode) return context.reportDirective("TODO");
+    if (context.passed || !context.error || (context.todoMode && cleanupFailure)) context.recordResult({error});
+    if (context.todoMode && !cleanupFailure) return context.reportDirective("TODO");
     context.output.write("FAIL " + context.fullName, failureText(error));
     throw error;
-  } finally {
-    context.mock.reset();
   }
 }
 
