@@ -33,11 +33,12 @@ function invalid():never {
 }
 
 export class PortLinks {
-  readonly #links = new Map<number,MessagePort>();
+  // An undefined endpoint is locally closed and still owes its peer a
+  // notification. It occupies the original directional slot until transfer.
+  readonly #links = new Map<number,MessagePort|undefined>();
   #next = 1;
   #lastAccepted = 0;
   #closed = false;
-  readonly #releases = new Set<number>();
   #retry:ReturnType<typeof setTimeout>|undefined;
   #scheduling = false;
   #attempts = 0;
@@ -61,17 +62,23 @@ export class PortLinks {
         validateWorkerBuffers(buffers);
         // A value getter can close the sending port. Never detach a buffer
         // until the actual packet has been accepted for this live endpoint.
-        if (this.#links.has(id) && !this.post([id,snapshot],buffers)) this.retire([id]);
+        if (this.#links.get(id) && !this.post([id,snapshot],buffers)) this.retire([id]);
       },
       receive:() => {
-        if (!this.#links.has(id)) return;
+        if (!this.#links.get(id)) return;
         const packet = this.receive(id);
         if (packet !== undefined) return this.#entry(id,packet);
       },
       close:() => {
-        if (!this.#links.has(id)) return;
-        this.service(encodeMessage({kind:"closePorts",ids:[id]}));
-        this.#links.delete(id);
+        const endpoint=this.#links.get(id);
+        if (!endpoint) return;
+        this.#links.set(id,undefined);
+        try { this.#flushReleases(); }
+        catch (error) {
+          // An unexpected synchronous failure leaves close retryable.
+          if (this.#links.has(id)) this.#links.set(id,endpoint);
+          throw error;
+        }
       },
     };
   }
@@ -80,6 +87,7 @@ export class PortLinks {
   #available() {
     let remaining = this.side === 1 ? capacity : portInboxLimit;
     for (const endpoint of this.#links.values()) {
+      if (!endpoint) continue;
       remaining -= queuedMessages(endpoint);
       if (remaining <= 0) break;
     }
@@ -152,18 +160,18 @@ export class PortLinks {
     const {ids,commit} = plan.issue();
     // A getter in the graph may close this endpoint. Check the live route
     // again before admission can detach any of the caller's buffers.
-    const open = typeof recipient === "number" ? this.#links.has(recipient) : !recipient || recipient();
+    const open = typeof recipient === "number" ? !!this.#links.get(recipient) : !recipient || recipient();
     const packet:Envelope = typeof recipient === "number" ? [recipient,ids[0]!,ids,graph] : [ids[0]!,ids,graph];
     if (!open || !this.post(packet,buffers)) invalid();
     commit();
     return true;
   }
 
-  #bind(ids:number[],decode:(ports:MessagePort[],used:Set<unknown>)=>unknown):PortDelivery {
+  #checkOffer(ids:number[]) {
     if (this.#closed || !Array.isArray(ids) || !ids.length || ids.length > capacity) invalid();
     // Releases still in flight occupy the sender's slots until admitted.
-    let received = this.#releases.size;
-    for (const id of this.#links.keys()) if (id*this.side < 0 && !this.#releases.has(id)) received++;
+    let received = 0;
+    for (const id of this.#links.keys()) if (id*this.side < 0) received++;
     if (received + ids.length > capacity) invalid();
     // Retiring a port releases its slot, never its ticket. A single high
     // water mark rejects duplicate and stale offers without a tombstone set.
@@ -172,6 +180,11 @@ export class PortLinks {
       if (!Number.isSafeInteger(id) || -id*this.side <= last || -id*this.side >= offerRoute) invalid();
       last = -id*this.side;
     }
+    return last;
+  }
+
+  #bind(ids:number[],decode:(ports:MessagePort[],used:Set<unknown>)=>unknown):PortDelivery {
+    const last=this.#checkOffer(ids);
     const ports = ids.map(id=>connectPort(this.#connection(id)));
     // A value-only receive has no event.ports array. Record exactly which
     // markers the decoder encounters, including aliases in Maps and Sets.
@@ -252,20 +265,32 @@ export class PortLinks {
     if (this.#attempts === retryLimit) this.#flushReleases();
   }
 
-  // A listener can fill the outbox before we discover that it saw only
-  // the value. Keep at most one link's worth of undelivered tickets. One
-  // unreferenced wake retries the batch, with no slot reserved for cleanup.
+  #hasReleases() {
+    for (const endpoint of this.#links.values()) if (!endpoint) return true;
+    return false;
+  }
+
+  // Explicit closes and undelivered offers share the same bounded retry.
+  // A link can have tickets from both directions, each capped at capacity.
   #flushReleases() {
-    if (!this.#releases.size || this.#closed || this.#retry || this.#scheduling) return;
-    const ids = [...this.#releases];
+    if (this.#closed || this.#retry || this.#scheduling) return;
+    const pending:number[]=[];
+    for (const [id,endpoint] of this.#links) if (!endpoint) pending.push(id);
+    if (!pending.length) return;
+    this.#scheduling=true;
     try {
-      // A false return means the peer has already gone away.
-      this.service(encodeMessage({kind:"closePorts",ids}));
+      for (let start=0; start<pending.length; start+=capacity) {
+        const ids=pending.slice(start,start+capacity);
+        // A false return means the peer has already gone away. On
+        // backpressure retain only IDs not yet admitted by the service.
+        this.service(encodeMessage({kind:"closePorts",ids}));
+        for (const id of ids) this.#links.delete(id);
+        this.#attempts=0;
+      }
     } catch (error) {
       if ((error as {code?:string})?.code !== "ENOBUFS" || typeof schedule !== "function") throw error;
       // After the bounded backoff only fresh traffic can trigger a retry.
       if (this.#attempts >= retryLimit) return;
-      this.#scheduling = true;
       try {
         const timer = schedule(() => {
           if (this.#retry !== timer) return;
@@ -274,18 +299,15 @@ export class PortLinks {
         }, 1 << this.#attempts++);
         timer.unref();
         // An async init hook may have disconnected this generation.
-        if (this.#closed || !this.#releases.size) cancel(timer);
+        if (this.#closed || !this.#hasReleases()) cancel(timer);
         else this.#retry = timer;
       } catch (failure) {
         // Timer admission has its own budget. Wait for the next ordinary
         // turn instead of masking a listener failure with a cleanup error.
         if ((failure as {code?:string})?.code !== "ENOBUFS") throw failure;
         this.#attempts = retryLimit;
-      } finally { this.#scheduling = false; }
-      return;
-    }
-    this.#releases.clear();
-    this.#attempts = 0;
+      }
+    } finally { this.#scheduling=false; }
   }
 
   #cancelRetry() {
@@ -297,38 +319,30 @@ export class PortLinks {
 
   discard(ids:number[],ports?:MessagePort[]) {
     try {
-      if (!this.#closed) {
-        for (const id of ids) {
-          if (ports && !this.#links.has(id)) continue;
-          if (this.#releases.size >= capacity && !this.#releases.has(id)) invalid();
-          this.#releases.add(id);
-        }
-        this.#flushReleases();
+      if (this.#closed) return;
+      // An unopened offer (for example after parentPort.close()) has
+      // never been bound. Apply the same ticket and capacity checks.
+      if (!ports) this.#lastAccepted=this.#checkOffer(ids);
+      for (const id of ids) {
+        if (!ports || this.#links.get(id)) this.#links.set(id,undefined);
       }
+      this.#flushReleases();
     } finally {
-      // The peer may already have retired an undelivered endpoint. Its
+      // A peer may have retired an undelivered endpoint already. Its
       // paused entries still belong to this offer until it is discarded.
-      ids.forEach((id,index) => {
-        const port = this.#links.get(id) ?? ports?.[index];
-        this.#links.delete(id);
-        if (port) discardPort(port);
-      });
+      if (ports) for (const port of ports) discardPort(port);
     }
   }
   retire(ids:number[]) {
     for (const id of ids) {
-      this.#releases.delete(id);
       const port = this.#links.get(id);
-      if (port) {
-        this.#links.delete(id);
-        endPort(port);
-      }
+      this.#links.delete(id);
+      if (port) endPort(port);
     }
-    if (!this.#releases.size) this.#cancelRetry();
+    if (!this.#hasReleases()) this.#cancelRetry();
   }
   disconnect() {
     this.#closed = true;
-    this.#releases.clear();
     this.retire([...this.#links.keys()]);
   }
 }
