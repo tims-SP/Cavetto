@@ -427,6 +427,16 @@ class Station:
         if following and (discover or retry or resume or self.checks or self.registry.db!=router.db
                           or explicit_names!=frozenset(router.initial)):
             raise Halt('development feed requires its named foreground station')
+        # Refuse a mixed selection before the first regular checkout can start
+        # its audit. Per-plan checks still cover registrations added later.
+        if requested and not self.source_only:
+            selected=requested+list(router.follow) if following else requested
+            with snapshot(self.registry.db) as c:
+                if c.execute("""SELECT 1 FROM flow_plan
+                        WHERE name IN (SELECT value FROM json_each(?))
+                        AND json_extract(spec,'$.source_only')=1 LIMIT 1""",
+                        (json.dumps(selected),)).fetchone():
+                    raise Halt('source-only batches require a separate live --source-only run')
         scope=None if discover or (router is not None and not following) else requested
         if router is None and self.loader is build and not self.source_only:router=Routing()
         if not discover and not self.checks and not requested:raise Halt('no work specified')
