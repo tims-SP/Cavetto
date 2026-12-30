@@ -13,6 +13,8 @@ mod custom_paint;
 #[cfg(test)]
 mod message_scroll_tests;
 mod rounded_clip;
+#[cfg(test)]
+mod transform_tests;
 use rounded_clip::ClipPlacement;
 pub(super) use rounded_clip::{check_rounded_clips, clip_placement, if_inside_rounded_clips};
 
@@ -134,6 +136,9 @@ pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<E
         let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+        if collapsed_transform(view, &visual) {
+            return None;
+        }
         inherited = inherited.inherit(&visual);
     }
     element(view, id, inherited, 0, true)
@@ -163,10 +168,7 @@ fn element(
     }
     if depth > 128 {
         let warning = inherited.text("Scene exceeds the supported nesting depth");
-        if visual
-            .transform_2d
-            .is_some_and(|t| transform_sample(t).is_none())
-        {
+        if collapsed_transform(view, &visual) {
             return Some(collapsed_subtree(view, warning));
         }
         return Some(warning);
@@ -189,8 +191,12 @@ fn element(
         layout.flex_shrink.get_or_insert(0.);
     }
     if projecting && depth == 0 {
+        // Geometry already includes the endpoint transform, but a live
+        // sample may have collapsed since those bounds were captured.
+        if collapsed_transform(view, &visual) {
+            return None;
+        }
         layout = super::shared_proxy::projected_layout(layout);
-        // The sampled geometry already includes the endpoint transform.
         visual.transform_2d = None;
     }
     let font = inherited.inherit(&visual);
@@ -608,19 +614,66 @@ fn collapsed_subtree(view: &RuneView, el: El) -> El {
     el.scale(0.).inert()
 }
 
-fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
+enum PaintTransform {
+    Affine([f32; 6]),
+    Cpu {
+        x: f32,
+        y: f32,
+        scale: f32,
+        radians: f32,
+        exact: bool,
+    },
+}
+
+// Projection must check the same final sample as normal paint (including
+// pixel-origin compensation), without applying it or counting an adaptation.
+fn collapsed_transform(view: &RuneView, visual: &VisualProps) -> bool {
+    visual
+        .transform_2d
+        .is_some_and(|t| resolve_transform(view, t).is_none())
+}
+
+fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
+    let Some(sample) = resolve_transform(view, t) else {
+        return collapsed_subtree(view, el);
+    };
+    let el = if t.origin_is_pixels {
+        el.origin(0., 0.)
+    } else {
+        el.origin(t.origin_x, t.origin_y)
+    };
+    match sample {
+        PaintTransform::Affine(matrix) => el.transform_matrix(matrix),
+        PaintTransform::Cpu {
+            x,
+            y,
+            scale,
+            radians,
+            exact,
+        } => {
+            if !exact {
+                view.adapted_transforms
+                    .set(view.adapted_transforms.get() + 1);
+            }
+            el.offset(x, y).scale(scale).rotate(radians)
+        }
+    }
+}
+
+fn resolve_transform(view: &RuneView, mut t: Transform2DSpec) -> Option<PaintTransform> {
     // Reduce only this paint sample. Converting many turns to f32 radians
     // first can move an exact quarter turn outside Rune's CPU tolerance.
     t.rotate_deg %= 360.;
-    let Some((sx, sy, unskewed)) = transform_sample(t) else {
-        return collapsed_subtree(view, el);
-    };
+    if !t.rotate_deg.is_finite() {
+        return None;
+    }
+    let (sx, sy, unskewed) = transform_sample(t)?;
     let gpu = view.painter.get().is_gpu();
     let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && unskewed;
     if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
-        transform(view, el, t, sx, sy)
+        affine_transform(t, sx, sy)
     } else {
-        cpu_transform(view, el, t, exact_cpu)
+        cpu_transform(t, exact_cpu)
     }
 }
 
@@ -642,7 +695,7 @@ fn rotation_components(degrees: f32) -> (f32, f32) {
 // The default CPU painter drops general affine layers. Project paint and
 // hits together when no bounded software pass can consume those layers.
 // Test the original angle before a half turn can round away a fractional part.
-fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El {
+fn cpu_transform(t: Transform2DSpec, exact: bool) -> Option<PaintTransform> {
     let quarter = t.rotate_deg % 90. == 0.;
     let uniform = t.scale_x == t.scale_y;
     let mut angle = if quarter { t.rotate_deg } else { 0. };
@@ -658,14 +711,11 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
     let radians = angle.to_radians();
     let (mut x, mut y) = (t.translate_x, t.translate_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
-    let el = if t.origin_is_pixels {
+    if t.origin_is_pixels {
         let (sin, cos) = rotation_components(angle);
         x += ox - scale * (cos * ox - sin * oy);
         y += oy - scale * (sin * ox + cos * oy);
-        el.origin(0., 0.)
-    } else {
-        el.origin(ox, oy)
-    };
+    }
     // Dropping skew can make an otherwise invertible sample collapse.
     let linear = TransformMatrix2d {
         rotation_scale: [[scale, 0.], [0., scale]],
@@ -676,31 +726,30 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
         .all(f32::is_finite)
         || linear.inverse_apply([0., 0.]).is_none()
     {
-        return collapsed_subtree(view, el);
+        return None;
     }
-    if !exact {
-        view.adapted_transforms
-            .set(view.adapted_transforms.get() + 1);
-    }
-    el.offset(x, y).scale(scale).rotate(radians)
+    Some(PaintTransform::Cpu {
+        x,
+        y,
+        scale,
+        radians,
+        exact,
+    })
 }
 
 // CSS order T * R * skew * scale. Rune applies this exact transform to
 // descendants and pointer hit testing. Fold a pixel pivot into translation
 // so it never depends on the preceding frame's layout or device scale.
-fn transform(view: &RuneView, el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
+fn affine_transform(t: Transform2DSpec, sx: f32, sy: f32) -> Option<PaintTransform> {
     let (sin, cos) = rotation_components(t.rotate_deg);
     let (a, b) = ((cos - sin * sy) * t.scale_x, (sin + cos * sy) * t.scale_x);
     let (c, d) = ((cos * sx - sin) * t.scale_y, (sin * sx + cos) * t.scale_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
     let (mut x, mut y) = (t.translate_x, t.translate_y);
-    let el = if t.origin_is_pixels {
+    if t.origin_is_pixels {
         x += ox - a * ox - c * oy;
         y += oy - b * ox - d * oy;
-        el.origin(0., 0.)
-    } else {
-        el.origin(ox, oy)
-    };
+    }
     // Rotation and pixel-origin compensation can overflow after sampling.
     let linear = TransformMatrix2d {
         rotation_scale: [[a, c], [b, d]],
@@ -709,9 +758,9 @@ fn transform(view: &RuneView, el: El, t: Transform2DSpec, sx: f32, sy: f32) -> E
     if ![a, b, c, d, x, y, ox, oy].into_iter().all(f32::is_finite)
         || linear.inverse_apply([0., 0.]).is_none()
     {
-        return collapsed_subtree(view, el);
+        return None;
     }
-    el.transform_matrix([a, b, c, d, x, y])
+    Some(PaintTransform::Affine([a, b, c, d, x, y]))
 }
 
 fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) -> El {
@@ -816,23 +865,6 @@ pub(super) fn activate(s: &RuneView, id: u64, point: Option<[f32; 2]>) {
         event.checked = checked;
         event.value = checked.map(Value::Bool);
     });
-}
-
-#[test]
-fn pixel_origin_compensation_keeps_exact_quarter_turn_axes() {
-    for (angle, expected) in [
-        (0., (0., 1.)),
-        (90., (1., 0.)),
-        (180., (0., -1.)),
-        (270., (-1., 0.)),
-    ] {
-        assert_eq!(rotation_components(angle), expected);
-        assert_eq!(rotation_components((angle - 360.) % 360.), expected);
-    }
-    let (sin, _) = rotation_components(180.);
-    assert_eq!(sin * 16_777_216., 0.);
-    let near = f32::from_bits(90_f32.to_bits() - 1);
-    assert_eq!(rotation_components(near), near.to_radians().sin_cos());
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
