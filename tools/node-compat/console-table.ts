@@ -1,15 +1,8 @@
 // Spec: docs/specs/node-compat.md
-import {types} from "node:util";
+import {types, type InspectOptions} from "node:util";
+import {columns as width} from "./readline-display";
 import {display} from "./util-format";
 
-function width(text:string) {
-  let cells=0;
-  for(const ch of text.normalize("NFC")) {
-    if (/[\p{Mark}\p{Cc}\p{Cf}]/u.test(ch)) continue;
-    cells+=/[\u1100-\u115f\u2329\u232a\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u.test(ch) ? 2 : 1;
-  }
-  return cells;
-}
 function render(headers:string[],rows:string[][]) {
   const sizes=headers.map(width);
   for(const row of rows) row.forEach((value,i)=>{sizes[i]=Math.max(sizes[i]??0,width(value));});
@@ -17,13 +10,15 @@ function render(headers:string[],rows:string[][]) {
   const row=(values:string[])=>"│ "+values.map((value,i)=>value+" ".repeat((sizes[i]??0)-width(value))).join(" │ ")+" │";
   return [line("┌","┬","┐"),row(headers),line("├","┼","┤"),...rows.map(row),line("└","┴","┘")].join("\n");
 }
-function cell(value:unknown) {
+function inspectCell(value:unknown, readOptions: () => InspectOptions) {
   const keys=value && typeof value==="object" ? Object.keys(value) : [];
   const depth=!Array.isArray(value) && keys.length>2 ? -1 : 0;
-  const options={depth,colors:false,compact:true as const,breakLength:Infinity,maxArrayLength:3};
+  const options={depth,breakLength:Infinity,maxArrayLength:3,...readOptions()};
+  if(!Array.isArray(value)) return display(value,options);
+  const limit=options.maxArrayLength===null ? Infinity : Math.max(0,options.maxArrayLength ?? 3);
   const preview=():unknown[]|undefined=>{
     try {
-      if(!Array.isArray(value) || Object.getOwnPropertySymbols(value).length ||
+      if((options.depth ?? 0)<0 || Object.getOwnPropertySymbols(value).length ||
           Object.getPrototypeOf(value)!==Array.prototype ||
           Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value ||
           keys.length!==value.length || Object.getOwnPropertyNames(value).length!==keys.length+1) return;
@@ -32,7 +27,7 @@ function cell(value:unknown) {
         const d=Object.getOwnPropertyDescriptor(value,i);
         if(keys[i]!==String(i) || !d || !Object.hasOwn(d,"value") ||
             (d.value!==null && typeof d.value==="object") || typeof d.value==="function") return;
-        if(i<3) items.push(d.value);
+        if(i<limit) items.push(d.value);
       }
       return items;
     } catch {
@@ -41,43 +36,49 @@ function cell(value:unknown) {
   };
   const items=preview();
   if(!items) return display(value,options);
-  if(!items.length) return "[]";
+  if(!keys.length && !options.showHidden) return "[]";
   const fields=items.map(item=>display(item,options));
-  const more=keys.length-3;
+  const more=keys.length-items.length;
   if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
+  if(options.showHidden) fields.push("[length]: "+display(keys.length,options));
+  if(options.compact===false || options.compact===0) return "[\n  "+fields.join(",\n  ")+"\n]";
   return "[ "+fields.join(", ")+" ]";
 }
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && (typeof value==="object" || typeof value==="function");
 }
-export function tableText(data:unknown,properties?:string[]) {
+
+export function tableText(data:unknown,properties?:string[], readOptions: () => InspectOptions = () => ({})): unknown {
   if(properties!==undefined && !Array.isArray(properties)) {
     throw Object.assign(new TypeError('The "properties" argument must be an instance of Array'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   if(!record(data) || typeof data==="function") return data;
-  const iteration="(iteration index)";
+  const cell=(value:unknown)=>inspectCell(value,readOptions);
+  // Node formats numeric collection indices after inspecting all the entries.
+  const collection=(headers: string[], rows: string[][]) =>
+    render(["(iteration index)",...headers],rows.map((row,i)=>[cell(i),...row]));
   if(types.isMap(data)) {
     const rows: string[][] = [];
     // A custom Map iterator may yield indexed pairs with their own iterator.
     for(const {0: key, 1: value} of data) {
-      rows.push([String(rows.length),cell(key),cell(value)]);
+      rows.push([cell(key),cell(value)]);
     }
-    return render([iteration,"Key","Values"],rows);
+    return collection(["Key","Values"],rows);
   }
   if(types.isSet(data)) {
     const rows: string[][] = [];
     // Inspection can change the set or throw before the next value is read.
-    for(const value of data) rows.push([String(rows.length),cell(value)]);
-    return render([iteration,"Values"],rows);
+    for(const value of data) rows.push([cell(value)]);
+    return collection(["Values"],rows);
   }
   const mapCursor=types.isMapIterator(data);
   if(mapCursor || types.isSetIterator(data)) {
     // SpiderMonkey has no non-consuming iterator preview API.
     const values=Array.from(data as unknown as Iterable<unknown>);
     if(mapCursor && values.length && values.every((v):v is [unknown,unknown]=>Array.isArray(v) && v.length===2)) {
-      return render([iteration,"Key","Values"],values.map(({0: k, 1: v},i)=>[String(i),cell(k),cell(v)]));
+      return collection(["Key","Values"],values.map(({0: k, 1: v})=>[cell(k),cell(v)]));
     }
-    return render([iteration,"Values"],values.map((v,i)=>[String(i),cell(v)]));
+    return collection(["Values"],values.map(v=>[cell(v)]));
   }
   const columns: Record<string,boolean>=Object.create(null);
   let addValues=false;

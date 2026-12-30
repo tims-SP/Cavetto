@@ -121,7 +121,9 @@ class Output {
   clear(){
     if(this._stdout.isTTY && process.env.TERM!=="dumb") this._stdout.write("\x1b[1;1H\x1b[0J");
   }
-  table(data:unknown,properties?:string[]) {this.log(tableText(data,properties));}
+  table(data:unknown,properties?:string[]) {
+    this.log(tableText(data,properties,()=>this.#inspect(this._stdout)));
+  }
   assert(condition:unknown,...args:unknown[]) {
     if (condition) return;
     if (typeof args[0] === "string") args[0] = "Assertion failed: " + args[0];
