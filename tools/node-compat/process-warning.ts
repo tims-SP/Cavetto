@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import type {EventEmitter} from "node:events";
+import {received} from "./argument-errors.ts";
 
 type WarningOptions = {type?: string; code?: string; detail?: string; ctor?: Function};
 type WarningTarget = EventEmitter & {
@@ -9,10 +10,12 @@ type WarningTarget = EventEmitter & {
   traceDeprecation?: boolean;
 };
 
-function invalidWarningArgument(name: string, expected: string): never {
-  throw Object.assign(new TypeError(`The "${name}" argument must be ${expected}.`), {
+function invalidWarningArgument(name: string, expected: string, actual: unknown, ctor: Function): never {
+  const error = Object.assign(new TypeError(`The "${name}" argument must be ${expected}. Received ${received(actual)}`), {
     code: "ERR_INVALID_ARG_TYPE",
   });
+  (Error as ErrorConstructor & {captureStackTrace?: (error: Error, ctor: Function) => void}).captureStackTrace?.(error, ctor);
+  throw error;
 }
 
 export function warningEmitter(target: WarningTarget, schedule: <Args extends unknown[]>(callback: (...args: Args) => void, ...args: Args) => void) {
@@ -45,12 +48,12 @@ export function warningEmitter(target: WarningTarget, schedule: <Args extends un
       if (typeof options.detail === "string") detail = options.detail;
       type = options.type || "Warning";
     }
-    if (type !== undefined && typeof type !== "string") invalidWarningArgument("type", "of type string");
+    if (type !== undefined && typeof type !== "string") invalidWarningArgument("type", "of type string", type, emitWarning);
     if (typeof code === "function") {
       ctor = code;
       code = undefined;
     } else if (code !== undefined && typeof code !== "string") {
-      invalidWarningArgument("code", "of type string");
+      invalidWarningArgument("code", "of type string", code, emitWarning);
     }
     let error: Error & {code?: string; detail?: string};
     if (typeof warning === "string") {
@@ -62,7 +65,7 @@ export function warningEmitter(target: WarningTarget, schedule: <Args extends un
     } else if (warning instanceof Error) {
       error = warning;
     } else {
-      invalidWarningArgument("warning", "an instance of Error or of type string");
+      invalidWarningArgument("warning", "of type string or an instance of Error", warning, emitWarning);
     }
     if (error.name === "DeprecationWarning") {
       if (target.noDeprecation) return;
