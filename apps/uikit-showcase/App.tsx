@@ -277,24 +277,24 @@ export function UIKitShowcaseApp() {
                 <Questionnaire id="showcase-questionnaire" title="Interactive Form Controls">
                   <Field id="showcase-field" label="Project Name" description="Single-line input + InputGroup">
                     <InputGroup id="showcase-input-group" prefix="@" suffix=".ui">
-                      <Input id="showcase-input" value={inputTxt()} onInput={setInputTxt} />
+                      <Input id="showcase-input" name="Project Name" value={inputTxt()} onInput={setInputTxt} />
                     </InputGroup>
                   </Field>
                   <Label id="showcase-label">Notes & Multiline Textarea</Label>
-                  <Textarea id="showcase-textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
+                  <Textarea id="showcase-textarea" name="Notes & Multiline Textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
                   <row gap={12} align="center">
                     <Checkbox id="showcase-checkbox" label="Include notes" checked={checked()} onCheckedChange={setChecked} />
                     <Switch id="showcase-switch" label="Strict Mode" checked={switched()} onCheckedChange={setSwitched} />
                     <Toggle id="showcase-toggle" pressed={pressed()} onPressedChange={setPressed}>Pinned</Toggle>
-                    <ToggleGroup id="showcase-toggle-group" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
+                    <ToggleGroup id="showcase-toggle-group" name="View mode" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
                   </row>
                   <row gap={12} align="center">
-                    <Slider id="showcase-slider" value={sliderVal()} min={0} max={100} step={5} onValueChange={setSliderVal} />
+                    <Slider id="showcase-slider" name="Progress" value={sliderVal()} min={0} max={100} step={5} onValueChange={setSliderVal} />
                     <InputOTP id="showcase-otp" value={otpVal()} onChange={setOtpVal} />
                   </row>
                   <row gap={14} align="center">
-                    <RadioGroup id="showcase-radio" options={[{ value: "compact", label: "Compact" }, { value: "expanded", label: "Expanded" }]} value={radio()} onValueChange={setRadio} />
-                    <NativeSelect id="showcase-native-select" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
+                    <RadioGroup id="showcase-radio" name="Preview density" options={[{ value: "compact", label: "Compact" }, { value: "expanded", label: "Expanded" }]} value={radio()} onValueChange={setRadio} />
+                    <NativeSelect id="showcase-native-select" name="Preview platform" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
                   </row>
                   <label id="showcase-form-preview" fontSize={12}>
                     {`Preview · ${nativeSel()} · ${radio()}${checked() ? " · " + textareaTxt() : ""}`}
@@ -323,10 +323,10 @@ export function UIKitShowcaseApp() {
                     <Accordion id="showcase-accordion" defaultValue="a1" items={[{ value: "a1", title: "Spec Section", content: "Typography and color" }]} />
                   </Sidebar>
                   <column flex={1} gap={8}>
-                    <Tabs id="showcase-tabs" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
+                    <Tabs id="showcase-tabs" name="Example panels" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
                     <row gap={8}>
-                      <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
-                      <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
+                      <Select id="showcase-select" name="List selection" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
+                      <Combobox id="showcase-combobox" name="Combo selection" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
                     </row>
                     <Button id="showcase-command-trigger" onClick={() => setCommandOpen(true)}>Search commands</Button>
                     <Sheet id="showcase-command-panel" name="Search commands" anchorRef="showcase-command-trigger"
