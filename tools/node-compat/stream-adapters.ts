@@ -4,15 +4,11 @@ import {abortError, toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
-import type {ReadableOptions, WritableOptions} from "node:stream";
+import {fromReadable} from "./stream-from-web.ts";
+import type {WritableOptions} from "node:stream";
 
 function asError(reason: unknown) {
   return reason instanceof Error ? reason : new Error(String(reason));
-}
-
-function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
-  // Readable.from preserves backpressure and cancels the async iterator on destroy.
-  return Readable.from(stream, {objectMode: false, ...options});
 }
 
 type PendingWrite = {resolve(): void; reject(error: unknown): void};
