@@ -310,7 +310,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       require("./thread-timers.ts").install();
       const {on,once}=require("./event-iterator.ts");
       const {addAbortListener}=require("./event-abort-listener.ts");
-      Object.assign(require("events"),{on,once,addAbortListener});
+      Object.assign(require("events"),{on,once,addAbortListener},require("./event-listeners.ts"));
     }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
