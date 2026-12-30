@@ -3,7 +3,7 @@ import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } 
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
-import { liveChoice, type ControlProps } from "./control";
+import { controlName, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
@@ -55,7 +55,7 @@ export function Button(props: ButtonProps) {
       minWidth={24}
       minHeight={24}
       label={props.label}
-      name={props.name || undefined}
+      name={controlName(props.name)}
       theme={props.theme}
       description={props.description}
       autoFocus={props.autoFocus}

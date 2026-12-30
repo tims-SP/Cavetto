@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
-import { choiceName, hasContent, liveChoice, type ControlProps } from "./control";
+import { choiceName, controlName, hasContent, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface LabelProps extends BaseProps { text?: unknown; selectable?: boolean | undefined; }
@@ -81,7 +81,7 @@ export function Input(props: TextInputProps) {
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
       background={props.theme ? resolveTheme(props.theme).input : undefined}
-      name={props.name || props.placeholder}
+      name={controlName(props.name) ?? controlName(props.placeholder)}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}
@@ -112,7 +112,7 @@ export function Textarea(props: TextInputProps) {
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
       background={props.theme ? resolveTheme(props.theme).input : undefined}
-      name={props.name || props.placeholder}
+      name={controlName(props.name) ?? controlName(props.placeholder)}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}
@@ -174,7 +174,7 @@ export function Checkbox(props: CheckProps) {
       minHeight={32}
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
-      name={props.name || undefined}
+      name={controlName(props.name)}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}
@@ -201,7 +201,7 @@ export function Switch(props: CheckProps) {
       minHeight={32}
       theme={props.theme}
       color={props.theme ? resolveTheme(props.theme).foreground : undefined}
-      name={props.name || undefined}
+      name={controlName(props.name)}
       description={props.description}
       autoFocus={props.autoFocus}
       focusable={props.focusable}
@@ -457,7 +457,7 @@ export function InputOTP(props: InputOTPProps) {
   return (
     <Input
       id={props.id}
-      name={props.name?.trim() ? props.name : props.placeholder?.trim() ? props.placeholder : "One-time code"}
+      name={controlName(props.name) ?? controlName(props.placeholder) ?? "One-time code"}
       description={props.description}
       theme={props.theme}
       disabled={props.disabled}

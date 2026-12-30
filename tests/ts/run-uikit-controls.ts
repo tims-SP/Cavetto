@@ -18,6 +18,8 @@ for (const control of ["Checkbox", "Switch", "Toggle", "Button"]) {
     view.update({ name: "" });
     assert.equal(Object.hasOwn(node.attrs, "name"), false);
     assert.equal(node.attrs.label, "Pin");
+    view.update({ name: "  \t " });
+    assert.equal(Object.hasOwn(node.attrs, "name"), false);
     view.update({ name: undefined, label: 0 });
     assert.equal(Object.hasOwn(node.attrs, "name"), false);
     assert.equal(node.attrs.label, 0);

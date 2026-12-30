@@ -6,6 +6,11 @@ export function hasContent(value: unknown) {
   return value === 0 || Boolean(value);
 }
 
+/** Omit blank names without trimming meaningful text. */
+export function controlName(value: string | undefined) {
+  return value?.trim() ? value : undefined;
+}
+
 /** Preserve the visible label and give an unnamed choice a usable alternative. */
 export function choiceName(label: string, value: string, index: number, count: number) {
   return label.trim() ? label : value.trim() || `Option ${index + 1} of ${count}`;
