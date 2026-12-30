@@ -850,6 +850,10 @@ class Server extends EventEmitter{
   const binding=handle==null?undefined:bound.transfer(handle,this);
   if(binding)port=typeof binding.address==='string'?{__proto__:null,path:binding.address}:{__proto__:null,host:binding.address.address,port:binding.address.port};
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
+  // Only shared TCP listeners participate in the cluster notification.
+  const channel=!binding&&path===undefined&&b.clusterEvents.get(0);
+  const shared=channel&&process.connected&&
+   (typeof port!=='object'||(port.reusePort!==true&&!port.exclusive));
   if(typeof port==='object'){host=port.host;port=port.port}
   if(host==='localhost')host='127.0.0.1';
   let endpoint;
@@ -884,7 +888,15 @@ class Server extends EventEmitter{
   this._listening=true;
   b.servers.set(this._id,this);
   const generation=this.#generation;
-  let listener;
+  const current=()=>this.#generation===generation&&this._id===endpoint.id&&
+   this.listening&&!generation.closing&&b.servers.get(endpoint.id)===this;
+  let listener,notify;
+  const cleanup=()=>{
+   const pending=listener,clusterListener=notify;
+   listener=notify=undefined;
+   try{if(clusterListener)this.removeListener('listening',clusterListener)}
+   finally{if(pending)this.removeListener('listening',pending)}
+  };
   try{
    if(signal!==undefined){
     const onAbort=()=>{
@@ -898,22 +910,36 @@ class Server extends EventEmitter{
    }
    if(callback){
     if(typeof callback!=='function')throw Object.assign(TypeError('The "listener" argument must be of type function'),{code:'ERR_INVALID_ARG_TYPE'});
-    let fired=false;
     listener=(...args)=>{
-     if(fired||this.#generation!==generation)return;
-     fired=true;
-     this.removeListener('listening',listener);
+     if(!listener||this.#generation!==generation)return;
+     const pending=listener;
+     listener=undefined;
+     this.removeListener('listening',pending);
      return Reflect.apply(callback,this,args);
     };
     listener.listener=callback;
     this.on('listening',listener);
    }
+   // The listen callback can close this endpoint before the cluster
+   // announcement. Listeners registered after listen() run after it.
+   if(shared&&current()){
+    notify=()=>{
+     if(!notify)return;
+     notify=undefined;
+     if(b.clusterEvents.get(0)===channel&&process.connected&&current())
+      require('./cluster-channel.ts').notifyListening(endpoint);
+    };
+    this.once('listening',notify);
+   }
    if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
-   queueMicrotask(()=>{if(this.#generation===generation&&this.listening&&this._id===endpoint.id){
-     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
-     if(this.#generation===generation&&this.listening)this.emit('listening');
-     else if(listener)this.removeListener('listening',listener);
-    }else if(listener)this.removeListener('listening',listener)});
+   queueMicrotask(()=>{
+    try{if(current())this.emit('listening')}
+    catch(err){
+     try{cleanup()}catch{/* Preserve the original listener failure. */}
+     throw err;
+    }
+    cleanup();
+   });
   }catch(err){
    if(this.#generation===generation&&this._id===endpoint.id){
     try{this.close()}catch{}
@@ -921,7 +947,7 @@ class Server extends EventEmitter{
     this.#unwatch=undefined;
     try{unwatch?.()}catch{}
    }
-   if(listener)try{this.removeListener('listening',listener)}catch{}
+   try{cleanup()}catch{/* Preserve the registration failure. */}
    throw err;
   }
   return this;
