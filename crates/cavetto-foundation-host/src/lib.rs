@@ -545,6 +545,8 @@ enum Action {
         index: usize,
     },
     BooksCollect {index:usize, key:String},
+    #[cfg(target_os = "linux")]
+    BooksRemoveExcerpt { index: usize, key: String, epoch: String },
     BooksExport {
         index: usize,
     },
@@ -632,6 +634,8 @@ impl Action {
             (IMAGES, ImagesExport { .. }) | (BOOKS, BooksExport { .. }) => {
                 Some("Export failed. Check file access and available space.")
             }
+            #[cfg(target_os = "linux")]
+            (BOOKS, BooksRemoveExcerpt { .. }) => Some("Could not confirm removal. Reopen Books and check the selected excerpt."),
             (BOOKS, BooksCollect { .. }) => Some("Cannot add this excerpt. Check Books to Board sharing and saved data."),
             (BOOKS, BooksImport { .. } | BooksSelect { .. }) => {
                 Some("Cannot open this book. Check its format and file access.")
@@ -1677,7 +1681,17 @@ impl Workspace {
             #[cfg(not(target_os = "android"))]
             IMAGES => Ok(Some(self.media.images.payload(&self.root))),
             BOOKS => {
-                let mut payload = self.media.books.payload(&self.root, &self.core.data_dir(&self.apps[&BOOKS].subject)?);
+                let subject = &self.apps[&BOOKS].subject;
+                let business = self.core.data_dir(subject)?;
+                let mut payload = self.media.books.payload(&self.root, &business);
+                #[cfg(target_os = "linux")]
+                if payload["excerpts"].as_array().is_some_and(|rows| !rows.is_empty()) {
+                    if let Some(epoch) = self.grant_revision(BOOKS).and_then(|grant| {
+                        BooksState::excerpt_epoch(&business, subject.generation(), grant).ok()
+                    }) {
+                        payload["excerptRemoval"] = json!({"epoch":epoch,"boardRequiresSource":true});
+                    }
+                }
                 if let Some(preferences) = self.view_preferences(index) {
                     payload["viewPreferences"] = preferences;
                 }
@@ -3054,6 +3068,20 @@ impl Workspace {
                 self.media.books.export_formatted(&self.core, &business, subject.installation(), text.as_bytes(), |books| {
                     check(runtime, books)
                 })?;
+                self.status = format!("Books · {}", self.media.books.status);
+            }
+            #[cfg(target_os = "linux")]
+            (BOOKS, BooksRemoveExcerpt { index, key, epoch }) => {
+                let lease = operation.ok_or(provider_storage::DENIED)?;
+                let grant = self.grant_revision(BOOKS).ok_or(provider_storage::DENIED)?;
+                let app = &self.apps[&BOOKS];
+                let subject = &app.subject;
+                let generation = runtime.subject(app.target)?.clone();
+                let business = self.core.data_dir(subject)?;
+                self.media.books.remove_excerpt(
+                    &business, index, &key, &epoch, (subject.generation(), grant),
+                    || lease.permits(subject) && runtime.subject(app.target).is_ok_and(|live| live == &generation),
+                )?;
                 self.status = format!("Books · {}", self.media.books.status);
             }
             (BOOKS, BooksRemove { id }) => {

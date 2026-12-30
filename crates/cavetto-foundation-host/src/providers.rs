@@ -28,6 +28,8 @@ use std::{
 };
 
 #[cfg(target_os = "linux")]
+mod excerpt_removal;
+#[cfg(target_os = "linux")]
 mod image_export;
 #[cfg(target_os = "linux")]
 mod media_export;

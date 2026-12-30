@@ -119,7 +119,7 @@ impl Workspace {
         }
     }
 
-    fn grant_revision(&self, role: usize) -> Option<u64> {
+    pub(super) fn grant_revision(&self, role: usize) -> Option<u64> {
         let owner = self.apps.get(&role)?;
         Some(
             self.core
@@ -263,6 +263,10 @@ impl Workspace {
                 return Err(DENIED.into());
             }
             (IMAGES, _) if self.media.images_deferred => return Err(DENIED.into()),
+            #[cfg(target_os = "linux")]
+            (BOOKS, Action::BooksRemoveExcerpt { .. }) if !self.projection_current(BOOKS) => {
+                return Err(DENIED.into());
+            }
             (BOOKS, _) if !self.permits_projection(BOOKS) => return Err(DENIED.into()),
             // Opening a decoder takes a separate cancellable stream lease.
             (VIDEO, Action::VideoPlay) => return Ok(None),

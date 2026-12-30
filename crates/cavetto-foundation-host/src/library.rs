@@ -84,10 +84,12 @@ impl Workspace {
         first: &HostEvent,
         action: &Action,
     ) -> Result<(), String> {
-        let expected = match action {
-            Action::ImportFiles {} => "files-import",
-            Action::OpenHomeFolder {} => "files-open-home",
-            Action::CancelImport {} => "files-cancel-import",
+        let (provider, expected) = match action {
+            Action::ImportFiles {} => (FILES, "files-import"),
+            Action::OpenHomeFolder {} => (FILES, "files-open-home"),
+            Action::CancelImport {} => (FILES, "files-cancel-import"),
+            #[cfg(target_os = "linux")]
+            Action::BooksRemoveExcerpt { .. } => (super::BOOKS, "book-excerpt-remove-confirm"),
             _ => return Ok(()),
         };
         let actual = self
@@ -95,7 +97,7 @@ impl Workspace {
             .node(first.target_node_id)
             .and_then(|node| node.attrs.get("id"))
             .and_then(serde_json::Value::as_str);
-        if owner != FILES
+        if owner != provider
             || first.event_type != "click"
             || first.phase != cavetto_scene_mutation::contract::EventPhase::Target
             || first.origin_node_id.is_some()
