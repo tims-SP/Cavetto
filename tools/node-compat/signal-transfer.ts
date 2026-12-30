@@ -90,6 +90,7 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
 // map keys, non-enumerable causes and the reasons of transferred signals.
 export function cloneWithHosts<T>(
   clone:typeof structuredClone, value:T, signals:Set<Signal>, copies:Map<object,object>,
+  used?:Set<object>,
 ):T {
   const {sources,reasons,nativeErrors} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
   prepared.delete(signals);
@@ -119,7 +120,10 @@ export function cloneWithHosts<T>(
   function replace(item:unknown):unknown {
     if (!item || typeof item !== "object") return item;
     const copy:unknown = mapGet.call(replacements,item);
-    if (copy !== undefined) return copy;
+    if (copy !== undefined) {
+      if (used) setAdd.call(used,copy);
+      return copy;
+    }
     if (!setHas.call(seen,item) && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer)) {
       setAdd.call(seen,item);
       pending.push(item);

@@ -19,13 +19,16 @@ export function registerBlobCopier(copy: BlobCopier) { copyBlob = copy; }
 
 // The port module owns the peer and queue tables. The clone adapter only
 // needs replacement identities and the admission/commit boundary.
+type PortCopies = {ports:object[]; unused:object[]};
 type PortCodec = {
   has(item:unknown):boolean;
-  prepare(items:unknown[],copies:Map<object,object>):{validate():void;commit():void};
+  prepare(items:unknown[],copies:Map<object,object>):{
+    validate():void; commit(used:Set<object>,mail?:PortCopies):void;
+  };
 };
 let portCodec: PortCodec | undefined;
 export function registerPortCodec(codec: PortCodec) { portCodec = codec; }
-export let cloneForPort:<T>(value:T,list:readonly unknown[],validate?:()=>void)=>T;
+export let cloneForPort:<T>(value:T,list:readonly unknown[],validate?:()=>void,mail?:PortCopies)=>T;
 
 function cloneBlob(value: object) {
   const parts = storage.get(value);
@@ -64,7 +67,7 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
     }
     return cloneForPort(value,Array.from(options?.transfer ?? []));
   };
-  cloneForPort = function<T>(value:T,list:readonly unknown[],validate?:()=>void):T {
+  cloneForPort = function<T>(value:T,list:readonly unknown[],validate?:()=>void,mail?:PortCopies):T {
     checkTransfer(list);
     const buffers = new Set<ArrayBuffer>();
     const signals = new Set<globalThis.AbortSignal>();
@@ -85,6 +88,7 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
     }
     const copies = new Map<object,object>();
     const handoff = ports.length ? portCodec!.prepare(ports,copies) : undefined;
+    const used = handoff ? new Set<object>() : undefined;
     checkGraph(value, signals, item => {
       if (portCodec?.has(item)) {
         if (!get.call(copies,item)) throw new DomError("MessagePort must be transferred","DataCloneError");
@@ -105,19 +109,22 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
       handoff?.validate();
       validate?.();
       forEach.call(buffers,move);
-      handoff?.commit();
+      handoff?.commit(used!,mail);
       return result;
     };
     if (!signals.size && value && typeof value === "object") {
       // A DOMException cause can point back to the root or share an object
       // with another host. Leave those edges to the single graph copy.
       const copy: object | undefined = get.call(copies, value);
-      if (copy && !(copy instanceof Error && hasOwn(value,"cause"))) return finish(copy as T);
+      if (copy && !(copy instanceof Error && hasOwn(value,"cause"))) {
+        if (used) add.call(used,copy);
+        return finish(copy as T);
+      }
       if (!handoff && !validate && buffers.size === 1 && has.call(buffers,value)) {
         checkedBuffer(value);
         return move(value) as T;
       }
     }
-    return finish(copies.size || signals.size ? cloneWithHosts(clone,value,signals,copies) : clone(value));
+    return finish(copies.size || signals.size ? cloneWithHosts(clone,value,signals,copies,used) : clone(value));
   };
 }

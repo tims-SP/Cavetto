@@ -11,6 +11,7 @@ import {
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
+const setHas = Set.prototype.has, append = Array.prototype.push;
 export type PortDelivery = {message:unknown; ports:MessagePort[]; discard():void; releaseUnused():void};
 type Entry = {message:unknown} & Partial<PortDelivery>;
 let isPort:(item:unknown)=>item is MessagePort;
@@ -147,11 +148,10 @@ class Port extends EventTarget {
       return connections.get(this) === connection;
     }
     const transfer = Array.from(list);
-    const entry = {message,ports:transfer.filter(isPort)};
     const peer = peers.get(this);
     if (!peer) {
       // Detached ports still serialize. No recipient can own the new ends.
-      discardPorts(cloneForPort(entry,transfer));
+      discardPorts(localMessage(message,transfer));
       return pendingClose.has(this) ? false : undefined;
     }
     const queue = queues.get(peer);
@@ -161,16 +161,16 @@ class Port extends EventTarget {
     const validate = () => {
       if (peers.get(this) !== peer || queues.get(peer) !== queue) invalidTransfer();
     };
-    if (entry.ports.includes(peer)) {
+    if (transfer.includes(peer)) {
       // A destination transferred to itself is consumed only after successful
       // serialization. Nothing can be delivered to its former queue.
-      discardPorts(cloneForPort(entry,transfer,validate));
+      discardPorts(localMessage(message,transfer,validate));
       process.emitWarning("The target port was posted to itself, and the communication channel was lost");
       return true;
     }
     reservations.set(queue,reserved + 1);
     try {
-      queue.push(cloneForPort(entry,transfer,validate));
+      queue.push(localMessage(message,transfer,validate));
     } finally {
       if (reserved) reservations.set(queue,reserved);
       else reservations.delete(queue);
@@ -230,6 +230,15 @@ class Port extends EventTarget {
 }
 
 const closePort = Port.prototype.close;
+function localMessage(value:unknown,transfer:unknown[],validate?:()=>void):Entry {
+  const ports:MessagePort[] = [];
+  const unused:MessagePort[] = [];
+  const message = cloneForPort(value,transfer,validate,{ports,unused});
+  if (!unused.length) return {message,ports};
+  return {message,ports,releaseUnused() {
+    for (const port of unused) closePort.call(port);
+  }};
+}
 function discardPorts(entry:Entry,target?:MessagePort) {
   // A link can release all tickets in one bounded control frame.
   if (Object.hasOwn(entry,"discard")) {
@@ -310,7 +319,7 @@ registerPortCodec({
           if (endpoint?.peer !== peer || endpoint.queue !== queue) invalidTransfer();
         }
       },
-      commit() {
+      commit(used,mail) {
         for (const {port,target,peer,queue} of plans) {
           const other = (copies.get(peer) as MessagePort|undefined) ?? peer;
           peers.delete(port);
@@ -320,6 +329,14 @@ registerPortCodec({
           queues.set(port,[]);
         }
         for (const {port} of plans) finishClose(port);
+        // A DOM listener can use transfer-list entries absent from the
+        // message. structuredClone has only the cloned value as a result.
+        for (const {target} of plans) {
+          if (mail) append.call(mail.ports,target);
+          if (setHas.call(used,target)) continue;
+          if (mail) append.call(mail.unused,target);
+          else closePort.call(target);
+        }
       },
     };
   },
