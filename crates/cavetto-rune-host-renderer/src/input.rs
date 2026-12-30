@@ -476,6 +476,9 @@ pub(super) fn tracks_press(view: &RuneView, id: u64, kind: NodeCategory) -> bool
         | NodeCategory::Image
         | NodeCategory::Text
         | NodeCategory::Container
+        | NodeCategory::List
+        | NodeCategory::Divider
+        | NodeCategory::Spacer
         | NodeCategory::Row
         | NodeCategory::Column
         | NodeCategory::Scroll

@@ -410,7 +410,9 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
 
 #[test]
 fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
-    for name in ["panel", "row", "column", "button"] {
+    for name in [
+        "panel", "row", "column", "button", "checkbox", "switch", "list", "divider", "spacer",
+    ] {
         let (mut rt, clicks) = build_named(name, json!([]));
         update_paint(
             &mut rt,
@@ -429,6 +431,7 @@ fn clip_stays_on_the_viewport_while_content_and_hits_scroll() {
     for (name, constraint) in [
         ("scroll", "height"),
         ("column", "height"),
+        ("list", "height"),
         ("scroll", "maxHeight"),
         ("column", "maxHeight"),
     ] {
@@ -439,7 +442,7 @@ fn clip_stays_on_the_viewport_while_content_and_hits_scroll() {
             json!(["attr", 3, "width", 160]),
             json!(["attr", 3, constraint, 40]),
         ];
-        if name == "column" {
+        if name != "scroll" {
             nodes.push(json!(["attr", 3, "overflow", "scroll"]));
         }
         for (id, color) in [(4, "#ff0000"), (5, "#0000ff")] {

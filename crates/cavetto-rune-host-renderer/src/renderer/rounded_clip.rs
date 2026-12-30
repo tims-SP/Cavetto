@@ -61,6 +61,7 @@ pub(crate) fn clip_placement(
         return matches!(
             kind,
             NodeCategory::Scroll
+                | NodeCategory::List
                 | NodeCategory::Container
                 | NodeCategory::Row
                 | NodeCategory::Column
@@ -74,6 +75,11 @@ pub(crate) fn clip_placement(
                 | NodeCategory::Row
                 | NodeCategory::Column
                 | NodeCategory::Button
+                | NodeCategory::Checkbox
+                | NodeCategory::Switch
+                | NodeCategory::List
+                | NodeCategory::Divider
+                | NodeCategory::Spacer
                 | NodeCategory::CustomPaint
                 | NodeCategory::Image
                 | NodeCategory::Text
