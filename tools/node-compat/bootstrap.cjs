@@ -74,12 +74,7 @@ for (const key of ["performance", "Performance", "PerformanceEntry", "Performanc
 }
 globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
-const path = require("path");
-require("./path-compat.ts").installPathCompat(path);
-const {matchesGlob}=require("./path-glob.ts");
-path.posix.matchesGlob=matchesGlob(false);
-path.win32.matchesGlob=matchesGlob(true);
-path.matchesGlob=path.posix.matchesGlob;
+const path = require("./path-install.cjs");
 
 const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
 // Use the same constructors as Blob.stream() and the Node stream adapters.
@@ -128,11 +123,6 @@ const {transferableAbortController,transferableAbortSignal} = require("./signal-
 Object.assign(util,{transferableAbortController,transferableAbortSignal});
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
-util.types=require("./util-types.ts").installTypes(util.types);
-Object.assign(util.types,{
-  isKeyObject:value=>value instanceof crypto.KeyObject,
-  isCryptoKey:value=>value instanceof crypto.CryptoKey,
-});
 const assert = require("./assert-install.cjs");
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});

@@ -244,7 +244,17 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
   const aliases = internalLoader ? {} : {
     assert: 'require("./assert-install.cjs")',
     "assert/strict": 'require("./assert-install.cjs").strict',
+    "path/posix": 'require("./path-install.cjs").posix',
+    "path/win32": 'require("./path-install.cjs").win32',
+    "util/types": 'require("util").types',
+    sys: 'require("util")',
+    string_decoder: 'require("./string-decoder.ts")',
+    diagnostics_channel: 'require("./diagnostics.ts")',
+    querystring: 'require("./querystring.cjs")',
   };
+  const lookup = internalLoader ? [] : [
+    ...Object.keys(aliases).filter(id => id !== "sys"), "path", "stream", "stream/promises",
+  ];
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/[a-z_-]+)?$/}, args => {
       const id=args.path.replace(/^node:/,"");
@@ -289,7 +299,10 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
-    if (!__CAVETTO_INTERNAL_LOADER__) require("./assert-install.cjs");
+    if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("./path-install.cjs");
+      require("./assert-install.cjs");
+    }
     function setTraceSigInt(enable) {
       throw Object.assign(new TypeError("Calling util.setTraceSigInt is not supported in workers"),
         {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
@@ -313,7 +326,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
         if(name==="stream/promises")return require("./stream-promises.cjs");
       }
       switch(name){
-        ${Object.keys(aliases).map(id => `case ${JSON.stringify(id)}:return require(${JSON.stringify(id)});`).join("\n")}
+        ${lookup.map(id => `case ${JSON.stringify(id)}:return require(${JSON.stringify(id)});`).join("\n")}
         case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
         case "util":case "sys":return util;
