@@ -2652,7 +2652,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             const current = fileSharePolicy(value);
             return !current.blocked && current.generation === policy.generation;
           }}, {...source, signal:approved});
-        if (live()) source.shared = {id:op.snapshotId, generation:policy.generation, endpoints};
+        requireScopeGuard(guard);
+        const saved = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+        requireScopeGuard(guard);
+        if (JSON.stringify(saved) !== JSON.stringify(candidate.next)) throw Error("Board snapshot verification failed");
+        source.shared = {id:op.snapshotId, generation:policy.generation, endpoints};
         return {status:"received", ordinal:candidate.ordinal};
       });
     }
