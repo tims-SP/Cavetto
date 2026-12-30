@@ -245,6 +245,13 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     });
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
+    // The Worker constructor is shared, but only the root application can
+    // own file/socket leases or call its general-purpose control provider.
+    build.onResolve({filter: /^\.\/worker-provider\.ts$/}, args => {
+      if (args.importer === path.join(here, "worker-instance.ts")) {
+        return {path: path.join(here, "worker-child-provider.ts")};
+      }
+    });
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
     build.onResolve({filter: /^(node:)?fs$/}, () => ({path: path.join(here, "worker-fs.ts")}));
     build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));

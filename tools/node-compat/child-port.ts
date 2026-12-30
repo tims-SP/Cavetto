@@ -16,6 +16,7 @@ export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
 import {netBusy,receiveNet,unpackTransfer,discardTransfer,setupNet,sendBack} from "./child-net-channel.ts";
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
+import type {DescendantReply} from "./thread-replies.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
 import {
@@ -32,7 +33,7 @@ const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
   __cavettoThreadMessageError: () => void;
-  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest|PortOffer|PortClosure)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest|PortOffer|PortClosure|DescendantReply)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -64,7 +65,12 @@ export const workerData = input.ports && timers
   ? links.accept({kind:"ports",ids:input.ports,data:input.data},control("buffers"),control("keys")).message
   : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
   : unpackWorkerData(input.data,control("buffers"),control("keys"));
-const env = new Map(input.environment);
+const descendants:typeof import("./worker-child-provider.ts")|undefined =
+  __CAVETTO_INTERNAL_LOADER__ || !timers ? undefined : require("./worker-child-provider.ts");
+const env = descendants?.environment ?? new Map<unknown,unknown>();
+for (const [key,value] of input.environment) env.set(key,value);
+export const Worker:typeof import("./worker-instance.ts").Worker|undefined =
+  __CAVETTO_INTERNAL_LOADER__ || !descendants ? undefined : require("./worker-instance.ts").Worker;
 export function getEnvironmentData(key: unknown) { return env.get(key); }
 export function setEnvironmentData(key: unknown, value?: unknown) {
   if (value === undefined) env.delete(key);
@@ -104,7 +110,9 @@ process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)),timers?.markInternal);
 setupNet(frame=>transmit("service",encodeMessage(frame)));
 setupFiles(frame=>transmit("service",encodeMessage(frame)));
+descendants?.setup(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService = frame => {
+  if (frame.kind==="descendant") return void descendants?.forward(frame);
   if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
@@ -226,7 +234,7 @@ function receivePort(entry:Incoming) {
 }
 host.__cavettoThreadReceive = message => receivePort({kind:"message",value:message});
 host.__cavettoThreadMessageError = () => { if (!closed && !exiting) parentPort.emit("messageerror", workerMessageError()); };
-let lastPortTurn = false;
+let nextTurn = 0;
 if (timers) {
   let firing = false;
   let reservedForCleanup = false;
@@ -238,13 +246,17 @@ if (timers) {
     if (reservedForCleanup) return;
     firing = true;
     try {
-      // One listener call per owner turn. Alternate with already due timers
-      // and recheck after Promise jobs, once() removals and close().
-      const due = timers.delay() === 0;
-      lastPortTurn = !closed && waiting.length > 0 && parentPort.listenerCount("message") > 0
-        && (!lastPortTurn || !due);
-      if (lastPortTurn) dispatch(waiting.shift()!);
-      else if (due) timers.runOne();
+      // Rotate among queued parent messages, due timers and descendants.
+      // Run one callback, then recheck after the Promise checkpoint.
+      for (let attempt=0; attempt<3; attempt++) {
+        const turn=nextTurn;
+        nextTurn=(nextTurn+1)%3;
+        if (turn===0 && !closed && waiting.length && parentPort.listenerCount("message")) {
+          return dispatch(waiting.shift()!);
+        }
+        if (turn===1 && timers.delay()===0) return timers.runOne();
+        if (turn===2 && descendants?.ready()) return descendants.runOne();
+      }
     } finally { firing = false; }
   }});
 }
@@ -262,9 +274,10 @@ host.__cavettoThreadTake = () => {
   }
   count = 0;
   size = 0;
+  if (!exiting) descendants?.poll();
   const listening = !closed && parentPort.listenerCount("message") > 0;
   const idle = !exiting && !portsBusy() && !retiring.length
-    && !timers?.hasRef() && !busy() && !netBusy() && !filesBusy()
+    && !timers?.hasRef() && !descendants?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
     checkingExit = true;
@@ -282,7 +295,7 @@ host.__cavettoThreadTake = () => {
   }
   // Unreferenced timers can run while another operation keeps the Worker
   // alive. Exit listeners and final stdio acknowledgements cannot restart it.
-  const ready = retiring.length > 0 || (listening && waiting.length > 0);
+  const ready = retiring.length > 0 || (listening && waiting.length > 0) || descendants?.ready();
   const delay = !exiting && timers ? (ready ? 0 : timers.delay()) : -1;
   return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: [],
     timerDelayMs: delay >= 0 ? delay : undefined});
