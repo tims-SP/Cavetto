@@ -2185,9 +2185,21 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     try {
       const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
       if (receipt === sharedTextReceipt() && !policy.blocked && policy.generation === receipt.generation) {
-        return {id, text:filesPreviewPin.preview.text};
+        return {id, text:filesPreviewPin.preview.text, endpoints:filesBoard, generation:receipt.generation};
       }
     } catch { /* A missing policy cannot confirm the shortcut. */ }
+  }
+
+  async function confirmSharedText(focus, rows) {
+    const matches = rows?.filter(item => item.snapshotId === focus.id);
+    if (matches?.length !== 1 || matches[0].text !== focus.text) return false;
+    // Navigation may have retired the Files preview by the time Board loads.
+    // Recheck the original endpoints and policy after the snapshot read.
+    try {
+      const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
+      return Boolean(liveFilesBoard() && focus.endpoints === filesBoard &&
+        !policy.blocked && policy.generation === focus.generation);
+    } catch { return false; }
   }
 
   async function setFilesSharePolicy(generation, gesture) {
@@ -3673,8 +3685,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           if (boardFileFocus) {
             // Navigation only. Deliver the Board-owned copy, never the file
             // preview or a new grant, and never fall back to a namesake.
-            const matches = boardSnapshotRows?.filter(item => item.snapshotId === boardFileFocus.id);
-            if (matches?.length === 1 && matches[0].text === boardFileFocus.text) {
+            if (await confirmSharedText(boardFileFocus, boardSnapshotRows)) {
               withSnapshots.fileSnapshotFocus = boardFileFocus.id;
             } else withSnapshots.fileSnapshotError = "Could not find the shared text. Check the saved items on Board.";
           }

@@ -888,6 +888,10 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
   receive({type:"state", value:{items:[], fileSnapshots:[a,b], fileSnapshotFocus:b.snapshotId}});
   tick();
   assert.ok(textShown(b.text), "the Files receipt selects only the matching Board snapshot");
+  const oldClose = event(close);
+  receive({type:"state", value:{items:[], fileSnapshots:[a,b], fileSnapshotFocus:b.snapshotId}});
+  tick();
+  assert.notEqual(event(close).targetNodeId, oldClose.targetNodeId, "a second open owns its close control");
   assert.equal(act(close), null);
   present(a,b);
   assert.equal(textShown(b.text), false, "a later refresh cannot replay the receipt");

@@ -316,7 +316,13 @@ for (const app of ["reader", "board"]) {
   const next = await preview(1);
   const shared = await settle(() => host.startFilesShare(next.selection, () => true));
   assert.match(shared.status, /Open shared text 2/);
+  const focus = await host.locateSharedText(shared.shared, () => true);
+  const rows = saved.get("board-file-snapshots.json").snapshots;
+  assert.equal(await host.confirmSharedText(focus, rows), true);
+  assert.equal(await host.confirmSharedText(focus, [...rows, rows[1]]), false);
+  assert.equal(await host.confirmSharedText(focus, [{...rows[1], text:"changed"}]), false);
   saved.set("files-board-sharing.json", {version:1, generation:1, blocked:true});
+  assert.equal(await host.confirmSharedText(focus, rows), false);
   assert.equal(await host.locateSharedText(shared.shared, () => true), undefined);
   saved.delete("files-board-sharing.json");
   for (const [count, bytes, reason] of [[32, 1, /32 shared texts/], [5, 52000, /256 KiB/]]) {

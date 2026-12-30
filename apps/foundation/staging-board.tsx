@@ -101,8 +101,12 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const files = sharedFiles();
     const { fileSnapshotFocus, fileSnapshotError } = state();
     if (fileSnapshotError) return;
-    if (fileSnapshotFocus) return files.find(row => row.snapshotId === fileSnapshotFocus);
-    return previous && files.find(row => row.snapshotId === previous.snapshotId && row.text === previous.text);
+    if (fileSnapshotFocus) {
+      const opened = files.find(row => row.snapshotId === fileSnapshotFocus);
+      return opened && { ...opened };
+    }
+    return previous && files.some(row => row.snapshotId === previous.snapshotId && row.text === previous.text)
+      ? previous : undefined;
   });
   const [query,setQuery]=createSignal("");
   // A view echo keeps the same editor. A different collection retires its
@@ -358,8 +362,10 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
           <Heading level={2}>Text shared from Files</Heading>
           <Show when={selectedSharedFile()} keyed>{row => (
             <column gap={8} minWidth={0}>
-              <Action id="board-file-share-close" quiet onClick={() =>
-                selectSharedFile(current => current === row ? undefined : current)}>Close shared text</Action>
+              <Action id="board-file-share-close" quiet onClick={() => {
+                flush();
+                selectSharedFile(current => current === row ? undefined : current);
+              }}>Close shared text</Action>
               <label id="board-file-share-text" width="full" selectable>{row.text}</label>
             </column>
           )}</Show>
@@ -367,7 +373,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
             <For each={sharedFiles()}>{(row, index) => (
               <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => {
                 flush();
-                if (sharedFiles().includes(row)) selectSharedFile(row);
+                if (sharedFiles().includes(row)) selectSharedFile({ ...row });
               }}>
                 {`Open shared text ${index() + 1}`}
               </Action>
