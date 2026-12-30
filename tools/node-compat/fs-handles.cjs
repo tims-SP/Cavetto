@@ -542,7 +542,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function streamOptions(input,reading){
    // Choose the descriptor or path from one snapshot. A second fd getter
    // must never redirect a caller-owned stream to an implicit 'w' open.
-   const o={__proto__:null,...fileOptions(input)};
+   // Node's copyObject includes inherited enumerable fd and flags.
+   const source=fileOptions(input),o=Object.create(null);
+   for(const key in source)o[key]=source[key];
    assertEncoding(o);
    assertFileSignal(o.signal);
    const {invalidType,moduleError}=require("./module-errors.ts");
