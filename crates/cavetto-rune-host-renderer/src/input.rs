@@ -27,7 +27,7 @@ pub(crate) use overlay::{overlay, overlay_root};
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{
     extract_public_id, parse_focus_props, parse_heading_level, parse_layout_and_visual,
-    parse_progress_value, NodeCategory, OverflowProp,
+    parse_progress_value, parse_table_attribute, NodeCategory, OverflowProp,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
@@ -331,6 +331,7 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
         Some("grid") => "grid",
         Some("gridcell") => "gridcell",
         Some("table") => "table",
+        Some("rowgroup") if category(node) == NodeCategory::VirtualList => "rowgroup",
         Some("row") => "row",
         Some("columnheader") => "columnheader",
         Some("cell") => "cell",
@@ -350,6 +351,27 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     };
     if role != "generic" {
         el = el.role(role);
+    }
+    // Rune takes one-based indices and adjusts them for native accessibility.
+    // A virtual list can mount only part of the table, so use logical positions.
+    match role {
+        "grid" | "table" => {
+            if let Some(rows) = parse_table_attribute(&node.attrs, "aria-rowcount") {
+                el = el.row_count(rows);
+            }
+            if let Some(columns) = parse_table_attribute(&node.attrs, "aria-colcount") {
+                el = el.column_count(columns);
+            }
+        }
+        "row" | "cell" | "columnheader" | "gridcell" => {
+            if let Some(row) = parse_table_attribute(&node.attrs, "aria-rowindex") {
+                el = el.row_index(row);
+            }
+            if let Some(column) = parse_table_attribute(&node.attrs, "aria-colindex") {
+                el = el.column_index(column);
+            }
+        }
+        _ => {}
     }
     // Keep a single stop in the Tab order. Rune's radio and tab roles move
     // selection on arrows, skip disabled siblings and use the existing press

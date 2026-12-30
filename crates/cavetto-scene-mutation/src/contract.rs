@@ -900,6 +900,27 @@ pub fn parse_heading_level(attrs: &Map<String, Value>) -> Option<u32> {
     (1..=6).contains(&level).then_some(level)
 }
 
+fn table_minimum(role: &str, key: &str) -> Option<u64> {
+    match (role, key) {
+        ("table" | "grid", "aria-rowcount" | "aria-colcount") => Some(0),
+        ("row" | "cell" | "gridcell" | "columnheader", "aria-rowindex" | "aria-colindex") => {
+            Some(1)
+        }
+        _ => None,
+    }
+}
+
+/// Read a table count or one-based index on an explicit, compatible role.
+/// Rune stores both as u32. Reject out-of-range values before either host can clamp them.
+pub fn parse_table_attribute(attrs: &Map<String, Value>, key: &str) -> Option<usize> {
+    let min = table_minimum(attrs.get("role")?.as_str()?, key)?;
+    let value = attrs.get(key)?.as_u64()?;
+    if !(min..=u64::from(u32::MAX)).contains(&value) {
+        return None;
+    }
+    usize::try_from(value).ok()
+}
+
 pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
     let mut focus = FocusProps::default();
     if let Some(b) = attrs.get("focusable").and_then(Value::as_bool) {
@@ -1691,7 +1712,23 @@ pub(super) fn parse_with_text_context(
                 }
             }
             other => {
-                if !other.to_ascii_lowercase().starts_with("on") && !other.starts_with("data-") {
+                if let Some(min) = table_minimum(role.unwrap_or_default(), other) {
+                    if parse_table_attribute(attrs, other).is_none() {
+                        diagnostics.push(HostDiagnostic {
+                            code: DiagnosticCode::InvalidPropertyType,
+                            severity: DiagnosticSeverity::Warning,
+                            scene_node_id: Some(node_id),
+                            public_id: public_id.map(str::to_owned),
+                            target: other.to_owned(),
+                            explanation: format!(
+                                "{other} must be an integer from {min} to {}",
+                                u32::MAX
+                            ),
+                        });
+                    }
+                } else if !other.to_ascii_lowercase().starts_with("on")
+                    && !other.starts_with("data-")
+                {
                     diagnostics.push(HostDiagnostic {
                         code: DiagnosticCode::UnsupportedProperty,
                         severity: DiagnosticSeverity::Info,
