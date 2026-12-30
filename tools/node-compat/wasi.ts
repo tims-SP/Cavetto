@@ -283,12 +283,14 @@ export class WASI {
       let total = 0;
       for (const bytes of vectors) {
         let count;
-        if (position !== undefined) {
-          if (total > Number.MAX_SAFE_INTEGER - position) {
+        if (file >= 3) {
+          if (position !== undefined && total > Number.MAX_SAFE_INTEGER - position) {
             if (!total) return OVERFLOW;
             break;
           }
-          const offset = position + total;
+          // The provider advances the cursor only for unpositioned I/O.
+          // Both forms can complete a prefix before a later vector fails.
+          const offset = position === undefined ? null : position + total;
           try {
             count = write ? fs.writeSync(file, bytes, 0, bytes.byteLength, offset)
               : fs.readSync(file, bytes, 0, bytes.byteLength, offset);
@@ -329,8 +331,7 @@ export class WASI {
           }
           count = chunk.byteLength;
           bytes.set(chunk);
-        } else if (file < 3) return BADF;
-        else count = write ? fs.writeSync(file, bytes) : fs.readSync(file, bytes);
+        } else return BADF;
         total += count;
         if (count < bytes.byteLength) break;
       }
