@@ -396,7 +396,9 @@
         "tools/node-compat/signal-transfer.ts",
         "tools/node-compat/clone-policy.ts",
         "tools/node-compat/clone-projection.ts",
-        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/buffer-install.cjs",
+        "tools/node-compat/url-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -779,14 +781,16 @@
       ],
       "restrictions": [
         "lookup 和 lookupService 按主机名或 IP 独立授权。Resolver 的记录查询依赖显式配置的 UDP 端点，不自动读取系统域名服务器，无 TCP 回退。解析成功不授予 TCP 连接权限",
-        "Linux 可按服务器地址族选择已授权的本地源地址。更换默认解析器时，已启动的查询和重试继续使用原通道。"
+        "Linux 可按服务器地址族选择已授权的本地源地址。更换默认解析器时，已启动的查询和重试继续使用原通道。",
+        "Linux 的显式解析器在重试时保持本次查询使用的服务器列表和源地址。取消期间新建的 UDP 套接字及重试计时器会清理。"
       ],
       "source_refs": [
         "tools/node-compat/dns.cjs",
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "tools/node-compat/dns-resolver.cjs",
-        "crates/cavetto-spidermonkey/src/node_io/datagram.rs"
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
+        "tools/node-compat/dgram.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -810,14 +814,16 @@
         "浏览器 WASI 暂不注册"
       ],
       "restrictions": [
-        "lookup 和 lookupService 按主机名或 IP 独立授权。Resolver 的记录查询依赖显式配置的 UDP 端点，不自动读取系统域名服务器，无 TCP 回退。解析成功不授予 TCP 连接权限"
+        "lookup 和 lookupService 按主机名或 IP 独立授权。Resolver 的记录查询依赖显式配置的 UDP 端点，不自动读取系统域名服务器，无 TCP 回退。解析成功不授予 TCP 连接权限",
+        "Linux 的显式解析器在重试时保持本次查询使用的服务器列表和源地址。取消期间新建的 UDP 套接字及重试计时器会清理。"
       ],
       "source_refs": [
         "tools/node-compat/dns.cjs",
         "tools/node-compat/bootstrap.cjs",
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "tools/node-compat/dns-resolver.cjs",
-        "crates/cavetto-spidermonkey/src/node_io/datagram.rs"
+        "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
+        "tools/node-compat/dgram.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -935,7 +941,8 @@
         "Linux 的 glob 保留绝对及相对模式，区分 ** 的条目排除与子目录剪枝。cp 在虚拟根内跟随链接时按分支校验设备号、inode 与目标祖先。覆盖普通文件时先在同目录的私有暂存文件中准备数据、权限与可选时间，再复核身份并重命名。重命名不能防止外部写入者在最后一次核对后竞改目标。copyFile 沿用原路径。",
         "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
-        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。"
+        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
+        "文件监听、目录迭代与按路径延迟读取使用创建时固定的虚拟路径。读写队列先登记执行位再复核中止状态，已交给宿主的任务仍可能完成。openAsBlob 在读取前后检查原文件身份、长度和纳秒修改时间。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1123,7 +1130,10 @@
         "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权",
         "WebSocket 升级响应允许首帧紧跟 101 响应头，首次写入合计不超过 16 KiB。拒绝和未答复的升级随 HTTP 请求终止。服务端没有通用 CONNECT 隧道。",
         "应用交给 connection 的 Duplex 解析单个请求，正文上限 1 MiB。支持 checkContinue、checkExpectation、CONNECT 和通过 shouldUpgradeCallback 选择的 upgrade。协议切换交还同批首段数据，HTTP/1.1 仍按 requireHostHeader 检查 Host。原生监听器保留原有协议与授权范围。",
-        "客户端可先发送 Expect 头并在等待 100 Continue 时保留受限正文。应用提供的 Duplex 收到符合升级条件的 101 响应时，交还原流和首段剩余数据。该路径不适用于普通原生套接字、代理和托管请求。"
+        "客户端可先发送 Expect 头并在等待 100 Continue 时保留受限正文。应用提供的 Duplex 收到符合升级条件的 101 响应时，交还原流和首段剩余数据。该路径不适用于普通原生套接字、代理和托管请求。",
+        "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
+        "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
+        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1157,7 +1167,8 @@
         "crates/cavetto-dev-host/src/lib.rs",
         "crates/cavetto-dev-host/src/sm_host.rs",
         "tools/node-compat/fetch-timing.ts",
-        "tools/node-compat/bridge.cjs"
+        "tools/node-compat/bridge.cjs",
+        "tools/node-compat/local-builtin.cjs"
       ],
       "evidence": [
         "tools/node-compat/http-accept-interop.mts",
@@ -1213,7 +1224,8 @@
         "托管客户端按 network.http 范围检查预连接来源和每条流，拒绝自定义传输和 CONNECT。授权审计使用 HTTP 客户端共用的宿主会话存储",
         "应用直连会话支持受限的 SETTINGS 更新、连接窗口调整和由 h2 选择载荷的 PING。自定义 PING 载荷、若干动态字段和组合更新仍不支持。",
         "直连会话须先收到对端的 ENABLE_CONNECT_PROTOCOL 设置才能发送带 :protocol 的扩展 CONNECT，响应半关闭后仍可结束上传。空闲超时通知不延长原生请求的 15 秒时限。客户端可显式重置已打开的请求流，提前关闭收到的推送流时，宿主停止读取对应的推送，保留父请求和其他推送。接收端不能指定发给对端的推送重置码。",
-        "Linux 在宿主上限内应用每个会话的 PING 和 SETTINGS 额度。文件和描述符发送均拒绝 HEAD 正文。respondWithFD 的 statCheck 可修改范围，描述符仍由调用方持有。"
+        "Linux 在宿主上限内应用每个会话的 PING 和 SETTINGS 额度。文件和描述符发送均拒绝 HEAD 正文。respondWithFD 的 statCheck 可修改范围，描述符仍由调用方持有。",
+        "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1245,7 +1257,9 @@
         "crates/cavetto-spidermonkey/src/node_hpack/settings.rs",
         "crates/cavetto-spidermonkey/src/node_hpack/ping.rs",
         "tools/node-compat/http2-timeout.ts",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/http-options.ts",
+        "tools/node-compat/local-builtin.cjs"
       ],
       "evidence": [
         "tools/node-compat/http2-diagnostics-interop.mts",
@@ -1283,7 +1297,10 @@
         "仅支持宿主指定的身份和 HTTP/1.1 协商，监听不支持自定义 ALPN 回调",
         "Linux 独立兼容宿主支持授权的 socketPath 和回环源地址绑定。rejectUnauthorized 为 false 时仍验证主机名和宿主信任的身份。Linux 当前代自有回环连接可使用宿主指定的名称映射，要求同时匹配证书和信任链",
         "独立兼容宿主要求代理和目标在同一 TCP 授权范围。转发与 CONNECT 使用已核验的数字地址，保留原 Host 和 TLS 主机名。未对照代理自身使用 TLS 的情形。",
-        "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权"
+        "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权",
+        "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
+        "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
+        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1304,7 +1321,8 @@
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "crates/cavetto-spidermonkey/src/native.rs",
         "crates/cavetto-capability-gateway/src/app_gateway.rs",
-        "crates/cavetto-capability-gateway/src/network.rs"
+        "crates/cavetto-capability-gateway/src/network.rs",
+        "tools/node-compat/http-options.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1658,7 +1676,9 @@
         "tools/node-compat/build.cjs",
         "tools/node-compat/signal-transfer.ts",
         "tools/node-compat/clone-policy.ts",
-        "tools/node-compat/clone-projection.ts"
+        "tools/node-compat/clone-projection.ts",
+        "tools/node-compat/performance-install.cjs",
+        "tools/node-compat/thread-timers.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1690,7 +1710,7 @@
         "应用无宿主交互终端，stdin 到达 EOF，stdout/stderr 通过日志写出。",
         "Linux memoryUsage 返回进程 rss、当前 SpiderMonkey 堆的 heapTotal 和 heapUsed。堆指标取已分配块和已用 GC 分配区，不含单独的外部内存或 ArrayBuffer 计数。CPU 与 RSS 含宿主进程开销。title 和环境变量只在应用内生效。活跃资源限已接入的计时器、文件请求和网络句柄等。",
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
-        "异常捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、未处理的 Promise 拒绝与命令行崩溃选项。",
+        "uncaughtException 捕获限 nextTick 和宿主事件批次内逸出的同步错误。未覆盖入口脚本顶层异常、把未处理的 Promise 拒绝转换为未捕获异常的策略及命令行崩溃选项。",
         "只从宿主显式提供的 NODE_OPTIONS 识别 --enable-source-maps，未实现完整的 Node 命令行解析。",
         "诊断报告收录已测得的堆容量、堆用量和 RSS。只枚举应用连接和计时器，未提供 V8 堆分区、原生栈和共享库清单。信号使用应用内事件，reportOnFatalError 仅保留配置。",
         "config 记录宿主提供的构建信息。参数清单用于查询 Node 24 的名称，未增加命令行执行能力。mainModule 描述预打包入口，moduleLoadList 记录预加载的公开模块。",
@@ -1700,7 +1720,8 @@
         "应用中止只终止该实例，只有独立的 Linux 子入口测试进程发出 SIGABRT",
         "仅 Linux 独占进程显式选择 IsolatedCredentials 后可以修改进程身份，授权仍受操作系统限制。特权切换到另一用户及组尚未验证。",
         "仅接受宿主预先授权的 /cavetto 和完整参数。未授权路径返回 ERR_ACCESS_DENIED，不支持任意原生程序及其 ENOENT 终止路径。",
-        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。"
+        "原生插件 ABI 不在当前宿主授权范围。process.dlopen 只对齐 Node 禁用插件时的拒绝行为。未提供本地二进制加载。",
+        "Linux 主域先通知延迟处理的 rejectionHandled，再收集未处理批次。unhandledRejection 恢复拒绝时的上下文。没有接收者时保留失败结果。Web 使用未处理数量检查。"
       ],
       "source_refs": [
         "tools/node-compat/process.cjs",
@@ -2162,7 +2183,8 @@
       "restrictions": [
         "util 的旧别名，未模拟 Node 弃用警告",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
-        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。"
+        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。",
+        "Linux 普通 Worker 的信号转移限同一实例的结构化克隆与本地消息通道。不能跨工作线程传递。稍后出现的不可克隆原因会在发送端报错，接收端不会收到替代原因。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2175,7 +2197,9 @@
         "tools/node-compat/process-trace-sigint.ts",
         "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
         "tools/node-compat/parse-args.cjs",
-        "tools/node-compat/rate-limit.ts"
+        "tools/node-compat/rate-limit.ts",
+        "tools/node-compat/util-install.cjs",
+        "tools/node-compat/signal-transfer.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2350,7 +2374,8 @@
         "crates/cavetto-spidermonkey/src/node_io/sessions.rs",
         "crates/cavetto-spidermonkey/src/node_io/finished.rs",
         "crates/cavetto-spidermonkey/src/node_io/client_tickets.rs",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/local-builtin.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2481,7 +2506,8 @@
         "tools/node-compat/url-pattern.cjs",
         "tools/node-compat/url-format.ts",
         "tools/node-compat/legacy-url.ts",
-        "tools/node-compat/url-domain.ts"
+        "tools/node-compat/url-domain.ts",
+        "tools/node-compat/url-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2517,7 +2543,8 @@
         "官方 callbackify 栈断言依赖 V8，deprecate 文件还使用私有 internal/util.pendingDeprecate。",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
         "Linux 与启用 Node 的 Web Preview 支持显式转移标记过的 AbortSignal。限同一实例内的结构化克隆。",
-        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。"
+        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。",
+        "Linux 普通 Worker 的信号转移限同一实例的结构化克隆与本地消息通道。不能跨工作线程传递。稍后出现的不可克隆原因会在发送端报错，接收端不会收到替代原因。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -2545,7 +2572,8 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/clone-projection.ts",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
-        "tools/node-compat/parse-args.cjs"
+        "tools/node-compat/parse-args.cjs",
+        "tools/node-compat/util-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2720,7 +2748,9 @@
         "Linux 和 Web 的本地端口共用一张事件监听表，提供 Node 监听方法和 EventTarget 接口。应用内结构化克隆支持移交本地端点及其未读消息。",
         "Linux 可通过已连接端口向同一直属链路投递新的本地端口。同步收取维持队首顺序。仅传值的场合回收未嵌入数据的端口，DOM 消息回调保留 event.ports。释放通知因队列已满而未送达时，按链路合并并有限重试。",
         "Linux 普通 Worker 复用 readline、事件等待与迭代、监听查询及上限设置。可对已移交的 FileHandle 逐行读取、使用 Web 字节流和有界写流，无法凭此按路径打开其他文件。加载器保持独立能力集。",
-        "回复队列按链路保序。重试计时器满额时借用后续普通调度轮处理已接收的帧，静默链路可能延迟。释放票据受原发送上限约束。"
+        "回复队列按链路保序。重试计时器满额时借用后续普通调度轮处理已接收的帧，静默链路可能延迟。释放票据受原发送上限约束。",
+        "普通 Worker 复用 Buffer、参数解析与格式化、URL 和局部性能时间线。Blob URL 注册表按实例隔离。HTTP、HTTP/2 与 TLS 仅提供 Web 已列出的本地辅助函数，不能新建宿主连接。内部加载器不扩大导入范围。",
+        "已移交的 FileHandle 可查询 stat，包括 bigint 选项。readFile 支持调用方提供的字节视图或缓冲区工厂。文件票据、每帧限制和在途上限不变。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
@@ -2776,7 +2806,14 @@
         "tools/node-compat/fs-web-stream.ts",
         "tools/node-compat/fs-write-args.cjs",
         "tools/node-compat/event-listeners.ts",
-        "tools/node-compat/event-iterator.ts"
+        "tools/node-compat/event-iterator.ts",
+        "tools/node-compat/buffer-install.cjs",
+        "tools/node-compat/url-install.cjs",
+        "tools/node-compat/performance-install.cjs",
+        "tools/node-compat/util-install.cjs",
+        "tools/node-compat/local-builtin.cjs",
+        "tools/node-compat/fs-stats.cjs",
+        "tools/node-compat/fs-read-args.cjs"
       ],
       "evidence": [
         "tools/node-compat/worker-file-fixture.cjs",
@@ -2934,7 +2971,8 @@
       "restrictions": [
         "仅运行已打包的进程内测试。mock.timers 和 t.mock.timers 支持手动推进时间和复位，可选择模拟 Date、回调计时器、scheduler.wait 及 AbortSignal.timeout。未支持文件发现、多进程、模块替换及完整生命周期。快照限应用文件中的字面量和文本比对，未支持命令行更新。",
         "排除依赖 V8 精确覆盖率和 Inspector 的采集流程",
-        "已打包的测试可继承标签和钩子，声明断言计划、超时以及带匹配条件的预期失败。清理钩子可读取执行结果。未提供独立 Node 测试进程。"
+        "已打包的测试可继承标签和钩子，声明断言计划、超时以及带匹配条件的预期失败。清理钩子可读取执行结果。未提供独立 Node 测试进程。",
+        "根级 before 钩子在同一执行批中共享结果。waitFor 中止或清理失败时仍结束等待并回收已安装的监听和计时器。"
       ],
       "source_refs": [
         "tools/node-compat/test-runner.ts",
