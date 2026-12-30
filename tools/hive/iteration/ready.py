@@ -183,11 +183,14 @@ class Pool:
             cap=model_limit(c,now,total)
             full=self._limit<LIMIT and sum(states[k]=='running' for k in self.jobs)>=self._limit
             entries={}
+            following=False
 
             def publish(claim=None, *, waiting=False):
                 if controller is not None:
                     controller.observe_wait(waiting, TTL)
-                admission_log.record(c,now,entries,controller,active,total,models,cap)
+                admission_log.record(c,now,entries,controller,active+int(claim is not None),total,
+                                     models+int(claim is not None and claim[0].remote),cap,
+                                     following=following)
                 return claim
 
             for row in c.execute("SELECT id,attempt FROM job WHERE state='ready' ORDER BY priority, rowid"):
@@ -216,9 +219,10 @@ class Pool:
                     return publish()
                 # A fresh sampler would vote the shared budget back down to
                 # the baseline. Follow a live controller until its vote lapses.
-                if controller.started or not c.execute(
+                following=not controller.started and c.execute(
                         "SELECT 1 FROM flow_capacity WHERE expires>? AND expires<=? LIMIT 1",
-                        (now,now+TTL)).fetchone():
+                        (now,now+TTL)).fetchone() is not None
+                if not following:
                     total=controller.decide(c,now,active,models,[window],waiting=True)
                     cap=model_limit(c,now,total)
                 allowance=remote_limit(window,now,cap)

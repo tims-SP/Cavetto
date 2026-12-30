@@ -31,7 +31,7 @@ def install_votes(c):
 
 def remote_limit(window,now,limit=LIMIT):
     if window['until']>now:return 0
-    if window.get('failures'):return 1
+    if window.get('failures'):return min(1,limit)
     # Following a rate-limit probe, avoid instantly repeating the same burst.
     recovered=window.get('recovered_at')
     if not recovered or now<recovered:return limit

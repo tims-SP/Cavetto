@@ -165,6 +165,16 @@ class ElasticPickup(unittest.TestCase):
                 "SELECT reason,vote,count(*) FROM flow_admission GROUP BY reason,vote ORDER BY reason")]
         self.assertEqual(rows, [('capacity', 'peer', 1), ('claimed', 'peer', 2)])
 
+    def test_recovery_probe_respects_zero_model_budget(self):
+        pool = self.queue(1)
+        self.vote(LIMIT, 0)
+        with patch.object(ready.WINDOW, 'status', return_value={'until':0, 'failures':1}):
+            self.assertIsNone(pool.claim())
+        with pool.transaction() as c:
+            self.assertFalse(c.execute("SELECT 1 FROM event").fetchone())
+            self.assertEqual(tuple(c.execute("SELECT reason,vote,model_cap FROM flow_admission").fetchone()),
+                             ('model_capacity', 'peer', 0))
+
     def test_peer_room_reaches_the_file_lock_without_a_competing_startup_vote(self):
         slots = []
         def call(n):

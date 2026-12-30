@@ -646,6 +646,8 @@ with open(sys.argv[1],'a') as f:
             self.assertEqual(counts, [('capacity', 'missing', JOBS-LIMIT),
                                       ('capacity', 'pressure_cpu', JOBS-LIMIT),
                                       ('claimed', 'missing', LIMIT)])
+            self.assertEqual([tuple(r) for r in c.execute("SELECT DISTINCT active,models FROM flow_admission")],
+                             [(LIMIT, LIMIT)])
             self.assertNotIn('private-run', str([tuple(r) for r in c.execute('SELECT * FROM flow_admission')]))
 
     def test_blocked_batch_and_cooldown_are_not_runnable_demand(self):

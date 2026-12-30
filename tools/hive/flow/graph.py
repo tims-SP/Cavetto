@@ -643,7 +643,8 @@ def claim_group(pools,amount,*,until=None,admission=None):
                         elif room<=0:reason='priority'
                         else:continue  # e.g. deadline while binding
                         observations[k]=(None,rows[k]['attempt']+1,reason)
-                admission_log.record(c,now,observations,admission,active,limit,initial_active,model_cap)
+                admission_log.record(c,now,observations,admission,active+len(selected),limit,
+                                     initial_active+claimed_models,model_cap)
             if admission is not None:
                 # Signal only work left after this transaction's claims. The
                 # signal neither competes for priority nor reserves a slot.
@@ -675,6 +676,7 @@ def claim_group(pools,amount,*,until=None,admission=None):
                 return min(model_cap,initial_active+int(trial[p] not in held))
             return remote_limit(windows[id(p.window)],now,model_cap)
         initial_active=remote_active
+        claimed_models=0
         choices=[]
         priority_local=set()
         quota={}
@@ -718,7 +720,6 @@ def claim_group(pools,amount,*,until=None,admission=None):
         for row in external:
             choices.append((tuple(json.loads(row[1])),row[0],None,json.loads(row[3]),None,None,bool(row[2])))
         selected=[]
-        claimed_models=0
         offered_resources=set()
         for _,key,p,resources,rows,edges,remote in sorted(choices,key=lambda v:(v[0],v[1])):
             if not busy.isdisjoint(resources) or (p and quota[p]<=0):

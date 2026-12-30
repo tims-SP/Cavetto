@@ -16,7 +16,7 @@ def install(c):
     c.execute("""CREATE TABLE IF NOT EXISTS flow_admission(
         slot TEXT, batch TEXT, attempt INTEGER, reason TEXT, vote TEXT,
         first_at REAL, at REAL, active INTEGER, target INTEGER, models INTEGER, model_cap INTEGER,
-        PRIMARY KEY(slot,attempt,reason,vote)) WITHOUT ROWID""")
+        PRIMARY KEY(slot,batch,attempt,reason,vote)) WITHOUT ROWID""")
 
 
 def digest(key):
@@ -37,7 +37,7 @@ def vote_of(controller):
     if controller is None:
         return 'fixed'
     if not controller.started:
-        return 'peer'
+        return 'unknown'
     if controller.vote:
         at, reason = controller.vote
         if reason in VOTES and 0 <= controller.clock() - at < TTL:
@@ -45,21 +45,21 @@ def vote_of(controller):
     return 'unknown'
 
 
-def record(c, now, entries, controller, active, target, models, model_cap):
+def record(c, now, entries, controller, active, target, models, model_cap, *, following=False):
     """One sample per reason and vote, refreshed at most every half TTL on a steady wait."""
     if not entries:
         return
-    vote = vote_of(controller)
+    vote = 'peer' if following else vote_of(controller)
     # A fresh claim always replaces an earlier claim, e.g. a withdrawn attempt.
     # Multiple polls do not create unbounded rows or imply uninterrupted waits.
     c.executemany("""INSERT INTO flow_admission VALUES(?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(slot,attempt,reason,vote) DO UPDATE SET
+        ON CONFLICT(slot,batch,attempt,reason,vote) DO UPDATE SET
           at=excluded.at, active=excluded.active, target=excluded.target,
-          models=excluded.models, model_cap=excluded.model_cap, batch=excluded.batch
+          models=excluded.models, model_cap=excluded.model_cap
         WHERE excluded.reason='claimed' OR excluded.at < at OR excluded.at-at>=?
            OR target<>excluded.target OR model_cap<>excluded.model_cap
            OR EXISTS (SELECT 1 FROM flow_admission a
-                      WHERE a.slot=excluded.slot AND a.attempt=excluded.attempt
+                      WHERE a.slot=excluded.slot AND a.batch=excluded.batch AND a.attempt=excluded.attempt
                         AND a.at>flow_admission.at)""",
-        ((digest(key), batch, attempt, reason, vote, now, now, active, target, models, model_cap, TTL / 2)
+        ((digest(key), batch or '', attempt, reason, vote, now, now, active, target, models, model_cap, TTL / 2)
          for key, (batch, attempt, reason) in entries.items() if reason in REASONS))
