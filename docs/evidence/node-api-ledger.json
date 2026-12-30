@@ -536,7 +536,8 @@
         "exec 和 execSync 解析简单字面量参数，不支持 shell 展开。kill 支持 SIGTERM、SIGINT、SIGHUP 和 SIGKILL。普通入口没有 IPC，cluster.fork 和显式授权的集群主进程专用通道例外。",
         "原生 execPath 为应用内的 /cavetto。仅支持显式授权的同步和异步应用重入，不能用于加载任意脚本。子进程的输出在完成后交付，描述符不跨进程共享。",
         "应用重入默认复制调用者的虚拟环境，也可显式替换。工作线程只能同步重入，主线程和工作线程共用进程配额。",
-        "双路输出只适用于 Linux 专用 PipedChild，默认嵌入应用继续写宿主日志。"
+        "双路输出只适用于 Linux 专用 PipedChild，默认嵌入应用继续写宿主日志。",
+        "固定程序的异步调用可用 maxBuffer 收紧每路输出上限。超限后按出错的输出流报告错误，并保留有界的输出内容。宿主规定的上限仍然生效。"
       ],
       "source_refs": [
         "tools/node-compat/child-process.ts",
@@ -816,7 +817,8 @@
         "crates/cavetto-spidermonkey/src/node_io.rs",
         "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs",
         "tools/node-compat/event-abort-listener.ts",
-        "tools/node-compat/abort.ts"
+        "tools/node-compat/abort.ts",
+        "tools/node-compat/buffer-read.ts"
       ],
       "evidence": [
         "tools/node-compat/diagnostics-resource-interop.mts",
@@ -900,7 +902,8 @@
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "tools/node-compat/dns-resolver.cjs",
         "crates/cavetto-spidermonkey/src/node_io/datagram.rs",
-        "tools/node-compat/dgram.ts"
+        "tools/node-compat/dgram.ts",
+        "tools/node-compat/request-completion.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1065,7 +1068,9 @@
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
         "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
         "文件监听、目录迭代与按路径延迟读取使用创建时固定的虚拟路径。读写队列先登记执行位再复核中止状态，已交给宿主的任务仍可能完成。openAsBlob 在读取前后检查原文件身份、长度和纳秒修改时间。",
-        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。"
+        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。",
+        "Linux 的 rm 和 rmdir 在约定的可重试错误上按次数和延迟重试。目录批次中的后续条目转换失败时保留已入队的条目。",
+        "文件和目录请求的回调返回值不会接续内部 Promise。回调直接抛错时交给运行时的未捕获异常处理。读写失败按接口回传 0 和原始缓冲区或向量。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1099,7 +1104,10 @@
         "tools/node-compat/fs-dirents.cjs",
         "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs",
         "tools/node-compat/fs-stream-write.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs",
+        "tools/node-compat/event-abort-listener.ts",
+        "tools/node-compat/fs-rmdir.cjs",
+        "tools/node-compat/request-completion.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1172,7 +1180,8 @@
         "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
         "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
-        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。"
+        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。",
+        "Linux 的 rm 和 rmdir 在约定的可重试错误上按次数和延迟重试。目录批次中的后续条目转换失败时保留已入队的条目。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1202,7 +1211,9 @@
         "tools/node-compat/file-queue.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs",
         "tools/node-compat/fs-stream-write.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs",
+        "tools/node-compat/event-abort-listener.ts",
+        "tools/node-compat/fs-rmdir.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1267,7 +1278,8 @@
         "客户端可先发送 Expect 头并在等待 100 Continue 时保留受限正文。应用提供的 Duplex 收到符合升级条件的 101 响应时，交还原流和首段剩余数据。该路径不适用于普通原生套接字、代理和托管请求。",
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
         "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
-        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。"
+        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
+        "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1362,7 +1374,8 @@
         "应用直连会话支持受限的 SETTINGS 更新、连接窗口调整和由 h2 选择载荷的 PING。自定义 PING 载荷、若干动态字段和组合更新仍不支持。",
         "直连会话须先收到对端的 ENABLE_CONNECT_PROTOCOL 设置才能发送带 :protocol 的扩展 CONNECT，响应半关闭后仍可结束上传。空闲超时通知不延长原生请求的 15 秒时限。客户端可显式重置已打开的请求流，提前关闭收到的推送流时，宿主停止读取对应的推送，保留父请求和其他推送。接收端不能指定发给对端的推送重置码。",
         "Linux 在宿主上限内应用每个会话的 PING 和 SETTINGS 额度。文件和描述符发送均拒绝 HEAD 正文。respondWithFD 的 statCheck 可修改范围，描述符仍由调用方持有。",
-        "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。"
+        "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
+        "Linux 兼容请求在首次读取时接入数据流。响应结束写入和流关闭分开发送事件。初始请求头和尾字段事件提供已知的帧标志和原始字段对，不推断填充和优先级位。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1440,7 +1453,9 @@
         "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权",
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
         "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
-        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。"
+        "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
+        "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
+        "带自定义身份回调的排队请求使用独立连接，完成后不进入空闲池。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1462,7 +1477,8 @@
         "crates/cavetto-spidermonkey/src/native.rs",
         "crates/cavetto-capability-gateway/src/app_gateway.rs",
         "crates/cavetto-capability-gateway/src/network.rs",
-        "tools/node-compat/http-options.ts"
+        "tools/node-compat/http-options.ts",
+        "crates/cavetto-spidermonkey/src/node_server/chunked.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1717,7 +1733,8 @@
         "授权回调和变更集回调中禁止重入。自定义 SQL 函数中仅允许同库的其他语句，最多嵌套 8 层。回调内的嵌套迭代使用有界结果，不可推进或关闭外层游标。导入的数据库保持非可信模式。文件数据库及其锁等待不受支持。",
         "应用变更集前须能读取主库的日志模式。禁用回滚日志或授权拒绝读取时在写入前失败。",
         "普通 iterate 在第一次 next 打开语句，此后逐行推进。窗口函数按游标保留状态。每实例跨库合计最多 64 个活动游标，每个查询的行数、字节数和 200 毫秒处理时间跨步累计。提前返回、替换授权器或关闭数据库会释放相关游标。",
-        "Linux 的诊断订阅按 exec 中已完成的语句发布耗时，单位为纳秒。有活动游标的迭代延至读尽或提前返回时结算。行解码失败也会尝试释放游标。诊断回调受同库重入与深度限制。"
+        "Linux 的诊断订阅按 exec 中已完成的语句发布耗时，单位为纳秒。有活动游标的迭代延至读尽或提前返回时结算。行解码失败也会尝试释放游标。诊断回调受同库重入与深度限制。",
+        "StatementSync.run 按当前整数模式返回 Number 或 BigInt 类型的 changes 与 lastInsertRowid。查询行仍保留安全整数检查。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
@@ -2415,7 +2432,7 @@
       "reference_export_count": 2,
       "platform_limits": [],
       "restrictions": [
-        "finished 可复用 fromWeb 或调用者已取得的公开读写锁的 closed，无需再加锁。缺少完成通知时返回 ENOTSUP。pipeline 会拒绝已锁定或重复的 Web 写入端，并预查已关闭的 Node 管道目标。未覆盖任意自定义流。",
+        "finished 可复用 fromWeb 或调用者已取得的公开读写锁的 closed，无需再加锁。调用时没有读写锁会在下一次微任务复查。仍无完成通知时返回 ENOTSUP。pipeline 会拒绝已锁定或重复的 Web 写入端，并预查已关闭的 Node 管道目标。未覆盖任意自定义流。",
         "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。"
       ],
       "source_refs": [
@@ -3276,7 +3293,8 @@
         "crates/cavetto-spidermonkey/src/spidermonkey/web_codec.rs",
         "tools/node-compat/web-codec.ts",
         "tools/node-compat/web-portable-codec.ts",
-        "crates/cavetto-spidermonkey/src/node_codec/zstd_stream.rs"
+        "crates/cavetto-spidermonkey/src/node_codec/zstd_stream.rs",
+        "tools/node-compat/request-completion.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
