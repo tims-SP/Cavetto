@@ -16,7 +16,15 @@ mod rounded_clip;
 pub(super) use rounded_clip::{check_rounded_clips, if_inside_rounded_clips, rounded_clips};
 
 pub(super) fn supports_motion_clip(kind: NodeCategory, overflow: Option<OverflowProp>) -> bool {
-    rounded_clip::motion_clip(kind, overflow, Some([0.; 4])).is_some()
+    overflow != Some(OverflowProp::Scroll)
+        && matches!(
+            kind,
+            NodeCategory::Container
+                | NodeCategory::Row
+                | NodeCategory::Column
+                | NodeCategory::Button
+                | NodeCategory::CustomPaint
+        )
 }
 
 #[derive(Clone, Copy)]

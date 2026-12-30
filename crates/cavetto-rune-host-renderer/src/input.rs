@@ -94,6 +94,7 @@ impl InputState {
         self.primary_starts.retain(|&id, _| {
             scene.input_path(id, id)
                 && (self.scene.same_button_binding(scene, id)
+                    || self.scene.same_canvas_binding(scene, id)
                     || self.scene.same_toggle_binding(scene, id))
                 && self
                     .scene
@@ -435,6 +436,9 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
 pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
     let extra = match kind {
         NodeCategory::Button => "contextmenu",
+        // The mask can disappear before release. A canvas must still pair
+        // that release with a down accepted by the mask on its own frame.
+        NodeCategory::CustomPaint => return view.scene.has_listener(id, "click"),
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
         NodeCategory::Container | NodeCategory::Row | NodeCategory::Column => {
             if !view.scene.has_listener(id, "click") {
@@ -458,7 +462,7 @@ pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bo
 
 // Rune captures a rectangular target and passes the release point to
 // on_press. Check the down point in its own frame without taking capture.
-// Only commands under rounded clips need this passive observer.
+// A canvas keeps the observer even between animated clips.
 pub(super) fn clipped_press(
     view: &RuneView,
     id: u64,

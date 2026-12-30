@@ -548,8 +548,10 @@ impl SceneData {
                     && self.nodes.get(id).is_some_and(|node| {
                         node.is_toggle()
                             || (event == "click"
-                                && contract::NodeCategory::from_node(&node.kind, &node.name)
-                                    == contract::NodeCategory::Button)
+                                && matches!(
+                                    contract::NodeCategory::from_node(&node.kind, &node.name),
+                                    contract::NodeCategory::Button | contract::NodeCategory::CustomPaint
+                                ))
                     })) =>
             {
                 // Detaching a field listener starts a fresh local edit session.

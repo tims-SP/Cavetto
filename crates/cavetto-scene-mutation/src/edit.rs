@@ -2,7 +2,7 @@
 //! Revision checks on RPC, snapshots and recorded input remain exact.
 
 use super::{
-    contract::{extract_public_id, EventPhase, HostEvent},
+    contract::{extract_public_id, EventPhase, HostEvent, NodeCategory},
     Scene,
 };
 use serde_json::Value;
@@ -57,14 +57,22 @@ impl Scene {
     /// The caller must also check generation, visibility and focus policy.
     /// It never permits replaying or retargeting a click.
     pub fn same_button_binding(&self, other: &Self, id: u64) -> bool {
-        let button = |scene: &Scene| {
+        self.same_click_binding(other, id, NodeCategory::Button)
+    }
+
+    /// Keep a canvas press across repaint only for the original click listener.
+    pub fn same_canvas_binding(&self, other: &Self, id: u64) -> bool {
+        self.same_click_binding(other, id, NodeCategory::CustomPaint)
+    }
+
+    fn same_click_binding(&self, other: &Self, id: u64, kind: NodeCategory) -> bool {
+        let matches = |scene: &Scene| {
             scene.has_listener(id, "click")
                 && scene.node(id).is_some_and(|node| {
-                    crate::contract::NodeCategory::from_node(&node.kind, &node.name)
-                        == crate::contract::NodeCategory::Button
+                    NodeCategory::from_node(&node.kind, &node.name) == kind
                 })
         };
-        button(self) && button(other) && self.same_binding(other, id)
+        matches(self) && matches(other) && self.same_binding(other, id)
     }
 
     /// A held toggle press cannot invert a replacement control or a value

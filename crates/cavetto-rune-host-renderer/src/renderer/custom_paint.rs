@@ -44,18 +44,7 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
     if items.len() > MAX_COMMANDS {
         return None;
     }
-    let (mut layer, origin) = match visual.clip_rect {
-        Some([x, y, w, h]) if [x, y, w, h].iter().all(|v| v.abs() <= MAX_COORD) => (
-            col()
-                .absolute(x, y)
-                .size(w.max(0.), h.max(0.))
-                .clip_rounded(0.),
-            [x, y],
-        ),
-        Some(_) => return None,
-        None => (col().absolute(0., 0.).w_full().h_full(), [0., 0.]),
-    };
-    let [left, top] = origin;
+    let mut layer = col().absolute(0., 0.).w_full().h_full();
     let mut shape = Shape::new();
     for raw in items {
         let count = raw.get("ops").and_then(Value::as_array).map_or(0, Vec::len);
@@ -82,11 +71,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 color,
             } => {
                 if w > 0. && h > 0. {
-                    shape = shape.rounded_rect(
-                        [x - left, y - top, w, h],
-                        radius.unwrap_or(0.).max(0.),
-                        srgb(color),
-                    );
+                    shape =
+                        shape.rounded_rect([x, y, w, h], radius.unwrap_or(0.).max(0.), srgb(color));
                 }
             }
             PaintCommand::Line {
@@ -98,8 +84,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 color,
             } => {
                 shape = shape.line(
-                    [x1 - left, y1 - top],
-                    [x2 - left, y2 - top],
+                    [x1, y1],
+                    [x2, y2],
                     width.max(0.5),
                     LineCap::Butt,
                     srgb(color),
@@ -117,7 +103,7 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                     // commands can overpaint glyphs in declaration order.
                     layer = flush(layer, shape).child(
                         text(content.replace(['\r', '\n'], " "))
-                            .absolute(x - left, y - top)
+                            .absolute(x, y)
                             .font(TextStyle::new(size.clamp(8., 512.), 400.))
                             .color(srgb(color))
                             .inert(),
@@ -145,8 +131,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                                 == std::mem::discriminant(&motion_op(segment))
                         })
                 }) {
-                    Some(segments) => path_from(segments.iter().map(motion_op), origin)?,
-                    None => path_from(ops.into_iter(), origin)?,
+                    Some(segments) => path_from(segments.iter().map(motion_op))?,
+                    None => path_from(ops.into_iter())?,
                 };
                 if fill {
                     let rule = match fill_rule.unwrap_or(PathFillRule::NonZero) {
@@ -210,10 +196,8 @@ fn motion_op(segment: &PathSegment) -> PathOp {
     }
 }
 
-fn path_from(ops: impl Iterator<Item = PathOp>, [left, top]: [f32; 2]) -> Option<Path> {
-    let at = |x: f32, y: f32| {
-        (x.abs() <= MAX_COORD && y.abs() <= MAX_COORD).then_some([x - left, y - top])
-    };
+fn path_from(ops: impl Iterator<Item = PathOp>) -> Option<Path> {
+    let at = |x: f32, y: f32| (x.abs() <= MAX_COORD && y.abs() <= MAX_COORD).then_some([x, y]);
     let mut path = Path::new();
     for op in ops {
         path = match op {

@@ -35,15 +35,7 @@ pub(super) fn motion_clip(
     overflow: Option<OverflowProp>,
     rect: Option<[f32; 4]>,
 ) -> Option<[f32; 4]> {
-    if overflow == Some(OverflowProp::Scroll)
-        || !matches!(
-            kind,
-            NodeCategory::Container
-                | NodeCategory::Row
-                | NodeCategory::Column
-                | NodeCategory::Button
-        )
-    {
+    if !super::supports_motion_clip(kind, overflow) {
         return None;
     }
     let bounds @ [_, _, w, h] = rect?;
@@ -81,13 +73,8 @@ fn clip_masks(
         let kind = NodeCategory::from_node(&node.kind, &node.name);
         let has_clip = node.attrs.contains_key("clip") || node.attrs.contains_key("overflow");
         if !has_clip
-            && (!matches!(
-                kind,
-                NodeCategory::Container
-                    | NodeCategory::Row
-                    | NodeCategory::Column
-                    | NodeCategory::Button
-            ) || !view.stream.has_clip_rect(&view.scene, node))
+            && (!super::supports_motion_clip(kind, None)
+                || !view.stream.has_clip_rect(&view.scene, node))
         {
             return None;
         }
