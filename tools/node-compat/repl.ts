@@ -72,6 +72,8 @@ export class REPLServer extends Interface {
   context: Context;
   editorMode = false;
   #buffer = "";
+  #submitted = false;
+  #initialPrompt = this.getPrompt();
   #sequence = 0;
   #historyPath?: string;
   last: unknown = undefined;
@@ -127,11 +129,17 @@ export class REPLServer extends Interface {
       this.displayPrompt();
     }});
     if (this.terminal) this.defineCommand("editor", {help:"Enter editor mode", action(){
-      this.editorMode = true;
+      this.#editor(true);
       this.output?.write("// Entering editor mode (Ctrl+D to finish, Ctrl+C to cancel)\n");
     }});
+    let interrupted = false;
     this.on("SIGINT", () => {
-      this.editorMode = false;
+      const empty = !this.line && !this.#buffer;
+      this.clearLine();
+      this.#editor(false);
+      if (empty && interrupted) return this.close();
+      if (empty) this.output?.write("(To exit, press Ctrl+C again or Ctrl+D or type .exit)\n");
+      interrupted = empty;
       this.clearBufferedCommand();
       this.displayPrompt();
     });
@@ -162,28 +170,35 @@ export class REPLServer extends Interface {
       });
     }
     this.on("line", (line:string) => {
+      interrupted = false;
+      const submitted = this.#submitted;
+      this.#submitted = false;
       if (!this.terminal && this.historySize > 0 && line.trim() && line !== this.history[0]) {
         this.history.unshift(line);
         if (this.history.length > this.historySize) this.history.pop();
         this.emit("history", this.history);
       }
       if (this.editorMode) { this.#buffer += line + "\n"; return; }
-      const cmd = /^\s*\.([^\s\d]\S*)\s*(.*)$/.exec(line);
-      if (!cmd) return this.#evaluate(line);
-      const command = this.commands[cmd[1]!];
-      if (command) command.action.call(this, cmd[2]!.trim());
-      else if (this.#buffer) return this.#evaluate(line);
+      const text = line.trim();
+      if (!text.startsWith(".") || text.startsWith("..") || !Number.isNaN(Number.parseFloat(text))) {
+        return this.#evaluate(line, submitted);
+      }
+      const cmd = /^\.([^\s]+)\s*(.*)$/.exec(text);
+      const command = cmd && this.commands[cmd[1]!];
+      if (command) command.action.call(this, cmd[2]!);
+      else if (this.#buffer) return this.#evaluate(line, submitted);
       else { this.output?.write("Invalid REPL keyword\n"); this.displayPrompt(); }
     });
     this.displayPrompt();
   }
 
-  #evaluate(line: string) {
+  #evaluate(line: string, submitted = false) {
     const code = this.#buffer + line + "\n";
     const finish = (error: Error | null, ...values: unknown[]) => {
       this.clearBufferedCommand();
-      if (error instanceof Recoverable) this.#buffer = code;
+      if (error instanceof Recoverable && !submitted) this.#buffer = code;
       else if (error) {
+        if (error instanceof Recoverable) error = error.err;
         if (!this.underscoreErrAssigned) this.lastError = error;
         this.output?.write("Uncaught " + error + "\n");
       } else if (values.length === 1 && !(this.ignoreUndefined && values[0] === undefined)) {
@@ -266,9 +281,17 @@ export class REPLServer extends Interface {
     this.emit("reset", this.context);
     return this.context;
   }
-  displayPrompt() {
-    if (this.#buffer) this.output?.write("... ");
-    else this.prompt();
+  override setPrompt(prompt: string) {
+    this.#initialPrompt = prompt;
+    super.setPrompt(prompt);
+  }
+  displayPrompt(preserveCursor = false) {
+    super.setPrompt(this.#buffer ? "| " : this.#initialPrompt);
+    this.prompt(preserveCursor);
+  }
+  #editor(enabled: boolean) {
+    this.editorMode = enabled;
+    super.setPrompt(enabled ? "" : this.#initialPrompt);
   }
   protected override [editKey](key: EditKey): boolean {
     if (this.editorMode) {
@@ -280,12 +303,16 @@ export class REPLServer extends Interface {
     return super[editKey](key, !this.editorMode);
   }
   protected override endInput() {
-    if (!this.editorMode) return super.endInput();
-    this.editorMode = false;
-    const code = this.#buffer + this.line;
-    this.line = "";
-    this.clearBufferedCommand();
-    this.#evaluate(code.replace(/\n$/, ""));
+    if (!this.editorMode) {
+      if (!this.line) this.clearLine();
+      return super.endInput();
+    }
+    this.#editor(false);
+    // Let readline submit the final editable line through history and the
+    // ordinary line handler. A recoverable error now ends this edit.
+    this.#submitted = true;
+    try { super.write(null, {name: "return"}); }
+    finally { this.#submitted = false; }
   }
   completeOnEditorMode(callback: Completion): Completion {
     return (error,result) => {
