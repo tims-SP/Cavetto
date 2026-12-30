@@ -19,11 +19,18 @@ enum Reply {
     ReceiptFailure,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Phase {
+    Prepare,
+    Create,
+    Finish,
+}
+
 struct Provider {
     reply: Reply,
     writes: Arc<AtomicUsize>,
     live: bool,
-    gate: Option<(bool, Sender<()>, Receiver<()>)>,
+    gate: Option<(Phase, Sender<()>, Receiver<()>)>,
 }
 
 impl Provider {
@@ -36,9 +43,9 @@ impl Provider {
         }
     }
 
-    fn pause(&self, issued: bool) {
-        if let Some((after_send, ready, proceed)) = &self.gate {
-            if *after_send == issued {
+    fn pause(&self, phase: Phase) {
+        if let Some((when, ready, proceed)) = &self.gate {
+            if *when == phase {
                 ready.send(()).unwrap();
                 proceed.recv_timeout(WAIT).unwrap();
             }
@@ -60,7 +67,7 @@ impl ExternalSaveProvider for Provider {
 
     fn prepare(&mut self, cancel: &ExternalCancellation) -> Result<(), SaveError> {
         assert!(cancel.remaining() > Duration::ZERO);
-        self.pause(false);
+        self.pause(Phase::Prepare);
         Ok(())
     }
 
@@ -70,7 +77,7 @@ impl ExternalSaveProvider for Provider {
         _cancel: &ExternalCancellation,
     ) -> Result<ExternalCreate, SaveError> {
         self.writes.fetch_add(1, Ordering::SeqCst);
-        self.pause(true);
+        self.pause(Phase::Create);
         match self.reply {
             Reply::Conflict => Ok(ExternalCreate::Conflict),
             Reply::Ambiguous => Err(SaveError::Conflict),
@@ -92,6 +99,7 @@ impl ExternalSaveProvider for Provider {
     }
 
     fn finish(&mut self, _status: &Status) -> Result<(), SaveError> {
+        self.pause(Phase::Finish);
         if self.reply == Reply::ReceiptFailure {
             Err(SaveError::Io)
         } else {
@@ -163,23 +171,55 @@ fn cancellation_is_definite_only_before_the_create_boundary() {
         .save_external(&caller, &files, denied.request())
         .is_err());
     assert!(tasks.history(&files).unwrap().is_empty());
-    for sent in [false, true] {
+    for phase in [Phase::Prepare, Phase::Create, Phase::Finish] {
         let (ready, entered) = mpsc::channel();
         let (release, proceed) = mpsc::channel();
         let mut provider = Provider::new(Reply::Match);
-        provider.gate = Some((sent, ready, proceed));
+        provider.gate = Some((phase, ready, proceed));
         let writes = provider.writes.clone();
         let id = tasks
             .save_external(&caller, &files, provider.request())
             .unwrap();
         entered.recv_timeout(WAIT).unwrap();
-        assert!(tasks.cancel(&caller, &id).unwrap());
+        assert_eq!(tasks.cancel(&caller, &id).unwrap(), phase != Phase::Finish);
         release.send(()).unwrap();
         let result = tasks.watch(&files, &id).unwrap().wait(WAIT).unwrap();
+        match phase {
+            Phase::Prepare => assert_eq!(result.status, Status::Cancelled),
+            Phase::Create => assert_eq!(result.status, UNKNOWN),
+            Phase::Finish => assert!(matches!(result.status, Status::ExternalSucceeded(_))),
+        }
         assert_eq!(
-            result.status,
-            if sent { UNKNOWN } else { Status::Cancelled }
+            writes.load(Ordering::SeqCst),
+            usize::from(phase != Phase::Prepare)
         );
-        assert_eq!(writes.load(Ordering::SeqCst), sent as usize);
     }
+}
+
+#[test]
+fn contradictory_destination_is_quarantined_instead_of_recovered_as_local() {
+    let root = tempfile::tempdir().unwrap();
+    let caller = Subject::test("board");
+    let files = Subject::test("files");
+    let mut tasks = Tasks::open(root.path()).unwrap();
+    let id = tasks
+        .save_external(&caller, &files, Provider::new(Reply::Match).request())
+        .unwrap();
+    let result = tasks.watch(&files, &id).unwrap().wait(WAIT).unwrap();
+    assert!(matches!(result.status, Status::ExternalSucceeded(_)));
+    drop(tasks);
+    let path = root.path().join(format!("{}.json", id.as_str()));
+    let mut row: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        row.as_object_mut().unwrap().remove("external"),
+        Some(true.into())
+    );
+    let broken = serde_json::to_vec(&row).unwrap();
+    std::fs::write(&path, &broken).unwrap();
+    let tasks = Tasks::open(root.path()).unwrap();
+    assert_eq!(tasks.recovery_issues().len(), 1);
+    assert!(!tasks.has_local_save_history(&files).unwrap());
+    assert!(tasks.local_save_snapshot(&files, &id).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), broken);
 }
