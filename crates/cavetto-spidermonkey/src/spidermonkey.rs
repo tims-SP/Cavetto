@@ -16,6 +16,8 @@ mod async_context;
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
 mod call_sites;
+#[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+mod web_brotli;
 #[cfg(target_os = "wasi")]
 mod web_capability;
 #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
@@ -227,6 +229,8 @@ pub(super) struct State {
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     web_binary: Option<Arc<super::node_binary::BinaryMetrics>>,
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_brotli: Option<RefCell<crate::node_codec::WebBrotli>>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     web_clock: Option<std::time::Instant>,
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     pub(super) web_timer_delay: Cell<Option<u32>>,
@@ -292,6 +296,7 @@ impl State {
                 binary.clone(),
             ))),
             web_binary: Some(binary),
+            web_brotli: Some(RefCell::default()),
             web_clock: Some(std::time::Instant::now()),
             ..Self::default()
         }
@@ -826,6 +831,7 @@ pub(super) fn run(
                 node_crypto as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool,
                 5,
             ),
+            (c"__cavettoBrotli", web_brotli::call, 2),
             (c"__cavettoTimerClock", web_timers::clock, 0),
             (c"__cavettoAsyncSwap", async_context::swap, 1),
             (c"__cavettoMarkPromise", mark_promise, 1),
