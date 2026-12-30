@@ -249,7 +249,7 @@ class ClientSession extends EventEmitter {
     this.#queue.clear();
     this.emit("connect", this, this.socket);
   }
-  hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{cancelled:true}|{promised:Headers;sensitive?:string[]}]) {
+  hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{cancelled:true}|{promised:Headers;sensitive?:string[];parent?:number}]) {
     this[kTimeout]?.refresh();
     if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result || "ping" in result || "pong" in result) {
       this.#control.receive(result);
@@ -257,8 +257,18 @@ class ClientSession extends EventEmitter {
     }
     if("promised" in result) {
       const stream=new ClientStream(this,result.promised,false,true,-id);
+      const parent=result.parent;
       this.#pending.set(id,stream);
-      stream.once("close",()=>{if(this.#pending.delete(id)) this.#finish();});
+      stream.once("close",()=>{
+        // Normal delivery already removed this key. An early local close
+        // only abandons this push, never its parent's deferred upload.
+        if(!this.#pending.delete(id)) return;
+        if(parent!==undefined && this.#pending.has(parent) && !this.destroyed && this.#id!==undefined) {
+          try { rpc("h2_request",this.#id,{id:parent,finish:true,cancelPush:-id}); }
+          catch { /* A closed or revoked session owns the remaining reads. */ }
+        }
+        this.#finish();
+      });
       const headers=receivedFields(result.promised,result.sensitive);
       if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
