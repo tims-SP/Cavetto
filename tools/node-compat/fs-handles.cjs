@@ -705,26 +705,42 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function writeChunks(owner,chunks,vector){
    const handle=await owner.opening;
    const io=owner.io;
-   let index=0;
+   const method=!handle&&((vector&&io.writev)||!io.write)?'writev':'write';
+   const destroyed=()=>Object.assign(Error('Cannot call '+method+' after a stream was destroyed'),
+     {code:'ERR_STREAM_DESTROYED'});
+   let index=0,retries=0;
    while(index<chunks.length){
-     if(owner.destroyed)throw fail('stream destroyed','ABORT_ERR');
+     if(owner.destroyed)throw destroyed();
      const chunk=chunks[index],size=Math.min(MAX,chunk.length);
      let requested=size;
      let written;
-     if(handle)written=(await handle.write(chunk,0,size,owner.position)).bytesWritten;
-     else if((vector&&io.writev)||!io.write){
-       const batch=[];
-       let left=MAX;
-       for(let i=index;i<chunks.length;i++){
-         const piece=chunks[i].subarray(0,left);
-         batch.push(piece);
-         left-=piece.length;
-         if(left<=0)break;
-       }
-       requested=MAX-left;
-       written=await invoke(io,'writev',owner.fd,batch,owner.position);
-     }else written=await invoke(io,'write',owner.fd,chunk,0,size,owner.position);
-     if(!Number.isSafeInteger(written)||written<=0||written>requested)throw fail('invalid write count','EIO');
+     try{
+       if(handle)written=(await handle.write(chunk,0,size,owner.position)).bytesWritten;
+       else if(method==='writev'){
+         const batch=[];
+         let left=MAX;
+         for(let i=index;i<chunks.length;i++){
+           const piece=chunks[i].subarray(0,left);
+           batch.push(piece);
+           left-=piece.length;
+           if(left<=0)break;
+         }
+         requested=MAX-left;
+         written=await invoke(io,'writev',owner.fd,batch,owner.position);
+       }else written=await invoke(io,'write',owner.fd,chunk,0,size,owner.position);
+     }catch(error){
+       if(error?.code!=='EAGAIN')throw error;
+       written=0;
+     }
+     if(owner.destroyed)throw destroyed();
+     if(!Number.isSafeInteger(written)||written<0||written>requested)throw fail('invalid write count','EIO');
+     // Retain the same bytes and position until a write makes progress.
+     if(!written){
+       if(++retries>5)throw Object.assign(Error(method+' failed'),
+         {name:'SystemError',code:'ERR_SYSTEM_ERROR',info:method+' failed'});
+       continue;
+     }
+     retries=0;
      owner.bytesWritten+=written;
      if(owner.position!==null)owner.position+=written;
      while(index<chunks.length&&written>=chunks[index].length)written-=chunks[index++].length;
