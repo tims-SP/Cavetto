@@ -27,24 +27,32 @@ IOS_SIMULATOR_APP = Path("target/ios-dev-app/CavettoDevHost.app")
 WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + ("web-runtime.html", "web-runtime.js")
 
 
+def _bundle_bytes(path: Path, kind: str) -> bytes:
+    try:
+        required_size(path)
+    except ValueError as error:
+        raise ValueError(f"Invalid {kind} for {path}") from error
+    return path.read_bytes()
+
+
 def verified_bundle(source: Path, *, manifest_digest: str | None = None) -> tuple[Path, dict]:
     """Check the exact JS and optional external source map before packaging."""
     manifest = source.with_name(source.name + ".manifest.json")
     try:
-        raw = manifest.read_bytes()
+        raw = _bundle_bytes(manifest, "bundle manifest")
         if manifest_digest is not None and hashlib.sha256(raw).hexdigest() != manifest_digest:
             raise ValueError(f"Changed bundle manifest for {source}")
         metadata = json.loads(raw, object_pairs_hook=unique_fields)
-        if not isinstance(metadata, dict) or not source.is_file() or source.stat().st_size == 0:
+        if not isinstance(metadata, dict):
             raise ValueError(f"Invalid JavaScript bundle or manifest for {source}")
-        if metadata.get("artifact_digest") != hashlib.sha256(source.read_bytes()).hexdigest():
+        if metadata.get("artifact_digest") != hashlib.sha256(_bundle_bytes(source, "JavaScript bundle")).hexdigest():
             raise ValueError(f"Invalid bundle digest for {source}")
         map_name = metadata.get("sourcemap_file")
         if map_name is not None:
             if map_name != source.name + ".map":
                 raise ValueError(f"Unexpected source map path for {source}")
-            source_map = source.with_name(map_name).read_bytes()
-            if not source_map or metadata.get("sourcemap_digest") != hashlib.sha256(source_map).hexdigest():
+            source_map = _bundle_bytes(source.with_name(map_name), "source map")
+            if metadata.get("sourcemap_digest") != hashlib.sha256(source_map).hexdigest():
                 raise ValueError(f"Invalid source map digest for {source}")
         elif metadata.get("sourcemap_digest") is not None:
             raise ValueError(f"Missing source map path for {source}")
@@ -85,12 +93,19 @@ def stage_bundle(source: Path, dist: Path, app: str, *, debug: bool) -> None:
     """Stage the exact files selected by the launchers, then check the staged bytes."""
     profile = "debug" if debug else "release"
     name = app + (".debug.js" if debug else ".js")
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError(f"Expected a real bundle input directory for {name}: {source}")
+    if dist.is_symlink():
+        raise ValueError(f"Redirected bundle staging directory: {dist}")
     dist.mkdir(parents=True, exist_ok=True)
     try:
-        copy_required(source / name, dist)
-        copy_required(source / (name + ".manifest.json"), dist)
+        files = [name, name + ".manifest.json"]
         if debug:
-            copy_required(source / (name + ".map"), dist)
+            files.append(name + ".map")
+        for filename in files:
+            if (dist / filename).is_symlink():
+                raise ValueError(f"Redirected bundle staging file: {filename}")
+            copy_required(source / filename, dist)
     except OSError as error:
         raise ValueError(f"Cannot stage bundle assets for {name}: {error}") from error
 

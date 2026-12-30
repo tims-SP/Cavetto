@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.package_core import launcher, package, stage, verified_bundle
+from tools.package_core import launcher, package, stage, stage_bundle, verified_bundle
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux desktop packaging")
@@ -117,6 +117,24 @@ class CoreStageTests(unittest.TestCase):
                 "framework": app, "artifact_format": "source_js",
                 "artifact_digest": digest, "code_revision": "rev-" + digest[:12],
             }))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux bundle directory links")
+    def test_stage_refuses_redirected_bundle_directories_before_copy(self):
+        alias = Path("redirect")
+        alias.symlink_to("dist", target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "bundle input directory"):
+            stage_bundle(alias, Path("staged"), "shell", debug=False)
+        self.assertFalse(Path("staged").exists())
+        with self.assertRaisesRegex(ValueError, "bundle staging directory"):
+            stage_bundle(Path("dist"), alias, "shell", debug=False)
+        staged = Path("staged")
+        staged.mkdir()
+        untouched = Path("untouched")
+        untouched.write_bytes(b"keep")
+        (staged / "shell.js").symlink_to(untouched.resolve())
+        with self.assertRaisesRegex(ValueError, "bundle staging file"):
+            stage_bundle(Path("dist"), staged, "shell", debug=False)
+        self.assertEqual(untouched.read_bytes(), b"keep")
 
     def test_core_stages_only_the_configured_debug_tools(self):
         for platform in ("linux", "macos", "windows", "web"):
@@ -388,6 +406,22 @@ class BundleTests(unittest.TestCase):
         source_map.unlink()
         with self.assertRaisesRegex(ValueError, "Cannot read"):
             verified_bundle(self.source)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux bundle asset links")
+    def test_matching_digests_do_not_admit_redirected_bundle_assets(self):
+        source_map = self.source.with_suffix(".js.map")
+        source_map.write_bytes(b'{"version":3}')
+        self.metadata.update(sourcemap_file=source_map.name,
+                             sourcemap_digest=hashlib.sha256(source_map.read_bytes()).hexdigest())
+        self.save()
+        for part in (self.source, self.manifest, source_map):
+            with self.subTest(part=part):
+                original = part.rename(part.with_name("original"))
+                part.symlink_to(original)
+                with self.assertRaisesRegex(ValueError, "Invalid"):
+                    verified_bundle(self.source)
+                part.unlink()
+                original.rename(part)
 
     def test_duplicate_release_fields_never_default_to_the_last_value(self):
         for duplicate in ('"build_profile":"debug","build_profile":"release"',
