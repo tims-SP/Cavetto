@@ -2240,13 +2240,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       invalidate() { shortcut = undefined; adapter.invalidate(); },
       projection() {
         const projection = adapter.projection();
-        return shortcut && current(shortcut, projection) ? {...projection, openId:shortcut.id} : projection;
+        return shortcut && !shortcut.used && current(shortcut, projection) ? {...projection, openId:shortcut.id} : projection;
       },
       take(id) {
         const receipt = shortcut;
-        if (!receipt || receipt.id !== id || !current(receipt, adapter.projection())) return;
-        shortcut = undefined;
-        return {pin:receipt.pin, live:() => current(receipt, adapter.projection())};
+        if (!receipt || receipt.used || receipt.id !== id || !current(receipt, adapter.projection())) return;
+        // A second share of the same selection retires an unfinished read.
+        receipt.used = true;
+        return {pin:receipt.pin, live:() => shortcut === receipt && current(receipt, adapter.projection())};
       },
     };
   }
@@ -5395,7 +5396,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (opening) {
         const {kind, id} = focus?.pin ?? action;
         const result = await openBoardItem(kind, id, recipient, focus);
-        if (liveBoardRecipient() !== recipient || (focus && !focus.live())) return publish();
+        if (liveBoardRecipient() !== recipient || openBoardSnapshot !== previous ||
+            (focus && !focus.live())) return publish();
         boardItemError = result.error;
         openBoardSnapshot = result.opened;
         // Only a reread of the same copy may reuse a preview. Always retire

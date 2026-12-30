@@ -362,6 +362,18 @@ click(activeButton, { action: "images_share_item", selectionId: first.selectionI
   const previous = node("image-open-board-later");
   loadSharing(a.id, current);
   click("image-open-board-later", null, previous);
+  // Web preserves the browser confirmation outcome and exposes only an
+  // opaque, single-use shortcut to the exact committed Board copy.
+  const web = (outcome: string) => {
+    receive({ type: "state", value: { items: [a, b], selected: a.id,
+      imageSharing: { selection: current, outcome, openId: "web-copy" } } });
+    tick();
+  };
+  web("sent");
+  click("image-open-board-web-copy", { action: "images_open_shared", id: "web-copy" });
+  const heldCopy = node("image-open-board-web-copy");
+  web("unconfirmed");
+  click("image-open-board-web-copy", null, heldCopy);
   assert.deepEqual(warnings, []);
 }
 
