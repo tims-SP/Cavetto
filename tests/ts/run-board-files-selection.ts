@@ -484,6 +484,26 @@ for (const id of ["save-1", 1]) {
   assert.equal(files.has(close), false, "a new approval owns its preview despite matching text and path");
 }
 
+{
+  const file = "Documents/books/excerpt-123456789abc.md";
+  const section = {files:[file, "Archive/books/excerpt-123456789abc.md", "Documents/books/excerpt-123456789ABC.md"],
+    filePreviewEpoch:"books"};
+  await files.load(section);
+  assert.equal(files.visible("file-preview-books:0"), false, "the provider must offer Markdown reads");
+  const web = {...section, fileMarkdownPreview:true};
+  await files.load(web);
+  assert.equal(files.visible("file-preview-books:1"), false);
+  assert.equal(files.visible("file-preview-books:2"), false);
+  await files.click("file-preview-books:0", {action:"preview_home_export", id:"books:0"});
+  const shown = {...web, filePreview:{file, text:"Saved"}, fileDownload:"book-a"};
+  await files.load(shown);
+  const held = files.node("files-download-book-a")[0];
+  await files.click("files-download-book-a", {action:"download_home_preview", id:"book-a"});
+  files.queue({...shown, fileDownload:"book-b"});
+  await files.click("files-download-book-a", null, held);
+  assert.equal(files.has(held), false);
+}
+
 const preview = "file-preview-epoch:1";
 const library = {...saved, filePreviewEpoch: "epoch"};
 await files.load(library);

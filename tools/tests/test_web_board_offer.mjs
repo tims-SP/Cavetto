@@ -730,6 +730,9 @@ for (const app of ["reader", "board"]) {
   vm.runInNewContext('"use strict";\n' +
     source.slice(source.indexOf("const FILE_PREVIEW_LIMIT"), source.indexOf("async function existing(")) +
     source.slice(source.indexOf("function requireScopeGuard("), source.indexOf("async function write(")) +
+    source.slice(source.indexOf("function validHomeVersion("), source.indexOf("function checkHomeVersion(")) +
+    source.slice(source.indexOf("async function digest("), source.indexOf("const IMAGE_LIMIT")) +
+    functions("const excerptExportPath =", "const unconfirmed =") +
     functions("let filesDownloadActor,", "let boardRecipient,") +
     functions("function liveFilesBoard()", "let epubRead,") +
     functions("async function providerPayload(", "async function saveHome("), host);
@@ -823,4 +826,55 @@ for (const app of ["reader", "board"]) {
   assert.equal(JSON.stringify(saved.get(key)), JSON.stringify({version:1, snapshots:original.snapshots.slice(1)}));
   host.vms[2] = {...recipient};
   assert.equal(host.removalProjection(saved.get(key)).fileSnapshotEpoch, undefined);
+
+  // Markdown previews use the Files selection grant, never a Board grant.
+  host.active = 3;
+  host.vms[2] = recipient;
+  host.vms[3] = sender;
+  saved.delete("files-board-sharing.json");
+  const text = "\uFEFF# 标题\r\n*Saved*\r\n";
+  const bytes = new TextEncoder().encode(text);
+  const sha256 = await host.digest(bytes);
+  const path = "Documents/books/excerpt-" + sha256.slice(0, 12) + ".md";
+  names.push(path);
+  const frame = () => host.providerPayload(3, "columns", true);
+  assert.equal((await frame()).fileMarkdownPreview, undefined);
+  const version = crypto.randomUUID();
+  let pin = {version, sha256, bytes:bytes.length};
+  let approved;
+  Object.assign(host, {boot:{}, profile:"release", isSecureContext:true, self:1, top:1,
+    HTMLDialogElement: {prototype:{showModal() {}}}, Uint8Array, ArrayBuffer});
+  host.resources.confirmFilesDownload = ({current}) => { approved = current; return true; };
+  host.resources.bindHomeFileRead = gate => request => gate.read({
+    ...request, ...gate.current(request.candidateId, request.requestId),
+  });
+  host.library.withHomeSelection = async (file, limit, signal, use, capture) => {
+    assert.equal(file, path);
+    assert.equal(limit, 64 << 10);
+    const result = await use(version, guard => { assert.ok(guard()); return bytes; });
+    capture(pin);
+    return result;
+  };
+  host.bindFilesRead(identities["file-manager"], sender);
+  assert.equal((await frame()).fileMarkdownPreview, true);
+  assert.equal((await preview(2)).selection, undefined);
+  const markdown = await frame();
+  assert.equal(markdown.filePreview.text, text);
+  assert.ok(markdown.fileDownload);
+  assert.equal(host.filesPreviewPin, undefined);
+  assert.equal(vm.runInContext("homeReadBuffer(filesPreview.file, filesDownload.markdown)", host), true);
+  assert.equal(vm.runInContext("homeReadBuffer(filesFrame.files[0], filesDownload.markdown)", host), false);
+  host.startFilesDownload(markdown.fileDownload, () => true);
+  assert.equal(approved, undefined, "an unpublished selection cannot download");
+  vm.runInContext("filesDownload.published = true", host);
+  await settle(() => host.startFilesDownload(markdown.fileDownload, () => true));
+  assert.deepEqual(approved(), bytes);
+  const suffix = sha256.endsWith("0") ? "1" : "0";
+  pin = {...pin, sha256:sha256.slice(0, -1) + suffix};
+  await preview(2);
+  assert.equal(approved(), undefined, "a new request retires the previous download");
+  assert.equal((await frame()).fileDownload, undefined, "the same short filename cannot stand in for a full digest");
+  pin = {...pin, sha256, version:crypto.randomUUID()};
+  await preview(2);
+  assert.equal((await frame()).filePreview, undefined);
 }
