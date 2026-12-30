@@ -136,9 +136,24 @@ function installWebMethods() {
   expose("pipeline", callback, pipeline);
   const {webCompletion} = require("./web-streams.ts");
   const {addAbortListener} = require("./event-abort-listener.ts");
+  const {webControl} = require("./web-stream-control.ts");
   const callbackFinished = stream.finished;
   const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
+
+  const originalAbort = stream.addAbortSignal;
+  stream.Stream.addAbortSignal = stream.addAbortSignal = function addAbortSignal(signal, target) {
+    if (!isWebTarget(target) && !(target instanceof web.TransformStream)) {
+      return Reflect.apply(originalAbort, this, arguments);
+    }
+    if (!signal || typeof signal !== "object" || !("aborted" in signal)) {
+      invalidStreamArgument("signal", signal, "an instance of AbortSignal");
+    }
+    const control = webControl(target);
+    if (!control) throw Object.assign(new Error("No public Web stream controller is available"), {code: "ENOTSUP"});
+    control.subscribe(signal, abortError);
+    return target;
+  };
 
   function observe(target, options, done) {
     if (options != null && (typeof options !== "object" || Array.isArray(options))) {

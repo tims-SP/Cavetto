@@ -3,6 +3,7 @@ import * as streams from "web-streams-polyfill";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
 import {cloneForPort} from "./blob-storage.ts";
+import {webControl} from "./web-stream-control.ts";
 
 export {streams};
 
@@ -20,6 +21,12 @@ export function trackWebLock(stream: object, lock: object, closed: Promise<void>
   const completion = {closed, released: false};
   completions.set(stream, completion);
   locks.set(lock, completion);
+  const control = webControl(stream);
+  if (control) void closed.then(() => control.complete(), () => {
+    // A release rejects the reader's or writer's promise while the
+    // underlying stream can remain open for a later lock owner.
+    if (!completion.released) control.complete();
+  });
 }
 
 export function webCompletion(stream: object) {
@@ -98,6 +105,14 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
             throw Object.assign(new TypeError("Invalid state: " + name + " is locked"), {code: "ERR_INVALID_STATE"});
           }
           const result = Reflect.apply(original, this, args);
+          if (asynchronous) {
+            const control = webControl(this as object);
+            if (control) void (result as Promise<void>).then(() => control.complete(), () => {
+              // cancel closes a readable before invoking the source. A
+              // rejected close on an already-closing writer proves nothing.
+              if (key === "cancel") control.complete();
+            });
+          }
           if (key === "getReader" || key === "getWriter") {
             const closed = key === "getWriter" ? writerClosed : args[0] ? byobClosed : readerClosed;
             trackWebLock(this as object, result as object, closed.call(result));

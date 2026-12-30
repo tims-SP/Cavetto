@@ -4,6 +4,7 @@ import {Readable, type Writable} from "node:stream";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
+import {WebControl} from "./web-stream-control.ts";
 
 // Reuse the same cancellation path as pipeline(). It preserves a caller's
 // reason and supplies AbortError only for an unfinished stream without one.
@@ -15,7 +16,7 @@ export const {destroyer}: {
 // destroyed before it dispatches an error, including while the reader cancels.
 function ignoreLateError() {}
 
-export function abortError(cause?: Error) {
+export function abortError(cause?: unknown) {
   return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
 }
 
@@ -79,6 +80,16 @@ export function toReadable(
   let ctrl!: ReadableByteStreamController | ReadableStreamDefaultController<unknown>;
   let canceled = false;
   let closed = false;
+  let supplied = false;
+  const lifetime = new WebControl(isBytes ? undefined : error => {
+    if (!closed && !canceled) {
+      canceled = true;
+      detach();
+      stream.pause();
+    }
+    ctrl.error(error);
+    lifetime.complete();
+  });
 
   const detach = () => {
     if (!stream.listeners("error").includes(ignoreLateError)) stream.on("error", ignoreLateError);
@@ -90,6 +101,7 @@ export function toReadable(
 
   const onData = (chunk: unknown) => {
     if (canceled || closed) return;
+    supplied = true;
     if ("byobRequest" in ctrl) {
       const bytes = toBytes(chunk);
       if (bytes.byteLength) ctrl.enqueue(bytes);
@@ -116,6 +128,8 @@ export function toReadable(
     } else {
       ctrl.close();
     }
+    // A close request with buffered chunks is not yet a closed stream.
+    if (!supplied) lifetime.complete();
   };
 
   const onEnd = finish;
@@ -129,6 +143,7 @@ export function toReadable(
     closed = true;
     detach();
     ctrl.error(webStreamError(error));
+    lifetime.complete();
   };
 
   const attach = (controller: ReadableByteStreamController | ReadableStreamDefaultController<unknown>) => {
@@ -148,21 +163,22 @@ export function toReadable(
 
   const cancel = (reason: unknown) => {
     canceled = true;
+    lifetime.complete();
     detach();
     stream.pause();
     destroyer(stream, reason);
   };
 
   if (!readable) {
-    return isBytes ? new ReadableStream({type: "bytes", start: attach, cancel}) :
-      new ReadableStream<unknown>({start: attach, cancel});
+    return lifetime.bind(isBytes ? new ReadableStream({type: "bytes", start: attach, cancel}) :
+      new ReadableStream<unknown>({start: attach, cancel}));
   }
   const highWaterMark = stream.readableHighWaterMark;
   if (isBytes) {
-    return new ReadableStream({type: "bytes", start: attach, pull, cancel}, {highWaterMark});
+    return lifetime.bind(new ReadableStream({type: "bytes", start: attach, pull, cancel}, {highWaterMark}));
   }
   const strategy = options?.strategy;
   const queue = strategy != null ? normalizeStrategy(strategy) : objectMode
     ? {highWaterMark} : {highWaterMark, size: (chunk: unknown) => (chunk as ArrayBufferView).byteLength};
-  return new ReadableStream<unknown>({start: attach, pull, cancel}, queue);
+  return lifetime.bind(new ReadableStream<unknown>({start: attach, pull, cancel}, queue));
 }

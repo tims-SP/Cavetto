@@ -7,6 +7,7 @@ import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
 import {fromDuplex, fromReadable, fromWritable} from "./stream-from-web.ts";
+import {WebControl} from "./web-stream-control.ts";
 
 type PendingWrite = {resolve(): void; reject(error: unknown): void};
 // Legacy streams may emit another error after finished() has settled.
@@ -18,8 +19,9 @@ function toWritable(stream: Writable) {
   }
   if (stream.destroyed || !stream.writable || stream.writableEnded) {
     const closed = new WritableStream();
-    void closed.close();
-    return closed;
+    const lifetime = new WebControl();
+    void closed.close().then(() => lifetime.complete());
+    return lifetime.bind(closed);
   }
   const objectMode = stream.writableObjectMode;
   const highWaterMark = stream.writableHighWaterMark;
@@ -40,9 +42,12 @@ function toWritable(stream: Writable) {
     drain?.resolve();
     drain = undefined;
   }
-  return new WritableStream<unknown>({
+  let lifetime!: WebControl;
+  const result = new WritableStream<unknown>({
     start(controller) {
-      const cleanup = finished(stream, {readable: false}, error => {
+      let cleanup = () => {};
+      const end = (error?: Error | null) => {
+        if (settled) return;
         settled = true;
         cleanup();
         stream.off("drain", onDrain);
@@ -57,10 +62,13 @@ function toWritable(stream: Writable) {
           controller.error(reason);
         }
         drain = closing = undefined;
-      });
+      };
+      lifetime = new WebControl(end);
+      cleanup = finished(stream, {readable: false}, end);
       // Keep the registration order from toWeb(). A later drain listener
       // can fail the stream, but the accepted write has already drained.
-      stream.on("drain", onDrain);
+      if (settled) cleanup();
+      else stream.on("drain", onDrain);
     },
     write(chunk) {
       const value = !objectMode && types.isAnyArrayBuffer(chunk) ? new Uint8Array(chunk) : chunk;
@@ -92,6 +100,7 @@ function toWritable(stream: Writable) {
       destroyer(stream, reason);
     },
   }, strategy);
+  return lifetime.bind(result);
 }
 
 // Node reserves common event keys when creating each stream. Keep numeric
@@ -155,8 +164,10 @@ export function installAdapters() {
         // reader available for BYOB without attaching any source listeners.
         if (type !== undefined && `${type}` !== "bytes") invalidStreamProperty("source.type", type);
         const readable = type === undefined ? new ReadableStream() : new ReadableStream({type: "bytes"});
+        const lifetime = new WebControl();
         void readable.cancel();
-        return {readable, writable: toWritable(stream)};
+        lifetime.complete();
+        return {readable: lifetime.bind(readable), writable: toWritable(stream)};
       }
       return {readable: toReadable(stream, {type}), writable: toWritable(stream)};
     },
