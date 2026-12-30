@@ -6,7 +6,7 @@ import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 import {
-  bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,receivedMessage,type MessageEvent,
+  bindPortEvents,CustomEvent,Event,EventTarget,receivedMessage,setMessageHandler,type MessageEvent,
 } from "./message-events.ts";
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
@@ -110,12 +110,7 @@ class Port extends EventTarget {
     setTargetLimit(this,count);
   }
   removeAllListeners(type?:string) {
-    for (const name of type===undefined ? this.eventNames() : [String(type)]) {
-      for (const listener of eventTargetSnapshots(this,name) ?? []) {
-        this.removeEventListener(name,listener,false);
-        this.removeEventListener(name,listener,true);
-      }
-    }
+    this.#events.clear(type===undefined ? undefined : String(type));
     return this;
   }
   emit(type:string,data?:unknown) {
@@ -193,13 +188,11 @@ class Port extends EventTarget {
   get onmessageerror() { return this.#errorHandler; }
   set onmessageerror(fn:((event:MessageEvent)=>void)|null) {
     this.#errorHandler=typeof fn==="function" ? fn : null;
-    if (this.#errorHandler) this.addEventListener("messageerror",this.#dispatchError);
-    else this.removeEventListener("messageerror",this.#dispatchError);
+    setMessageHandler(this,"messageerror",this.#dispatchError,!!this.#errorHandler);
   }
   set onmessage(fn: ((event:MessageEvent)=>void) | null) {
     this.#handler = typeof fn==="function" ? fn : null;
-    if (this.#handler) this.addEventListener("message",this.#dispatch);
-    else this.removeEventListener("message",this.#dispatch);
+    setMessageHandler(this,"message",this.#dispatch,!!this.#handler);
   }
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }

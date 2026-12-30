@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {EventTarget,receivedMessage,type MessageEvent} from "./message-events.ts";
+import {EventTarget,receivedMessage,setMessageHandler,type MessageEvent} from "./message-events.ts";
 import {DomError} from "./dom-exception.ts";
 import {checkGraph} from "./clone-policy.ts";
 import {encodeMessage} from "./thread-message.ts";
@@ -81,8 +81,7 @@ function dispatchHandler(this:BroadcastChannel,event:MessageEvent) {
 function setHandler(channel:BroadcastChannel,type:"message"|"messageerror",fn:Handler) {
   const s=state(channel);
   s[type]=typeof fn==="function" ? fn : null;
-  if (s[type]) channel.addEventListener(type,dispatchHandler);
-  else channel.removeEventListener(type,dispatchHandler);
+  setMessageHandler(channel,type,dispatchHandler,!!s[type]);
 }
 export class BroadcastChannel extends EventTarget {
   constructor(name:string) {

@@ -185,6 +185,7 @@ export class CloseEvent extends Event {
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 export let eventTargetSnapshots: (target: unknown, type: string | symbol) => Listener[] | undefined;
 type ListenerChange = (type:string,active:boolean)=>void;
+export let setMessageHandler:(target:EventTarget,type:string,wrapper:Listener,active:boolean)=>void;
 // Node and DOM listeners on a MessagePort share registration order, removal,
 // abort, once and propagation. Only the argument delivered to them differs.
 export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
@@ -192,10 +193,18 @@ export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
   emit(event:Event,value:unknown):void;
   count(type:string):number;
   names():string[];
+  clear(type?:string):void;
 };
 type Registration = {once:boolean;capture:boolean;passive:boolean;resistant:boolean;node:boolean} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
+// Each event has at most one property handler. A null assignment keeps
+// its original position without keeping the target referenced or counting
+// towards warnings, listener snapshots or the active listener count.
+class ListenerList extends Set<Registration> {
+  inactive:Registration|undefined;
+  get active() { return this.size - (this.inactive ? 1 : 0); }
+}
 const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
 const weakHandler=Symbol.for("cavetto.events.weakHandler");
 function live(r:Registration):Listener|undefined { return r.owner ? r.listener.deref() : r.listener; }
@@ -239,20 +248,31 @@ function observeResult(value:unknown) {
 export class EventTarget {
   constructor() { setTargetLimit(this); }
   static {
+    setMessageHandler = (target,type,wrapper,active) => target.#add(type,wrapper,false,false,active);
     bindPortEvents = (target,change) => {
       target.#change = change;
       return {
         add:(type,listener,once) => target.#add(type,listener,{once},true),
         emit:(event,value) => target.#dispatch(event,value),
-        names:() => [...target.#listeners.keys()],
-        count:type => target.#listeners.get(type)?.size ?? 0,
+        names:() => [...target.#listeners.keys()].filter(type => target.#listeners.get(type)!.active),
+        count:type => target.#listeners.get(type)?.active ?? 0,
+        clear:type => {
+          for (const [name,list] of target.#listeners) {
+            if (type!==undefined && name!==type) continue;
+            for (const entry of list) {
+              const listener = live(entry);
+              if (listener) target.removeEventListener(name,listener,entry.capture);
+            }
+          }
+        },
       };
     };
     prune = (target,type) => {
       const list = target.#listeners.get(type);
       if (!list) return;
+      const before = list.active;
       for (const entry of list) if (!live(entry)) list.delete(entry);
-      if (!list.size) target.#empty(type);
+      target.#changed(type,list,before);
     };
     eventTargetSnapshots = (target, type) => {
       if (!(target instanceof EventTarget)) return;
@@ -260,17 +280,20 @@ export class EventTarget {
       const list = target.#listeners.get(type);
       const result: Listener[] = [];
       if (list) for(const entry of list) {
+        if (entry === list.inactive) continue;
         const callback = live(entry);
         if(callback) result.push(callback);
       }
       return result;
     };
   }
-  #listeners=new Map<string,Set<Registration>>();
+  #listeners=new Map<string,ListenerList>();
   #change?:ListenerChange;
-  #empty(type:string) {
-    this.#listeners.delete(type);
-    this.#change?.(type,false);
+  #changed(type:string,list:ListenerList,before:number) {
+    if (!list.size) this.#listeners.delete(type);
+    const count = list.active;
+    if (!!before !== !!count) this.#change?.(type,count>0);
+    if (count>before) checkTargetLimit(this,type,count);
   }
   static #checkThis(value:unknown):void {
     if (typeof value!=="object" || value===null || !(#listeners in (value))) {
@@ -286,7 +309,7 @@ export class EventTarget {
     EventTarget.#checkThis(this);
     this.#add(type,listener,opts,false);
   }
-  #add(type:string,listener:Listener|null,opts:ResistantOptions|boolean,node:boolean) {
+  #add(type:string,listener:Listener|null,opts:ResistantOptions|boolean,node:boolean,propertyActive?:boolean) {
     if(typeof opts!=="boolean" && typeof opts!=="function") options(opts);
     const once=typeof opts!=="boolean" && !!opts?.once;
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
@@ -304,8 +327,15 @@ export class EventTarget {
     if (!listener) return;
     type=`${type}`;
     if (signal) onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal);
-    const list=this.#listeners.get(type)??new Set<Registration>();
-    for(const r of list) if(live(r)===listener && r.capture===capture)return;
+    const list=this.#listeners.get(type)??new ListenerList();
+    const before = list.active;
+    for (const entry of list) if (live(entry)===listener && entry.capture===capture) {
+      if (propertyActive!==undefined) {
+        list.inactive = propertyActive ? undefined : entry;
+        this.#changed(type,list,before);
+      }
+      return;
+    }
     const entry:Registration = resource
       ? {listener:new WeakRef(listener),capture,once,passive,resistant,node,owner:new WeakRef(resource)}
       : {listener,capture,once,passive,resistant,node};
@@ -317,8 +347,8 @@ export class EventTarget {
     }
     list.add(entry);
     this.#listeners.set(type,list);
-    if (list.size===1) this.#change?.(type,true);
-    checkTargetLimit(this,type,list.size);
+    if (propertyActive===false) list.inactive = entry;
+    this.#changed(type,list,before);
   }
   removeEventListener(type:string,listener:Listener|null,opts:EventListenerOptions|boolean={}) {
     EventTarget.#checkThis(this);
@@ -327,6 +357,7 @@ export class EventTarget {
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const list=this.#listeners.get(type);
     if (!list) return;
+    const before = list.active;
     for(const r of list) if(live(r)===listener && r.capture===capture) {
       if(r.owner) {
         deadRegistry.unregister(r);
@@ -334,8 +365,9 @@ export class EventTarget {
         if(owner) keepAlive.get(owner)?.delete(r);
       }
       list.delete(r);
+      if (list.inactive === r) list.inactive = undefined;
     }
-    if (!list.size) this.#empty(type);
+    this.#changed(type,list,before);
   }
   dispatchEvent(event:Event) {
     EventTarget.#checkThis(this);
@@ -351,7 +383,7 @@ export class EventTarget {
       const list=this.#listeners.get(type);
       for(const r of [...list??[]]) {
         if (state.stopped && !r.resistant) continue;
-        if (!list?.has(r)) continue;
+        if (!list?.has(r) || list.inactive===r) continue;
         const callback=live(r);
         if(!callback)continue;
         if (r.once) this.removeEventListener(type,callback,r.capture);
