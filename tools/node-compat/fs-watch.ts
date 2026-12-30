@@ -186,7 +186,8 @@ export class FSWatcher extends EventEmitter {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
           else {
-            this.close();
+            if (this.#args[1]) this.close();
+            else this.#dispose();
             this.emit("error", error);
           }
         },
@@ -251,7 +252,7 @@ export class FSWatcher extends EventEmitter {
     if (this.#closed) return;
     this.#dispose();
     if (this.#args[1]) this.emit("close");
-    else queueMicrotask(() => this.emit("close"));
+    else process.nextTick(() => this.emit("close"));
   }
 }
 
@@ -314,12 +315,15 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
   watcher.once("close", () => { finished = true; wake?.(); });
   try {
     for (;;) {
-      if (signal?.aborted) throw abortError();
-      if (failed) throw failed.error;
       const change=queue.shift();
-      if (change) yield change;
-      else if (finished) return;
-      else await new Promise<void>(resolve=>{wake=resolve});
+      if (change) {
+        yield change;
+        continue;
+      }
+      if (failed) throw failed.error;
+      if (signal?.aborted) throw abortError();
+      if (finished) return;
+      await new Promise<void>(resolve=>{wake=resolve});
     }
   } finally {
     watcher.close();
