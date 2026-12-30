@@ -496,6 +496,44 @@ async function migrateLegacyHome(root, home) {
 // Keep one confirmed request per library, independent of the active article.
 // Recovery is read-only. Finding the expected bytes never proves authorship.
 const localRecovery = new WeakMap();
+const confirmedLocal = new WeakMap();
+
+// A second tab, a normal visit and a prior Files result cannot claim the
+// reminder. This navigation entry holds only an opaque reference. It never
+// authorizes reading a file, issuing a new save or resuming a remote request.
+function activityReminder() {
+  const entry = globalThis.navigation?.currentEntry?.key;
+  if (!entry || self !== top || !isSecureContext || !crypto.randomUUID) return;
+  let pending;
+  function discard() {
+    pending = undefined;
+    try {
+      const state = history.state;
+      if (state?.cavettoUnread?.entry === entry && Object.keys(state).length === 1) history.replaceState(null, "");
+    } catch { /* Presentation state is optional. */ }
+  }
+  try {
+    const prior = history.state?.cavettoUnread;
+    if (prior?.entry === entry) {
+      discard();
+      if (history.state === null && performance.getEntriesByType("navigation")[0]?.type === "reload") pending = prior;
+    }
+    // The site reloads BFCache restores. Retire this entry before that reload.
+    window.addEventListener("pageshow", event => { if (event.persisted) discard(); }, {capture:true});
+  } catch { return; }
+  return {
+    discard,
+    get pending() { return pending; },
+    remember(tag) {
+      try {
+        if (tag && history.state === null && navigation.currentEntry?.key === entry) {
+          history.replaceState({cavettoUnread:{entry, nonce:tag.nonce, generation:tag.generation}}, "");
+        }
+      } catch { /* No reminder when the browser declines a state change. */ }
+    },
+  };
+}
+
 async function lastSave(library, remote, recovery) {
   try {
     const record = await library.read(LAST_SAVE, null);
@@ -543,7 +581,19 @@ async function lastSave(library, remote, recovery) {
     if (actual?.byteLength === bytes && await digest(actual) === sha256) {
       if (recovery && (!recovery.current() || !sameJournal(await library.read(LAST_SAVE, null)) ||
           !await authorized() || !recovery.current())) return {status:"unknown"};
-      return {status:unconfirmed ? "recovered" : "saved", file, sha256, bytes};
+      const receipt = {status:unconfirmed ? "recovered" : "saved", file, sha256, bytes};
+      const tag = record.activity;
+      if (!unconfirmed && !Object.hasOwn(record, "webdav") && typeof tag?.nonce === "string" &&
+          Object.keys(tag).length === 2 &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(tag.nonce) &&
+          Number.isSafeInteger(tag.generation) && tag.generation >= 0) {
+        try {
+          if (JSON.stringify(await library.read(LAST_SAVE, null)) === JSON.stringify(record)) {
+            confirmedLocal.set(receipt, tag);
+          }
+        } catch { /* A reminder also needs an unchanged journal. */ }
+      }
+      return receipt;
     }
   } catch {
     // A missing file, unreadable record or storage error cannot prove success.
@@ -630,7 +680,15 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
       }
       if (!verify) {
         const journal = {...intent, result:transfer ? {status:result.status} : result};
+        if (!transfer && authority && recoveryScope?.reminders && result.status === "saved" &&
+            result.file === data.file && result.sha256 === data.sha256 && result.bytes === totalBytes &&
+            authority.scopeGuard()) {
+          try {
+            journal.activity = {nonce:crypto.randomUUID(), generation:recoveryScope.lease.rule.generation};
+          } catch { /* The optional reminder must not prevent saving the receipt. */ }
+        }
         await library.store(LAST_SAVE, journal);
+        if (journal.activity && authority.scopeGuard()) confirmedLocal.set(result, journal.activity);
         if (transfer) remote.restore(journal);
         // The backend entered read-back and the final unknown was journaled.
         // An intent alone cannot distinguish a conflict from a published copy.
@@ -2884,6 +2942,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // Dismissing a picker changes the Files result, but never starts a task.
   // Preserve the last admitted save separately, without its path or stop ID.
   let historySequence = 0;
+  const reminder = profile === "release" && resources.open && !boot.installation ? activityReminder() : null;
   const historyId = () => "h" + (++historySequence).toString(36).padStart(7, "0");
   let lastTask = receipt ? {id:historyId(), revision:1, phase:receipt.status, bytes:receipt.bytes} : null;
   const olderSaves = [];
@@ -2891,6 +2950,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function archiveLastTask() {
     // One session label follows the admitted task through progress, its
     // terminal outcome and archival. It is never a stop or storage handle.
+    reminder?.discard();
+    delete activityWatch.review;
     task.activityId = historyId();
     if (!lastTask) return;
     olderSaves.unshift(lastTask);
@@ -3591,7 +3652,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (task.result) {
       receipt = task.result;
       lastTask = {id:task.activityId, revision:snapshot.revision, phase:receipt.status, bytes:receipt.bytes};
-      if (activityWatch.selected === lastTask.id) activityWatch.updated = true;
+      if (activityWatch.selected === lastTask.id) {
+        activityWatch.updated = true;
+        if (section !== "activity") reminder?.remember(confirmedLocal.get(receipt));
+      }
       task = null;
       status = receipt.status === "saved" ? "Saved. Open Files for the receipt." :
         receipt.status === "recovered" ? "Content verified. Original save unconfirmed." :
@@ -3620,7 +3684,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     return lastTask ? [lastTask, ...older] : [];
   }
-  function followActivity(owner, events, request) {
+  function canFollowActivity(owner, events, request) {
     const event = events[0];
     const {id, revision} = request;
     if (owner !== 0 || !workspace || section !== "activity" || stopped(3) || events.length !== 1 ||
@@ -3632,10 +3696,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       activityWatch.error = true;
       return false;
     }
-    if (activityWatch.selected === id) return false;
-    // An already-visible terminal row counts as seen. Only a later
-    // completion of this exact task can raise the update notice.
-    activityWatch = {selected:id, updated:false, error:false};
+    return activityWatch.selected !== id;
+  }
+  function followActivity(owner, events, request) {
+    if (!canFollowActivity(owner, events, request)) return false;
+    const {id} = request;
+    // A terminal selection is already seen, except for an explicitly
+    // requested reminder of a completion missed on this same page.
+    reminder?.discard();
+    activityWatch = {selected:id, updated:activityWatch.review === id, error:false};
     return true;
   }
   function projection(mounted, shell, shellManifest, shellVm) {
@@ -4355,6 +4424,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (section === "apps" && next !== "apps") builtinAccess?.cancel();
     // A completion observed while away must survive until the next visit.
     if (section === "activity" && next !== section) {
+      if (activityWatch.updated) reminder?.discard();
+      delete activityWatch.review;
       activityWatch.updated = false;
       activityWatch.error = false;
     }
@@ -4397,10 +4468,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const current = await lastSave(library, null);
       if (receipt !== prior || task || picker || closed) return;
       if (current?.file === prior.file && current.sha256 === prior.sha256 &&
-          current.bytes === prior.bytes && current.status === prior.status) return;
+          current.bytes === prior.bytes && current.status === prior.status) return current;
     }
     receipt = {status:"unknown"};
     status = "Save result unknown. Check Files.";
+  }
+  async function canReviewUpdate(checked) {
+    const marker = reminder?.pending, tag = confirmedLocal.get(checked);
+    const row = lastTask, original = receipt;
+    const same = value => value?.nonce === marker.nonce && value?.generation === marker.generation;
+    if (!marker || !tag || !same(tag) || !same(confirmedLocal.get(original)) ||
+        row?.phase !== "saved" || !builtinAccess || activityWatch.selected || stopped(3) ||
+        !await builtinAccess.reviewSaveAllowed(tag.generation)) return false;
+    return !closed && !task && !picker && receipt === original && row === lastTask &&
+      reminder.pending === marker && marker.entry === globalThis.navigation?.currentEntry?.key;
   }
   async function reopenFiles() {
     // Cancelling a destination choice replaces the visible receipt, not the
@@ -4425,7 +4506,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const {action, id, edit, provider} = request;
     if (owner === 0 && workspace && action === "workspace" && sections.includes(request.section)) {
       if (picker) cancel();
-      if (request.section === "activity" || request.section === "home") await checkLocalCopy();
+      if (request.section === "activity" || request.section === "home") {
+        const checked = await checkLocalCopy();
+        if (request.section === "activity" && reminder?.pending) {
+          if (await canReviewUpdate(checked)) activityWatch.review = lastTask.id;
+          else { reminder.discard(); delete activityWatch.review; }
+        }
+      }
       changeSection(request.section);
       if (section === "home") active = 4;
     } else if (owner === 0 && action === "appearance") {
@@ -4661,6 +4748,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const preview = !offer.sourceLease && previewSaveScope();
       const recoveryScope = !transfer && (authority || preview) ? {
         sender:vms[2], receiver:vms[3], lease:offer.sourceLease, condition:authority?.condition, preview,
+        reminders:Boolean(reminder),
       } : null;
       task = startSave(library, FOLDERS[action], source, ++sequence, wake, remote, transfer, authority, recoveryScope);
       archiveLastTask();
@@ -5539,7 +5627,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       } catch {status="Could not confirm this Board request. Saved entries are unchanged.";return publish();}
     }
     if (action?.action === "follow_activity_task") {
-      if (followActivity(owner, events, action)) await checkLocalCopy();
+      const review = activityWatch.review !== undefined && activityWatch.review === action.id;
+      if (review && !canFollowActivity(owner, events, action)) return publish();
+      if (review && !await canReviewUpdate(await checkLocalCopy())) {
+        reminder?.discard();
+        delete activityWatch.review;
+        activityWatch.error = true;
+      } else if (followActivity(owner, events, action) && !review) await checkLocalCopy();
       return publish();
     }
     if (owner === 0 && action?.action === "switch_skin") {

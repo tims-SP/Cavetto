@@ -92,7 +92,7 @@ interface Projection {
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
   saveHistoryLimited?: boolean;
-  activityWatch?: { selected: string | null; updated: boolean; error: boolean } | null;
+  activityWatch?: { selected: string | null; updated: boolean; error: boolean; review?: string } | null;
   latestSave?: { status: string; bytes?: number } | null;
   revision: number;
   findRequest?: boolean;

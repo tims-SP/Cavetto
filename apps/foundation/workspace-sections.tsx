@@ -45,7 +45,7 @@ function SaveRow(props: {
   task: Task;
   filesAvailable: boolean;
   id?: string;
-  follow?: { target: string; select: (target: string) => void } | undefined;
+  follow?: { target: string; review: boolean; select: (target: string) => void } | undefined;
   selected?: boolean;
 }) {
   const size = () => {
@@ -77,7 +77,7 @@ function SaveRow(props: {
               if (follow?.target === target) follow.select(target);
             }}>
             {pending(props.task.phase) ? (props.selected ? "Following" : "Follow")
-              : (props.selected ? "Selected" : "Select")}
+              : (props.selected ? "Selected" : props.follow?.review ? "Review update" : "Select")}
           </Action>
         )}
       </Show>
@@ -206,7 +206,8 @@ function Activity(props: PaneProps & ActivityProps) {
   // their filter, page, provider or ordered task identities change.
   const pageTarget = createMemo(() => JSON.stringify([provider("files"), filesAvailable(), issues(), page(),
     tasks()?.map(task => [task.id, task.revision, task.phase])]));
-  const followTarget = (id: string) => pageTarget() + "/" + id;
+  const reviewUpdate = (id: string) => watch()?.review === id && unique().get(id)?.phase === "saved";
+  const followTarget = (id: string) => JSON.stringify([pageTarget(), id, reviewUpdate(id)]);
   const revealTarget = () => {
     const workspace = props.state.workspace;
     const task = selected();
@@ -331,7 +332,7 @@ function Activity(props: PaneProps & ActivityProps) {
             {task => (
               <SaveRow task={task} filesAvailable={filesAvailable()} selected={watch()?.selected === task.id}
                 follow={watch() && filesAvailable() && task.revision !== undefined && unique().get(task.id)
-                  ? { target: followTarget(task.id), select: target => follow(task, target) } : undefined} />
+                  ? { target: followTarget(task.id), review: reviewUpdate(task.id), select: target => follow(task, target) } : undefined} />
             )}
           </For>
           <Show when={pagination()} keyed>

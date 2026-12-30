@@ -277,6 +277,20 @@ export class BuiltinAccess {
       return this.resume(denials);
     } catch(error) {if (!this.closed && session === this.session) this.pause();throw error;}
   }
+  // An Activity reminder is a read-only comparison. Never acquire a new
+  // Files delegation or change the active policy on a failed lookup.
+  async reviewSaveAllowed(generation) {
+    try {
+      const binding=this.binding("save"), session=this.session, epoch=this.epochs.save;
+      const current=() => session === this.session && epoch === this.epochs.save &&
+        this.allowed("save") && this.doc.rules.save.generation === generation &&
+        this.matchesBinding("save",binding);
+      if (!binding || !current()) return false;
+      const stored=readBuiltinAccess(await this.store.read());
+      const denied=readBuiltinDenials(await this.store.readDenials());
+      return !denied.includes("save") && same(stored.rules.save,this.doc.rules.save) && current();
+    } catch {return false;}
+  }
   async capture(capability) {
     known(capability);
     if (this.paused || this.closed) throw Error("Built-in access paused");
