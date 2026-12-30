@@ -144,10 +144,9 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> boo
             return false;
         };
         let kind = NodeCategory::from_node(&parent.kind, &parent.name);
-        // Virtual rows are materialized separately from the view build.
-        // Portals also leave their declaring parent's layout constraints.
         if ancestors.len() >= 128
-            || matches!(kind, NodeCategory::VirtualList | NodeCategory::OverlayScope)
+            || (ancestors.is_empty()
+                && matches!(kind, NodeCategory::VirtualList | NodeCategory::OverlayScope))
         {
             return false;
         }
@@ -160,12 +159,27 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> boo
     let mut axes = [true; 2];
     let mut main = None;
     for (parent, kind) in ancestors.into_iter().rev() {
+        // Rune records keyed layout reads while building rows and portals.
+        // Only descendants can establish known axes again at either boundary.
+        if kind == NodeCategory::VirtualList {
+            if !crate::virtual_list::has_viewport(parent) {
+                return false;
+            }
+            axes = [false; 2];
+            main = Some(1); // Rows::child wraps each item in its own column.
+            continue;
+        }
         let (mut outer, _, _, _) = scene.parse_node_layout(parent, &mut Vec::new());
         if scene.root_id() == Some(parent.id) {
             outer.width.get_or_insert(LengthValue::Full);
             outer.height.get_or_insert(LengthValue::Full);
         }
-        axes = independent_axes(&outer, axes, main);
+        axes = if kind == NodeCategory::OverlayScope {
+            // The panel moves to the overlay target and acquires scroll constraints.
+            [false; 2]
+        } else {
+            independent_axes(&outer, axes, main)
+        };
         if kind == NodeCategory::Scroll || outer.overflow == Some(OverflowProp::Scroll) {
             axes[1] = false;
         }
