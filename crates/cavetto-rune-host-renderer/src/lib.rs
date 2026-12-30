@@ -533,7 +533,7 @@ pub fn frame_drawn_with_viewports(
     let mut snapshots = Vec::new();
     let mut effects = [state.filters.drawn(), 0, 0];
     let mut proxies = 0;
-    let mut list_updates = state.lists.pending_draws();
+    let mut list_updates = state.lists.pending_draws(&state.scene);
     for el in rt.elements() {
         if el.exiting || el.virtual_extent {
             continue;
