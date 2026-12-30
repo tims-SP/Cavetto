@@ -177,15 +177,17 @@ export class StatementSync {
     return values;
   }
 
+  #row(names: Rows["names"], row: Rows["rows"][number]) {
+    const values = row.map(value => decode(value, this.#large));
+    if (this.#arrays) return values;
+    const result: Record<string, unknown> = Object.create(null);
+    names.forEach((name, index) => { result[name] = values[index]; });
+    return result;
+  }
+
   #rows(method: string, args: Arguments) {
     const {names, rows} = this.#execute(method, this.#sql, this.#bindings(args)) as Rows;
-    return rows.map(row => {
-      const values = row.map(value => decode(value, this.#large));
-      if (this.#arrays) return values;
-      const result: Record<string, unknown> = Object.create(null);
-      names.forEach((name, index) => { result[name] = values[index]; });
-      return result;
-    });
+    return rows.map(row => this.#row(names, row));
   }
 
   get(...args: Arguments) { this.#check(); this.#revision++; return this.#rows("get", args)[0]; }
@@ -199,21 +201,24 @@ export class StatementSync {
       this.#access();
       if (this.#revision !== revision) throw invalid("iterator was invalidated", "ERR_INVALID_STATE");
     };
+    const bindings = this.#bindings(args);
+    check();
+    this.#last = bindings;
     let done = false;
-    let rows: ReturnType<StatementSync["all"]> | undefined;
+    let result: Rows | undefined;
     let index = 0;
     const end = () => {
       if (!done) check();
       done = true;
-      rows = undefined;
+      result = undefined;
       return {done:true as const, value:undefined};
     };
     const next = () => {
       if (done) return end();
       check();
-      rows ??= this.#rows("all", args);
-      if (index === rows.length) return end();
-      return {done:false as const, value:rows[index++]};
+      result ??= this.#execute("all", this.#sql, bindings) as Rows;
+      if (index === result.rows.length) return end();
+      return {done:false as const, value:this.#row(result.names, result.rows[index++]!)};
     };
     return {next, return:end, [Symbol.iterator]() {return this;}};
   }
