@@ -414,10 +414,10 @@ impl Scene {
                     _ if candidate.changes_text_context(mutation) => needs_diag_recompute = true,
                     Mutation::Attribute { id, key, .. } => {
                         // Ordinary typing updates a value and its acknowledgement.
-                        // Only the slider contract validates the value itself.
+                        // Only range roles validate the value itself.
                         if key != "inputEpoch"
                             && (key != "value"
-                                || candidate.nodes.get(id).is_some_and(|n| contract::is_slider(&n.attrs)))
+                                || candidate.nodes.get(id).is_some_and(|n| contract::validates_value(&n.attrs)))
                         {
                             changed_attrs.insert(*id);
                         }

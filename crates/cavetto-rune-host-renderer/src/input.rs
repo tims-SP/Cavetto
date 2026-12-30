@@ -26,8 +26,8 @@ pub(crate) use overlay::{overlay, overlay_root};
 
 use super::{node_key, RuneView};
 use cavetto_scene_mutation::contract::{
-    extract_public_id, parse_focus_props, parse_heading_level, parse_layout_and_visual, NodeCategory,
-    OverflowProp,
+    extract_public_id, parse_focus_props, parse_heading_level, parse_layout_and_visual,
+    parse_progress_value, NodeCategory, OverflowProp,
 };
 use cavetto_scene_mutation::{Scene, SceneNode};
 use rune::{Color, El};
@@ -299,12 +299,22 @@ pub(crate) fn toggle(node: &SceneNode) -> El {
 }
 
 fn accessible(node: &SceneNode, mut el: El) -> El {
+    let name = node.accessible_name().filter(|s| !s.is_empty());
     let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
         Some("heading") => {
             if let Some(level) = parse_heading_level(&node.attrs) {
                 el = el.level(level);
             }
             "heading"
+        }
+        Some("progressbar")
+            if category(node) == NodeCategory::Container
+                && name.as_ref().is_some_and(|s| !s.trim().is_empty()) =>
+        {
+            if let Some(value) = parse_progress_value(&node.attrs) {
+                el = el.range_value(value, 0., 100.);
+            }
+            "progressbar"
         }
         Some("paragraph") => "paragraph",
         Some("status") => "status",
@@ -350,7 +360,7 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
     if matches!(role, "tab" | "radio" | "option" | "gridcell") {
         el = el.focus_selected(flag(node, "selected") || flag(node, "checked"));
     }
-    if let Some(name) = node.accessible_name().filter(|s| !s.is_empty()) {
+    if let Some(name) = name {
         el = el.label(name.as_ref());
     }
     if let Some(description) = node.attrs.get("description").and_then(|v| v.as_str()) {

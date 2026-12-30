@@ -883,6 +883,14 @@ pub fn parse_slider_props(attrs: &Map<String, Value>) -> Result<SliderProps, &'s
     Ok(SliderProps { min, max, step, value })
 }
 
+/// A progress indicator reports a percentage. An absent value is indeterminate.
+pub fn parse_progress_value(attrs: &Map<String, Value>) -> Option<f64> {
+    if attrs.get("role")?.as_str()? != "progressbar" {
+        return None;
+    }
+    attrs.get("value")?.as_f64().filter(|v| (0.0..=100.0).contains(v))
+}
+
 /// An explicit heading level is semantic metadata, independent of font size.
 pub fn parse_heading_level(attrs: &Map<String, Value>) -> Option<u32> {
     if attrs.get("role")?.as_str()? != "heading" {
@@ -1190,8 +1198,8 @@ pub fn parse_layout_and_visual(
     parse_with_text_context(node_id, public_id, attrs, diagnostics, None)
 }
 
-pub(super) fn is_slider(attrs: &Map<String, Value>) -> bool {
-    attrs.get("role").is_some_and(|role| role == "slider")
+pub(super) fn validates_value(attrs: &Map<String, Value>) -> bool {
+    matches!(attrs.get("role").and_then(Value::as_str), Some("slider" | "progressbar"))
 }
 
 // Callers without a node retain the v0.1 unknown-property behavior. With a
@@ -1207,35 +1215,32 @@ pub(super) fn parse_with_text_context(
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
     let mut overlay: Option<OverlaySpec> = None;
-    let slider = is_slider(attrs);
-    if slider {
-        if let Err(explanation) = parse_slider_props(attrs) {
-            diagnostics.push(HostDiagnostic {
-                code: DiagnosticCode::InvalidPropertyType,
-                severity: DiagnosticSeverity::Warning,
-                scene_node_id: Some(node_id),
-                public_id: public_id.map(str::to_owned),
-                target: "slider".into(),
-                explanation: explanation.into(),
-            });
+    let role = attrs.get("role").and_then(Value::as_str);
+    let invalid = match role {
+        Some("slider") => parse_slider_props(attrs).err().map(|message| ("slider", message)),
+        Some("heading") if attrs.contains_key("aria-level") && parse_heading_level(attrs).is_none() => {
+            Some(("aria-level", "heading aria-level must be an integer from 1 to 6"))
         }
+        Some("progressbar") if attrs.contains_key("value") && parse_progress_value(attrs).is_none() => {
+            Some(("value", "progressbar value must be a number from 0 to 100"))
+        }
+        _ => None,
+    };
+    if let Some((target, explanation)) = invalid {
+        diagnostics.push(HostDiagnostic {
+            code: DiagnosticCode::InvalidPropertyType,
+            severity: DiagnosticSeverity::Warning,
+            scene_node_id: Some(node_id),
+            public_id: public_id.map(str::to_owned),
+            target: target.into(),
+            explanation: explanation.into(),
+        });
     }
 
     for (k, v) in attrs {
         match k.as_str() {
-            "min" | "max" | "step" if slider => {}
-            "aria-level" if attrs.get("role").is_some_and(|role| role == "heading") => {
-                if parse_heading_level(attrs).is_none() {
-                    diagnostics.push(HostDiagnostic {
-                        code: DiagnosticCode::InvalidPropertyType,
-                        severity: DiagnosticSeverity::Warning,
-                        scene_node_id: Some(node_id),
-                        public_id: public_id.map(str::to_owned),
-                        target: k.clone(),
-                        explanation: "heading aria-level must be an integer from 1 to 6".into(),
-                    });
-                }
-            }
+            "min" | "max" | "step" if role == Some("slider") => {}
+            "aria-level" if role == Some("heading") => {}
             "selectable" if plain_text.is_some() => {
                 if !v.is_boolean() || plain_text == Some(false) {
                     let (code, message) = if v.is_boolean() {
