@@ -2750,7 +2750,7 @@ impl Workspace {
                 }
                 let files_sub = self.save_provider()?;
                 let active_id = active_id.clone();
-                if self.stop_active_save()? {
+                if self.request_save_stop()? {
                     self.status = "Cancelling…".into();
                 }
                 let Some(snap) = self.save_snapshot(&files_sub, &active_id)? else {
@@ -3344,6 +3344,10 @@ impl Workspace {
                 }
                 _ => false,
             });
+        }
+        #[cfg(target_os = "linux")]
+        if self.remote.waiting_for_writer(&task_id) {
+            return Ok(false);
         }
         let (_, rel_file) = self.active_task.take().unwrap();
         self.active_admission = None;

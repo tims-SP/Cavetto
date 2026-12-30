@@ -195,7 +195,16 @@ impl Workspace {
         }
     }
 
+    // Internal stops include revoked links and lost task ownership. Even
+    // after a user stop, they must retire its unpublished checkpoint.
     pub(crate) fn stop_active_save(&mut self) -> Result<bool, String> {
+        #[cfg(target_os = "linux")]
+        self.remote.retire_checkpoint();
+        self.request_save_stop()
+    }
+
+    // Files validates the user's exact task ID before requesting this stop.
+    pub(crate) fn request_save_stop(&mut self) -> Result<bool, String> {
         let (task, _) = self.active_task.as_ref().ok_or("no save task")?;
         let provider = &self.apps[&FILES].subject;
         let Some(positions) = &self.active_admission else {

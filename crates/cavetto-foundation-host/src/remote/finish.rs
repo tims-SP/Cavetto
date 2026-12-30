@@ -35,22 +35,30 @@ impl Workspace {
             return false;
         };
         self.remote.check = None;
-        let live = self.remote_live()
+        let same_owner = self.remote_live()
             && operation.owner.is_live()
             && self
                 .apps
                 .get(&FILES)
-                .is_some_and(|app| app.subject == operation.owner)
-            && operation.authorized.load(Ordering::Acquire);
-        let checkpoint = operation.checkpoint.get().filter(|record| {
-            live && matches!(
-                record.outcome,
-                journal::Outcome::Unknown | journal::Outcome::Saved
-            ) && self
-                .remote
-                .collection
-                .as_ref()
-                .is_some_and(|collection| collection.stamp() == record.collection)
+                .is_some_and(|app| app.subject == operation.owner);
+        let live = same_owner && operation.authorized.load(Ordering::Acquire);
+        let checkpoint = operation.checkpoint.as_ref().and_then(|slot| slot.get());
+        let checkpoint = checkpoint.filter(|record| {
+            // A user stop retires both HTTP requests. Only an interrupted
+            // create with a matching unknown journal may offer a fresh GET.
+            let interrupted = same_owner
+                && matches!(status, Status::Failed(SaveError::UnknownOutcome))
+                && record.outcome == journal::Outcome::Unknown;
+            (live || interrupted)
+                && matches!(
+                    record.outcome,
+                    journal::Outcome::Unknown | journal::Outcome::Saved
+                )
+                && self
+                    .remote
+                    .collection
+                    .as_ref()
+                    .is_some_and(|collection| collection.stamp() == record.collection)
                 && !matches!(
                     status,
                     Status::Failed(SaveError::Conflict) | Status::Cancelled

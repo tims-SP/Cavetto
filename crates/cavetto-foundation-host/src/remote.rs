@@ -84,7 +84,7 @@ struct Operation {
     create: Arc<ConfirmedHttpCreate>,
     readback: Arc<ConfirmedHttpReadback>,
     authorized: Arc<AtomicBool>,
-    checkpoint: Arc<OnceLock<journal::Record>>,
+    checkpoint: Option<Arc<OnceLock<journal::Record>>>,
 }
 
 struct Check {
@@ -97,7 +97,8 @@ struct Verification {
     owner: Subject,
     record: journal::Record,
     read: Arc<ConfirmedHttpReadback>,
-    result: std::sync::mpsc::Receiver<bool>,
+    result: std::sync::mpsc::Receiver<(bool, std::time::Instant)>,
+    completed: Option<(bool, std::time::Instant)>,
 }
 
 impl Remote {
@@ -149,7 +150,25 @@ impl Remote {
         self.operation.as_ref().is_some_and(|op| &op.id == id)
     }
 
+    // Core publishes a terminal snapshot before dropping the writer.
+    // Only the provider and this operation own the slot. Wait for exclusive
+    // ownership on the ordinary idle poll, without opening the journal.
+    pub(crate) fn waiting_for_writer(&mut self, id: &TaskId) -> bool {
+        self.operation
+            .as_mut()
+            .filter(|op| &op.id == id)
+            .and_then(|op| op.checkpoint.as_mut())
+            .is_some_and(|slot| slot.get().is_some() && Arc::get_mut(slot).is_none())
+    }
+
+    pub(crate) fn retire_checkpoint(&mut self) {
+        if let Some(operation) = &mut self.operation {
+            operation.checkpoint = None;
+        }
+    }
+
     pub(crate) fn cancel_io(&mut self) {
+        self.retire_checkpoint();
         self.allowed = false;
         self.begin_picker();
         if let Some(operation) = &self.operation {

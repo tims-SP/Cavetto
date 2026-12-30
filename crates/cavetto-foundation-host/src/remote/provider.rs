@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(super) struct Provider {
     pub(super) caller: Subject,
@@ -35,6 +35,8 @@ pub(super) struct Provider {
     pub(super) bytes: usize,
     pub(super) journal: Option<Journal>,
     pub(super) created: bool,
+    // Dropped after journal, so the host sees exclusive ownership only
+    // once the provider's private writer lease has been released.
     pub(super) checkpoint: Arc<OnceLock<Record>>,
 }
 

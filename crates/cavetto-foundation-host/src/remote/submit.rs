@@ -121,7 +121,7 @@ impl Workspace {
         self.remote.operation = Some(Operation {
             id: task_id.clone(),
             owner: pending.owner.clone(),
-            checkpoint,
+            checkpoint: Some(checkpoint),
             create,
             readback,
             authorized,

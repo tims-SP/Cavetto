@@ -77,7 +77,7 @@ fn same_file(left: &File, right: &File) -> io::Result<bool> {
     Ok(a.dev() == b.dev() && a.ino() == b.ino() && a.nlink() == 1 && b.nlink() == 1)
 }
 
-struct Lease {
+pub(super) struct Lease {
     directory: File,
     lock: File,
 }
@@ -95,7 +95,7 @@ fn check_lease(root: &Path, lease: &Lease) -> io::Result<()> {
     Ok(())
 }
 
-fn acquire(root: &Path) -> io::Result<Lease> {
+pub(super) fn acquire(root: &Path) -> io::Result<Lease> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -277,18 +277,27 @@ pub(super) fn latest(root: &Path, collection: &str) -> Option<Record> {
         return None;
     }
     let lease = acquire(root).ok()?;
+    latest_locked(root, collection, &lease)
+}
+
+fn latest_locked(root: &Path, collection: &str, lease: &Lease) -> Option<Record> {
     let (intent, file) = read_intent(&root.join(INDEX)).ok()??;
     if intent.collection != collection
         || matches!(intent.outcome, Outcome::Conflict | Outcome::Cancelled)
     {
         return None;
     }
-    check_lease(root, &lease).ok()?;
+    check_lease(root, lease).ok()?;
     Some(Record::new(intent, Arc::new(file)))
 }
 
-pub(super) fn is_current(root: &Path, record: &Record) -> bool {
-    let Some(current) = latest(root, &record.collection) else {
+pub(super) fn is_current(root: &Path, record: &Record) -> io::Result<bool> {
+    let lease = acquire(root)?;
+    Ok(matches_locked(root, record, &lease))
+}
+
+pub(super) fn matches_locked(root: &Path, record: &Record, lease: &Lease) -> bool {
+    let Some(current) = latest_locked(root, &record.collection, lease) else {
         return false;
     };
     current.sha256 == record.sha256

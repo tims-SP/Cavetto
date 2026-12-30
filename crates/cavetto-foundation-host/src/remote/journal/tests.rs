@@ -54,19 +54,30 @@ fn identical_terminal_replacement_invalidates_old_record() {
     let record = journal.record().unwrap();
     assert_eq!(record.outcome, Outcome::Unknown);
     assert!(!journal.is_current());
+    assert_eq!(
+        is_current(root, &record).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
     drop(journal);
-    assert!(is_current(root, &record));
+    let verifying = acquire(root).unwrap();
+    assert!(matches_locked(root, &record, &verifying));
+    assert_eq!(
+        is_current(root, &record).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    drop(verifying);
+    assert!(is_current(root, &record).unwrap());
     assert!(latest(root, &other).is_none());
     let path = root.join(INDEX);
     let data = fs::read(&path).unwrap();
     fs::rename(&path, root.join("previous")).unwrap();
     storage::write_private(&path, &data).unwrap();
-    assert!(!is_current(root, &record));
+    assert!(!is_current(root, &record).unwrap());
     let fresh = latest(root, &stamp).unwrap();
     assert_eq!(fresh.outcome, record.outcome);
     assert_eq!(fresh.sha256, record.sha256);
     assert_eq!(fresh.bytes, record.bytes);
-    assert!(is_current(root, &fresh));
+    assert!(is_current(root, &fresh).unwrap());
 }
 
 #[test]
@@ -93,7 +104,7 @@ fn terminal_commit_failure_cannot_be_replayed() {
     drop(journal);
     let pending = latest(root, &stamp).unwrap();
     assert_eq!(pending.outcome, Outcome::Pending);
-    assert!(is_current(root, &pending));
+    assert!(is_current(root, &pending).unwrap());
     assert_eq!(fs::read(path).unwrap(), data);
 }
 
@@ -118,7 +129,7 @@ fn excluded_terminal_outcomes_cannot_be_reopened() {
         assert_eq!(journal.record().unwrap().outcome, outcome);
         drop(journal);
         assert!(latest(root, &stamp).is_none());
-        assert!(!is_current(root, &record));
+        assert!(!is_current(root, &record).unwrap());
     }
 }
 
@@ -144,7 +155,7 @@ fn saved_requires_the_original_length_and_digest() {
         assert_eq!(record.outcome, outcome);
         assert!(!journal.is_current());
         drop(journal);
-        assert!(is_current(root, &record));
+        assert!(is_current(root, &record).unwrap());
         assert_eq!(latest(root, &stamp).unwrap().outcome, outcome);
     }
 }

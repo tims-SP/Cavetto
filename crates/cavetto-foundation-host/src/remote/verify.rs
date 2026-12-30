@@ -23,17 +23,31 @@ impl Workspace {
                 .is_some_and(|collection| collection.stamp() == record.collection)
     }
 
-    fn remote_check_current(&self, owner: &Subject, record: &journal::Record) -> bool {
-        self.remote_check_active(owner, record)
-            && self
-                .core
-                .data_dir(owner)
-                .is_ok_and(|root| journal::is_current(&root, record))
-    }
-
     pub(super) fn verify_remote(&mut self, runtime: &mut Runtime) -> Result<(), String> {
-        let Check { owner, record, .. } = self.remote.check.take().ok_or(DENIED)?;
-        if self.remote.verification.is_some() || !self.remote_check_current(&owner, &record) {
+        let check = self.remote.check.as_ref().ok_or(DENIED)?;
+        let owner = check.owner.clone();
+        let record = check.record.clone();
+        if self.remote.verification.is_some() || !self.remote_check_active(&owner, &record) {
+            return Err(DENIED.into());
+        }
+        let root = self.core.data_dir(&owner).map_err(|_| DENIED)?;
+        // Never spend a click on a busy journal or queue a delayed GET.
+        // Renew only the same offer for a new gesture, but retire a replaced file.
+        let lease = match journal::acquire(&root) {
+            Ok(lease) => lease,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                let id = self.remote.next_id()?;
+                self.remote.check = Some(Check { id, owner, record });
+                self.remote.notice = Some("Files is busy. Choose Check remote copy again.".into());
+                return Ok(());
+            }
+            Err(_) => {
+                self.remote.check = None;
+                return Err(DENIED.into());
+            }
+        };
+        if !journal::matches_locked(&root, &record, &lease) {
+            self.remote.check = None;
             return Err(DENIED.into());
         }
         let target = self.apps.get(&FILES).ok_or(DENIED)?.target;
@@ -49,10 +63,13 @@ impl Workspace {
             .core
             .review_http_readback(&owner, &resource)
             .map_err(|_| DENIED)?;
-        if review.resource() != resource.as_str() || !self.remote_check_current(&owner, &record) {
+        if review.resource() != resource.as_str()
+            || !self.remote_check_active(&owner, &record)
+            || !journal::matches_locked(&root, &record, &lease)
+        {
+            self.remote.check = None;
             return Err(DENIED.into());
         }
-        let root = self.core.data_dir(&owner).map_err(|_| DENIED)?.to_owned();
         let read = Arc::new(review.confirm().map_err(|_| DENIED)?);
         let request = Arc::clone(&read);
         let expected = record.clone();
@@ -64,7 +81,7 @@ impl Workspace {
             .spawn(move || {
                 let matched = worker_owner.is_live()
                     && request.check_authority().is_ok()
-                    && journal::is_current(&root, &expected)
+                    && journal::matches_locked(&root, &expected, &lease)
                     && request.execute().is_ok_and(|response| {
                         response.status == success_status
                             && !response.truncated
@@ -74,25 +91,29 @@ impl Workspace {
                     })
                     && worker_owner.is_live()
                     && request.check_authority().is_ok();
-                let _ = sender.send(matched);
+                // The receiver independently reacquires before presenting a result.
+                drop(lease);
+                let _ = sender.send((matched, std::time::Instant::now()));
             });
         if worker.is_err() {
             let _ = read.cancel();
             return Err(DENIED.into());
         }
+        self.remote.check = None;
         self.remote.receipt = None;
         self.remote.verification = Some(Verification {
             owner,
             record,
             read,
             result,
+            completed: None,
         });
         self.remote.notice = Some("Checking the current remote content.".into());
         Ok(())
     }
 
     pub(crate) fn poll_remote_check(&mut self) -> bool {
-        let Some(verification) = self.remote.verification.take() else {
+        let Some(mut verification) = self.remote.verification.take() else {
             return false;
         };
         if !self.remote_check_active(&verification.owner, &verification.record)
@@ -103,20 +124,46 @@ impl Workspace {
             self.remote.receipt = None;
             return true;
         }
-        let matched = match verification.result.try_recv() {
-            Ok(matched) => matched,
-            Err(mpsc::TryRecvError::Empty) => {
-                self.remote.verification = Some(verification);
-                return false;
-            }
-            Err(mpsc::TryRecvError::Disconnected) => false,
+        let (matched, finished) = match verification.completed.take() {
+            Some(result) => result,
+            None => match verification.result.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => {
+                    self.remote.verification = Some(verification);
+                    return false;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => (false, std::time::Instant::now()),
+            },
         };
-        let current = self.remote_check_current(&verification.owner, &verification.record)
+        // Never retain a writer lease across UI turns. Only repeat the
+        // local identity check, and never publish a result after a long pause.
+        let current = self
+            .core
+            .data_dir(&verification.owner)
+            .ok()
+            .map(|root| journal::is_current(&root, &verification.record));
+        let busy = matches!(&current, Some(Err(e)) if e.kind() == std::io::ErrorKind::WouldBlock);
+        let active = self.remote_check_active(&verification.owner, &verification.record)
             && verification.read.check_authority().is_ok();
+        let expired = finished.elapsed() >= provider::REQUEST_TIMEOUT;
+        if active && busy && !expired {
+            verification.completed = Some((matched, finished));
+            self.remote.verification = Some(verification);
+            return false;
+        }
         let _ = verification.read.cancel();
         self.remote.receipt = None;
-        if !current {
+        if !active || (!busy && !matches!(current, Some(Ok(true)))) {
             self.remote.notice = None;
+        } else if expired {
+            self.remote.notice = Some("Check expired. Choose Check remote copy again.".into());
+            if let Ok(id) = self.remote.next_id() {
+                self.remote.check = Some(Check {
+                    id,
+                    owner: verification.owner,
+                    record: verification.record,
+                });
+            }
         } else if matched {
             self.remote.receipt = Some(json!({
                 "status": "recovered",
