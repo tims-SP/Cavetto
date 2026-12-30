@@ -260,8 +260,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        this.#retryClose=undefined;
        return this.#closePromise=this.#release(fd);
      }
-     if(this.#closePromise)return this.#closePromise;
      if(this.#fd<0)return Promise.resolve();
+     if(this.#closePromise)return this.#closePromise;
      if(!this.#managed)collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
