@@ -21,6 +21,11 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use tempfile::NamedTempFile;
 
+#[cfg(target_os = "linux")]
+mod home_review;
+#[cfg(target_os = "linux")]
+pub use home_review::{HomeText, HomeTextReview};
+
 pub const HOST_DIRECTORY_SYNC_SUPPORTED: bool = false;
 pub const HOST_DIRECTORY_SYNC_NOTE: &str =
     "UNSUPPORTED_CAPABILITY: host-directory sync is deferred to avoid duplicate copies and stale references";
