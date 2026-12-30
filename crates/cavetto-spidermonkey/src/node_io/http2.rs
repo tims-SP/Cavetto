@@ -58,8 +58,8 @@ async fn fetch(
     mut peer_settings: watch::Receiver<bool>,
     request: Value,
     deferred: Option<oneshot::Receiver<Value>>,
-    emitter: Emitter,
-    socket: u64,
+    (emitter, socket): (Emitter, u64),
+    opened: &mut Option<h2::SendStream<Bytes>>,
 ) -> Result<Value> {
     let request_id = request["id"].clone();
     let method = request["method"].as_str().context("missing method")?;
@@ -115,7 +115,11 @@ async fn fetch(
         .filter_map(|s| s.as_str().map(str::to_owned))
         .collect::<Vec<_>>();
     let headers = head.headers().clone();
-    let (mut response, mut output) = ready.send_request(head, end)?;
+    let (mut response, output) = ready.send_request(head, end)?;
+    // Keep the actual h2 stream alive in the request actor across all
+    // response awaits. Dropping the last handle first would send CANCEL
+    // and lose the caller's explicit RST_STREAM reason.
+    let output = opened.insert(output);
     let stream_id = output.stream_id().as_u32();
     marks.send(stream_id, &order, &headers, true);
     let promises = response.push_promises();
@@ -142,9 +146,9 @@ async fn fetch(
             let send = async {
                 if let Some(body) = deferred {
                     let message = body.await?;
-                    upload(&mut output, &message).await
+                    upload(output, &message).await
                 } else {
-                    upload(&mut output, &request).await
+                    upload(output, &request).await
                 }
             };
             tokio::pin!(send);
@@ -380,7 +384,7 @@ pub(super) async fn drive(
     emitter.send(Event::Connected(socket, json!({"alpnProtocol":"h2"}), None));
     let mut active = FuturesUnordered::new();
     let mut uploads = HashMap::<u64, oneshot::Sender<Value>>::new();
-    let mut cancellations = HashMap::<u64, oneshot::Sender<()>>::new();
+    let mut cancellations = HashMap::<u64, oneshot::Sender<Reason>>::new();
     // A clean GOAWAY can finish the connection before the per-stream
     // tasks publish their already received response frames. Drain those
     // tasks before Resource::drop announces the transport close.
@@ -418,7 +422,11 @@ pub(super) async fn drive(
                     let id = request["id"].as_u64().context("missing stream id")?;
                     if request["cancel"] == true {
                         if let Some(stop) = cancellations.remove(&id) {
-                            let _ = stop.send(());
+                            let reason = request["rstCode"].as_u64()
+                                .and_then(|n| u32::try_from(n).ok())
+                                .map(Reason::from)
+                                .unwrap_or(Reason::CANCEL);
+                            let _ = stop.send(reason);
                         }
                     } else if let Some(tx) = uploads.remove(&id) {
                         let _ = tx.send(request);
@@ -438,18 +446,31 @@ pub(super) async fn drive(
                     let marks = marks.clone();
                     let emitter = emitter.clone();
                     active.push(async move {
-                        let exchange = tokio::time::timeout(Duration::from_secs(15),
-                            fetch(marks, sender, peer_settings, request, deferred, emitter, socket));
-                        // A local abort cancels every kind of admitted
-                        // request, including a response stalled on body data.
-                        let value = tokio::select! {
-                            biased;
-                            _ = stop => json!({"trailers":null}),
-                            response = exchange => match response {
-                                Ok(Ok(value)) => value,
-                                Ok(Err(error)) => stream_error(error),
-                                Err(_) => json!({"error":"HTTP/2 request timed out"}),
-                            },
+                        let mut opened = None;
+                        let result = {
+                            let exchange = tokio::time::timeout(Duration::from_secs(15),
+                                fetch(marks, sender, peer_settings, request, deferred,
+                                    (emitter, socket), &mut opened));
+                            tokio::select! {
+                                biased;
+                                reason = stop => Err(reason.unwrap_or(Reason::CANCEL)),
+                                response = exchange => Ok(match response {
+                                    Ok(Ok(value)) => value,
+                                    Ok(Err(error)) => stream_error(error),
+                                    Err(_) => json!({"error":"HTTP/2 request timed out"}),
+                                }),
+                            }
+                        };
+                        let value = match result {
+                            Err(reason) => {
+                                // Cancelling before SETTINGS / sender readiness
+                                // simply drops the future. No stream exists yet.
+                                if let Some(mut stream) = opened {
+                                    stream.send_reset(reason);
+                                }
+                                json!({"trailers":null})
+                            }
+                            Ok(value) => value,
                         };
                         (id,value,permit)
                     });
