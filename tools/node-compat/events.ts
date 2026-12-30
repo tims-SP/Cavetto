@@ -159,7 +159,18 @@ function privateQueue<T>(
     if (closed) return;
     closed = true;
     paused = false;
-    for (const remove of off) remove();
+    let cleanupFailed = false;
+    let cleanupError: unknown;
+    for (const remove of off.splice(0)) {
+      try {
+        remove();
+      } catch (error) {
+        if (!cleanupFailed) {
+          cleanupFailed = true;
+          cleanupError = error;
+        }
+      }
+    }
     if (reason.length) {
       // A pending next() rejects even when the error payload is undefined.
       const next = waiters.shift();
@@ -167,25 +178,61 @@ function privateQueue<T>(
       else failure = reason[0];
     }
     for (const waiter of waiters.splice(0)) waiter.resolve(done);
+    if (cleanupFailed) throw cleanupError;
   }
-  off.push(listen(target, name, (...args) => {
-    const next = waiters.shift();
-    if (next) next.resolve({done: false, value: mapper(args)});
-    else {
-      queue.push(mapper(args));
-      if (!paused && queue.length > high) {
-        paused = true;
-        (target as Emitter & {pause(): void}).pause();
+  function track(remove: () => void) {
+    if (closed) remove();
+    else off.push(remove);
+  }
+  function register(event: Name, callback: Listener) {
+    if (closed) return;
+    let remove: () => void;
+    try {
+      remove = listen(target, event, callback);
+    } catch (error) {
+      try {
+        if (isEmitter(target)) target.removeListener(event, callback);
+        else if (typeof event === "string") target.removeEventListener(event, callback);
+      } catch {
+        // Preserve the registration error even if removal throws.
       }
+      throw error;
     }
-  }));
-  if (name !== "error" && isEmitter(target)) off.push(listen(target, "error", error => finish(error)));
-  for (const event of close) off.push(listen(target, event, () => finish()));
-  if (signal && !closed) {
-    // newListener can abort during registration. addAbortListener also
-    // delivers that cancellation if the signal has already transitioned.
-    const subscription = addAbortListener(signal, () => finish(abortError(signal)));
-    off.push(() => subscription[Symbol.dispose]());
+    track(remove);
+  }
+  try {
+    register(name, (...args) => {
+      if (closed) return;
+      const value = mapper(args);
+      if (closed) return;
+      const next = waiters.shift();
+      if (next) next.resolve({done: false, value});
+      else {
+        queue.push(value);
+        if (!paused && queue.length > high) {
+          paused = true;
+          (target as Emitter & {pause(): void}).pause();
+        }
+      }
+    });
+    if (!closed && name !== "error" && isEmitter(target)) register("error", error => finish(error));
+    for (const event of close) {
+      if (closed) break;
+      register(event, () => finish());
+    }
+    if (signal && !closed) {
+      // newListener can abort during registration. addAbortListener also
+      // delivers that cancellation if the signal has already transitioned.
+      const subscription = addAbortListener(signal, () => finish(abortError(signal)));
+      track(() => subscription[Symbol.dispose]());
+    }
+  } catch (error) {
+    try {
+      finish();
+    } catch {
+      // Preserve the original failure after attempting all remaining removals.
+    }
+    throw error;
   }
   const iterator: AsyncIterableIterator<T> = {
     [Symbol.asyncIterator]() { return this; },
