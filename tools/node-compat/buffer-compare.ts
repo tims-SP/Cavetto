@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {compareSourceBytes, isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
+import {isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
@@ -39,7 +39,7 @@ function compareBytes(
   sourceStart: number = 0,
   sourceEnd: number = Infinity
 ): number {
-  const a = compareSourceBytes(source);
+  const a = rawBytes(source);
   const b = rawBytes(target);
   const aEnd = Math.min(sourceEnd, a.length);
   const bEnd = Math.min(targetEnd, b.length);
@@ -99,14 +99,16 @@ function copy(this: Uint8Array, target:unknown, targetStart?:number, sourceStart
   const count = Math.min(end - from, len - from, target.byteLength - to);
   if (count <= 0) return 0;
   // A full copy to a byte array uses element conversion, partial copies use raw bytes.
-  if (from === 0 && count === len && target instanceof Uint8Array) {
+  if (from === 0 && count === len && isByteArray(target)) {
     Uint8Array.prototype.set.call(target, this, to);
     return len;
   }
-  const src = new Uint8Array(this.buffer, this.byteOffset + from, count);
-  const dst = new Uint8Array(target.buffer, target.byteOffset + to, count);
-  Uint8Array.prototype.set.call(dst, src, 0);
-  return count;
+  const src = rawBytes(this);
+  const dst = rawBytes(target);
+  const available = Math.min(count, src.length - from, dst.length - to);
+  if (available <= 0) return 0;
+  Uint8Array.prototype.set.call(dst, new Uint8Array(src.buffer, src.byteOffset + from, available), to);
+  return available;
 }
 
 export function installBufferCompare(Buffer: typeof import("node:buffer").Buffer) {

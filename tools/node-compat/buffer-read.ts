@@ -124,7 +124,16 @@ export function isByteArray(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayTag.call(value) === "Uint8Array";
 }
 
-export function rawBytes(value: Uint8Array): Uint8Array {
+const dataViewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
+const dataViewByteOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset")!.get!;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")!.get!;
+
+// Native byte operations see the view's slots, even when own properties
+// shadow the backing store or move its apparent offset outside a subview.
+export function rawBytes(value: ArrayBufferView): Uint8Array {
+  if (typedArrayTag.call(value) === undefined) {
+    return new Uint8Array(dataViewBuffer.call(value), dataViewByteOffset.call(value), dataViewByteLength.call(value));
+  }
   const buffer: ArrayBufferLike = typedArrayBuffer.call(value);
   const byteOffset: number = typedArrayByteOffset.call(value);
   const byteLength: number = typedArrayByteLength.call(value);
@@ -132,18 +141,8 @@ export function rawBytes(value: Uint8Array): Uint8Array {
   return new Uint8Array(buffer, byteOffset, byteLength);
 }
 
-export function compareSourceBytes(value: Uint8Array): Uint8Array {
-  if (ArrayBuffer.isView(value) && typedArrayTag.call(value) === undefined) return bytesOf(value);
-  return rawBytes(value);
-}
-
 function bytesOf(value: unknown): Uint8Array {
-  if (isByteArray(value)) return rawBytes(value);
-  if (ArrayBuffer.isView(value)) {
-    const {buffer, byteOffset, byteLength} = value;
-    if (byteLength === 0) return new Uint8Array(0);
-    return new Uint8Array(buffer, byteOffset, byteLength);
-  }
+  if (ArrayBuffer.isView(value)) return rawBytes(value);
   if (value instanceof Uint8Array) throw invalidArgType("this", value);
   return new Uint8Array(0);
 }

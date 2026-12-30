@@ -10,10 +10,6 @@ function invalidBuffer(value: unknown): never {
   throw Object.assign(new TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received ' + received(value)), {code:"ERR_INVALID_ARG_TYPE"});
 }
 
-function viewBytes(value: Uint8Array): Uint8Array {
-  return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-}
-
 const protoIndexOf = Uint8Array.prototype.indexOf;
 const protoLastIndexOf = Uint8Array.prototype.lastIndexOf;
 
@@ -53,7 +49,7 @@ export function installBufferSearch(Buffer: typeof import("node:buffer").Buffer)
       enc = offset;
       offset = undefined;
     }
-    const buf = viewBytes(this);
+    const buf = rawBytes(this);
     const size = buf.length;
     let searchEnd = coerceEnd(end, size);
     const encodingArg = typeof enc === "string" && isEncoding(enc) ? enc as BufferEncoding : undefined;
