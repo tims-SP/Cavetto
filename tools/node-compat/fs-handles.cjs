@@ -177,6 +177,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        if (value.#fd < 0 || value.#pending > 0 || value.#closePromise !== undefined || activeFileStream(value) || attached.has(value)) return -1;
        return value.#fd;
      },
+     // Worker readFile may fill a caller's buffer exactly. Probe the
+     // current offset without consuming a byte on a too-small destination.
+     probe(value) {
+       return value.#run('read',async fd=>{
+         const at=Number(await call('seek',fd,['0',1]));
+         return (await call('read',fd,[1,pos(at)])).length>0;
+       });
+     },
      move(value) {
        const moved = new FileHandle(value.#fd,value.#managed?managed:undefined);
        collectedFiles.unregister(value);
