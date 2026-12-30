@@ -7,6 +7,7 @@ import {channel} from "./diagnostics.ts";
 import {EventEmitter} from "node:events";
 
 import type {CpuReply,Request} from "./thread-services.ts";
+import type {DescendantRequest} from "./thread-replies.ts";
 import type {Returned} from "./thread-net-protocol.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 const workerThreadsChannel = channel("worker_threads");
@@ -120,7 +121,7 @@ export class Worker extends EventEmitter {
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "port") return this.#ports.deliver(value);
       if (kind === "service") {
-        const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure;
+        const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure|DescendantRequest;
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
         if (frame.kind === "ports") {
           const {message} = this.#ports.accept(frame);
