@@ -1,5 +1,12 @@
 import {TimerDeadlines} from "./timer-deadlines.ts";
-import {AsyncResource} from "./async-hooks.cjs";
+// Isolated child threads do not install the main realm's async context
+// provider. The schedule, independent of any AsyncResource, owns liveness.
+declare const __CAVETTO_CHILD__: boolean;
+type ResourceClass = typeof import("./async-hooks.cjs").AsyncResource;
+const AsyncResource: ResourceClass | undefined =
+  typeof __CAVETTO_CHILD__ !== "undefined" && __CAVETTO_CHILD__
+    ? undefined : require("./async-hooks.cjs").AsyncResource;
+const apply = Reflect.apply;
 
 export type TimerOperation = "timer" | "immediate" | "clear" | "timer_ref";
 type Control = {
@@ -41,7 +48,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     #schedule = this.#id;
     #referenced = true;
     #closed = false;
-    #resource: InstanceType<typeof AsyncResource> | undefined;
+    #resource: InstanceType<ResourceClass> | undefined;
     readonly #callback: Callback;
     readonly #args: unknown[];
     #delay: number;
@@ -69,9 +76,9 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
         ? rpc("immediate", id)
         : rpc("timer", id, this.#delay, this.#repeat);
       if (!admitted) throw Object.assign(new Error("timer budget exceeded"), {code: "ENOBUFS"});
-      let resource: InstanceType<typeof AsyncResource>;
+      let resource: InstanceType<ResourceClass> | undefined;
       try {
-        resource = new AsyncResource(this.#immediate ? "Immediate" : "Timeout");
+        if (AsyncResource) resource = new AsyncResource(this.#immediate ? "Immediate" : "Timeout");
       } catch (error) {
         rpc("clear", id);
         throw error;
@@ -80,7 +87,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
       // Only publish the resource if this schedule still owns the handle.
       if (this.#closed || this.#schedule !== id) {
         rpc("clear", id);
-        resource.emitDestroy();
+        resource?.emitDestroy();
         return;
       }
       this.#resource = resource;
@@ -127,17 +134,18 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
 
     *#fire() {
       const resource = this.#resource;
-      if (!resource) return;
+      if (!schedules.has(this.#schedule)) return;
       if (!this.#repeat) {
         this.#remove();
         if (!this.#immediate) firing.set(this.#id, this);
       }
       try {
-        resource.runInAsyncScope(this.#callback, this, ...this.#args);
+        if (resource) resource.runInAsyncScope(this.#callback, this, ...this.#args);
+        else apply(this.#callback, this, this.#args);
       } finally {
         firing.delete(this.#id);
-        if (!this.#repeat) resource.emitDestroy();
-        if (!this.#repeat && !this.#immediate && !this.#closed && !this.#resource && typeof this._repeat === "number" && this._repeat > 0) {
+        if (!this.#repeat) resource?.emitDestroy();
+        if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule) && typeof this._repeat === "number" && this._repeat > 0) {
           this.#duration = coerceDelay(this._repeat);
           this.#delay = Math.trunc(this.#duration);
           this.#repeat = true;
@@ -149,14 +157,14 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
     }
 
     #reference(value: boolean) {
-      if (this.#resource && this.#referenced !== value) rpc("timer_ref", this.#schedule, value);
+      if (schedules.has(this.#schedule) && this.#referenced !== value) rpc("timer_ref", this.#schedule, value);
       this.#referenced = value;
       return this;
     }
     ref() { return this.#reference(true); }
     unref() { return this instanceof Handle ? this.#reference(false) : this; }
     get _idleTimeout() { return this.#duration; }
-    get _destroyed() { return this.#closed || (!this.#resource && !firing.has(this.#id)); }
+    get _destroyed() { return this.#closed || (!schedules.has(this.#schedule) && !firing.has(this.#id)); }
     hasRef() { return this.#referenced; }
     activeName() {
       if (!this.#referenced || this.#closed) return undefined;
@@ -175,15 +183,15 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
 
     #cancel() {
       const resource = this.#resource;
-      if (resource) {
+      if (schedules.has(this.#schedule)) {
         this.#remove();
         rpc("clear", this.#schedule);
-        resource.emitDestroy();
+        resource?.emitDestroy();
       }
     }
 
     close() {
-      const reset = !this.#immediate && !this.#closed && (!!this.#resource || firing.has(this.#id));
+      const reset = !this.#immediate && !this.#closed && (schedules.has(this.#schedule) || firing.has(this.#id));
       this.#closed = true;
       this.#cancel();
       if (reset) this.#duration = -1;
