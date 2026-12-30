@@ -60,8 +60,9 @@ process.env=input.variables===null
 const outboxLimit = 128;
 let count = 0;
 let size = 0;
+let exiting = false;
 const links = new PortLinks(-1,
-  text => { transmit("service",text); return true; },
+  text => { if (exiting) return false; transmit("service",text); return true; },
   (packet,buffers) => { postPacket(packet,buffers,packet[0]); return true; },
   id => timers && !exiting ? control("receive",id) : undefined);
 function startupMessage(ids:number[]) {
@@ -92,7 +93,6 @@ export function setEnvironmentData(key: unknown, value?: unknown) {
 }
 let closed = false;
 let checkingExit = false;
-let exiting = false;
 function full():never {
   throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
 }

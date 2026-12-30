@@ -26,6 +26,8 @@ export function parentRoute(packet:Envelope) {
   return packet.length === 3 ? offerRoute : packet[0];
 }
 const capacity = 128;
+const schedule = globalThis.setTimeout, cancel = globalThis.clearTimeout;
+const retryLimit = 10;
 function invalid():never {
   throw new DomError("Invalid, busy, or already transferred MessagePort","DataCloneError");
 }
@@ -35,6 +37,10 @@ export class PortLinks {
   #next = 1;
   #lastAccepted = 0;
   #closed = false;
+  readonly #releases = new Set<number>();
+  #retry:ReturnType<typeof setTimeout>|undefined;
+  #scheduling = false;
+  #attempts = 0;
 
   constructor(
     private readonly side:1|-1,
@@ -155,8 +161,9 @@ export class PortLinks {
 
   #bind(ids:number[],decode:(ports:MessagePort[],used:Set<unknown>)=>unknown):PortDelivery {
     if (this.#closed || !Array.isArray(ids) || !ids.length || ids.length > capacity) invalid();
-    let received = 0;
-    for (const id of this.#links.keys()) if (id*this.side < 0) received++;
+    // Releases still in flight occupy the sender's slots until admitted.
+    let received = this.#releases.size;
+    for (const id of this.#links.keys()) if (id*this.side < 0 && !this.#releases.has(id)) received++;
     if (received + ids.length > capacity) invalid();
     // Retiring a port releases its slot, never its ticket. A single high
     // water mark rejects duplicate and stale offers without a tombstone set.
@@ -231,6 +238,7 @@ export class PortLinks {
 
   deliver(packet:unknown) {
     if (!Array.isArray(packet) || !Number.isSafeInteger(packet[0])) invalid();
+    if (this.#attempts === retryLimit) this.#flushReleases();
     if (packet.length === 3) return this.#offer(packet);
     // Look up the destination before binding any newly received ports.
     // A closed destination still owes the sender a release for the offer.
@@ -239,9 +247,54 @@ export class PortLinks {
     enqueuePort(port,entry,this.#available() <= 0);
   }
 
+  // A listener can fill the outbox before we discover that it saw only
+  // the value. Keep at most one link's worth of undelivered tickets. One
+  // unreferenced wake retries the batch, with no slot reserved for cleanup.
+  #flushReleases() {
+    if (!this.#releases.size || this.#closed || this.#retry || this.#scheduling) return;
+    const ids = [...this.#releases];
+    try {
+      // A false return means the peer has already gone away.
+      this.service(encodeMessage({kind:"closePorts",ids}));
+    } catch (error) {
+      if ((error as {code?:string})?.code !== "ENOBUFS" || typeof schedule !== "function") throw error;
+      // After the bounded backoff only fresh traffic can trigger a retry.
+      if (this.#attempts >= retryLimit) return;
+      this.#scheduling = true;
+      try {
+        const timer = schedule(() => {
+          if (this.#retry !== timer) return;
+          this.#retry = undefined;
+          this.#flushReleases();
+        }, 1 << this.#attempts++);
+        timer.unref();
+        // An async init hook may have disconnected this generation.
+        if (this.#closed || !this.#releases.size) cancel(timer);
+        else this.#retry = timer;
+      } finally { this.#scheduling = false; }
+      return;
+    }
+    this.#releases.clear();
+    this.#attempts = 0;
+  }
+
+  #cancelRetry() {
+    const timer = this.#retry;
+    this.#retry = undefined;
+    this.#attempts = 0;
+    if (timer) cancel(timer);
+  }
+
   discard(ids:number[],ports?:MessagePort[]) {
     try {
-      if (!this.#closed) this.service(encodeMessage({kind:"closePorts",ids}));
+      if (!this.#closed) {
+        for (const id of ids) {
+          if (ports && !this.#links.has(id)) continue;
+          if (this.#releases.size >= capacity && !this.#releases.has(id)) invalid();
+          this.#releases.add(id);
+        }
+        this.#flushReleases();
+      }
     } finally {
       // The peer may already have retired an undelivered endpoint. Its
       // paused entries still belong to this offer until it is discarded.
@@ -254,15 +307,18 @@ export class PortLinks {
   }
   retire(ids:number[]) {
     for (const id of ids) {
+      this.#releases.delete(id);
       const port = this.#links.get(id);
       if (port) {
         this.#links.delete(id);
         endPort(port);
       }
     }
+    if (!this.#releases.size) this.#cancelRetry();
   }
   disconnect() {
     this.#closed = true;
+    this.#releases.clear();
     this.retire([...this.#links.keys()]);
   }
 }
