@@ -376,15 +376,28 @@ fn behavior(
                     && view.scene.has_listener(id, "click")
                     && view.scene.input_path(id, id)
             })
-            .map(|id| node_key(generation, id));
+            .map(|id| (id, node_key(generation, id)));
         el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
             if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
                 return;
             }
-            let Some(key) = opener.as_ref().filter(|_| button == PointerButton::Primary) else {
+            let Some((opener_id, key)) =
+                opener.as_ref().filter(|_| button == PointerButton::Primary)
+            else {
                 dismiss(view);
                 return;
             };
+            // Rune picks boxes. A clipped-out press cannot toggle the opener
+            // on release, so only exempt a pick inside its painted masks.
+            let inside = std::rc::Rc::new(std::cell::Cell::new(false));
+            let result = inside.clone();
+            crate::renderer::if_inside_rounded_clips(
+                view,
+                *opener_id,
+                [p.window_x, p.window_y],
+                tx,
+                move |_, _| result.set(true),
+            );
             // Use Rune's topmost visible interactive hit, not the trigger's
             // bounding box. A different portal may be covering the trigger.
             let key = key.clone();
@@ -395,7 +408,9 @@ fn behavior(
                 Pick::new().interactive(true),
                 move |view: &mut RuneView, hit, tx| {
                     tx.live_only();
-                    if hit.as_ref().and_then(|target| target.key()) != Some(key.as_str()) {
+                    if !inside.get()
+                        || hit.as_ref().and_then(|target| target.key()) != Some(key.as_str())
+                    {
                         dismiss(view);
                     }
                 },
