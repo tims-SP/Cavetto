@@ -60,13 +60,17 @@ function trackAbortListeners(signal: EventTarget) {
       forget(fn, capture);
     }},
   });
-  return () => {
+  return (dispatch: () => void) => {
+    // Listeners registered by a callback must never receive the current abort
+    // through the protected fallback, even when propagation was stopped.
+    const pending = [...resistant];
+    dispatch();
     const event = current;
     current = undefined;
     if (!event) return;
     // Ordinary dispatch already removed once listeners. Deliver the original
     // event only to protected registrations skipped by stopImmediatePropagation.
-    for (const invoke of Array.from(resistant)) {
+    for (const invoke of pending) {
       if (!resistant.has(invoke)) continue;
       remove("abort", invoke);
       invoke(event);
@@ -84,11 +88,11 @@ export function resistAbort(signal: AbortSignal, listener: EventListener): () =>
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
   #reason: unknown;
-  readonly #flushAbort: () => void;
+  readonly #dispatchAbort: (dispatch: () => void) => void;
   constructor() {
     super();
     setTargetLimit(this.signal, 0);
-    this.#flushAbort = trackAbortListeners(this.signal as unknown as EventTarget);
+    this.#dispatchAbort = trackAbortListeners(this.signal as unknown as EventTarget);
     Object.defineProperties(this.signal, {
       reason: {get: () => this.#reason},
       throwIfAborted: {value: () => {
@@ -100,8 +104,7 @@ export class AbortController extends BaseController {
   override abort(reason: unknown = new DOMException("This operation was aborted","AbortError")) {
     if (this.signal.aborted) return;
     this.#reason = reason;
-    super.abort();
-    this.#flushAbort();
+    this.#dispatchAbort(() => super.abort());
   }
 }
 

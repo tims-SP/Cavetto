@@ -124,6 +124,18 @@ const script = String.raw`{
       state.stopAfterSignal = getEventListeners(controller.signal, "abort").length;
     }
     {
+      const owner = new AbortController();
+      const cancel = new AbortController();
+      let late;
+      owner.signal.addEventListener("abort", event => {
+        event.stopImmediatePropagation();
+        late = once(owner.signal, "abort", {signal: cancel.signal}).then(() => "resolved", err => err.code);
+      }, {once:true});
+      owner.abort();
+      cancel.abort();
+      state.lateAbort = await late;
+    }
+    {
       const target = new EventTarget();
       target.addEventListener("tick", e => e.stopImmediatePropagation(), {once:true});
       const pending = once(target, "tick");
