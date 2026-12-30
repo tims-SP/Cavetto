@@ -72,20 +72,20 @@ impl Rows {
         let visible = rune::memo::window_layout_with(&key, move |track| {
             frame.map(|(y, h)| self.intersecting(f64::from(y) - f64::from(track[1]), h))
         })
-        .flatten()
-        .unwrap_or_default();
+        .flatten();
+        let needs_layout = self.count != 0 && visible.is_none();
 
         // Absolute row positions leave the leading and trailing space empty.
         // Provider overscan never forces extra images or placeholders to mount.
         let mut items = col().key(key).w_full().h(extent);
-        for index in visible {
+        for index in visible.unwrap_or_default() {
             let row = self
                 .child(view, index, font, depth)
                 .key(format!("vr-{}-{index}", self.id))
                 .absolute(0., self.row_y(index) as f32);
             items = items.child(row);
         }
-        let items = self.watch_fixed(view, items, padding_top);
+        let items = self.watch_fixed(view, items, padding_top, needs_layout);
         let generation = view.generation;
         let source = view.scene.clone();
         col()
@@ -113,14 +113,15 @@ impl Rows {
         }
     }
 
-    fn watch_fixed(self, view: &RuneView, items: El, padding_top: f32) -> El {
+    fn watch_fixed(self, view: &RuneView, items: El, padding_top: f32, needs_layout: bool) -> El {
         // Rune reports the first viewport and geometry changes. A new
         // subscription or row extent can remount the track without moving
         // that viewport, in which case we still need its live position.
         let window = view.lists.lists.get(&self.id);
         // A replacement list has no old window, but Rune may still have
         // the viewport's last scroll report. Its track needs a fresh read.
-        if window.is_none() && view.lists.track_epoch == 0 {
+        let read_position = window.is_some() || view.lists.track_epoch != 0;
+        if !read_position && !needs_layout {
             return items;
         }
         let pending_jump = view
@@ -131,7 +132,16 @@ impl Rows {
         let generation = view.generation;
         let source = view.scene.clone();
         items.on_mount_any(move |tx| {
-            tx.live_only();
+            // A nested track can first appear on Rune's last layout pass.
+            // Only a mounted track still missing geometry needs another build.
+            if needs_layout {
+                tx.local_only();
+            } else {
+                tx.live_only();
+            }
+            if !read_position {
+                return;
+            }
             let source = source.clone();
             let key = super::super::node_key(generation, self.id);
             tx.read_scroll_offset(key, move |view: &mut RuneView, pos, tx| {
