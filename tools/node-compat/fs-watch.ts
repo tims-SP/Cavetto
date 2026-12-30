@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md. Check the capability for every sample.
 // Poll virtual paths only, keeping no host directory handle between samples.
 import {EventEmitter} from "node:events";
+import {resistAbort} from "./abort.ts";
 import {AsyncResource} from "./async-context.cjs";
 import {resolve} from "node:path";
 import {Buffer} from "node:buffer";
@@ -137,11 +138,10 @@ export class FSWatcher extends EventEmitter {
   #args: [string, boolean];
   #previous: Map<string, Entry>;
   #ignore: (name:string)=>boolean;
-  readonly #signal: AbortSignal | undefined;
+  #removeAbort: (() => void) | undefined;
   readonly #encoding: string | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #referenced: boolean;
-  readonly #abort = () => this.close();
 
   constructor(path: string, options: Options, listener?: Listener) {
     super();
@@ -160,7 +160,6 @@ export class FSWatcher extends EventEmitter {
 
     this.#ignore=makeIgnore(options.ignore);
     this.#prefix = resolve("/", path).replace(/\/?$/, "/");
-    this.#signal = signal;
     this.#encoding = options.encoding;
     this.#args = [path, !!options.recursive];
     this.#referenced = options.persistent !== false;
@@ -173,6 +172,7 @@ export class FSWatcher extends EventEmitter {
         if (options.throwIfNoEntry === false) {
           this.#previous = new Map();
           this.#closed = !options.recursive;
+          if (!this.#closed && signal) this.#attachAbort(signal);
           return;
         }
         const syscall = options.recursive ? "stat" : "watch";
@@ -192,12 +192,7 @@ export class FSWatcher extends EventEmitter {
     watchers.add(this.#note);
     try {
       this.#setResources();
-      if (signal?.aborted) {
-        process.nextTick(() => this.close());
-        return;
-      }
-      signal?.addEventListener("abort", this.#abort, {once: true});
-      this.#schedule();
+      if (!signal || this.#attachAbort(signal)) this.#schedule();
     } catch (error) {
       // A failed constructor has no close event or deferred resource count.
       watchResources.delete(this);
@@ -205,6 +200,16 @@ export class FSWatcher extends EventEmitter {
       finally { this.#scope.end(); }
       throw error;
     }
+  }
+  #attachAbort(signal: AbortSignal) {
+    if (signal.aborted) {
+      process.nextTick(() => this.close());
+      return false;
+    }
+    const remove = resistAbort(signal, () => this.close());
+    if (this.#closed) remove();
+    else this.#removeAbort = remove;
+    return !this.#closed;
   }
   #setResources() {
     if (this.#closed || !this.#referenced || !watchers.has(this.#note)) {
@@ -302,7 +307,11 @@ export class FSWatcher extends EventEmitter {
       this.#unlinked.clear();
       this.#previous.clear();
       try { if (this.#timer) clearTimeout(this.#timer); }
-      finally { this.#signal?.removeEventListener("abort", this.#abort); }
+      finally {
+        const remove = this.#removeAbort;
+        this.#removeAbort = undefined;
+        remove?.();
+      }
     }
   }
   close() {
