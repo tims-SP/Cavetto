@@ -140,7 +140,7 @@ pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>>
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    publish_private(path, data, || Ok(()))
+    publish_private(path, data, || Ok(())).map(drop)
 }
 
 // A checked commit is acknowledged only for the bytes visible at the
@@ -150,11 +150,21 @@ pub(super) fn write_private_checked(
     data: &[u8],
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    publish_private(path, data, check)?;
+    write_private_checked_file(path, data, check).map(drop)
+}
+
+// Preserve the original committed handle across sync and read-back. A
+// content-only check cannot distinguish an identical later publication.
+pub(super) fn write_private_checked_file(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<File> {
+    let published = publish_private(path, data, check)?;
     if read_index(path, data.len() as u64)?.as_deref() != Some(data) {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
-    Ok(())
+    Ok(published)
 }
 
 // Keep the index readable for export authorization. Obstruct only the
@@ -184,17 +194,17 @@ fn publish_private(
     path: &Path,
     data: &[u8],
     check: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<File> {
     let mut tmp = NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
     check()?;
     #[cfg(test)]
     obstruct_replace(path);
-    tmp.persist(path)?;
+    let published = tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
-    Ok(())
+    Ok(published)
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
