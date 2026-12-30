@@ -206,8 +206,9 @@ class Socket extends Duplex{
   this._inFlight=0;
   this._unref=false;
   this._pipe=false;
-  if(opts.handle instanceof BoundSocket){
-   const {address}=bound.transfer(opts.handle,this);
+  const handle=opts.handle;
+  if(handle instanceof BoundSocket){
+   const {address}=bound.transfer(handle,this);
    this._pipe=typeof address==='string';
    this._local=this._pipe?{address}:address;
   }
@@ -833,12 +834,20 @@ class Server extends EventEmitter{
   }
  }
  #listen(port,host,backlog,callback){
-  const signal=checkSignal(port?.signal);
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
   if(netServerListen.hasSubscribers){ netServerListen.asyncStart.publish({server:this,options:typeof port==="object"?port:{port,host,backlog}}); }
-  const binding=port instanceof BoundSocket ? bound.transfer(port,this) : undefined;
+  // A supplied reservation owns the endpoint. Do not read signal, host,
+  // port or path from its wrapper, or treat a descriptor as a reservation.
+  let handle;
+  if(port instanceof BoundSocket)handle=port;
+  else if(port!==null&&typeof port==='object'){
+   handle=port.handle;
+   if(handle!=null&&!(handle instanceof BoundSocket))throw optionType('handle','an instance of net.BoundSocket',handle);
+  }
+  const signal=handle==null?checkSignal(port?.signal):undefined;
+  const binding=handle==null?undefined:bound.transfer(handle,this);
   if(binding)port=typeof binding.address==='string'?{__proto__:null,path:binding.address}:{__proto__:null,host:binding.address.address,port:binding.address.port};
   const path=typeof port==='object'?port.path:typeof port==='string'&&!/^\d+$/.test(port)?port:undefined;
   if(typeof port==='object'){host=port.host;port=port.port}

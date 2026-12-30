@@ -131,15 +131,16 @@ export class Server extends EventEmitter {
     this.#options={...options};
     if(typeof listener==="function") this.on("connection",listener);
   }
-  listen(handle:BoundSocket,listener?:()=>void) {
+  listen(input:BoundSocket|{handle:BoundSocket},listener?:()=>void) {
     if(this.#ticket || this.#starting) throw Object.assign(Error("Server already listening"),{code:"ERR_SERVER_ALREADY_LISTEN"});
-    if(!(handle instanceof BoundSocket)) throw Object.assign(Error("Expected transferred BoundSocket"),{code:"EACCES"});
     const allowHalfOpen=!!this.#options.allowHalfOpen;
     const pauseOnConnect=!!this.#options.pauseOnConnect;
     this.#starting=true;
     let ticket: Ticket;
     let referenced: boolean;
     try {
+      const handle=input instanceof BoundSocket?input:input?.handle;
+      if(!(handle instanceof BoundSocket)) throw Object.assign(Error("Expected transferred BoundSocket"),{code:"EACCES"});
       if(listener) this.once("listening",listener);
       referenced=this.#ref;
       try { ticket=listenBound(handle,referenced); }
