@@ -1,4 +1,5 @@
 const {taskAsync}=require('./bridge.cjs');
+const {AsyncResource}=require('./async-context.cjs');
 const {isIP}=require('./net-address.ts');
 const {received}=require('./argument-errors.ts');
 const {inspect}=require('util');
@@ -22,13 +23,25 @@ const binding={
   return 0;
  }
 };
-function request(syscall,hostname,...params){
+function callbackScope(cb){
+ let resource;
+ return {
+  init(type){resource=new AsyncResource(type)},
+  invoke(...args){
+   if(!resource)return cb(...args);
+   try{return resource.runInAsyncScope(cb,undefined,...args)}
+   finally{resource.emitDestroy()}
+  }
+ };
+}
+function request(syscall,hostname,scope,...params){
  const req=Promise.withResolvers();
  const status=binding[syscall](req,hostname,...params);
  if(status){
   const code=Object.keys(uv).find(k=>uv[k]===status)?.slice(3)??'UNKNOWN';
   throw Object.assign(Error(syscall+' '+code+' '+hostname),{code,syscall,hostname,errno:status});
  }
+ scope?.init(syscall==='getaddrinfo'?'GETADDRINFOREQWRAP':'GETNAMEINFOREQWRAP');
  return req.promise;
 }
 function options(host,o){
@@ -53,7 +66,7 @@ function options(host,o){
  if(!orders.includes(chosen))throw badValue('options.order',chosen);
  return {family,hints,all,ordering:orders.indexOf(chosen)};
 }
-async function resolve(host,{family,hints,all,ordering}){
+async function resolve(host,{family,hints,all,ordering},scope){
  if(!host){
   if(!warned){
    warned=true;
@@ -62,7 +75,7 @@ async function resolve(host,{family,hints,all,ordering}){
   return all?[]:{address:null,family:family||4};
  }
  const ip=isIP(host);
- const rows=ip?[{address:host,family:ip}]:await request('getaddrinfo',host,family,hints,ordering);
+ const rows=ip?[{address:host,family:ip}]:await request('getaddrinfo',host,scope,family,hints,ordering);
  return all?rows:rows[0];
 }
 function lookupPromise(host,o){return resolve(host,options(host,o))}
@@ -70,17 +83,19 @@ function lookup(host,o,cb){
  if(typeof o==='function'){cb=o;o=undefined}
  const opts=options(host,o);
  if(typeof cb!=='function')throw invalid('callback required');
- resolve(host,opts).then(v=>Array.isArray(v)?cb(null,v):cb(null,v.address,v.family),cb);
+ const scope=callbackScope(cb);
+ resolve(host,opts,scope).then(v=>Array.isArray(v)?scope.invoke(null,v):scope.invoke(null,v.address,v.family),scope.invoke);
 }
-function service(ip,port){
+function service(ip,port,scope){
  if(!isIP(ip))throw badValue('address',ip);
  if(typeof port==='string'&&port.trim())port=Number(port);
  if(!Number.isInteger(port)||port<0||port>65535)throw badValue('port',port);
- return request('getnameinfo',ip,port);
+ return request('getnameinfo',ip,scope,port);
 }
 function lookupService(ip,port,cb){
  if(typeof cb!=='function')throw invalid('callback required');
- service(ip,port).then(v=>cb(null,v.hostname,v.service),cb);
+ const scope=callbackScope(cb);
+ service(ip,port,scope).then(v=>scope.invoke(null,v.hostname,v.service),scope.invoke);
 }
 function setDefaultResultOrder(s){if(!['verbatim','ipv4first','ipv6first'].includes(s))throw Object.assign(TypeError('invalid order'),{code:'ERR_INVALID_ARG_VALUE'});order=s}
 // Node public error-name constants are pure values and shared by both exports.
