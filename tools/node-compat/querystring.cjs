@@ -15,7 +15,7 @@ function unescapeBuffer(value,spaces=false){
  }
  return result.subarray(0,n);
 }
-function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return unescapeBuffer(value,spaces).toString()}}
+function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return exportsObj.unescapeBuffer(value,spaces).toString()}}
 // String-hint conversion keeps the error stable across hosts while propagating
 // exceptions thrown inside application-defined conversion hooks.
 function primitiveString(value) {
