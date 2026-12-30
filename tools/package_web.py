@@ -18,10 +18,11 @@ import tempfile
 import tomllib
 
 if __package__:
-    from . import build_han
+    from . import build_han, build_paths
     from .rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
 else:
     import build_han
+    import build_paths
     from rune_web_assets import HOST, copy_rune_assets, verify_binding, video_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,12 +238,21 @@ def build(pkg: Path) -> None:
     cache = target / "wasm32-wasip1" / "cavetto-static-worker"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as directory:
-        _build(pkg, Path(directory), cache / "intermediates")
+        # Cargo can reuse dependencies across wrapper changes. Keep older
+        # objects with unmodified build paths out of the remapped cache.
+        _build(pkg, Path(directory), cache / "intermediates-v2")
 
 
 def _build(pkg: Path, target: Path, cache: Path) -> None:
+    paths = build_paths.build_paths(ROOT, ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target"),
+                                    wasi=ROOT / os.environ["WASI_SDK_PATH"],
+                                    build=target, intermediates=cache)
+    base = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_BUILD_BUILD_DIR": str(cache)}
+    rust = base.copy()
+    build_paths.remap_build_paths(rust, target, paths)
+
     def run(*command: str, **settings: str) -> None:
-        env = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_BUILD_BUILD_DIR": str(cache), **settings}
+        env = {**(rust if command[0] in ("cargo", "bash") else base), **settings}
         subprocess.run(command, cwd=ROOT, env=env, check=True)
 
     run("node", "tools/build.mjs", "--all", "--profile=release")

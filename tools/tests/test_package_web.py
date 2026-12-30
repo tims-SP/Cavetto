@@ -125,11 +125,25 @@ class StaticWebTests(unittest.TestCase):
             package_web.stage_application(self.root, self.apps, "shell")
 
     def test_web_build_reads_the_exact_host_verifier_and_worker_targets(self):
+        import shlex
+
+        cargo = self.root / "cargo 'cache"
+        try:
+            cargo.symlink_to(self.root / "actual cargo", target_is_directory=True)
+        except OSError:
+            # Retain the command and path checks even on filesystems without links.
+            cargo.mkdir()
+        prior = str(self.root / "existing 'wrapper")
         # No actual compiler. Use distinct files at every possible target,
         # including a stale preview in the checkout root.
         for setting in (None, "", "custom build", str(self.root / "absolute")):
-            with self.subTest(setting=setting), patch.dict(os.environ, WASI_SDK_PATH="sdk", CARGO_BUILD_BUILD_DIR="shared"):
+            with self.subTest(setting=setting), patch.dict(
+                    os.environ, WASI_SDK_PATH="sdk", CARGO_BUILD_BUILD_DIR="shared",
+                    CARGO_HOME=cargo.name if setting else "", RUSTUP_HOME="",
+                    RUSTC_WRAPPER="" if setting == "" else prior,
+                    CARGO_BUILD_RUSTC_WRAPPER="fallback", RUSTFLAGS="-C debuginfo=1"):
                 if setting is None:
+                    os.environ.pop("RUSTC_WRAPPER", None)
                     os.environ.pop("CARGO_TARGET_DIR", None)
                 else:
                     os.environ["CARGO_TARGET_DIR"] = setting
@@ -154,6 +168,27 @@ class StaticWebTests(unittest.TestCase):
 
                 def finish(command, *, env, cwd, check):
                     current = Path(env["CARGO_TARGET_DIR"])
+                    if command[0] in ("cargo", "bash"):
+                        wrapper = Path(env["RUSTC_WRAPPER"])
+                        self.assertEqual(wrapper, current / "rustc-wrapper")
+                        self.assertEqual(wrapper.stat().st_mode & 0o777, 0o700)
+                        script = wrapper.read_text()
+                        self.assertTrue(script.startswith("#!/bin/sh\nexec "))
+                        self.assertIn('"$@" ', script)
+                        args = shlex.split(script.split("\n", 1)[1])
+                        prefix = ["exec"] + (["fallback"] if setting is None else [prior] if setting else []) + ["$@"]
+                        self.assertEqual(args[:len(prefix)], prefix)
+                        flags = args[len(prefix):]
+                        home = Path.home()
+                        roots = {"home": home, "source": self.root, "target": target,
+                                 "cargo": cargo if setting else home / ".cargo",
+                                 "rustup": home / ".rustup", "wasi": self.root / "sdk",
+                                 "build": current, "intermediates": worker / "intermediates-v2"}
+                        for label, root in roots.items():
+                            for path in (root, root.resolve()):
+                                if path.parent != path:
+                                    self.assertIn(f"--remap-path-prefix={path}=cavetto/{label}", flags)
+                        self.assertEqual(env["RUSTFLAGS"], "-C debuginfo=1")
                     if command[0] == "cargo":
                         artifact = host if "cavetto-rune-web-host" in command else verifier
                         if artifact == host:
@@ -189,7 +224,7 @@ class StaticWebTests(unittest.TestCase):
                         env = call.kwargs["env"]
                         if command[0] in ("cargo", "bash"):
                             self.assertEqual(Path(env["CARGO_TARGET_DIR"]), private)
-                            self.assertEqual(Path(env["CARGO_BUILD_BUILD_DIR"]), worker / "intermediates")
+                            self.assertEqual(Path(env["CARGO_BUILD_BUILD_DIR"]), worker / "intermediates-v2")
                         if command[0] == "bash":
                             self.assertEqual(command[1:], ("tools/build-core-web.sh", "web", "--compile-only"))
                             self.assertEqual((env["CAVETTO_WEB_DEVTOOLS"], env["CAVETTO_NODE_WEB"]), ("0", "0"))
