@@ -63,6 +63,8 @@ export class ChildProcess extends EventEmitter {
     this.stderr=stdio==="ignore"||entryIpc?null:new Readable({read() {}});
     this.stdio=entryIpc?[null,null,null,null]:[this.stdin,this.stdout,this.stderr];
     const out=this.stdout, err=this.stderr;
+    let completeCallback: (() => void) | undefined;
+    if (callback) this.once("close", () => { completeCallback?.(); });
     const abort = () => this.kill();
     // Capture the host-owned pid locally: the public pid is mutable and may be
     // reused by the host after this launch exits.
@@ -86,8 +88,11 @@ export class ChildProcess extends EventEmitter {
         Object.assign(Error("Child process exited unsuccessfully"), {code:this.exitCode});
       if (reason) {
         if (!callback || this.listenerCount("error")) this.emit("error", error);
-      } else this.emit("exit", this.exitCode, this.signalCode);
-      if (callback) callback(error, output(stdout), output(stderr));
+        if (callback) callback(error, output(stdout), output(stderr));
+      } else {
+        if (callback) completeCallback = () => callback(error, output(stdout), output(stderr));
+        this.emit("exit", this.exitCode, this.signalCode);
+      }
       queueMicrotask(() => this.emit("close", this.exitCode, this.signalCode));
     });
     if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
