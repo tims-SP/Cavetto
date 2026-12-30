@@ -910,7 +910,7 @@
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
-        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道，不读取宿主标准流。文件状态尚未覆盖 bigint 模式。",
+        "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道。Linux 的 stat、lstat、fstat 和 FileHandle.stat 支持 bigint 选项，纳秒时间通过十进制字符串传给 BigIntStats。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
         "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。"
       ],
@@ -938,7 +938,8 @@
         "tools/node-compat/readfile-buffer-interop.mts",
         "tools/node-compat/readfile-path-interop.mts",
         "tools/node-compat/readfile-flags-interop.mts",
-        "tools/node-compat/readv-interop.mts"
+        "tools/node-compat/readv-interop.mts",
+        "tools/node-compat/fs-stats.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1024,7 +1025,8 @@
         "tools/node-compat/readfile-buffer-interop.mts",
         "tools/node-compat/readfile-path-interop.mts",
         "tools/node-compat/readfile-flags-interop.mts",
-        "tools/node-compat/readv-interop.mts"
+        "tools/node-compat/readv-interop.mts",
+        "tools/node-compat/fs-stats.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
