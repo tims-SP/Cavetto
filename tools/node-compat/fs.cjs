@@ -30,7 +30,18 @@ function name(p,label='path'){
 }
 function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
-function wrap(start,cb,voidResult){if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});start().then(v=>voidResult?cb(null):cb(null,v),e=>cb(e));}
+function wrap(start,cb,voidResult){
+ if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});
+ const {AsyncResource}=require('./async-context.cjs');
+ const pending=start();
+ let resource;
+ function finish(...args){
+  if(!resource)return cb(...args);
+  try{return resource.runInAsyncScope(cb,undefined,...args)}finally{resource.emitDestroy()}
+ }
+ pending.then(v=>voidResult?finish(null):finish(null,v),e=>finish(e));
+ resource=new AsyncResource('FSREQCALLBACK');
+}
 const {Stats,BigIntStats}=require('./fs-stats.cjs');
 let statsWarned=false;
 function LegacyStats(...args){
