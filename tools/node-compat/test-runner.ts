@@ -179,18 +179,8 @@ async function invoke(body: Callback, context: TestContext, options: Options) {
 
 async function runHooks(hooks: Hook[], context: TestContext) {
   for (const hook of hooks) {
-    if (hook.length === 2) {
-      const {promise, resolve, reject} = Promise.withResolvers<void>();
-      void promise.catch(() => {});
-      const result = hook(context, error => error ? reject(error) : resolve());
-      if (result instanceof Promise) {
-        void result.catch(() => {});
-        throw new Error("Cannot combine a callback and a Promise");
-      }
-      await promise;
-    } else {
-      await (hook as (context: TestContext) => unknown)(context);
-    }
+    if (hook.length === 2) await invoke(hook, context, {});
+    else await (hook as (context: TestContext) => unknown)(context);
   }
 }
 
