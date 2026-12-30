@@ -54,6 +54,8 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
 
+[Skeleton 和 Spinner](../../packages/ui-kit/solid/base.tsx)、[Animated 和 Transition](../../packages/ui-kit/solid/motion.tsx) 未指定标识时，由 Scene 按节点和通道生成动效轨道名，避免同屏实例替换彼此的轨道。显式指定的名称继续生效。
+
 ### 画布和图表
 
 [Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。Chart 将 `width`、`height` 转发给同一个画布节点，不按尺寸重排柱状图元。所有图元坐标相对于画布左上角，超出部分由宿主裁剪，点击归属于画布节点；Chart 的 `onClick` 接收该节点每次派发的一次点击。缺省或空数据不生成柱，非有限、零和负值不生成柱，保留其数据槽位。有效正值的柱高至少为 1 逻辑像素，数据点标签保留原值。`node --test tools/tests/test_uik_chart.mjs` 验证正式 Solid 挂载、尺寸属性和生产事件派发；该实现级专项不验证真实布局、裁剪像素或物理命中。

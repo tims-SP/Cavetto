@@ -233,9 +233,10 @@ export function Skeleton(props: SkeletonProps) {
   let panelRef: SceneNode | null = null;
   onSettled(() => {
     if (panelRef && props.animated !== false) {
+      // Let emitMotion scope an anonymous target and track to this node.
       emitMotion(panelRef, {
-        trackId: `${props.id || "skeleton"}-shimmer`,
-        elementId: props.id || "skeleton",
+        trackId: props.id ? `${props.id}-shimmer` : undefined,
+        elementId: props.id,
         channel: "opacity",
         from: 0.35,
         to: 0.9,
@@ -268,8 +269,8 @@ export function Spinner(props: SpinnerProps) {
   onSettled(() => {
     if (dotRef) {
       emitMotion(dotRef, {
-        trackId: `${props.id || "spinner"}-pulse`,
-        elementId: props.id || "spinner",
+        trackId: props.id ? `${props.id}-pulse` : undefined,
+        elementId: props.id,
         channel: "opacity",
         from: 0.35,
         to: 1.0,

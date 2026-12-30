@@ -189,7 +189,7 @@ export function Animated(props: AnimatedProps) {
   const trackedAnimated = createMemo(() => {
     const channel = props.channel || props.prop || "opacity";
     return {
-      trackId: props.trackId || `${props.id || "animated"}-${channel}`,
+      trackId: props.trackId || (props.id ? `${props.id}-${channel}` : undefined),
       elementId: props.id,
       channel,
       from: props.from,
@@ -266,7 +266,7 @@ export function Transition(props: TransitionProps) {
         onSettled(() => {
           if (!panelRef) return;
           emitMotion(panelRef, {
-            trackId: `${props.id || "transition"}-enter-opacity`,
+            trackId: props.id ? `${props.id}-enter-opacity` : undefined,
             elementId: props.id,
             channel: "opacity",
             from: 0,
