@@ -253,7 +253,9 @@ export class REPLServer extends Interface {
   #evaluate(line: string, submitted = false) {
     const code = this.#buffer + line + "\n";
     const cursor = this[submittedCursor] ?? line.length;
+    const session = this.lines;
     const finish = (error: Error | null, ...values: unknown[]) => {
+      if (this.lines !== session) return;
       this.#remember(line);
       if (error instanceof Recoverable && !submitted && this.terminal && !this.closed) {
         this[continueLine](line.replaceAll("\r", "\n"), cursor);
@@ -282,6 +284,7 @@ export class REPLServer extends Interface {
       });
     } catch (error) {
       if (callbackStarted) throw error;
+      if (this.lines !== session) return;
       this.clearBufferedCommand();
       if (!this.underscoreErrAssigned) this.lastError = error;
       this.output?.write("Uncaught " + this.writer(error) + "\n");
