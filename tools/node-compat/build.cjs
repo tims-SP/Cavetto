@@ -251,9 +251,11 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     string_decoder: 'require("./string-decoder.ts")',
     diagnostics_channel: 'require("./diagnostics.ts")',
     querystring: 'require("./querystring.cjs")',
+    "stream/web": 'require("./web-stream-install.cjs").web',
+    "stream/consumers": 'require("./stream-consumers.ts")',
   };
   const lookup = internalLoader ? [] : [
-    ...Object.keys(aliases).filter(id => id !== "sys"), "path", "stream", "stream/promises",
+    ...Object.keys(aliases).filter(id => id !== "sys"), "path",
   ];
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/[a-z_-]+)?$/}, args => {
@@ -293,14 +295,17 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.process=require('./pure-process.cjs');
     globalThis.Buffer=require('buffer').Buffer;
     if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("./host-globals.cjs").installEncoding();
       require("./thread-timers.ts").install();
       require("events").addAbortListener=require("./event-abort-listener.ts").addAbortListener;
-      require("./stream-promises.cjs");
     }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./path-install.cjs");
+      require("./web-stream-install.cjs");
+      require("./stream-install.cjs");
+      Object.assign(util,{TextEncoder,TextDecoder});
       require("./assert-install.cjs");
     }
     function setTraceSigInt(enable) {

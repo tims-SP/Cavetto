@@ -4,9 +4,12 @@ import {TransformStream, ReadableStream, type TransformStreamDefaultController} 
 import {codecBytes, codecOutputLimit} from "./codec-options.ts";
 
 declare const __CAVETTO_WEB__: boolean;
-// Keep the native task bridge out of the Web Preview bootstrap.
+declare const __CAVETTO_CHILD__: boolean;
+// Neither Web Preview nor an ordinary Worker owns the application task
+// bridge. Without the WASI binding only the pako formats are available.
 const provider: typeof import("./web-portable-codec.ts") | typeof import("./native-codec-stream.ts") =
-  __CAVETTO_WEB__ ? require("./web-portable-codec.ts") : require("./native-codec-stream.ts");
+  __CAVETTO_WEB__ || (typeof __CAVETTO_CHILD__ !== "undefined" && __CAVETTO_CHILD__)
+    ? require("./web-portable-codec.ts") : require("./native-codec-stream.ts");
 
 const formats = new Map<string, readonly [string, string]>([
   ["gzip",["gzip","gunzip"]],["deflate",["deflate","inflate"]],

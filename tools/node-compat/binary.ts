@@ -7,7 +7,11 @@ import {bufferBytes, typedBytes} from "./byte-view.ts";
 
 type Part = string | ArrayBufferLike | ArrayBufferView | Blob;
 type BlobOptions = {type?: string; endings?: "transparent" | "native"};
-const nativeEOL: string = require("./optional.cjs").os.EOL;
+declare const __CAVETTO_CHILD__: boolean;
+// Ordinary Linux Workers need the line ending, not the application's
+// optional module table (which also initializes async_hooks).
+const nativeEOL: string = typeof __CAVETTO_CHILD__ !== "undefined" && __CAVETTO_CHILD__
+  ? "\n" : require("./optional.cjs").os.EOL;
 
 // Validators accept raw shared storage and typed arrays, but reject DataView.
 type ValidationInput = ArrayBufferLike | NodeJS.TypedArray;

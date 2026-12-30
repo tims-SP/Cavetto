@@ -76,15 +76,7 @@ globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
 const path = require("./path-install.cjs");
 
-const {TextEncoderStream, TextDecoderStream} = require("./text-encoding.ts");
-// Use the same constructors as Blob.stream() and the Node stream adapters.
-const codecs = require("./web-codec.ts");
-const web = {...require("./web-streams.ts").streams, TextEncoderStream, TextDecoderStream,
-  CompressionStream: codecs.CompressionStream, DecompressionStream: codecs.DecompressionStream};
-const binary = require("./binary.ts");
-Object.assign(globalThis, web, {Blob: binary.Blob, File: binary.File});
-web.ReadableStreamTee = codecs.ReadableStreamTee;
-Object.assign(buffer, binary, {atob: globalThis.atob, btoa: globalThis.btoa});
+const {web,binary} = require("./web-stream-install.cjs");
 const objectURLs = new Map();
 url.URL.createObjectURL = blob => {
   if (!(blob instanceof binary.Blob)) throw Object.assign(new TypeError('Expected a Blob'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -101,20 +93,7 @@ buffer.resolveObjectURL = id => {
   const blob=objectURLs.get(id);
   return blob?.slice(0,blob.size,blob.type);
 };
-const stream = require("stream");
-const adapters = require("./stream-adapters.ts");
-adapters.installAdapters();
-require("./stream-dispose.ts").installStreamDisposal();
-const streamState = require("readable-stream/lib/internal/streams/state.js");
-const streamUtils = require("readable-stream/lib/internal/streams/utils.js");
-streamState.setDefaultHighWaterMark(false,65536);
-Object.assign(stream,{
-  getDefaultHighWaterMark:streamState.getDefaultHighWaterMark,
-  setDefaultHighWaterMark:streamState.setDefaultHighWaterMark,
-  isDestroyed:streamUtils.isDestroyed, isWritable:streamUtils.isWritable,
-  duplexPair:adapters.duplexPair,
-});
-const streamPromises = require("./stream-promises.cjs");
+const {stream,streamPromises} = require("./stream-install.cjs");
 const readline = require("./readline.ts");
 
 const util = Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
