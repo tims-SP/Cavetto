@@ -166,6 +166,10 @@ export function rollbackUntrackedAbort(signal: AbortSignal, listener: EventListe
 }
 
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
+  return registerAbort(signal, listener).remove;
+}
+
+function registerAbort(signal: AbortSignal, listener: EventListener) {
   const opts = {__proto__: null, once: true, capture: false, [resistantOption]: true};
   const registered = registrations.get(signal);
   const previous = registering;
@@ -184,7 +188,7 @@ export function resistAbort(signal: AbortSignal, listener: EventListener): () =>
   } finally {
     registering = previous;
   }
-  return remove;
+  return {remove, invoke: attempt?.invoke};
 }
 
 // A composite follows the original sources directly, even through nested any().
@@ -330,21 +334,64 @@ export const AbortSignal = Object.assign(BaseSignal, {
   },
 });
 
-type Watch = {signal:WeakRef<globalThis.AbortSignal>,listener:()=>void};
-const watches = typeof FinalizationRegistry==="function" ?
-  new FinalizationRegistry<Watch>(({signal,listener})=>signal.deref()?.removeEventListener("abort",listener)) : undefined;
+type Watch = {
+  signal: WeakRef<globalThis.AbortSignal>;
+  listener: WeakRef<EventListener>;
+  invoke?: WeakRef<EventListener>;
+};
+const baseRemoveAbort = BaseSignal.prototype.removeEventListener;
+const watches = typeof FinalizationRegistry === "function" ?
+  new FinalizationRegistry<Watch>(watch => {
+    const signal = watch.signal.deref();
+    const listener = watch.listener.deref();
+    if (!signal || !listener) return;
+    if (watch.invoke) {
+      const invoke = watch.invoke.deref();
+      if (invoke) registrations.get(signal)?.rollback(listener, invoke);
+    } else {
+      Reflect.apply(baseRemoveAbort, signal, ["abort", listener, false]);
+    }
+  }) : undefined;
 
-// Keep the closure separate from the caller's stack and never retain the resource.
-function waitForAbort(signal:globalThis.AbortSignal,ref:WeakRef<object>|undefined) {
-  let listener:()=>void;
-  const done=new Promise<void>(resolve=>{
-    listener=()=>{
-      if(ref) watches?.unregister(ref);
-      if(!ref || ref.deref()!==undefined) resolve();
-    };
-    resistAbort(signal, listener);
+// Each call owns a distinct listener whose closure has no signal or resource.
+function abortWaiter(ref: WeakRef<object> | undefined, resolve: () => void) {
+  let fired = false;
+  const listener: EventListener = () => {
+    fired = true;
+    if (ref) watches?.unregister(ref);
+    if (!ref || ref.deref() !== undefined) resolve();
+  };
+  return {listener, fired: () => fired};
+}
+
+function waitForAbort(signal: globalThis.AbortSignal, resource: object, ref: WeakRef<object> | undefined) {
+  return new Promise<void>(resolve => {
+    const {listener, fired} = abortWaiter(ref, resolve);
+    const registered = registrations.get(signal);
+    let invoke: EventListener | undefined;
+    try {
+      invoke = registerAbort(signal, listener).invoke;
+    } catch (error) {
+      if (!registered) {
+        try { Reflect.apply(baseRemoveAbort, signal, ["abort", listener, false]); } catch { /* Preserve the registration error. */ }
+      }
+      throw error;
+    }
+    if (fired()) {
+      // An override may invoke before or after installing the listener.
+      if (registered) {
+        if (invoke) registered.rollback(listener, invoke);
+      } else {
+        Reflect.apply(baseRemoveAbort, signal, ["abort", listener, false]);
+      }
+      return;
+    }
+    if (!ref || !watches) return;
+    if (registered && (!invoke || registered.entries.get(listener)?.get(false) !== invoke)) return;
+    const watch: Watch = {signal: new WeakRef(signal), listener: new WeakRef(listener)};
+    if (invoke) watch.invoke = new WeakRef(invoke);
+    watches.register(resource, watch, ref);
   });
-  return {done,listener:listener!};
 }
 
 export async function aborted(signal:globalThis.AbortSignal,resource:object) {
@@ -358,7 +405,5 @@ export async function aborted(signal:globalThis.AbortSignal,resource:object) {
   }
   if(signal.aborted) return;
   const ref=typeof WeakRef==="function" ? new WeakRef(resource) : undefined;
-  const {done,listener}=waitForAbort(signal,ref);
-  if(ref) watches?.register(resource,{signal:new WeakRef(signal),listener},ref);
-  return done;
+  return waitForAbort(signal, resource, ref);
 }
