@@ -49,7 +49,16 @@ export function normalize(file:string,args:string[]|Options,options:Options,entr
   if(options==null) options={};
   if(typeof options!=="object" || Array.isArray(options)) invalid("options");
   const argv=Array.from(args,(arg,index)=>noNull(String(arg),"args["+index+"]"));
-  const {timeout,maxBuffer,encoding,signal,stdio,shell}=options;
+  const {timeout,maxBuffer,encoding,signal,shell}=options;
+  let {stdio}=options;
+  let redirect:number|undefined;
+  if(!asyncLaunch && Array.isArray(stdio)) {
+    const fd=stdio[1];
+    if(stdio.length!==3 || stdio[0]!=="ignore" || stdio[2]!=="pipe" ||
+       typeof fd!=="number" || !Number.isSafeInteger(fd) || fd<3) throw failure("EACCES");
+    redirect=fd;
+    stdio="pipe";
+  }
   for(const value of [timeout,maxBuffer]) {
     if(value!=null && (!Number.isSafeInteger(value) || value<0)) {
       throw Object.assign(new RangeError("Invalid child process limit"),{code:"ERR_OUT_OF_RANGE"});
@@ -61,15 +70,24 @@ export function normalize(file:string,args:string[]|Options,options:Options,entr
   const deniedPath=!/^[a-zA-Z0-9_.-]+$/.test(file);
   if((deniedPath && !asyncLaunch) || shell || (stdio!=null && stdio!=="pipe" && stdio!=="ignore" && !entryIpc)) throw failure("EACCES");
   const allowed=["timeout","maxBuffer","encoding","signal","stdio","shell"];
-  if(asyncLaunch) allowed.push("killSignal");
+  // A getter or a tracing subscriber must not change the validated
+  // output limit, signal, or stdio destination while the launch is queued.
+  const launch:Options=Object.create(null);
+  Object.assign(launch,{timeout,maxBuffer,encoding,signal,stdio,shell});
+  if(asyncLaunch) {
+    allowed.push("killSignal");
+    Object.assign(launch,{killSignal:options.killSignal});
+  }
   if(entry) {
     allowed.push("env");
     if(entryIpc) allowed.push("detached");
-    if(options.env!=null && typeof options.env!=="object") invalid("options.env");
-    if(options.detached!=null && typeof options.detached!=="boolean") invalid("options.detached");
+    const {env,detached}=options;
+    if(env!=null && typeof env!=="object") invalid("options.env");
+    if(detached!=null && typeof detached!=="boolean") invalid("options.detached");
+    Object.assign(launch,{env,detached});
   }
   if(Object.keys(options).some(key=>!allowed.includes(key))) throw failure("EACCES");
-  return {file,argv,options,entryIpc,deniedPath};
+  return {file,argv,options:launch,entryIpc,deniedPath,redirect};
 }
 
 // exec accepts simple command lines. Quotes and escapes group literal argv
