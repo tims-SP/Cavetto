@@ -145,6 +145,16 @@ fn revisiting_apps_between_ticks_retires_earlier_reviews_and_scans() -> Result<(
     assert!(!desktop.scan_schedule.can_publish(true));
     assert!(desktop.scan_schedule.start_if_due(Instant::now()));
     desktop.scanning.take().unwrap().join().unwrap().unwrap();
+
+    // Dispatch can change the destination before it reports an error.
+    // Drive the completion boundary with the departed visit still pending.
+    click(&mut desktop, &mut app, &mut rt, "nav-home", true)?;
+    assert!(desktop.scan_schedule.start_if_due(Instant::now()));
+    desktop.selection = Some(Selection::new(&installed, "storage.app".into()));
+    let error = Err("frame unavailable".to_owned());
+    assert_eq!(desktop.finish_dispatch(&mut app, &mut rt, error.clone(), true), error);
+    assert!(desktop.selection.is_none());
+    assert!(!desktop.scan_schedule.can_publish(true));
     app.close(&mut rt);
     Ok(())
 }

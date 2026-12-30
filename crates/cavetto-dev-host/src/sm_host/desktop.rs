@@ -438,7 +438,6 @@ impl Desktop {
         user_click: bool,
     ) -> Result<(), String> {
         let request = workspace.take_desktop_request();
-        result?;
         // Navigation can leave and reopen Apps between two ticks. Retire
         // the previous visit before another gesture can reuse its snapshot.
         if !workspace.apps_visible() {
@@ -447,11 +446,14 @@ impl Desktop {
                 self.scan_schedule.request(now);
             }
         }
-        let Some(request) = request else {
-            if self.selection.is_some() && !workspace.installed_access_visible() {
-                return self.refresh(workspace, rt, None);
+        let request = match (result, request) {
+            (Ok(()), Some(request)) => request,
+            // Leaving Apps can succeed before the next frame fails. Retire
+            // the old review even then, preserving the dispatch error.
+            (outcome, _) if self.selection.is_some() && !workspace.installed_access_visible() => {
+                return outcome.and(self.refresh(workspace, rt, None));
             }
-            return Ok(());
+            (outcome, _) => return outcome,
         };
         if !user_click {
             workspace.report_desktop_error(
