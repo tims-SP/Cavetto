@@ -105,6 +105,7 @@ const board = app("staging-board");
   assert.deepEqual(read({previous, append}), {status:"received", ordinal:2, next});
   assert.deepEqual(read({previous:next}), {status:"ready", rows:next.snapshots});
   assert.deepEqual(read({previous:next, append}), {status:"duplicate"});
+  assert.deepEqual(read({previous:next, append:{...append, text:"changed"}}), {status:"duplicate"});
   assert.deepEqual(read({previous:null, append}), {status:"invalid"});
   assert.deepEqual(read({append:{...append, path:"private.txt"}}), {status:"invalid"});
   assert.deepEqual(read({append:{...append, text:"秋".repeat(88000)}}), {status:"too-large"});

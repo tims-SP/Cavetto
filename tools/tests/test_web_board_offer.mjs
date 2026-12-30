@@ -372,6 +372,8 @@ for (const app of ["reader", "board"]) {
       assert.equal((await host.locateSharedText(shared.shared, () => true)).text, "list:0");
       host.filesBoard.openShared = false;
       assert.equal((await sharing()).shared, undefined, "earlier Board releases still use numbered entries");
+      assert.match((await sharing()).status, /Open shared text 1/);
+      assert.equal(await host.locateSharedText(shared.shared, () => true), undefined);
       host.filesBoard.openShared = true;
     } else assert.equal(shared.shared, undefined);
     const renewed = await preview(next);
@@ -395,9 +397,13 @@ for (const app of ["reader", "board"]) {
   host.filesBoard = {...endpoints};
   assert.equal(await checking, false, "a new endpoint pair cannot inherit a pending selection");
   assert.equal((await sharing()).shared, undefined, "a replacement Board cannot reuse a shortcut");
+  assert.equal((await sharing()).status, undefined);
+  assert.equal((await sharing()).receipt, undefined);
   host.filesBoard = endpoints;
   saved.set("files-board-sharing.json", {version:1, generation:2, blocked:false});
   assert.equal(await host.confirmSharedText(focus, rows), false, "re-enabling sharing cannot restore an old selection");
+  assert.equal((await sharing()).status, undefined);
+  assert.equal((await sharing()).receipt, undefined);
   saved.set("files-board-sharing.json", {version:1, generation:1, blocked:true});
   assert.equal(await host.confirmSharedText(focus, rows), false);
   assert.equal(await host.locateSharedText(shared.shared, () => true), undefined);

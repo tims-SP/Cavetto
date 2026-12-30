@@ -110,6 +110,8 @@ export function boardFileText(request: unknown): BoardFilesResult {
       !Object.hasOwn(append, "snapshotId") || !Object.hasOwn(append, "text")) return { status: "invalid" };
   const snapshot = { kind: "file-text", snapshotId: append.snapshotId, text: append.text };
   if (!snapshotFields(snapshot) || !validId(snapshot.snapshotId)) return { status: "invalid" };
+  // A new confirmation requires a fresh ID even for identical text.
+  // Replaying existing rows for display is idempotent in sharedTextRows.
   if (rows.some(row => row.snapshotId === snapshot.snapshotId)) return { status: "duplicate" };
   if (rows.length >= SHARED_TEXT_COUNT) return { status: "full" };
   const next: BoardFilesDocument = { version: 1, snapshots: [...rows, snapshot] };

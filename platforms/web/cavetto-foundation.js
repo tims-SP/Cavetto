@@ -2160,7 +2160,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   function sharedTextReceipt() {
     const source = filesPreviewPin;
     const receipt = source?.shared;
-    if (receipt && receipt.endpoints === filesBoard && liveFilesBoard() && filesBoard.openShared && filesVisible() &&
+    if (receipt && receipt.endpoints === filesBoard && liveFilesBoard() && filesVisible() &&
         !filesShare && !filesOperation && !task && !picker && !importTask &&
         source.requestId === filesRequest && source.preview === filesPreview &&
         filesPolicy && !filesPolicy.blocked && filesPolicy.generation === receipt.generation) return receipt;
@@ -2168,7 +2168,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   async function locateSharedText(id, gesture) {
     const receipt = sharedTextReceipt();
-    if (!receipt || receipt.id !== id || !gesture?.()) return;
+    if (!receipt?.endpoints.openShared || receipt.id !== id || !gesture?.()) return;
     try {
       const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
       if (receipt === sharedTextReceipt() && !policy.blocked && policy.generation === receipt.generation) {
@@ -3601,12 +3601,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           try { filesPolicy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT)); }
           catch { filesPolicy = undefined; }
         }
+        const shared = sharedTextReceipt();
+        const result = filesShareReceipt?.status === "received" && !shared ? undefined : filesShareReceipt;
         const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
           blocked:filesPolicy.blocked, selection:filesPolicy.blocked ? undefined : filesPreviewPin?.selection,
-          shared:sharedTextReceipt()?.id, receipt:filesShareReceipt,
+          shared:shared?.endpoints.openShared ? shared.id : undefined, receipt:result,
           // Older Files releases read only status. Both versions use the
           // app's own rendering of the result from the committed operation.
-          status:filesShareReceipt ? resources.filesBoardMessage(filesShareReceipt) : filesPolicyStatus};
+          status:result ? resources.filesBoardMessage(result) : filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
         if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
