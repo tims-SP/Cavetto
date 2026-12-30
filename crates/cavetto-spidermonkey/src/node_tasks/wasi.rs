@@ -191,18 +191,25 @@ pub(super) fn open(files: &FileTable, dir: &Dir, path: &Path, args: &Value) -> T
             if create || truncate || append {
                 return Err("EISDIR: WASI directory".into());
             }
+            let resolved = dir.canonicalize(path).map_err(ioerr)?;
+            if resolved.is_absolute() {
+                return Err("EACCES: absolute WASI directory".into());
+            }
+            let suffix = virtual_path(resolved.to_str().ok_or("EINVAL: WASI directory encoding")?)?;
+            let dev = json!(m.dev().to_string());
+            let ino = json!(m.ino().to_string());
+            // A lookup and canonicalization can observe different targets.
+            // Check the exact suffix used to construct the guest descriptor.
+            let _verified = checked_dir(dir, &suffix, &dev, &ino)?;
             let mut child = PathBuf::from("/");
-            for part in absolute(&args[1])?
-                .components()
-                .chain(dir.canonicalize(path).map_err(ioerr)?.components())
-            {
+            for part in absolute(&args[1])?.components().chain(suffix.components()) {
                 if let std::path::Component::Normal(name) = part {
                     child.push(name);
                 }
             }
             let path = child.to_str().ok_or("EINVAL: WASI directory encoding")?;
             return empty(json!({"directory": {
-                "path":path, "dev":m.dev().to_string(), "ino":m.ino().to_string()
+                "path":path, "dev":dev, "ino":ino
             }}));
         }
         Ok(_) if directory => return Err("ENOTDIR: WASI directory required".into()),
