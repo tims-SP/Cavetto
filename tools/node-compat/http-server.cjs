@@ -167,20 +167,26 @@ module.exports=function install(http){
   writeProcessing(callback){this.writeInformation(102,null,callback)}
   writeEarlyHints(hints,callback){
    if(!hints||typeof hints!=='object'||Array.isArray(hints))throw Object.assign(TypeError('Expected hints object'),{code:'ERR_INVALID_ARG_TYPE'});
-   if(hints.link===undefined)return;
+   if(hints.link==null)return;
    const links=[].concat(hints.link);
    if(!links.length)return;
    for(const item of links){
     if(typeof item!=='string'||!/^<[^<>\s]*>(?:;\s*[^\s;=]+(?:=(?:"[^"\r\n]*"|[^;\s]+))?)*$/.test(item)||/[\r\n]/.test(item))
      throw Object.assign(TypeError('Invalid link'),{code:'ERR_INVALID_ARG_VALUE'});
    }
-   this.writeInformation(103,{...hints,link:links.join(', ')},callback);
+   const link=links.join(', ');
+   if(/[^\t\x20-\x7e\x80-\xff]/.test(link))throw fail('ERR_INVALID_CHAR','Invalid character in header content ["Link"]');
+   const fields={__proto__:null,Link:link};
+   for(const key of Object.keys(hints))if(key!=='link')fields[key]=hints[key];
+   this.writeInformation(103,fields,callback);
   }
   writeHeader(...args){return this.writeHead(...args)}
   writeHead(status,message,headers){
    if(this.headersSent)throw fail('ERR_HTTP_HEADERS_SENT','headers already sent');
    if(!Number.isInteger(status)||status<200||status>599)throw fail('ERR_HTTP_INVALID_STATUS_CODE','unsupported final HTTP status');
-   this.statusCode=status;if(typeof message==='string')this.statusMessage=message;else headers=message;
+   if(typeof message==='string')this.statusMessage=message;
+   else{this.statusMessage||=STATUS_CODES[status]||'unknown';headers??=message}
+   this.statusCode=status;
    if(Array.isArray(headers)){
     const pairs=Array.isArray(headers[0]);
     if(!pairs&&headers.length%2)throw fail('ERR_INVALID_ARG_VALUE','odd header array');
@@ -188,20 +194,19 @@ module.exports=function install(http){
     for(const [key] of entries)this.removeHeader(key);
     for(const [key,value] of entries)this.appendHeader(key,value);
    }else if(headers)for(const [key,value] of Object.entries(headers))this.setHeader(key,value);
+   if(/[^\t\x20-\x7e\x80-\xff]/.test(this.statusMessage))throw fail('ERR_INVALID_CHAR','Invalid status message');
    if(this.hasHeader('trailer')&&(this.hasHeader('content-length')||this.req.httpVersion==='1.0'||
       (this.hasHeader('transfer-encoding')&&!/\bchunked\b/i.test(this.getHeader('transfer-encoding'))))){
      throw fail('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
    }
    const pairs=[];for(const {name,value}of this.headers.values())for(const v of [].concat(value))pairs.push([name,String(v)]);
    if(this._id===undefined){
-    this._head='HTTP/1.1 '+status+' '+(this.statusMessage||STATUS_CODES[status]||'unknown')+'\r\n';
-    if(/[\r\n]/.test(this.statusMessage||''))throw fail('ERR_INVALID_CHAR','Invalid status message');
+    this._head='HTTP/1.1 '+status+' '+this.statusMessage+'\r\n';
     for(const [key,v] of pairs)this._head+=key+': '+v+'\r\n';
     this._head+='\r\n';
    }else {
     if(this.req.httpVersion==='1.1'&&this.req.method!=='HEAD'&&status!==204&&status!==304&&
        !this.hasHeader('content-length')&&(!this.hasHeader('transfer-encoding')||this.getHeader('transfer-encoding')==='chunked')){
-     if(/[\r\n]/.test(this.statusMessage||''))throw fail('ERR_INVALID_CHAR','Invalid status message');
      this._chunked=true;
      this.socket._httpMessage=this;
      if(this.sendDate&&!this.hasHeader('date'))pairs.push(['Date',new Date().toUTCString()]);
@@ -210,7 +215,7 @@ module.exports=function install(http){
       pairs.push(['Connection',close?'close':'keep-alive']);
      }
      if(!this.hasHeader('transfer-encoding'))pairs.push(['Transfer-Encoding','chunked']);
-     this._wireHead='HTTP/1.1 '+status+' '+(this.statusMessage||STATUS_CODES[status]||'unknown')+'\r\n'
+     this._wireHead='HTTP/1.1 '+status+' '+this.statusMessage+'\r\n'
        +pairs.map(([k,v])=>k+': '+v+'\r\n').join('')+'\r\n';
     }
     b.rpc('http_head',this._id,status,this.req.httpVersion==='2.0'?markPairs(headers,pairs):pairs,null,true);
