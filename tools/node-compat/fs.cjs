@@ -311,7 +311,7 @@ const fs={
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
-   try{fs.mkdirSync(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
+   try{fs.mkdirSync(path,0o700);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },
@@ -352,7 +352,7 @@ const promises={
   prefix=tempPrefix(prefix,o);
   for(let i=0;i<16;i++){
    const path=temporary(prefix);
-   try{await promises.mkdir(path);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
+   try{await promises.mkdir(path,0o700);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
   }
   throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
  },
