@@ -45,10 +45,7 @@ Object.defineProperty(buffer,"constants",{enumerable:true,value:Object.definePro
 })});
 const globals = require("./host-globals.cjs");
 globals.installEncoding();
-require("./buffer-read.ts").installBufferRead(buffer.Buffer);
-require("./buffer-write.ts").installBufferWrite(buffer.Buffer);
-require("./buffer-fill.ts").installBufferFill(buffer.Buffer);
-require("./buffer-inspect.ts").installBufferInspect(buffer);
+require("./buffer-install.cjs");
 const abort = require("./abort.ts");
 globalThis.AbortController = abort.AbortController;
 globalThis.AbortSignal = abort.AbortSignal;

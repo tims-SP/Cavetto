@@ -316,6 +316,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.Buffer=require('buffer').Buffer;
     if (!__CAVETTO_INTERNAL_LOADER__) {
       require("./host-globals.cjs").installEncoding();
+      require("./buffer-install.cjs");
       // SocketAddress.parse uses the same in-realm parser as the application.
       const {URL,URLSearchParams}=require("whatwg-url");
       Object.assign(globalThis,{URL,URLSearchParams});
