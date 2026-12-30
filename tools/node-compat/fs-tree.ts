@@ -104,9 +104,10 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
         continue;
       }
       if (!existing) yield io.mkdir(path.dirname(target));
-      // Replace the directory entry, never open the link's referent.
-      if (existing?.isSymbolicLink()) yield io.unlink(target);
-      yield io.copy(file,target,opt.mode ?? 0);
+      const mode=opt.mode ?? 0;
+      // The scoped adapter rejects COPYFILE_FICLONE_FORCE before opening the destination.
+      if (existing?.isSymbolicLink() && (mode & 4)===0) yield io.unlink(target);
+      yield io.copy(file,target,mode);
       if (opt.preserveTimestamps) yield io.times(target,source);
     }
   }
