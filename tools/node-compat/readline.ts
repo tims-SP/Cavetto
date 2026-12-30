@@ -310,11 +310,7 @@ class LineReader extends EventEmitter {
           } else if (text.codePointAt(i)! > 0xffff) {
             end++;
           }
-          const inserted = text.slice(i, end);
-          const append = this.cursor === this.line.length;
-          this.#editor.insert(inserted);
-          if (append) this.output?.write(inserted);
-          else this.#refreshLine();
+          this.#insert(text.slice(i, end));
           i = end - 1;
         }
         start = i + 1;
@@ -383,14 +379,25 @@ class LineReader extends EventEmitter {
     const output = this.output as {columns?: number} | undefined;
     return output?.columns ?? Infinity;
   }
+  #insert(text: string) {
+    const append = this.#editor.cursor === this.line.length;
+    const redraw = this.isCompletionEnabled && !this.#dumb;
+    // At finite terminal widths even appending can cross a visual row.
+    // Use the position before the edit when rewinding for a full redraw.
+    const rows = redraw && append && (Number.isFinite(this.columns) || text.includes("\n"))
+      ? this.getCursorPos().rows : undefined;
+    this.#editor.insert(text);
+    if (rows !== undefined) this.#previousRows = rows;
+    if (redraw && (!append || (rows !== undefined && this.getCursorPos().rows > rows))) {
+      this.#refreshLine();
+    } else {
+      this.output?.write(text);
+    }
+  }
   #applyCompletion(prefix: string, complete: string): boolean {
     if (complete.startsWith(prefix)) return false;
     if (prefix.startsWith(complete)) {
-      const extra = prefix.slice(complete.length);
-      const append = this.#editor.cursor === this.line.length;
-      this.#editor.insert(extra);
-      if (append) this.output?.write(extra);
-      else this.#refreshLine();
+      this.#insert(prefix.slice(complete.length));
     } else {
       this.#editor.replaceBeforeCursor(complete.length, prefix);
       this.#refreshLine();
