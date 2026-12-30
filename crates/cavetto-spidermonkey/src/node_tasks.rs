@@ -1,6 +1,7 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+mod codec_stream;
 mod links;
 pub(crate) mod sqlite;
 mod transcode;
@@ -358,8 +359,7 @@ fn brotli_dictionary(mut data: &[u8], dictionary: &[u8], quality: u32, max: usiz
     body(out)
 }
 
-/// Bounded native codec for common one-shot operations. Streaming stays on
-/// the shared JS implementation until a stateful native codec is justified.
+/// Bounded native codec for common one-shot operations.
 fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     use flate2::{
         read::{
@@ -445,6 +445,7 @@ struct Authority {
     stderr: Option<std::sync::Mutex<Arc<std::fs::File>>>,
     root: Option<Dir>,
     files: FileTable,
+    codecs: codec_stream::Streams,
     metrics: Arc<Metrics>,
     permissions: Arc<DynamicPermissionEngine>,
     ctx: ExecutionContext,
@@ -526,6 +527,8 @@ impl Authority {
             super::node_histogram::run(op, args, &input)
         } else if op == "buffer.transcode" {
             transcode::convert(args, &input)
+        } else if let Some(method) = op.strip_prefix("zlib.stream.") {
+            self.codecs.run(method, args, input)
         } else if op.starts_with("zlib.") {
             codec(op, args, input)
         } else if op == "dns.lookupService" {
@@ -1058,6 +1061,7 @@ impl NodeTasks {
                 stdout: stdout.map(std::sync::Mutex::new),
                 stderr: stderr.map(std::sync::Mutex::new),
                 root,
+                codecs: codec_stream::Streams::default(),
                 files: FileTable::new(
                     permissions.clone(),
                     ctx.generation_id.clone(),
@@ -1354,5 +1358,6 @@ impl Drop for NodeTasks {
         self.authority.closed.store(true, Ordering::Release);
         self.crypto_workers.close();
         self.authority.files.shutdown();
+        self.authority.codecs.shutdown();
     }
 }
