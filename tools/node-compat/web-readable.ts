@@ -19,9 +19,8 @@ export function abortError(cause?: Error) {
   return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
 }
 
-const zlibFailures = new Set([
-  "Z_NEED_DICT", "Z_ERRNO", "Z_STREAM_ERROR", "Z_DATA_ERROR", "Z_MEM_ERROR", "Z_BUF_ERROR", "Z_VERSION_ERROR",
-]);
+const zlibCodes: Record<string, number> = require("./linux-constants.json").zlib;
+const zlibFailures = new Set(Object.keys(zlibCodes).filter(code => code === "Z_NEED_DICT" || zlibCodes[code]! < 0));
 
 // Both toWeb adapters report premature termination as an abort and codec
 // failures as Web type errors. Other errors retain their original identity.
