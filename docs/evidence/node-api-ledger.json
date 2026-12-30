@@ -2751,7 +2751,8 @@
         "原生 TCP 客户端的 getSession 与 setSession 使用同一应用代内的会话句柄，只在授权目标、主机名、协议和信任策略一致时复用。不支持 Node 序列化会话互换、服务端会话导出、Unix 或升级连接的会话传递。",
         "getTLSTicket 限本代原生 TCP 客户端已接收并由 rustls 接受的票据。JS 的会话与票据对应表最多 128 项。未接入其他宿主或库导出的会话。",
         "Linux 客户端可在已有 TCP 连接上协商 ALPN。先等原 TCP 写入确认，再交接连接。升级不接受自定义 CA，仍使用宿主信任配置。",
-        "Linux 的 TLS 服务只向正在监听的 TCP 端点同步 SNI 上下文、默认身份和票据配置。关闭后更新的配置留到下次监听。"
+        "Linux 的 TLS 服务只向正在监听的 TCP 端点同步 SNI 上下文、默认身份和票据配置。关闭后更新的配置留到下次监听。",
+        "Linux 升级已有 TCP 连接时，另传的有效 BoundSocket 仍归调用方。已接管预留的 TLSSocket 不能升级另一条连接，拒绝后可用原预留重试。tls.connect 同步失败时只尝试释放已接管的预留，保留原异常。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -2760,6 +2761,7 @@
         "tools/node-compat/alpn.ts",
         "crates/cavetto-spidermonkey/src/node_io/explicit_ca.rs",
         "tools/node-compat/net.cjs",
+        "tools/node-compat/net-bound.ts",
         "crates/cavetto-spidermonkey/src/node_server/unix.rs",
         "tools/node-compat/tls-context.ts",
         "tools/node-compat/bootstrap.cjs",
