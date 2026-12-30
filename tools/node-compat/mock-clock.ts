@@ -88,7 +88,9 @@ export class MockClock {
 
   tick(time = 1): void {
     checkTime(time);
-    this.setTime(this.#now + time);
+    const target = this.#now + time;
+    if (!Number.isFinite(target)) exhausted();
+    this.#now = target;
     if (this.#depth++ === 0) this.#remaining = limit;
     try {
       while (this.#active) {

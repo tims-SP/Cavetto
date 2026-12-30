@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {MockTimers} from "./mock-timers.ts";
 import {received} from "./argument-errors.ts";
 
 export function invalid(name:string, expected:string, actual:unknown):never {
@@ -139,6 +140,8 @@ class MockPropertyContext {
 }
 
 export class MockTracker {
+  #timers:MockTimers|undefined;
+  get timers() { return this.#timers ??= new MockTimers(); }
   #tracked: Array<MockFunctionContext|MockPropertyContext>=[];
   fn(original:Callable|Options=function original(){},impl?:Callable|Options,opts:Options={}) {
     if (original!==null && typeof original==="object") { opts=original; original=function original(){}; impl=undefined; }
@@ -192,5 +195,11 @@ export class MockTracker {
   restoreAll() {
     for (const context of this.#tracked) context.restore();
   }
-  reset() { this.restoreAll(); this.#tracked.length=0; }
+  reset() {
+    try { this.restoreAll(); }
+    finally {
+      this.#timers?.reset();
+      this.#tracked.length=0;
+    }
+  }
 }

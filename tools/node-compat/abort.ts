@@ -138,13 +138,12 @@ export class AbortController extends BaseController {
   }
 }
 
-export const AbortSignal = Object.assign(BaseSignal, {
-  abort(reason?: unknown) {
-    const controller = new AbortController();
-    controller.abort(reason);
-    return controller.signal;
-  },
-  timeout(delay: number) {
+type Schedule = (callback:()=>void, delay:number) => {unref():unknown};
+
+// AbortSignal.timeout is independently selectable by node:test. Capture
+// the real provider once, and only use the virtual clock on explicit opt-in.
+export function timeoutMethod(schedule:Schedule | undefined, mocked = false) {
+  return function timeout(delay: number) {
     if (typeof delay !== "number") {
       throw Object.assign(new TypeError('The "delay" argument must be of type number. Received ' + received(delay)),
         {code: "ERR_INVALID_ARG_TYPE"});
@@ -154,15 +153,25 @@ export const AbortSignal = Object.assign(BaseSignal, {
       throw Object.assign(new RangeError('The value of "delay" is out of range. It must be ' + expected + '. Received ' + delay),
         {code: "ERR_OUT_OF_RANGE"});
     }
-    if (typeof setTimeout !== "function") {
+    if (typeof schedule !== "function") {
       throw Object.assign(new Error("Timer provider unavailable"), {code: "ENOTSUP"});
     }
     const controller = new AbortController();
-    setTimeout(() => {
-      controller.abort(new DOMException("The operation was aborted due to timeout","TimeoutError"));
+    schedule(() => {
+      if (mocked) controller.abort();
+      else controller.abort(new DOMException("The operation was aborted due to timeout","TimeoutError"));
     }, delay).unref();
     return controller.signal;
+  };
+}
+
+export const AbortSignal = Object.assign(BaseSignal, {
+  abort(reason?: unknown) {
+    const controller = new AbortController();
+    controller.abort(reason);
+    return controller.signal;
   },
+  timeout: timeoutMethod(globalThis.setTimeout),
   any(signals: Iterable<globalThis.AbortSignal>) {
     if (!signals || (typeof signals !== "object" && typeof signals !== "function") ||
         typeof signals[Symbol.iterator] !== "function") {
