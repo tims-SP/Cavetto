@@ -18,6 +18,7 @@ const BLOCK: usize = 16 * 1024;
 const CANCELLED: &str = "ECANCELED: closed codec stream";
 const INVALID: &str = "EINVAL: invalid codec stream";
 const DECODE: &str = "Z_DATA_ERROR: invalid or incomplete compressed data";
+const PLEDGE: &str = "ERR_ZSTD_SRC_SIZE: source size does not match pledgedSrcSize";
 const ENCODE: &str = "ERR_COMPRESSION_FAILED: compression stream";
 
 #[derive(Default)]
@@ -140,9 +141,33 @@ impl Budget {
     }
 }
 
+/// Single-shot jobs use the same bounded framing and dictionary handling
+/// without registering a long-lived slot.
+pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
+    let length = args[2]
+        .as_u64()
+        .filter(|n| *n <= input.len() as u64)
+        .ok_or(INVALID)?;
+    let (dictionary, data) = input.split_at(length as usize);
+    let mut options = json!([method, args[0], args[1], args[3]]);
+    if method == "zstdCompress" && options[3].is_null() {
+        options[3] = json!(data.len());
+    }
+    let mut stream = Stream::new(&options, dictionary.to_vec())?;
+    body(stream.write(data, Flush::Finish)?)
+}
+
 enum Codec {
     Brotli(Brotli),
-    ZstdEncoder(raw::Encoder<'static>),
+    ZstdPending {
+        level: Option<i32>,
+        dictionary: Vec<u8>,
+        pledged: Option<u64>,
+    },
+    ZstdEncoder {
+        encoder: raw::Encoder<'static>,
+        remaining: Option<u64>,
+    },
     ZstdDecoder {
         decoder: raw::Decoder<'static>,
         complete: bool,
@@ -169,24 +194,23 @@ impl Stream {
                 Codec::Brotli(Brotli::new(Some(quality), dictionary))
             }
             Some("brotliDecompress") if level == -1 => Codec::Brotli(Brotli::new(None, dictionary)),
-            Some("zstdCompress") if dictionary.is_empty() && (-1..=22).contains(&level) => {
-                let mut encoder = raw::Encoder::new(if level == -1 { 3 } else { level as i32 })
-                    .map_err(|_| ENCODE)?;
-                encoder
-                    .set_parameter(raw::CParameter::WindowLog(23))
-                    .map_err(|_| ENCODE)?;
-                Codec::ZstdEncoder(encoder)
-            }
-            Some("zstdDecompress") if dictionary.is_empty() && level == -1 => {
-                let mut decoder = raw::Decoder::new().map_err(|_| DECODE)?;
-                decoder
-                    .set_parameter(raw::DParameter::WindowLogMax(23))
-                    .map_err(|_| DECODE)?;
-                Codec::ZstdDecoder {
-                    decoder,
-                    complete: false,
+            Some("zstdCompress") if (-1..=22).contains(&level) => {
+                let pledged = if args[3].is_null() {
+                    None
+                } else {
+                    Some(args[3].as_u64().filter(|n| *n < (1 << 53)).ok_or(INVALID)?)
+                };
+                Codec::ZstdPending {
+                    level: Some(if level == -1 { 3 } else { level as i32 }),
+                    dictionary,
+                    pledged,
                 }
             }
+            Some("zstdDecompress") if level == -1 => Codec::ZstdPending {
+                level: None,
+                dictionary,
+                pledged: None,
+            },
             _ => return Err(INVALID),
         };
         Ok(Self { codec, budget })
@@ -199,10 +223,48 @@ impl Stream {
             .input
             .checked_sub(input.len())
             .ok_or("EFBIG: codec input budget")?;
+        if let Codec::ZstdPending {
+            level,
+            dictionary,
+            pledged,
+        } = &self.codec
+        {
+            // Loading and validating large dictionaries must happen in the
+            // write worker, outside the registry lock.
+            self.codec = if let Some(level) = *level {
+                let mut encoder =
+                    raw::Encoder::with_dictionary(level, dictionary).map_err(|_| ENCODE)?;
+                encoder
+                    .set_parameter(raw::CParameter::WindowLog(23))
+                    .map_err(|_| ENCODE)?;
+                encoder.set_pledged_src_size(*pledged).map_err(|_| ENCODE)?;
+                Codec::ZstdEncoder {
+                    encoder,
+                    remaining: *pledged,
+                }
+            } else {
+                let mut decoder = raw::Decoder::with_dictionary(dictionary).map_err(|_| DECODE)?;
+                decoder
+                    .set_parameter(raw::DParameter::WindowLogMax(23))
+                    .map_err(|_| DECODE)?;
+                Codec::ZstdDecoder {
+                    decoder,
+                    complete: false,
+                }
+            };
+            self.budget.check()?;
+        }
         let mut result = Vec::new();
         match &mut self.codec {
             Codec::Brotli(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
-            Codec::ZstdEncoder(encoder) => {
+            Codec::ZstdPending { .. } => return Err(INVALID),
+            Codec::ZstdEncoder { encoder, remaining } => {
+                if let Some(left) = remaining {
+                    *left = left.checked_sub(input.len() as u64).ok_or(PLEDGE)?;
+                    if flush == Flush::Finish && *left != 0 {
+                        return Err(PLEDGE);
+                    }
+                }
                 zstd_encode(encoder, input, flush, &mut self.budget, &mut result)?
             }
             Codec::ZstdDecoder { decoder, complete } => zstd_decode(

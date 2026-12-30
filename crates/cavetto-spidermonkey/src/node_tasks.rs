@@ -367,9 +367,11 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         },
         Compression,
     };
+    if let Some(method @ ("zstdCompress" | "zstdDecompress")) = op.strip_prefix("zlib.") {
+        return codec_stream::one_shot(method, args, &input);
+    }
     let level = args[0].as_i64().unwrap_or(-1);
     let highest = match op {
-        "zlib.zstdCompress" => 22,
         "zlib.brotliCompress" => 11,
         _ => 9,
     };
@@ -405,21 +407,6 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         "zlib.brotliDecompress" => Box::new(brotli::Decompressor::new_with_custom_dict(
             data, 8192, dictionary.to_vec().into(),
         )),
-        "zlib.zstdCompress" => {
-            let mut encoder = zstd::stream::read::Encoder::new(data, if level < 0 { 3 } else { level as i32 })
-                .map_err(|_| "Z_DATA_ERROR: zstd encoder")?;
-            encoder.set_pledged_src_size(Some(data.len() as u64)).map_err(|_| "Z_DATA_ERROR: zstd size")?;
-            encoder.window_log(23).map_err(|_| "Z_DATA_ERROR: zstd window")?;
-            Box::new(encoder)
-        }
-        "zlib.zstdDecompress" => {
-            let mut decoder =
-                zstd::stream::read::Decoder::new(data).map_err(|_| "Z_DATA_ERROR: zstd decoder")?;
-            decoder
-                .window_log_max(23)
-                .map_err(|_| "Z_DATA_ERROR: zstd window")?;
-            Box::new(decoder)
-        }
         "zlib.gzip" => Box::new(GzEncoder::new(data, compression)),
         "zlib.gunzip" => Box::new(MultiGzDecoder::new(data)),
         "zlib.deflate" => Box::new(ZlibEncoder::new(data, compression)),
