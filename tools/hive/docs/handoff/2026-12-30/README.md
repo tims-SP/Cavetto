@@ -378,3 +378,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 - **Node 24.24.0**。Linux 注册 54 个模块，均为部分兼容。启用 Node 的 Web Preview 注册 44 个。普通静态发布包按 `tools/package_web.py` 默认关闭 Node。本轮调整流监听清理、批量百分位和 HTTP/2 设置校验。`h196-nodeh-h2peer` 已复核 `2fcb76ca` 的源码。`console.table` 预览 Map 和 Set 迭代器仍会推进游标。
 - **监工**。七席共四轮，`h196-watchd` 三席同意继续、三席要求修改、一席指出缺证。Hive CLI 共 25 组、155 份回执，并发峰值 20 包含监控调用。至少一个调用在途的时间合计 407.82 秒。同一时段的回复数不能换算成已完成的功能数。
 - **证据与缺口**。产品版通过 TypeScript 编译检查，Linux 主程序编译和链接成功，SpiderMonkey WASI Worker 链接成功。保留原断言，未另跑实测或验收。整批架构检查仍有 1 项 GOV 治理分离错误、27 条复核提示。分四段检查均无错误，依次应用补丁重建了产品版提交树，待独立裁决。
+
+### 22:56 UTC 自动作业与保存锁
+
+`c413bc1f` 的 [Linux 作业](https://github.com/tims-SP/Cavetto/actions/runs/52854435359/job/163620106900)和[基线作业](https://github.com/tims-SP/Cavetto/actions/runs/52854435354/job/163620080123)均通过 Rune 270/270，含图库滚动和稀疏跳转，远端日志锁用例也均通过。Linux 的 Activity 用例 `failed_selection_commit_keeps_a_verified_save_unconfirmed` 在 `restart.rs:1110:28` 清理目录时报 `NotADirectory`。基线同例通过后作业取消。[Web 作业](https://github.com/tims-SP/Cavetto/actions/runs/52854435359/job/163620106687)也已取消，选择器结果未确认。该版另核对了 Web 宿主的 16 个 `cavetto_web_*` 符号和 Worker 绑定。
+
+- **后续四笔已推至 PR**。`4050534b` 让测试在模拟替换失败前显式解锁，保留全部断言。`d9a3bf4b`、`39d77b25`、[`cf557229`](https://github.com/tims-SP/Cavetto/commit/cf5572292e0eb1708d670f6f06bb1a5a8d4854b3) 让 Linux 保存、日志和私有目录在操作结束时解锁，显式解锁错误向上传递，析构仅遇中断才重试。并发 fork 可能延长持锁时间，导致用例未进入替换阶段。原因和改动效果仍待验证。
+- **证据与监工**。上述四笔增量架构检查无错误或复核提示。`cf557229` 的 Foundation Host 和 Feeds 通过 `--all-targets` 编译检查，启用 `node-compat` 的 Linux 桌面已链接并核对摘要。第五轮 `h196-watche` 七席中四席同意继续、两席要求修改、一席指出缺证。已补记失败，保留 `Domain.run` 在回调抛错时退出当前域的逻辑。未另跑手动实测或验收。
