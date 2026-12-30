@@ -146,7 +146,8 @@ export class Server extends EventEmitter {
       referenced=this.#ref;
       try { ticket=listenBound(handle,referenced); }
       catch (error) {
-        if(listener) this.off("listening",listener);
+        try { if(listener) this.off("listening",listener); }
+        catch { /* Preserve the original listenBound failure. */ }
         throw error;
       }
     } finally { this.#starting=false; }
@@ -202,7 +203,8 @@ export class Server extends EventEmitter {
     try { stopNet(this.#ticket.id,"close"); }
     catch (failure) {
       this.#closing=false;
-      if(listener) this.off("close",listener);
+      try { if(listener) this.off("close",listener); }
+      catch { /* Preserve the original stopNet failure. */ }
       throw failure;
     }
     this.#listening=false;
