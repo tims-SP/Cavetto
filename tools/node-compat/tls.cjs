@@ -421,6 +421,9 @@ function copyTicketKeys(keys){
  if(keys.byteLength!==48)throw Object.assign(Error('Session ticket keys must be a 48-byte buffer'),{code:'ERR_INTERNAL_ASSERTION'});
  return Buffer.from(new Uint8Array(keys.buffer,keys.byteOffset,keys.byteLength));
 }
+function rawTransport(socket){
+ return socket._tlsTransport&&socket._id===null&&!socket.connecting&&!socket._resolving&&!socket.destroyed;
+}
 class Server extends TcpServer{
  #ticketKeys;
  constructor(options,listener){
@@ -450,30 +453,47 @@ class Server extends TcpServer{
  #raw=new Map();
  #hello=new Map();
  _rawConnection(info){
-  const {remoteAddress,remoteFamily,rawToken}=info;
-  if(this._connections.size>=this.maxConnections ||
-     (this.options.blockList && (!remoteAddress || !remoteFamily ||
-      this.options.blockList.check(remoteAddress,remoteFamily)))){
-   b.rpc('tls_raw',rawToken,false);
-   this.emit('drop',info);
-   return;
-  }
-  const raw=new Socket();
-  raw._adoptEndpoints(info);
-  Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
-  if(this.options.pauseOnConnect)raw.pause();
-  this.#raw.set(rawToken,raw);
-  raw.once('close',()=>{
-   raw._tlsTransport=false;
-   if(this.#raw.get(rawToken)===raw)this.#raw.delete(rawToken);
-   b.rpc('tls_raw',rawToken,false);
-  });
-  let allow=false;
+  const {remoteAddress,remoteFamily,rawToken,server}=info;
+  let raw,installed=false,failed=false;
+  const current=()=>rawTransport(raw)&&this.#raw.get(rawToken)===raw&&
+   this._id===server&&b.servers.get(server)===this;
   try{
-   context.scope(this._scope,()=>this.emit('connection',raw),undefined,[]);
-   allow=!raw.destroyed;
+   const list=this.options.blockList;
+   if(this._connections.size>=this.maxConnections ||
+      (list&&(!remoteAddress||!remoteFamily||list.check(remoteAddress,remoteFamily)))){
+    this.emit('drop',info);
+    return;
+   }
+   raw=new Socket();
+   this.#raw.set(rawToken,raw);
+   raw._adoptEndpoints(info);
+   Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
+   if(this.options.pauseOnConnect)raw.pause();
+   raw.once('close',()=>{
+    try{
+     if(this.#raw.get(rawToken)!==raw)return;
+     this.#raw.delete(rawToken);
+     b.rpc('tls_raw',rawToken,false);
+    }finally{raw._tlsTransport=false}
+   });
+   if(!current())return;
+   // Listener exceptions do not revoke an installed raw connection.
+   // An explicit destroy during the callback still denies the handshake.
+   installed=true;
+   context.scope(raw._scope,()=>this.emit('connection',raw),undefined,[]);
+  }catch(error){
+   failed=true;
+   throw error;
   }finally{
-   if(!b.rpc('tls_raw',rawToken,allow)||!allow)this._rawClosed(rawToken);
+   try{
+    const allow=installed&&current();
+    const accepted=b.rpc('tls_raw',rawToken,allow);
+    if(raw&&(!accepted||!allow))this._rawClosed(rawToken,raw);
+   }catch(error){
+    try{b.rpc('tls_raw',rawToken,false)}catch{}
+    if(raw)try{this._rawClosed(rawToken,raw)}catch{}
+    if(!failed)throw error;
+   }
   }
  }
  // Capture both identities before net.Server runs any admission hooks.
@@ -484,7 +504,6 @@ class Server extends TcpServer{
   const pending=helloToken===undefined?undefined:this.#hello.get(helloToken);
   const raw=rawToken===undefined?undefined:this.#raw.get(rawToken);
   let attached=false,secure,id;
-  const ownsRaw=()=>raw._tlsTransport&&raw._id===null&&!raw.connecting&&!raw._resolving;
   const closeSecure=()=>{
    if(!attached)return;
    attached=false;
@@ -493,13 +512,13 @@ class Server extends TcpServer{
   const closeRaw=()=>{
    if(!attached)return;
    attached=false;
-   if(ownsRaw()&&!raw.destroyed)raw.destroy();
+   if(rawTransport(raw))raw.destroy();
   };
   return {
    socket:pending?.socket,
    promise:pending?.promise,
    valid:()=>(helloToken===undefined||pending&&this.#hello.get(helloToken)===pending)&&
-    (rawToken===undefined||raw&&this.#raw.get(rawToken)===raw&&ownsRaw()&&!raw.destroyed),
+    (rawToken===undefined||raw&&rawTransport(raw)&&this.#raw.get(rawToken)===raw),
    attach:(socket,handle)=>{
     if(!raw)return;
     // rustls owns the TCP stream. Only tie the two close lifetimes.
@@ -538,36 +557,51 @@ class Server extends TcpServer{
   if(raw._id===null&&!raw.connecting&&!raw._resolving&&!raw.destroyed)raw.destroy();
  }
  _tlsHello({token,servername,protocols}){
-  const socket=this._socket();
-  socket.server=this;
-  socket.servername=servername??false;
-  socket._scope=this._scope;
-  // Writable already serializes _write and _final while a socket is
-  // resolving. Keep the same backpressure until _accept installs the id.
-  const {promise,resolve,reject}=Promise.withResolvers();
-  socket._resolving=promise;
-  // A rejected handshake may have no writes waiting for it.
-  promise.catch(()=>{});
-  this.#hello.set(token,{socket,promise,resolve,reject});
-  const hello={identity:null};
-  activeHellos.set(socket,hello);
+  let pending,replied=false;
   try{
-   const selected=context.scope(this._scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   const listener=this._id,scope=this._scope;
+   const socket=this._socket();
+   // Keep writes behind the same barrier until _accept installs the id.
+   const {promise,resolve,reject}=Promise.withResolvers();
+   promise.catch(()=>{});
+   pending={socket,promise,resolve,reject};
+   this.#hello.set(token,pending);
+   socket._resolving=promise;
+   socket.server=this;
+   socket.servername=servername??false;
+   socket._scope=scope;
+   const hello={identity:null};
+   activeHellos.set(socket,hello);
+   let selected;
+   try{
+    selected=context.scope(scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   }finally{
+    if(activeHellos.get(socket)===hello)activeHellos.delete(socket);
+   }
    const index=protocols.indexOf(selected);
    if(index<0&&selected!==undefined)
     throw Object.assign(TypeError('The ALPN callback returned an invalid protocol'),{code:'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT'});
-   const stale=socket._resolving!==promise||socket.connecting||socket._id!==null;
-   if(!b.rpc('tls_hello_reply',token,socket.destroyed||stale?-1:index,hello.identity)||stale)this._tlsHelloFailed(token);
+   const denied=index<0||socket.destroyed||socket._resolving!==promise||socket.connecting||socket._id!==null||
+    this.#hello.get(token)!==pending||this._id!==listener||b.servers.get(listener)!==this;
+   const accepted=b.rpc('tls_hello_reply',token,denied?-1:index,hello.identity);
+   replied=true;
+   if(!accepted||denied)this._tlsHelloFailed(token,pending);
   }catch(error){
-   b.rpc('tls_hello_reply',token,-1,null);
-   this._tlsHelloFailed(token);
+   if(!replied)try{b.rpc('tls_hello_reply',token,-1,null)}catch{}
+   if(pending)try{this._tlsHelloFailed(token,pending)}catch{}
    throw error;
-  }finally{activeHellos.delete(socket)}
+  }
  }
  _closed(){
-  for(const token of this.#raw.keys())this._rawClosed(token);
-  for(const token of this.#hello.keys())this._tlsHelloFailed(token);
-  super._closed();
+  // Cleanup can call application hooks. Drain both original token sets
+  // and retire the native listener even if one of those hooks throws.
+  const raw=[...this.#raw],hello=[...this.#hello];
+  let failure;
+  const clean=fn=>{try{fn()}catch(error){failure??={error}}};
+  for(const [token,socket] of raw)clean(()=>this._rawClosed(token,socket));
+  for(const [token,pending] of hello)clean(()=>this._tlsHelloFailed(token,pending));
+  clean(()=>super._closed());
+  if(failure)throw failure.error;
  }
  _tlsHelloFailed(token,pending=this.#hello.get(token)){
   if(!pending)return;
