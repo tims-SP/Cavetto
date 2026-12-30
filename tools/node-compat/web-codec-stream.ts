@@ -4,7 +4,7 @@ import {codecOutputLimit} from "./codec-options.ts";
 type Options = ConstructorParameters<typeof import("./native-codec-stream.ts").NativeCodecStream>[0];
 type Count = {consumed: number; error?: string};
 type Reply = Uint8Array | {ok: number | null | Count} | {error: string};
-type Open = ["open", boolean, number, number, boolean, Record<string, number> | null];
+type Open = ["open", string, number, number, boolean, Record<string, number> | null, number | null];
 type Request = Open | ["write", number, number, boolean, boolean] | ["consumed" | "close", number];
 
 // Only the Node-enabled WASI bootstrap installs this realm-local codec.
@@ -20,19 +20,25 @@ const {setPrototypeOf, hasOwn, create, keys} = Object;
 const isInteger = Number.isInteger;
 const isView = ArrayBuffer.isView;
 const cancelled = () => Object.assign(new Error("Codec stream closed"), {code: "ECANCELED"});
-const unsupported = (name: string) => Object.assign(new Error("Unsupported Web Brotli " + name), {code: "ENOTSUP"});
+const unsupported = (name: string) => Object.assign(new Error("Unsupported Web codec " + name), {code: "ENOTSUP"});
 
 function openRequest(options: boolean | Options): Open {
   // Standard streams always reject trailing bytes and have no tuning API.
-  if (typeof options === "boolean") return ["open", options, -1, limit, true, null];
+  if (typeof options === "boolean") {
+    return ["open", options ? "brotliDecompress" : "brotliCompress", -1, limit, true, null, null];
+  }
   const {method, level = -1, maxOutputLength: max, dictionary, rejectGarbageAfterEnd: reject = false,
     settings, resettable = false, pledgedSrcSize, ...extra} = options;
-  const decode = method === "brotliDecompress";
-  if (!decode && method !== "brotliCompress") throw unsupported("method");
+  const zstd = method === "zstdDecompress" || method === "zstdCompress";
+  const decode = method === "brotliDecompress" || method === "zstdDecompress";
+  if (!zstd && !decode && method !== "brotliCompress") throw unsupported("method");
   if (dictionary && dictionary.byteLength > limit) throw unsupported("dictionary size");
   if (!isInteger(level) || level < -1 || level > 4 || (decode && level !== -1)) throw unsupported("quality");
   if (!isInteger(max) || max < 1 || max > limit || typeof reject !== "boolean" ||
-      typeof resettable !== "boolean" || pledgedSrcSize !== undefined || keys(extra).length) throw unsupported("option");
+      typeof resettable !== "boolean" || keys(extra).length) throw unsupported("option");
+  if (pledgedSrcSize !== undefined && (!zstd || !Number.isSafeInteger(pledgedSrcSize) || pledgedSrcSize < 0)) {
+    throw unsupported("pledgedSrcSize");
+  }
 
   // The shared Node API normalizes params. Retain only supported primitives,
   // detached from the caller and from any inherited toJSON hook.
@@ -40,15 +46,14 @@ function openRequest(options: boolean | Options): Open {
   if (settings !== undefined) {
     for (const key of keys(settings)) {
       const n = settings[key];
-      if (decode || n === undefined || !isInteger(n) || n < 0 || !(
-        (key === "0" && n <= 2) || (key === "2" && n >= 10 && n <= 20) ||
-        (key === "3" && (n === 0 || n >= 16 && n <= 20)) || (key === "4" && n <= 1) ||
-        (key === "5" && n <= limit)
-      )) throw unsupported("parameter");
+      if (n === undefined || !isInteger(n) || n < 0) throw unsupported("parameter");
+      // Common parameter ranges are checked by the Node parser and the Rust
+      // engine. The Worker additionally bounds synchronous Zstd search effort.
+      if (zstd && key === "107" && n > 4) throw unsupported("strategy");
       (params ??= create(null))[key] = n;
     }
   }
-  return ["open", decode, level, max, reject, params];
+  return ["open", method, level, max, reject, params, zstd && !decode ? pledgedSrcSize ?? null : null];
 }
 
 function call(request: Request, input: Uint8Array = empty) {

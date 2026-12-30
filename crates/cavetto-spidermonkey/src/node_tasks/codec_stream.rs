@@ -2,7 +2,7 @@
 //! owns the codec itself. Closing a busy slot cancels its remaining work without
 //! waiting on CPU-bound compression from the JS thread.
 use super::{body, empty, TaskResult, MAX_BINARY, MAX_TASKS};
-use crate::node_codec::{Brotli, Budget, Flush, Zstd, CANCELLED, INVALID, TRAILING};
+use crate::node_codec::{Budget, Flush, FrameCodec, CANCELLED, INVALID, TRAILING};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -156,8 +156,7 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
 
 enum Codec {
     Web(Box<super::web_codec::Codec>),
-    Brotli(Brotli),
-    Zstd(Zstd),
+    Frame(FrameCodec),
 }
 
 impl Stream {
@@ -181,22 +180,9 @@ impl Stream {
                 )?;
                 Codec::Web(Box::new(encoder))
             }
-            Some("brotliCompress") if (-1..=11).contains(&level) => {
-                let quality = if level == -1 { 4 } else { level as u32 };
-                Codec::Brotli(Brotli::new(Some(quality), dictionary, &args[5])?)
-            }
-            Some("brotliDecompress") if level == -1 => {
-                Codec::Brotli(Brotli::new(None, dictionary, &args[5])?)
-            }
-            Some("zstdCompress") if (-1..=22).contains(&level) => Codec::Zstd(Zstd::new(
-                Some(level as i32),
-                dictionary,
-                &args[3],
-                &args[5],
+            Some(method) => Codec::Frame(FrameCodec::new(
+                method, level, dictionary, &args[3], &args[5],
             )?),
-            Some("zstdDecompress") if level == -1 => {
-                Codec::Zstd(Zstd::new(None, dictionary, &args[3], &args[5])?)
-            }
             _ => return Err(INVALID),
         };
         Ok(Self { codec, budget })
@@ -204,15 +190,14 @@ impl Stream {
 
     fn write(&mut self, input: &[u8], flush: Flush) -> Result<Vec<u8>, &'static str> {
         self.budget.check()?;
-        if flush == Flush::Metadata && !matches!(self.codec, Codec::Brotli(_)) {
+        if flush == Flush::Metadata && matches!(self.codec, Codec::Web(_)) {
             return Err(INVALID);
         }
         self.budget.charge(input.len())?;
         let mut result = Vec::new();
         match &mut self.codec {
             Codec::Web(codec) => return codec.write(input, flush == Flush::Finish),
-            Codec::Brotli(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
-            Codec::Zstd(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
+            Codec::Frame(codec) => codec.write(input, flush, &mut self.budget, &mut result)?,
         }
         Ok(result)
     }

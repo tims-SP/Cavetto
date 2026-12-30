@@ -1,21 +1,19 @@
 //! Shared bounded codec state. The caller owns stream lifetimes and scheduling.
 mod brotli_stream;
-#[cfg(not(target_os = "wasi"))]
-mod zstd_stream;
-#[cfg(not(target_os = "wasi"))]
-pub(crate) use zstd_stream::Zstd;
 #[cfg(target_os = "wasi")]
 mod web;
+mod zstd_stream;
 #[cfg(target_os = "wasi")]
 pub(crate) use web::WebCodecs;
 
 use crate::node_binary::MAX_BINARY;
-pub(crate) use brotli_stream::Brotli;
+use brotli_stream::Brotli;
 use serde_json::Value;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use zstd_stream::Zstd;
 
 pub(crate) const BLOCK: usize = 16 * 1024;
 pub(crate) const CANCELLED: &str = "ECANCELED: closed codec stream";
@@ -110,5 +108,53 @@ impl Budget {
             .ok_or("ERR_BUFFER_TOO_LARGE: bounded codec output")?;
         result.extend_from_slice(bytes);
         Ok(())
+    }
+}
+
+/// Both hosts expose these exact frame formats. The Worker may impose
+/// tighter tuning limits before opening a slot, including on reset.
+pub(crate) enum FrameCodec {
+    Brotli(Brotli),
+    Zstd(Zstd),
+}
+
+impl FrameCodec {
+    pub(crate) fn new(
+        method: &str,
+        level: i64,
+        dictionary: Arc<Vec<u8>>,
+        pledge: &Value,
+        settings: &Value,
+    ) -> Result<Self, &'static str> {
+        let codec = match method {
+            "brotliCompress" if (-1..=11).contains(&level) => {
+                let quality = if level == -1 { 4 } else { level as u32 };
+                Self::Brotli(Brotli::new(Some(quality), dictionary, settings)?)
+            }
+            "brotliDecompress" if level == -1 => {
+                Self::Brotli(Brotli::new(None, dictionary, settings)?)
+            }
+            "zstdCompress" if (-1..=22).contains(&level) => {
+                Self::Zstd(Zstd::new(Some(level as i32), dictionary, pledge, settings)?)
+            }
+            "zstdDecompress" if level == -1 => {
+                Self::Zstd(Zstd::new(None, dictionary, pledge, settings)?)
+            }
+            _ => return Err(INVALID),
+        };
+        Ok(codec)
+    }
+
+    pub(crate) fn write(
+        &mut self,
+        input: &[u8],
+        flush: Flush,
+        budget: &mut Budget,
+        result: &mut Vec<u8>,
+    ) -> Result<(), &'static str> {
+        match self {
+            Self::Brotli(codec) => codec.write(input, flush, budget, result),
+            Self::Zstd(codec) => codec.write(input, flush, budget, result),
+        }
     }
 }

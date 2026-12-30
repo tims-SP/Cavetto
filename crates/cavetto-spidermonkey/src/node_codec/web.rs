@@ -1,6 +1,6 @@
-//! Synchronous, per-Worker Brotli for Web streams and Node transforms.
+//! Synchronous, per-Worker Brotli and Zstd for Web streams and Node transforms.
 //! Dictionaries are owned by the stream. No native task handles are exposed.
-use super::{Brotli, Budget, Flush, CANCELLED, INVALID, TRAILING};
+use super::{Budget, Flush, FrameCodec, CANCELLED, INVALID, TRAILING};
 use crate::node_binary::{body, empty, TaskResult, MAX_BINARY};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -16,8 +16,10 @@ pub(crate) struct WebCodecs {
 struct Slot {
     id: u32,
     // A finished member retains only its reset configuration and counters.
-    codec: Option<Brotli>,
-    quality: Option<u32>,
+    codec: Option<FrameCodec>,
+    method: String,
+    level: i64,
+    pledge: Value,
     settings: Value,
     dictionary: Arc<Vec<u8>>,
     budget: Budget,
@@ -25,15 +27,22 @@ struct Slot {
 
 impl Slot {
     fn open(id: u32, args: &[Value], dictionary: &[u8]) -> Result<Self, &'static str> {
-        let [_, decode, level, max, reject, settings] = args else {
+        let [_, method, level, max, reject, settings, pledge] = args else {
             return Err(INVALID);
         };
-        let quality = match (decode.as_bool(), level.as_i64()) {
-            (Some(true), Some(-1)) => None,
-            (Some(false), Some(-1)) => Some(4),
-            (Some(false), Some(level @ 0..=4)) => Some(level as u32),
-            _ => return Err(INVALID),
-        };
+        let method = method.as_str().ok_or(INVALID)?;
+        let level = level
+            .as_i64()
+            .filter(|n| (-1..=4).contains(n))
+            .ok_or(INVALID)?;
+        // Avoid the high-memory search strategies in the synchronous Worker.
+        if method == "zstdCompress" {
+            if settings["107"].as_u64().is_some_and(|v| v > 4) {
+                return Err(INVALID);
+            }
+        } else if !pledge.is_null() {
+            return Err(INVALID);
+        }
         let max = max
             .as_u64()
             .filter(|n| (1..=MAX_BINARY as u64).contains(n))
@@ -43,14 +52,15 @@ impl Slot {
             max as usize,
             reject.as_bool().ok_or(INVALID)?,
         )?;
-        // Validate before retaining the settings. Brotli::new accepts only
-        // bounded integer parameters, and none at all for a decoder.
+        // Retain only a known method and validated scalar settings for reset.
         let dictionary = Arc::new(dictionary.to_vec());
-        let codec = Brotli::new(quality, dictionary.clone(), settings)?;
+        let codec = FrameCodec::new(method, level, dictionary.clone(), pledge, settings)?;
         Ok(Self {
             id,
             codec: Some(codec),
-            quality,
+            method: method.to_owned(),
+            level,
+            pledge: pledge.clone(),
             settings: settings.clone(),
             dictionary,
             budget,
@@ -114,9 +124,11 @@ impl WebCodecs {
                 if restart.as_bool().ok_or(INVALID)? {
                     // Reset the member, never its lifetime input/output or
                     // consumed byte counts.
-                    stream.codec = Some(Brotli::new(
-                        stream.quality,
+                    stream.codec = Some(FrameCodec::new(
+                        &stream.method,
+                        stream.level,
                         stream.dictionary.clone(),
+                        &stream.pledge,
                         &stream.settings,
                     )?);
                 }
