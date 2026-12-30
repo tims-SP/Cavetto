@@ -162,7 +162,7 @@ if (!__CAVETTO_WEB__) {
   const {os, extra,systemErrors} = require("./linux-constants.json");
   Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
   for(const group of Object.values(os))if(typeof group==="object")Object.freeze(group);
-  optional.os.constants = Object.freeze(os);
+  Object.defineProperty(optional.os,"constants",{value:Object.freeze(os),configurable:false,enumerable:true,writable:false});
   require("./system.cjs")(optional.os,globalThis.process);
   if (typeof process.getuid === "function") require("./process-trace-sigint.ts").installTrace(util,process);
   globalThis.process.kill = require("./process-signals.ts").kill;
