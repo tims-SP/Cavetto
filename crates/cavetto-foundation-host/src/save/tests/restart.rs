@@ -1024,6 +1024,41 @@ fn a_damaged_selection_cannot_hide_revocation_of_a_recovered_save() -> Result<()
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_selection_commit_keeps_a_verified_save_unconfirmed() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let root = profile.path();
+    child(root, "bound", EXIT);
+    let mut runtime = Runtime::new(root.join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime, dashboard_sources(), StorageSpaces::unified(root),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    let state = app.core.data_dir(&files)?;
+    let index = state.join("activity-save.json");
+    let pending = fs::read(&index).unwrap();
+    let guard = File::open(&state).unwrap();
+    guard.try_lock().unwrap();
+    open_activity(&mut app, &mut runtime)?;
+    assert!(app.take_activity_completion().is_err());
+    assert_eq!(fs::read(&index).unwrap(), pending);
+    drop(guard);
+
+    storage::block_next_replace(&index);
+    assert!(app.take_activity_completion().is_err());
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert!(app.recovered_task.is_none());
+    fs::remove_dir(&index).unwrap();
+    fs::rename(index.with_extension("backup"), &index).unwrap();
+    assert_eq!(fs::read(&index).unwrap(), pending);
+    assert!(app.take_activity_completion()?.is_some());
+    assert!(matches!(app.receipt, Some(Receipt::Recovered { .. })));
+    assert!(app.take_activity_completion()?.is_none());
+    app.close(&mut runtime);
+    Ok(())
+}
+
 #[test]
 fn activity_recovers_only_the_followed_publication_with_live_authority() -> Result<(), String> {
     let profile = tempfile::tempdir().unwrap();

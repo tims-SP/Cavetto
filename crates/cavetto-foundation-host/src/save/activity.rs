@@ -33,6 +33,17 @@ struct Selection {
     cursor: TaskCursor,
 }
 
+// A custom profile may share the Files sandbox with another system root.
+// The directory inode stays stable across atomic index replacements.
+// Acquisition is nonblocking and leaves no lock file in private data.
+#[cfg(target_os = "linux")]
+fn lock_selection(index: &Path) -> Result<std::fs::File, String> {
+    let directory =
+        std::fs::File::open(index.parent().ok_or(UNAVAILABLE)?).map_err(|_| UNAVAILABLE)?;
+    directory.try_lock().map_err(|_| UNAVAILABLE)?;
+    Ok(directory)
+}
+
 fn save(path: &Path, task: TaskId, watch: &Watch, previous: Option<&[u8]>) -> Result<(), String> {
     let cursor = watch.cursor().map_err(|_| INVALID)?;
     let data = serde_json::to_vec(&Selection { task, cursor }).map_err(|_| UNAVAILABLE)?;
@@ -129,31 +140,44 @@ impl Workspace {
     }
 
     // Only a current selection of the original task can initiate recovery.
-    fn reconcile_followed_save(&mut self, row: &Snapshot, index: &Path) {
+    fn followed_save_candidate(
+        &mut self,
+        row: &Snapshot,
+        index: &Path,
+    ) -> Option<(Receipt, String)> {
         if self.saving()
             || self.reconnected_save.is_some()
             || self.recovered_task.as_ref().is_some_and(|id| id != &row.id)
             || !matches!(self.receipt, Some(Receipt::Unknown))
             || !matches!(row.status, Status::Failed(SaveError::UnknownOutcome))
         {
-            return;
+            return None;
         }
-        let Some(dir) = index.parent() else { return };
-        let Ok(Some(record)) = read_record(dir) else {
+        let record = read_record(index.parent()?).ok()??;
+        self.verified_recovery(record, Some(&row.id))
+    }
+
+    fn publish_recovery(&mut self, row: &Snapshot, candidate: Option<(Receipt, String)>) {
+        let Some((receipt, approval)) = candidate else {
             return;
         };
-        if let Some(receipt) = self.verified_recovery(record, Some(&row.id)) {
-            self.receipt = Some(receipt);
-            self.recovered_task = Some(row.id.clone());
-            if cfg!(target_os = "linux") && self.status == "Save result unknown. Check Files." {
-                self.status = "Recovered file. Check Files.".into();
-            }
+        if self.save_recovery_access() != Some(approval) {
+            return;
+        }
+        self.receipt = Some(receipt);
+        self.recovered_task = Some(row.id.clone());
+        if cfg!(target_os = "linux") && self.status == "Save result unknown. Check Files." {
+            self.status = "Recovered file. Check Files.".into();
         }
     }
 
     // Reading the local copy requires both the original binding and the
     // live decision. A history cursor or picker result cannot grant access.
-    fn verified_recovery(&mut self, record: LastSave, task: Option<&TaskId>) -> Option<Receipt> {
+    fn verified_recovery(
+        &mut self,
+        record: LastSave,
+        task: Option<&TaskId>,
+    ) -> Option<(Receipt, String)> {
         if self.root != self.core.home_root()
             || !self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
         {
@@ -183,9 +207,15 @@ impl Workspace {
             return None;
         }
         let receipt = match reconcile(&self.root, record) {
-            Receipt::Saved { file, sha256, bytes } if !explicit_unknown => {
-                Receipt::Recovered { file, sha256, bytes }
-            }
+            Receipt::Saved {
+                file,
+                sha256,
+                bytes,
+            } if !explicit_unknown => Receipt::Recovered {
+                file,
+                sha256,
+                bytes,
+            },
             verified @ Receipt::Recovered { .. } if explicit_unknown => verified,
             _ => return None,
         };
@@ -198,7 +228,7 @@ impl Workspace {
                 exit();
             }
         });
-        Some(receipt)
+        Some((receipt, access))
     }
 
     fn activity_index(&self) -> Result<PathBuf, String> {
@@ -246,6 +276,8 @@ impl Workspace {
     pub fn follow_activity_task(&mut self, label: &str, revision: u64) -> Result<(), String> {
         self.recheck_activity_receipt();
         let path = self.activity_index()?;
+        #[cfg(target_os = "linux")]
+        let _guard = lock_selection(&path)?;
         let row = self.activity_row(label)?;
         let mut watch = self
             .core
@@ -257,7 +289,8 @@ impl Workspace {
             return Err(INVALID.into());
         }
         save(&path, row.id, &watch, None)?;
-        self.reconcile_followed_save(&delivered, &path);
+        let candidate = self.followed_save_candidate(&delivered, &path);
+        self.publish_recovery(&delivered, candidate);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
             pending: !delivered.is_terminal(),
@@ -275,6 +308,8 @@ impl Workspace {
     pub fn take_activity_completion(&mut self) -> Result<Option<String>, String> {
         self.recheck_activity_receipt();
         let path = self.activity_index()?;
+        #[cfg(target_os = "linux")]
+        let _guard = lock_selection(&path)?;
         let Some(data) = storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
         else {
             return Ok(None);
@@ -296,15 +331,19 @@ impl Workspace {
         if observed.id != selected.task || (completion.is_some() && !observed.is_terminal()) {
             return Err(INVALID.into());
         }
-        self.reconcile_followed_save(observed, &path);
-        self.dashboard.activity.selected = Some(label.clone());
-        self.dashboard.activity.pending = completion.is_some() || !observed.is_terminal();
-        if completion.is_none() {
-            return Ok(None);
+        // Keep verification before the crash boundary. Until consumption
+        // commits, neither a recovered receipt nor a new selection is visible.
+        let candidate = self.followed_save_candidate(observed, &path);
+        if completion.is_some() {
+            save(&path, selected.task, &watch, Some(&data))?;
+        } else if storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
+            != Some(data)
+        {
+            return Err(INVALID.into());
         }
-        // Commit consumption before handing the label to the host.
-        save(&path, selected.task, &watch, Some(&data))?;
-        self.dashboard.activity.pending = false;
-        Ok(Some(label))
+        self.publish_recovery(observed, candidate);
+        self.dashboard.activity.selected = Some(label.clone());
+        self.dashboard.activity.pending = !observed.is_terminal();
+        Ok(completion.map(|_| label))
     }
 }
