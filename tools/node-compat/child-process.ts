@@ -201,6 +201,9 @@ export class ChildProcess extends EventEmitter {
   }
   ref(){this.#reference(true);}
   unref(){this.#reference(false);}
+  [Symbol.dispose](): void {
+    if (!this.killed) this.kill();
+  }
   kill(value: string | number = "SIGTERM") {
     const signal = terminationSignal(value);
     if (this.#complete || this.#id === undefined) return false;
