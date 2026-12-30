@@ -72,7 +72,14 @@ export function pathToFileURL(input: string, options?: PathOptions | null): URL 
   return url;
 }
 
-function filePath(input: string | URL, windows: boolean, bytes: boolean) {
+function decodeFilePathBuffer(path: string): Buffer {
+  const {unescapeBuffer} = require("./querystring.cjs");
+  return unescapeBuffer(Buffer.from(path).toString("latin1"), false);
+}
+
+function filePath(input: string | URL, windows: boolean, bytes: false): string;
+function filePath(input: string | URL, windows: boolean, bytes: true): Buffer;
+function filePath(input: string | URL, windows: boolean, bytes: boolean): string | Buffer {
   const url = typeof input === "string" ? new URL(input) : input;
   if (!url || typeof url !== "object" || !("href" in url) || !("protocol" in url) || "auth" in url) throw invalid("ERR_INVALID_ARG_TYPE", `The "path" argument must be of type string or an instance of URL. Received ${received(input)}`);
   if (url.protocol !== "file:") throw invalid("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
@@ -82,10 +89,21 @@ function filePath(input: string | URL, windows: boolean, bytes: boolean) {
     throw fileUrlPathInvalid(url, windows ? "File URL path must not include encoded \\\\ or / characters" : "File URL path must not include encoded / characters");
   }
   const path = bytes ? url.pathname : decodeURIComponent(url.pathname);
-  if (!windows) return path;
+  if (!windows) return bytes ? decodeFilePathBuffer(path) : path;
   const converted = path.replaceAll("/", "\\");
-  if (url.hostname) return "\\\\" + domainToUnicode(url.hostname) + converted;
-  if (!/^\/[A-Za-z]:\//.test(path)) throw fileUrlPathInvalid(url, "File URL path must be absolute");
+  if (url.hostname) {
+    const unc = "\\\\" + domainToUnicode(url.hostname) + converted;
+    return bytes ? decodeFilePathBuffer(unc) : unc;
+  }
+  if (bytes) {
+    const decoded = decodeFilePathBuffer(converted);
+    const drive = decoded[1];
+    if (drive === undefined || !((drive >= 0x41 && drive <= 0x5a) || (drive >= 0x61 && drive <= 0x7a)) || decoded[2] !== 0x3a) {
+      throw fileUrlPathInvalid(url, "File URL path must be absolute");
+    }
+    return decoded.subarray(1);
+  }
+  if (!/^\/[A-Za-z]:/.test(path)) throw fileUrlPathInvalid(url, "File URL path must be absolute");
   return converted.slice(1);
 }
 
@@ -94,10 +112,7 @@ export function fileURLToPath(input: string | URL, options?: PathOptions | null)
 }
 
 export function fileURLToPathBuffer(input: string | URL, options?: PathOptions | null): Buffer {
-  // Decode bytes after platform separator conversion, retaining non-UTF8 names.
-  const path = filePath(input, Boolean(options?.windows), true);
-  const {unescapeBuffer} = require("./querystring.cjs");
-  return unescapeBuffer(Buffer.from(path).toString("latin1"), false);
+  return filePath(input, Boolean(options?.windows), true);
 }
 
 export function urlToHttpOptions(url: URL): Record<string, unknown> {
