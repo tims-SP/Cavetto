@@ -156,7 +156,7 @@ impl RuneView {
     /// Connect image completions and range feedback retries to the event loop.
     /// Offscreen snapshots do not request native window wakes.
     pub fn setup(&mut self, wake: rune::Waker) {
-        self.lists.wake = Some(wake.clone());
+        self.lists.setup(wake.clone());
         self.images = images::Images::new(wake);
     }
 
@@ -174,7 +174,8 @@ impl RuneView {
         }
         // A feedback retry needs paint, not an instant Motion transition.
         let retry_ranges = self.lists.retry_frame.take();
-        changed || retry_ranges
+        let notified = self.lists.poll_retries(&self.scene);
+        changed || retry_ranges || notified
     }
 
     /// Motion and tooling use the same timeline on all platforms.

@@ -10,7 +10,14 @@ use cavetto_scene_mutation::contract::{ListenerRegistration, NodeCategory};
 use cavetto_scene_mutation::{Scene, SceneNode, SceneProducer};
 use rune::{col, El, GrowthSpec};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, ops::Range};
+use std::{
+    collections::BTreeMap,
+    ops::Range,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 
 const DEFAULT_HEIGHT: f32 = 28.;
 const DEFAULT_VIEWPORT: f32 = 260.;
@@ -26,8 +33,11 @@ pub(super) struct Windows {
     lists: BTreeMap<u64, Window>,
     // Only changed requests participate in the next draw, never all logical rows.
     pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
-    pub(super) wake: Option<rune::Waker>,
+    wake: Option<rune::Waker>,
     pub(super) retry_frame: std::cell::Cell<bool>,
+    dirty: Arc<AtomicBool>,
+    capacity_ready: Arc<AtomicBool>,
+    capacity: Option<rune::Waker>,
 }
 
 #[derive(Default)]
@@ -36,6 +46,9 @@ struct Window {
     requested: std::cell::RefCell<Range<usize>>,
     // A rejected delivery must not count as a delivered subscription.
     failed: std::cell::Cell<bool>,
+    delivery: std::cell::RefCell<Option<Arc<AtomicBool>>>,
+    // Poll may observe rejection before it has refreshed the next Scene.
+    sent_here: std::cell::Cell<bool>,
     measured: bool,
     bound: usize,
     backwards: bool,
@@ -61,6 +74,8 @@ impl Window {
             self.subscription = self.subscription.wrapping_add(1);
         }
         self.measured = false;
+        self.delivery.get_mut().take();
+        self.sent_here.set(false);
         self.failed.set(false);
         self.owner = Some(owner.producer());
         self.listener = next.cloned();
@@ -70,13 +85,76 @@ impl Window {
     }
 }
 
+impl Window {
+    fn take_rejection(&mut self) -> bool {
+        if self.sent_here.get()
+            || !self
+                .delivery
+                .get_mut()
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return false;
+        }
+        self.delivery.get_mut().take();
+        self.failed.set(true);
+        true
+    }
+
+    fn retry_rows(&self, node: &SceneNode) -> Option<Rows> {
+        Rows::from_node(node).filter(|rows| {
+            self.measured
+                && !self.visible.is_empty()
+                && self.visible.end <= rows.count
+                && (self.failed.get() || rows.requested(self) != *self.requested.borrow())
+        })
+    }
+}
+
 impl Windows {
+    pub(super) fn setup(&mut self, wake: rune::Waker) {
+        self.wake = Some(wake.clone());
+        self.dirty = Arc::default();
+        self.capacity_ready = Arc::default();
+        let dirty = self.dirty.clone();
+        let ready = self.capacity_ready.clone();
+        self.capacity = Some(Arc::new(move || {
+            ready.store(true, Ordering::Release);
+            if !dirty.swap(true, Ordering::AcqRel) {
+                wake();
+            }
+        }));
+    }
+
+    pub(super) fn poll_retries(&mut self, scene: &Scene) -> bool {
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        let capacity = self.capacity_ready.swap(false, Ordering::AcqRel);
+        let mut draw = false;
+        for (&id, window) in &mut self.lists {
+            if !window.take_rejection() && !(capacity && window.failed.get()) {
+                continue;
+            }
+            let Some(rows) = scene.node(id).and_then(|node| window.retry_rows(node)) else {
+                continue;
+            };
+            self.pending.get_mut().insert(id, rows);
+            draw = true;
+        }
+        draw
+    }
+
     pub(super) fn sync(&mut self, scene: &Scene, generation: u64) {
         let pending = self.pending.get_mut();
         pending.clear();
         if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
             self.lists.clear();
             self.retry_frame.set(false);
+            // Retire callbacks still registered with an earlier owner.
+            if let Some(wake) = self.wake.clone() {
+                self.setup(wake);
+            }
             self.generation = generation;
             self.producer = Some(scene.producer());
             return;
@@ -91,12 +169,11 @@ impl Windows {
             window.sync_listener(scene, node);
             let offset = number(node, "itemOffset").unwrap_or(0);
             window.bound = bound_rows(node, offset, &window.visible);
-            let pending = Rows::from_node(node).filter(|rows| {
-                window.measured
-                    && !window.visible.is_empty()
-                    && window.visible.end <= rows.count
-                    && (window.failed.get() || rows.requested(window) != *window.requested.borrow())
-            });
+            // This list now belongs to a different immutable publication.
+            // Keep the last receipt even when the provider range is unchanged.
+            window.sent_here.set(false);
+            window.take_rejection();
+            let pending = window.retry_rows(node);
             if let Some(rows) = pending {
                 self.pending.get_mut().insert(*id, rows);
             }
@@ -305,6 +382,7 @@ impl Rows {
         if !notify && same && !window.failed.get() {
             return;
         }
+        window.delivery.borrow_mut().take();
         if !same || notify {
             window.failed.set(false);
         }
@@ -322,11 +400,37 @@ impl Rows {
                 "visibleStart": visible.start, "visibleEnd": visible.end,
             }));
         }
+        // Only the current request can ask this subscription for fresh
+        // feedback. Queues hold no strong reference to the window or view.
+        window.sent_here.set(true);
+        let delivery = Arc::new(AtomicBool::new(false));
+        let weak = Arc::downgrade(&delivery);
+        window.delivery.replace(Some(delivery));
+        let dirty = Arc::downgrade(&view.lists.dirty);
+        let wake = view.lists.wake.as_ref().map(Arc::downgrade);
+        let on_stale = Box::new(move || {
+            let (Some(flag), Some(dirty)) = (weak.upgrade(), dirty.upgrade()) else {
+                return;
+            };
+            flag.store(true, Ordering::Release);
+            if !dirty.swap(true, Ordering::AcqRel) {
+                if let Some(wake) = wake.and_then(|wake| wake.upgrade()) {
+                    wake();
+                }
+            }
+        });
         if view
             .sink
-            .dispatch_range_change(view.generation, &view.scene, events)
+            .dispatch_range_change_with_retry(
+                view.generation,
+                &view.scene,
+                events,
+                on_stale,
+                view.lists.capacity.as_ref(),
+            )
             .is_err()
         {
+            window.delivery.borrow_mut().take();
             view.shared.0.lock().failed_dispatches += 1;
             if visible.is_empty() || visible.end > self.count {
                 window.failed.set(false);
