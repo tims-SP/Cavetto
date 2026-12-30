@@ -446,6 +446,11 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
             );
         }
         let mut handoff = vec![
+            // Renaming a node retires its public motion name. Keep the old
+            // identity explicitly bound without restarting the width track,
+            // so only an admitted clip can take ownership of this key.
+            json!(["motion", 2, {"op": "register_identity",
+                "identity": {"scene_id": "main", "element_id": "hero"}}]),
             submit(3, "grow", "clip_rect"),
             json!(["attr", 2, "id", "retired"]),
             json!(["attr", 3, "id", "hero"]),
@@ -454,6 +459,7 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
             handoff.push(json!(["attr", 3, "overflow", "scroll"]));
         }
         scene.apply_batch(&handoff).unwrap();
+        assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
         stream.sample(&mut domain, &scene, epoch, true);
         let (owner, retired) = if supported { (3, 2) } else { (2, 3) };
         assert_eq!(domain.scene_owner("hero"), Some(owner));
