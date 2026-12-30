@@ -19,7 +19,7 @@ export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
-import {authority,rawFields,wireOrder,validateFields,markPairs,receivedFields,requestFields,type Fields as Headers,type Pair,type Input} from "./http2-headers.ts";
+import {authority,rawFields,wireOrder,validateFields,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null});
 type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
@@ -231,6 +231,11 @@ class ClientSession extends EventEmitter {
       new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),{code:"ERR_INVALID_ARG_TYPE"});
     const headers=requestFields(input,this.origin);
     validateFields(headers,"request",this.strict);
+    const method=String(pseudoValue(headers,":method") ?? "GET");
+    const protocol=pseudoValue(headers,":protocol");
+    if(protocol!==undefined && (method!=="CONNECT" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(String(protocol)))) {
+      throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
+    }
     const stream = new ClientStream(this, headers,!!options.waitForTrailers,false,this.#streamId);
     this.#streamId+=2;
     this.#pending.set(stream.id, stream);
@@ -251,7 +256,7 @@ class ClientSession extends EventEmitter {
     }
     if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
     if(stream.destroyed) return stream;
-    if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(String(headers[":method"] || "GET"))) {
+    if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(method)) {
       stream.endStream=true;
       stream.end();
     } else if(String(headers.expect).toLowerCase()==="100-continue") {
@@ -264,7 +269,7 @@ class ClientSession extends EventEmitter {
     if (this.connecting) { this.#queue.set(stream,[body,trailers]); return; }
     const {headers, id} = stream;
     if(!this.#pending.has(id)) return;
-    const path = String(headers[":path"] ?? "/");
+    const path = String(pseudoValue(headers,":path") ?? "/");
     const pairs:[string,string][]=[];
     for (const [name, value] of Object.entries(headers)) {
       if (name && !name.startsWith(":") && value!==undefined) {
@@ -281,13 +286,22 @@ class ClientSession extends EventEmitter {
         return;
       }
       stream.deferred=body===undefined;
-      const method=headers[":method"] ?? "GET";
+      const method=String(pseudoValue(headers,":method") ?? "GET");
+      const protocol=pseudoValue(headers,":protocol");
+      const scheme=pseudoValue(headers,":scheme");
+      const extended=protocol!==undefined;
+      if(extended && (method!=="CONNECT" || (scheme!=="http" && scheme!=="https") || path.includes("#"))) {
+        throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
+      }
       // The native stream is already connected to the authorized endpoint.
       // :authority is message metadata and never selects a transport.
-      const target=String(headers[":authority"] ?? authority(this.origin));
+      const target=String(pseudoValue(headers,":authority") ?? (extended ? headers.host : undefined) ?? authority(this.origin));
       if(!target || /[\s\\/?#@]/.test(target)) throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
-      const url=method==="CONNECT"?target:this.origin.protocol+"//"+target+path;
-      rpc("h2_request",this.#id,{id,url,method,scheme:headers[":scheme"],endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),body,trailers,deferred:stream.deferred});
+      const prefix=extended ? scheme+":" : this.origin.protocol;
+      const url=method==="CONNECT" && !extended ? target : prefix+"//"+target+path;
+      rpc("h2_request",this.#id,{id,url,method,scheme,protocol:extended ? String(protocol) : undefined,
+        endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),
+        body,trailers,deferred:stream.deferred});
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       if(body!==undefined) stream[reportBody]();
     } catch (error) {

@@ -3,6 +3,12 @@ import {validateHeaderName} from "./vendor/gjsify-http/validators.ts";
 import {sensitiveHeaders} from "./http2-settings.ts";
 
 const sequence=new WeakMap<Fields,string[]>();
+// Raw arrays accept case-insensitive pseudoheader names. Keep the lookup
+// separate so sentHeaders still exposes the spelling supplied by the caller.
+const rawPseudo=new WeakMap<Fields,Fields>();
+export function pseudoValue(fields:Fields,key:string) {
+  return rawPseudo.get(fields)?.[key] ?? fields[key];
+}
 type Marks = {[sensitiveHeaders]?:string[]};
 export type Fields = Record<string, string|number|string[]> & Marks;
 export type Input = Fields | ((string|number)[] & Marks);
@@ -78,6 +84,7 @@ export function rawFields(raw:string[],order?:string[]) {
 export function requestFields(input:Input,origin:URL) {
   const raw:Fields|undefined=Array.isArray(input) ? Object.create(null) : undefined;
   const fields=collectFields(input,raw);
+  if(raw) rawPseudo.set(fields,raw);
   const values=raw ?? fields;
   if(values[":method"]===undefined) fields[":method"]="GET";
   if(values[":method"]!=="CONNECT" || values[":protocol"]!==undefined) {
