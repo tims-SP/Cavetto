@@ -37,7 +37,7 @@ function drainTicks() {
 Object.defineProperty(globalThis, "__cavettoNodeTicks", {value: drainTicks});
 
 const events = new EventEmitter();
-const emitWarning = require("./process-warning.ts").warningEmitter(events, nextTick);
+const emitWarning = require("./process-warning.ts").warningEmitter(events, (...args) => events.nextTick(...args));
 // Rune does not grant applications a native addon ABI. Match Node's
 // disabled-addon mode, including rejection before coercing guest arguments.
 function dlopen() {

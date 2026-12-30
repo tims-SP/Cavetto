@@ -15,7 +15,10 @@ function invalidWarningArgument(name: string, expected: string): never {
   });
 }
 
-export function warningEmitter(target: WarningTarget, schedule: (callback: () => void) => void) {
+export function warningEmitter(target: WarningTarget, schedule: <Args extends unknown[]>(callback: (...args: Args) => void, ...args: Args) => void) {
+  function doEmitWarning(warning: Error): void {
+    target.emit("warning", warning);
+  }
   target.on("warning", function onWarning(warning: unknown) {
     if (!(warning instanceof Error)) return;
     const error: Error & {code?: string; detail?: string} = warning;
@@ -64,12 +67,9 @@ export function warningEmitter(target: WarningTarget, schedule: (callback: () =>
     if (error.name === "DeprecationWarning") {
       if (target.noDeprecation) return;
       if (target.throwDeprecation) {
-        schedule(() => { throw error; });
-        return;
+        return schedule(() => { throw error; });
       }
     }
-    schedule(() => {
-      target.emit("warning", error);
-    });
+    schedule(doEmitWarning, error);
   };
 }

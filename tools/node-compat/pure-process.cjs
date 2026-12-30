@@ -12,7 +12,7 @@ function nextTick(callback, ...args) {
 }
 Object.assign(proc, {
   env: __CAVETTO_WEB__ ? require("./process-env.ts").environment({}) : {}, platform: "cavetto", nextTick, cwd: () => "/",
-  emitWarning: __CAVETTO_WEB__ ? require("./process-warning.ts").warningEmitter(proc, nextTick)
+  emitWarning: __CAVETTO_WEB__ ? require("./process-warning.ts").warningEmitter(proc, (...args) => proc.nextTick(...args))
     : message => console.warn(message),
 });
 if (__CAVETTO_WEB__) {
