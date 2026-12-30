@@ -426,6 +426,12 @@ module.exports=function install(http){
   ref(){this._unref=false;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,true);return this}
   unref(){this._unref=true;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,false);return this}
   address(){return this._address}
+  getConnections(callback){
+   const id=this._id;
+   const count=id!==null&&b.servers.get(id)===this?b.rpc('http_get_connections',id):0;
+   process.nextTick(callback,null,count);
+   return this;
+  }
   closeAllConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,false)}
   closeIdleConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,true)}
   close(cb){if(this._id===null){if(cb)queueMicrotask(()=>cb(fail('ERR_SERVER_NOT_RUNNING','server is not running')));return this}if(cb)this.once('close',cb);b.rpc('server_close',this._id);this.listening=false;return this}

@@ -1802,6 +1802,16 @@ impl NodeServer {
             connection.drain.send_replace(true);
         }
     }
+    pub fn get_connections(&self, server: u64) -> usize {
+        // The listener goes away before its last keep-alive connection.
+        // Count transports in this host, including the drain interval.
+        if !self.draining.contains(&server)
+            && !self.listeners.get(&server).is_some_and(|entry| entry.grant.valid())
+        {
+            return 0;
+        }
+        self.connections.values().filter(|control| control.server == server).count()
+    }
     pub fn close_connections(&self, server: u64, idle_only: bool) {
         for control in self.connections.values() {
             if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
