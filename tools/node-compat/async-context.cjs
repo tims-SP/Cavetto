@@ -26,11 +26,34 @@ class AsyncLocalStorage{
  get name(){return this.#name}
  getStore(){const m=snapshot().get(storageFrame);return m?.has(this)?m.get(this):this.#default}
  enterWith(store){const m=new Map(snapshot().get(storageFrame));m.set(this,store);setStorageFrame(m)}
- #restore(had,old){const m=new Map(snapshot().get(storageFrame));if(had)m.set(this,old);else m.delete(this);setStorageFrame(m)}
- run(store,fn,...args){if(typeof fn!=='function')throw Object.assign(TypeError('callback'),{code:'ERR_INVALID_ARG_TYPE'});const prev=snapshot().get(storageFrame),had=prev?.has(this)??false,old=prev?.get(this);if(Object.is(had?old:this.#default,store))return Reflect.apply(fn,null,args);this.enterWith(store);try{return Reflect.apply(fn,null,args)}finally{this.#restore(had,old)}}
+ #restore(had,old){
+   this.enterWith(old);
+   if(had||!Object.is(old,this.#default))return;
+   const frame=snapshot().get(storageFrame);
+   if(!frame?.has(this)||!Object.is(frame.get(this),old))return;
+   const m=new Map(frame);m.delete(this);setStorageFrame(m);
+ }
+ run(store,fn,...args){
+   const old=this.getStore();
+   if(Object.is(old,store))return Reflect.apply(fn,null,args);
+   const had=snapshot().get(storageFrame)?.has(this)??false;
+   this.enterWith(store);
+   try{return Reflect.apply(fn,null,args)}finally{this.#restore(had,old)}
+ }
  exit(fn,...args){return this.run(undefined,fn,...args)}
  disable(){snapshot().get(storageFrame)?.delete(this)}
- withScope(store){const prev=snapshot().get(storageFrame),had=prev?.has(this)??false,old=prev?.get(this);this.enterWith(store);let disposed=false;const dispose=()=>{if(!disposed){disposed=true;this.#restore(had,old)}};return {dispose,[Symbol.dispose]:dispose}}
+ withScope(store){
+   const old=this.getStore();
+   const had=snapshot().get(storageFrame)?.has(this)??false;
+   this.enterWith(store);
+   let disposed=false;
+   const dispose=()=>{
+     if(disposed)return;
+     disposed=true;
+     this.#restore(had,old);
+   };
+   return {dispose,[Symbol.dispose](){this.dispose()}};
+ }
  static bind(fn){return AsyncResource.bind(fn)}
  static snapshot(){return AsyncLocalStorage.bind((fn,...args)=>fn(...args))}
 }
