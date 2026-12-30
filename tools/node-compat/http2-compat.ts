@@ -18,7 +18,7 @@ type Value = string | number | string[];
 import {snapshot,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type Input,type Pair} from "./http2-headers.ts";
 type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
-type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string};
+type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string; protocol?:string; scheme?:string};
 type ResponseOptions = {waitForTrailers?:boolean; sendDate?:boolean; endStream?:boolean};
 type Http2Stream = Duplex & FileMethods & {
   id:number;
@@ -409,11 +409,13 @@ const serverStreamFinish=channel("http2.server.stream.finish");
 
 export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input:IncomingMessage, output:ServerResponse, meta:Message) {
   const pseudo:Fields = {":method":meta.method};
-  if(!input.headers.host && meta.authority) pseudo[":authority"]=meta.authority;
-  if(meta.method!=="CONNECT") {
-    pseudo[":scheme"]=meta.encrypted?"https":"http";
+  const extended=meta.method==="CONNECT" && meta.protocol!==undefined;
+  if((extended || !input.headers.host) && meta.authority) pseudo[":authority"]=meta.authority;
+  if(meta.method!=="CONNECT" || extended) {
+    pseudo[":scheme"]=meta.scheme ?? (meta.encrypted?"https":"http");
     pseudo[":path"]=meta.url;
   }
+  if(extended && meta.protocol!==undefined) pseudo[":protocol"]=meta.protocol;
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
   let timer:ReturnType<typeof setTimeout>|undefined;

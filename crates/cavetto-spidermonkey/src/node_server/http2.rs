@@ -203,6 +203,18 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     reply.send_reset(Reason::REFUSED_STREAM);
                     continue;
                 }
+                if let Some(protocol) = req.extensions().get::<h2::ext::Protocol>() {
+                    // h2 validates the method and SETTINGS. Reject missing
+                    // routing metadata and non-token protocol names here.
+                    if req.uri().authority().is_none_or(|a| a.host().is_empty() || a.as_str().contains('@'))
+                        || req.uri().scheme().is_none()
+                        || !req.uri().path().starts_with('/')
+                        || hyper::header::HeaderName::from_bytes(protocol.as_ref()).is_err()
+                    {
+                        reply.send_reset(Reason::PROTOCOL_ERROR);
+                        continue;
+                    }
+                }
                 let grant=grant.clone();
                 let events=events.clone();
                 let metrics=metrics.clone();

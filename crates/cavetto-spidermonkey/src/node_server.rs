@@ -644,7 +644,15 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let raw = original.as_mut().and_then(|request| request.headers.take())
         .unwrap_or_else(|| flat_fields(&parts.headers));
     let stream_id = h2_reply.as_ref().map(|r| r.id);
-    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let mut meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    // h2 keeps :protocol in request extensions. For extended CONNECT,
+    // retain the peer's URI scheme independently of the socket's TLS state.
+    if h2_reply.is_some() && parts.method == hyper::Method::CONNECT {
+        if let Some(protocol) = parts.extensions.get::<h2::ext::Protocol>() {
+            meta["protocol"] = json!(protocol.as_str());
+            meta["scheme"] = json!(parts.uri.scheme_str());
+        }
+    }
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
         let after_reads = h2_reply.as_ref().map(|_| {
