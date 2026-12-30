@@ -1,11 +1,11 @@
 import { runWasi } from "./cavetto-wasi.js";
 
-const startup = new AbortController();
+const bootLifetime = new AbortController();
 
 function invalidBoot() {
-  if (startup.signal.aborted) return;
+  if (bootLifetime.signal.aborted) return;
   self.onmessage = invalidBoot;
-  startup.abort();
+  bootLifetime.abort();
   postMessage({error: "Invalid SpiderMonkey Worker startup message"});
 }
 
@@ -98,10 +98,10 @@ self.onmessage = async ({data}) => {
       pending = parseRecord(output + text.slice(0, end));
       output = text.slice(end + 1);
       if (output.includes("\n")) throw extra();
-    }, startup.signal);
+    }, bootLifetime.signal);
     // A live command blocks for its next record until the host terminates it.
     postMessage({error: "SpiderMonkey Worker exited unexpectedly"});
   } catch (e) {
-    if (!startup.signal.aborted) postMessage({error: diagnostic || e.message});
+    if (!bootLifetime.signal.aborted) postMessage({error: diagnostic || e.message});
   }
 };
