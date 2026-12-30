@@ -9,6 +9,7 @@ import {
 import {abortError,addAbortListener} from "./events.ts";
 import {AsyncLocalStorage, AsyncResource} from "./async-hooks.cjs";
 import {tracingChannel} from "./diagnostics.ts";
+import {tapMessage} from "./test-output.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 
@@ -311,7 +312,13 @@ class TestContext {
   runOnly(enabled: boolean) { this.onlyChildren = !!enabled; }
   skip() { this.skipped = true; }
   todo() { this.todoMode = true; }
-  diagnostic(message: string) { console.log("# " + String(message)); }
+  diagnostic(message: unknown) {
+    console.log(tapMessage({nesting: this.ancestors.length - 1, message}));
+  }
+  log(message: string, data?: unknown) {
+    if (typeof message !== "string") invalid("message", "of type string", message);
+    console.log(tapMessage({nesting: this.ancestors.length - 1, message, data}));
+  }
 }
 
 function invoke(body: Callback, context: TestContext): Promise<void> {

@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {tapEscape, tapMessage} from "./test-output.ts";
 import {Transform, type TransformCallback, type TransformOptions} from "node:stream";
 import {relative,sep} from "node:path";
 import {inspect, type InspectOptions} from "node:util";
@@ -329,14 +330,6 @@ async function* junitReporter(source:Source) {
 }
 export {junitReporter as junit};
 
-const tapControls: Record<string, string> = {
-  "\b": "b", "\f": "f", "\n": "n", "\r": "r", "\t": "t", "\v": "v",
-};
-function tapEscape(text: string) {
-  return text.replace(/[\b\f\n\r\t\v]/g, c => "\\" + tapControls[c])
-    .replaceAll("\\", "\\\\").replaceAll("#", "\\#");
-}
-
 function tapDirective(data: Data) {
   const {skip, todo, expectFailure} = data;
   const reason = skip ?? todo ?? expectFailure;
@@ -421,7 +414,7 @@ export async function* tap(source: Source) {
         break;
       case "test:log":
       case "test:diagnostic":
-        yield indent + "# " + tapEscape(String(data.message)) + "\n";
+        yield tapMessage(data) + "\n";
         break;
       case "test:stdout":
       case "test:stderr":
