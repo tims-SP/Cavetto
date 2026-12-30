@@ -592,10 +592,12 @@ impl Authority {
                 .map(|name| wasi::bind(dir, name, args))
                 .transpose()?;
             #[cfg(target_os = "linux")]
-            let (dir, op, args) = match &bound {
-                Some((dir, op, args)) => (dir, *op, args),
-                None => (dir, op, args),
+            let (dir, target_dir, op, args) = match &bound {
+                Some(b) => (&b.dir, b.destination.as_ref().unwrap_or(&b.dir), b.op, &b.request),
+                None => (dir, dir, op, args),
             };
+            #[cfg(not(target_os = "linux"))]
+            let target_dir = dir;
             let p = file_path(&args[0])?;
             match op {
                 #[cfg(target_os = "linux")]
@@ -651,7 +653,7 @@ impl Authority {
                     .map_err(ioerr)?;
                     empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
-                "fs.link" => links::hard_link(dir, &p, args),
+                "fs.link" => links::hard_link(dir, &p, target_dir, args),
                 "fs.symlink" => links::symlink(dir, &p, args),
                 "fs.readlink" => links::readlink(dir, &p),
                 #[cfg(target_os = "linux")]
@@ -920,7 +922,7 @@ impl Authority {
                     if p == Path::new(".") || to == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
-                    dir.rename(&p, dir, &to).map_err(ioerr)?;
+                    dir.rename(&p, target_dir, &to).map_err(ioerr)?;
                     empty(Value::Null)
                 }
                 "fs.access" => {

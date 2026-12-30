@@ -72,32 +72,40 @@ fn lookup(dir: &Dir, path: &str, follow: &Value) -> Result<Value, String> {
     Ok(json!(text))
 }
 
-/// Arguments start with the current virtual path, device and inode, then
-/// a relative guest path and the original preopen's {path,dev,ino}.
-/// Translate only the allowed nonrecursive operations to the existing provider.
-pub(super) fn bind(
-    app: &Dir,
-    name: &str,
-    args: &Value,
-) -> Result<(Dir, &'static str, Value), String> {
-    let root = &args[4];
-    let prefix = absolute(&root["path"])?;
+fn child(base: &Dir, prefix: &Path, args: &Value) -> Result<Dir, String> {
     let current = absolute(&args[0])?;
     let suffix = if prefix == Path::new(".") {
         current.as_path()
     } else {
         current
-            .strip_prefix(&prefix)
+            .strip_prefix(prefix)
             .map_err(|_| "EACCES: outside WASI preopen")?
     };
-    let base = checked_dir(app, &prefix, &root["dev"], &root["ino"])?;
     let suffix = if suffix.as_os_str().is_empty() {
         Path::new(".")
     } else {
         suffix
     };
-    let dir = checked_dir(&base, suffix, &args[1], &args[2])?;
+    checked_dir(base, suffix, &args[1], &args[2])
+}
+
+pub(super) struct Bound {
+    pub(super) dir: Dir,
+    pub(super) destination: Option<Dir>,
+    pub(super) op: &'static str,
+    pub(super) request: Value,
+}
+
+/// Arguments start with the current virtual path, device and inode, then
+/// a relative guest path and the original preopen's {path,dev,ino}.
+/// Translate only the allowed nonrecursive operations to the existing provider.
+pub(super) fn bind(app: &Dir, name: &str, args: &Value) -> Result<Bound, String> {
+    let root = &args[4];
+    let prefix = absolute(&root["path"])?;
+    let base = checked_dir(app, &prefix, &root["dev"], &root["ino"])?;
+    let dir = child(&base, &prefix, args)?;
     let path = relative(&args[3])?;
+    let mut destination = None;
     // The common file_path check still runs on the translated argument.
     let (op, request) = match name {
         "stat" => {
@@ -111,14 +119,23 @@ pub(super) fn bind(
             "fs.wasi.open",
             json!([path, args[0], args[5], args[6], args[7], args[8]]),
         ),
-        // Both endpoints are relative to this one verified capability.
-        // The guest adapter checks rights on both directory descriptors.
-        "rename" => ("fs.rename", json!([path, relative(&args[5])?])),
-        "symlink" => ("fs.symlink", json!([path, relative(&args[5])?])),
-        "link" => {
-            let source = lookup(&dir, path, &args[6])?;
-            ("fs.link", json!([source, relative(&args[5])?]))
+        "rename" | "link" => {
+            // Reopen both directories beneath the very same checked preopen.
+            // The transfer uses these handles, never a concatenated path.
+            let other = &args[5];
+            if &other[4] != root {
+                return Err("EACCES: different WASI preopen".into());
+            }
+            destination = Some(child(&base, &prefix, other)?);
+            let target = relative(&other[3])?;
+            if name == "link" {
+                let source = lookup(&dir, path, &args[6])?;
+                ("fs.link", json!([source, target]))
+            } else {
+                ("fs.rename", json!([path, target]))
+            }
         }
+        "symlink" => ("fs.symlink", json!([path, relative(&args[5])?])),
         "times" => {
             let target = lookup(&dir, path, &args[8])?;
             let op = if args[8].as_bool() == Some(true) {
@@ -135,7 +152,12 @@ pub(super) fn bind(
         "readdir" if path == "." => ("fs.readdir", json!([path, false])),
         _ => return Err("ENOTSUP: WASI directory operation".into()),
     };
-    Ok((dir, op, request))
+    Ok(Bound {
+        dir,
+        destination,
+        op,
+        request,
+    })
 }
 
 /// uvwasi converts explicit, current and omitted times to whole seconds

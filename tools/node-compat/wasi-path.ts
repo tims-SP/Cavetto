@@ -195,12 +195,12 @@ export function pathOperations(
         if (!(otherRights.base & (op === "path_link" ? LINK_TARGET : RENAME_TARGET))) return NOTCAPABLE;
         const other = dirs.get(otherFd);
         if (!other) return BADF;
-        // The host binds both operands to one checked directory. Distinct
-        // descriptors may denote it but must have the same original preopen.
-        if (!sameIdentity(dir,other) || !sameIdentity(dir.root ?? dir,other.root ?? other)) return NOTCAPABLE;
+        // The host validates each endpoint beneath one checked preopen.
+        // Neither descriptor can lend its directory rights to the other.
+        if (!sameIdentity(dir.root ?? dir,other.root ?? other)) return NOTCAPABLE;
         const destination = relative(view,at(first + 3),at(first + 4));
         if (typeof destination === "number") return destination;
-        const operands = [...target(dir,name),destination];
+        const operands = [...target(dir,name),target(other,destination)];
         if (op === "path_link") taskSync("fs.wasi.link",[...operands,at(1) === 1]);
         else taskSync("fs.wasi.rename",operands);
         return 0;

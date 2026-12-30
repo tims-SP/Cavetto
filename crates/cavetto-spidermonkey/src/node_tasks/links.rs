@@ -5,7 +5,7 @@ use super::{empty, ioerr, virtual_path, Dir, TaskResult};
 use serde_json::{json, Value};
 use std::path::{Component, Path};
 
-pub(super) fn hard_link(dir: &Dir, from: &Path, args: &Value) -> TaskResult {
+pub(super) fn hard_link(dir: &Dir, from: &Path, target_dir: &Dir, args: &Value) -> TaskResult {
     let to = virtual_path(args[1].as_str().ok_or("EINVAL: link destination")?)?;
     if from == Path::new(".") || to == Path::new(".") {
         return Err("EACCES: protected root".into());
@@ -13,7 +13,7 @@ pub(super) fn hard_link(dir: &Dir, from: &Path, args: &Value) -> TaskResult {
     if dir.symlink_metadata(from).map_err(ioerr)?.is_dir() {
         return Err("EPERM: directory hard link".into());
     }
-    dir.hard_link(from, dir, &to).map_err(ioerr)?;
+    dir.hard_link(from, target_dir, &to).map_err(ioerr)?;
     empty(Value::Null)
 }
 
