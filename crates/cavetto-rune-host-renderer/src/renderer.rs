@@ -376,14 +376,13 @@ fn element(
         if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
             item = item.grow(1.);
         }
-        if matches!(category, NodeCategory::Input | NodeCategory::Textarea)
-            && !node.attrs.contains_key("height")
-        {
-            item = item.min_h(if category == NodeCategory::Textarea {
-                80.
-            } else {
-                36.
-            });
+        if !node.attrs.contains_key("height") {
+            item = match category {
+                // Explicit auto keeps Rune's text-derived minimum.
+                NodeCategory::Input if layout.min_height.is_none() => item.min_h(36.),
+                NodeCategory::Textarea => item.min_h(80.),
+                _ => item,
+            };
         }
         place(item, &layout)
     };

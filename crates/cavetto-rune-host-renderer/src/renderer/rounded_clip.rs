@@ -269,15 +269,17 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
         in_column = !super::row_layout(kind, &outer);
         main = (outer.flex_wrap != Some(true)).then_some(usize::from(in_column));
     }
-    // Rune grow() sets a zero basis for both flex and flexGrow. Only
-    // Cavetto's flex shorthand also supplies an explicit zero minimum.
-    // A shrinkable column input with an automatic minimum can still depend
-    // on shaped text. An omitted height has our own default minimum.
-    let auto_min = layout.min_height == Some(LengthValue::Auto)
-        || (layout.min_height.is_none() && layout.flex.is_none());
+    // A shrinkable column input's automatic minimum depends on shaped
+    // text. Only an omitted minimum can acquire the default field floor
+    // or the zero minimum of the flex shorthand. Use the declaration so
+    // a sampled height cannot change the live editor's layout strategy.
+    let auto_min = match layout.min_height {
+        Some(LengthValue::Auto) => true,
+        None => layout.flex.is_none() && node.attrs.contains_key("height"),
+        _ => false,
+    };
     if in_column
         && node.name == "input"
-        && node.attrs.contains_key("height")
         && layout.position != Some(PositionProp::Absolute)
         && auto_min
         && (layout.flex_grow.is_some()
