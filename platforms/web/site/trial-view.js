@@ -58,6 +58,13 @@ function commitBatches(batches, reset) {
 function discardInput(_, input) { input.free(); }
 function discardFrame() {}
 
+// WindowProxy can survive a document swap. A queued draw or input belongs
+// to the same attached iframe and document that started the presentation.
+function ownsDocument(owner) {
+  return owner?.isConnected && frameElement === owner && owner.contentWindow === window &&
+    owner.contentDocument === document;
+}
+
 // Use the same revision-bound LocalInput handles as the main Web page.
 // Queue resolution with the matching Worker turn so rapid editor input is
 // rebased against the most recently committed scene, never another instance.
@@ -72,7 +79,7 @@ function interactive(session, revision) {
   const owner = frameElement;
   function current() {
     if (session.signal.aborted) return false;
-    if (owner?.isConnected && frameElement === owner && owner.contentWindow === window) return true;
+    if (ownsDocument(owner)) return true;
     fail();
     return false;
   }
@@ -129,6 +136,8 @@ function interactive(session, revision) {
 }
 
 function paint(module, epoch, batches, revision, session, signal) {
+  const owner = frameElement;
+  const current = () => !signal?.aborted && !session?.signal.aborted && ownsDocument(owner);
   let fail, settled = false;
   let frameCheck, onFrame;
   function cancelCheck() {
@@ -148,7 +157,7 @@ function paint(module, epoch, batches, revision, session, signal) {
   }
   return new Promise((resolve, reject) => {
     fail = () => finish(reject, Error("No current trial frame"));
-    if (signal?.aborted) return fail();
+    if (!current()) return fail();
     signal?.addEventListener("abort", fail, {once:true});
     addEventListener("runepanic", fail, {once:true});
     addEventListener("pagehide", fail, {once:true});
@@ -158,7 +167,7 @@ function paint(module, epoch, batches, revision, session, signal) {
   async function draw(resolve) {
     await init({module_or_path:module});
     if (settled) return;
-    if (!frameElement || !document.body || !innerWidth || !innerHeight) throw Error("Missing view");
+    if (!current() || !document.body || !innerWidth || !innerHeight) throw Error("Missing view");
     document.body.style.cssText = "margin:0;overflow:hidden;pointer-events:none";
     document.body.inert = true;
     const inputs = new Set();
@@ -185,13 +194,15 @@ function paint(module, epoch, batches, revision, session, signal) {
         frameCheck = undefined;
         if (settled) return;
         try {
-          if (!frameElement || document.visibilityState !== "visible") return fail();
+          if (!current() || document.visibilityState !== "visible") return fail();
           const snap = JSON.parse(cavetto_web_snapshot(true));
           if (snap.generation !== epoch || snap.sceneRevision !== revision ||
               snap.frameSeq !== lastFrame || !document.querySelector("canvas[data-rune-canvas]")) return;
           const runs = new Set(snap.plainTextRuns);
-          if (visible(snap.sceneSnapshot, snap.gcp?.root, frameElement.getBoundingClientRect(), inputs, runs)) {
-            if (session && !session.signal.aborted) interactive(session, revision);
+          if (visible(snap.sceneSnapshot, snap.gcp?.root, owner.getBoundingClientRect(), inputs, runs)) {
+            if (!current()) return fail();
+            if (session) interactive(session, revision);
+            if (!current()) return fail();
             resolve(snap.frameSeq);
           }
         } catch { fail(); }

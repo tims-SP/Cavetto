@@ -70,6 +70,7 @@ async function trialView(initializing, {
     document:{body:{style:{}}, visibilityState:"visible", querySelector:() => ({})},
     parent:{document:{elementFromPoint:() => frameElement}},
   });
+  frameElement.contentDocument = context.document;
   let revision = 0;
   const bindings = {
     default:() => initializing, cavetto_web_start() {}, cavetto_web_validate_batches() {},
@@ -196,7 +197,7 @@ export function siteWorkerTests() {
   });
 
   test("trial checks the latest draw even when Rune advances before every animation callback", async () => {
-    for (const phase of ["draw", "abort", "empty", "replaced"]) {
+    for (const phase of ["draw", "abort", "empty", "replaced", "navigated"]) {
       const pending = new Map();
       let next = 0;
       const animation = {seq:1,
@@ -216,13 +217,15 @@ export function siteWorkerTests() {
         view.window.__cavettoWebHostOnFrame(2n, phase === "replaced" ? 3n : 2n, phase !== "empty");
       }
       await setImmediate();
-      if (phase !== "draw") assert.equal(pending.size, 0);
+      if (phase === "navigated") view.frameElement.contentDocument = {};
+      else if (phase !== "draw") assert.equal(pending.size, 0);
       for (const id of tick) {
         const check = pending.get(id);
         pending.delete(id);
         check?.();
       }
       await setImmediate();
+      if (phase === "navigated") assert.equal(await Promise.race([proof, setImmediate("pending")]), "rejected");
       view.window.dispatchEvent(new Event("pagehide"));
       assert.equal(await proof, phase === "draw" ? 2 : "rejected");
       assert.equal(pending.size, 0);
