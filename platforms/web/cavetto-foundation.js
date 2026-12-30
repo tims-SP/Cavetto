@@ -1547,7 +1547,13 @@ export async function openLibrary(installation, authority) {
           t => t.getAllKeys(IDBKeyRange.bound("system/packages/", "system/packages0", false, true)));
         return keys.filter(k => k.endsWith("/selection.json")).map(k => k.split("/")[2]);
       },
-      load:(id, slot) => read("state", "system/packages/" + id + "/" + slot),
+      async load(id, slot, limit) {
+        const bytes = await read("state", "system/packages/" + id + "/" + slot);
+        if (bytes !== undefined && encodedSize(bytes) > limit) {
+          throw Object.assign(Error("Oversized package"), {code:"OVERSIZED_PACKAGE"});
+        }
+        return bytes;
+      },
       dropBusiness:(id, installation, slot) => transaction("state", "readwrite",
         t => t.delete(businessPath(id, installation, slot).join("/"))),
       clearSlots:(id, installation, removePackages) => transaction("state", "readwrite", table => {
