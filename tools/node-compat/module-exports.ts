@@ -48,15 +48,31 @@ function matchExport(map: unknown, subpath: string, manifest: string): Match | u
   if (subpath === ".") return {key: ".", value: map};
 }
 
+function reservedPart(part: string) {
+  return part === "." || part === ".." || part.toLowerCase() === "node_modules";
+}
+
 function invalidSegment(path: string) {
-  return /[\\%?#*\0]/.test(path) || path.split("/").some(part =>
-    !part || part === "." || part === ".." || part.toLowerCase() === "node_modules");
+  return /[\\%?#*\0]/.test(path) || path.split("/").some(part => !part || reservedPart(part));
+}
+
+// The manifest's own invalid segments take precedence over a bad capture.
+// Decode ASCII escapes only for this check, never for filesystem access.
+function invalidPatternTarget(value: string) {
+  return value.slice(2).split(/[\\/]/).some(part => {
+    if (part.length > 3 * "node_modules".length) return false;
+    const decoded = part.replace(/%([\da-f]{2})/gi, (_, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)));
+    return reservedPart(decoded);
+  });
 }
 
 function select(value: unknown, match: Match, manifest: string, conditions: ReadonlySet<string>): string | null | undefined {
   if (typeof value === "string") {
     const {capture, key} = match;
-    if (!value.startsWith("./")) invalidTarget(manifest, key, value);
+    if (!value.startsWith("./") || (capture !== undefined && invalidPatternTarget(value))) {
+      invalidTarget(manifest, key, value);
+    }
     if (capture !== undefined && invalidSegment(capture)) {
       const request = key.replace("*", () => capture);
       throw moduleError("ERR_INVALID_MODULE_SPECIFIER",
