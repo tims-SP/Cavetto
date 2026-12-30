@@ -49,6 +49,7 @@ DESKTOP = 'crates/cavetto-dev-host/src/'
 BUNDLED = 'crates/cavetto-foundation-host/src/'
 CORE = 'crates/cavetto-core/src/'
 INSTALL = CORE+'install/'
+NODE = 'tools/node-compat/'
 
 IMPLEMENTATION = (
     ('M1-SAVE', 'board.articles', '文章编辑前后的选择、撤权与重排，保留用户主动翻页，防止旧会话写入',
@@ -191,6 +192,18 @@ IMPLEMENTATION = (
      ('tools/node-compat/text-encoding.ts',)),
     ('M3-NODE', 'node.byte_validation', '分别核对 Blob 与 File 的分片复制、共享存储和数据校验器的可接受输入，保留缓冲区边界与底层权限',
      ('tools/node-compat/binary.ts', 'tools/node-compat/byte-view.ts')),
+    ('M3-NODE', 'node.abort', '按 Node 24.24.0 核对组合中止信号和一次性监听，保留中止原因、分发快照及资源释放时机',
+     (NODE+'abort.ts',)),
+    ('M3-NODE', 'node.events', '核对 EventEmitter 与 EventTarget 的单次监听、取消、错误及迭代退出，避免重入追加或残留监听',
+     (NODE+'events.ts', NODE+'message-events.ts')),
+    ('M3-NODE', 'node.performance', '核对性能条目订阅、批量交付与断开后重新订阅，不改变宿主时钟和 Web 已开放范围',
+     (NODE+'performance.ts',)),
+    ('M3-NODE', 'node.timer_handles', '核对定时器句柄、数字标识、刷新和取消，保留既有任务归属与宿主调用约定',
+     (NODE+'timer-handles.ts',)),
+    ('M3-NODE', 'node.terminal', '核对终端色深、控制台参数和交互行宽，区分缺省环境与显式参数，不改变终端访问范围',
+     (NODE+'tty.ts', NODE+'console.ts', NODE+'readline-display.ts')),
+    ('M3-NODE', 'node.stream_adapters', '核对 Node 流与 Web 流互转时的背压、关闭、失败和取消，防止重复完成或悬挂',
+     (NODE+'stream-adapters.ts', NODE+'web-readable.ts')),
     ('M1-PROFILE', 'profile.desktop', 'Windows 和 macOS 桌面发行与开发套件隔离，产物选择、失败清理、清单和文件一致',
      ('tools/desktop_release.py',)),
     ('M1-PROFILE', 'profile.assets', '三端发行清单、嵌入字节与脚本一致，离线引擎遵守固定来源，隔离开发套件',
@@ -786,6 +799,21 @@ CALLERS = {
                              ('tools/node-compat/blob-storage.ts', ''), ('tools/node-compat/file-blob.ts', ''),
                              ('tools/node-compat/text-encoding.ts', 'export class TextDecoder {'),
                              ('tools/node-compat/host-globals.cjs', 'exports.installEncoding = () =>')),
+    'node.abort': ((NODE+'events.ts', 'export function addAbortListener('),
+                   (NODE+'message-events.ts', 'dispatchEvent(event:Event) {'),
+                   (NODE+'timer-promises.cjs', 'function wait('), (NODE+'event-target-limits.ts', '')),
+    'node.events': ((NODE+'abort.ts', 'export function resistAbort('),
+                    (NODE+'event-target-limits.ts', ''), (NODE+'listener-limit.ts', ''),
+                    (NODE+'bootstrap.cjs', ('Object.assign(events, {', '});'))),
+    'node.performance': ((NODE+'trace-events.ts', 'export function recordPerformance('),
+                         (NODE+'histogram.ts', 'export function isRecordable('), (NODE+'argument-errors.ts', '')),
+    'node.timer_handles': ((NODE+'timers.cjs', ''), (NODE+'timer-deadlines.ts', ''),
+                           (NODE+'timer-promises.cjs', 'function wait(')),
+    'node.terminal': ((NODE+'util-text.ts', 'export function stripVTControlCharacters('),
+                      (NODE+'official-width.ts', ''), (NODE+'console-table.ts', ''),
+                      (NODE+'util-format.ts', 'export function formatWithOptions(')),
+    'node.stream_adapters': ((NODE+'bootstrap.cjs', ('Object.assign(stream,{', '});')),
+                             (NODE+'stream-dispose.ts', ''), (NODE+'stream-consumers.ts', '')),
     'profile.desktop': ((DESKTOP+'bundled.rs', ''), (BUNDLED_APP, 'fn bundled_release('),
                         ('crates/cavetto-dev-host/Cargo.toml', ''), ('crates/cavetto-foundation-host/Cargo.toml', ''),
                         RELEASE_MODE,
