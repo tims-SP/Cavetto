@@ -171,10 +171,14 @@ function missingTarget(error: unknown) {
 
 function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<GlobStep,void,Probe> {
   const {cwd,include,ignore,exclude,withFileTypes,followSymlinks}=options;
-  if (!include.length) return;
-  const todo=[{prefix:"",ancestors:new Set<string>()}];
+  // Absolute patterns are anchored at the application root. Mixing them
+  // with relative patterns must preserve both result spellings.
+  const todo=["/",""].map(prefix=>({
+    prefix,ancestors:new Set<string>(),
+    rules:include.filter(rule=>rule.set.some(parts=>(parts[0]==="")===(prefix==="/"))),
+  })).filter(item=>item.rules.length>0);
   while (todo.length) {
-    const {prefix,ancestors}=todo.pop()!;
+    const {prefix,ancestors,rules}=todo.pop()!;
     const dir=path.resolve(cwd,prefix);
     // A pattern ending in /** can match the directory with a trailing slash
     // even when it doesn't suppress the directory entry itself.
@@ -193,14 +197,13 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
     const list=yield {read:io.list(dir)};
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
-      const relative=path.join(prefix,entry.name);
-      const absolute=path.resolve(cwd,relative);
-      if (typeof exclude==="function" && exclude(withFileTypes?entry:relative)) continue;
+      const candidate=path.join(prefix,entry.name);
+      const absolute=path.resolve(cwd,candidate);
+      if (typeof exclude==="function" && exclude(withFileTypes?entry:candidate)) continue;
       if (ignore.some(rule=>rule.match(absolute))) continue;
       let descend=false;
       let match: string | Dirent | undefined;
-      for (const rule of include) {
-        const candidate=rule.pattern.startsWith("/")?absolute:relative;
+      for (const rule of rules) {
         if (match===undefined && rule.match(candidate)) {
           match=withFileTypes?entry:candidate;
         }
@@ -215,7 +218,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Glob
           });
         }
       }
-      if (descend) todo.push({prefix:relative,ancestors:branch});
+      if (descend) todo.push({prefix:candidate,ancestors:branch,rules});
       if (match!==undefined) yield {match};
     }
   }
