@@ -184,6 +184,17 @@ pub(super) struct Threads {
 
 use super::spidermonkey::worker_data::{ClonePacket, Init, Outgoing};
 
+impl Drop for Threads {
+    fn drop(&mut self) {
+        // Disconnect every child before any owner join can block. Each VM
+        // owns its descendant table and repeats the same cancellation on
+        // shutdown, even if no further JS service turn can run.
+        for child in self.children.values_mut() {
+            child.cancel();
+        }
+    }
+}
+
 impl Threads {
     pub fn new(
         engine: JSEngineHandle,
@@ -678,6 +689,9 @@ fn run_child(
             Turn::Returned(result) => result,
             Turn::Exited(code) => return Ok(code),
         };
+        if stopped.load(Ordering::Acquire) {
+            break;
+        }
         let observed = Instant::now();
         if result.len() > 1 << 20 {
             bail!("worker output exceeds budget");
