@@ -151,6 +151,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     }
     seen.set(value,copy);
     for (const key of Object.keys(value)) {
+      if (!Object.prototype.hasOwnProperty.call(value,key)) continue;
       charge(key.length);
       const child = visit(Reflect.get(value,key), depth + 1);
       Object.defineProperty(copy,key,{value:child,enumerable:true,configurable:true,writable:true});
