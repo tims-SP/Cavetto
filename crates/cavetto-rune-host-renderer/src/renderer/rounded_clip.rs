@@ -121,13 +121,16 @@ fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
 // when the editor moves into the absolutely positioned clip window.
 fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>) -> [bool; 2] {
     let relative = |v| matches!(v, Some(LengthValue::Full | LengthValue::Percent(_)));
+    let absolute = layout.position == Some(PositionProp::Absolute);
+    let pixel = |v| matches!(v, Some(LengthValue::Px(n)) if n.is_finite());
+    let edges = [(layout.left, layout.right), (layout.top, layout.bottom)];
     let sizes = [
         (layout.width, layout.min_width, layout.max_width),
         (layout.height, layout.min_height, layout.max_height),
     ];
     std::array::from_fn(|axis| {
         let (size, min, max) = sizes[axis];
-        let in_flow = layout.position != Some(PositionProp::Absolute) && main == Some(axis);
+        let in_flow = !absolute && main == Some(axis);
         let grows = in_flow && layout.flex_grow.or(layout.flex).unwrap_or_default() > 0.;
         let shrinks = in_flow && layout.flex_shrink.unwrap_or_default() > 0.;
         if !parent[axis] && (grows || shrinks || relative(min) || relative(max)) {
@@ -139,7 +142,13 @@ fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>
         match size {
             Some(LengthValue::Px(_)) => true,
             Some(LengthValue::Full | LengthValue::Percent(_)) => parent[axis],
-            Some(LengthValue::Auto) | None => grows,
+            Some(LengthValue::Auto) | None => {
+                // Rune pin() resolves opposite edges against the parent's
+                // padding box before measuring the child. Read the allocated
+                // frame so inset, padding and min/max rules are applied once.
+                let (start, end) = edges[axis];
+                grows || (absolute && parent[axis] && pixel(start) && pixel(end))
+            }
         }
     })
 }
