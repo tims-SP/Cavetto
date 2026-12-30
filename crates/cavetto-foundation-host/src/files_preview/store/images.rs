@@ -61,9 +61,9 @@ impl Index {
     }
 
     pub(in crate::files_preview) fn list_images(root: &Path) -> io::Result<Vec<String>> {
-        let directory = Self::lock(root, false)?;
+        let directory = crate::storage::lock_private_directory(root, false)?;
         let rows = ids(&directory)?;
-        Self::verify_directory(root, &directory)?;
+        crate::storage::verify_private_directory(root, &directory)?;
         Ok(rows)
     }
 

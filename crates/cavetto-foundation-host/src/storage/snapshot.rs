@@ -7,6 +7,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Keep the private directory pinned across a checked read or replacement.
+#[cfg(target_os = "linux")]
+pub(crate) fn lock_private_directory(root: &Path, writable: bool) -> io::Result<File> {
+    if !root.symlink_metadata()?.is_dir() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let directory = File::open(root)?;
+    if writable {
+        directory.try_lock()?;
+    } else {
+        directory.try_lock_shared()?;
+    }
+    verify_private_directory(root, &directory)?;
+    Ok(directory)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_private_directory(root: &Path, directory: &File) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let current = root.symlink_metadata()?;
+    let pinned = directory.metadata()?;
+    if !current.is_dir() || current.dev() != pinned.dev() || current.ino() != pinned.ino() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
 pub(crate) struct PrivateSnapshot {
     path: PathBuf,
     file: File,

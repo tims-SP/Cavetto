@@ -9,6 +9,8 @@ use tempfile::NamedTempFile;
 
 mod snapshot;
 pub(super) use snapshot::PrivateSnapshot;
+#[cfg(target_os = "linux")]
+pub(super) use snapshot::{lock_private_directory, verify_private_directory};
 
 #[derive(Clone)]
 pub struct Article {
