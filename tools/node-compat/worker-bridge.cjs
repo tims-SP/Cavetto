@@ -44,9 +44,10 @@ function createWorkerBridge(control){
   function receiveWorkerPort(id,port){
    if(!pendingWorkerFrames.has(id))return control('["worker_receive_port",[]]',id,port);
   }
-  /** @param {ArrayBuffer[]} [transfer] */
-  function postWorkerMessage(id,value,transfer,port=false){
-   return workerPacket(JSON.stringify(["worker_post_clone",port?[id,value[0]]:[id]]),value,transfer);
+  /** @param {ArrayBuffer[]} [transfer]
+   *  @param {number} [route] */
+  function postWorkerMessage(id,value,transfer,route){
+   return workerPacket(JSON.stringify(["worker_post_clone",route===undefined?[id]:[id,route]]),value,transfer);
   }
   /** @param {ArrayBuffer[]} [transfer] */
   function startWorker(id,filename,input,ids,buffers,shareEnv,transfer){

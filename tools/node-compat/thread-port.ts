@@ -12,10 +12,15 @@ import {restoreWorkerGraph,unpackWorkerData,type Payload,type WorkerGraph} from 
 
 export type PortOffer = {kind:"ports";ids:number[];data:Payload};
 export type PortClosure = {kind:"closePorts";ids:number[]};
-// Ordinary data is always the second item of a pair. Only an internal
-// three-item envelope can offer new tickets. Its route is the first fresh
-// ticket, which cannot be read synchronously by any existing endpoint.
+// The envelope keeps the first fresh ticket for asynchronous delivery.
+// Parent-to-child offers have a separate native FIFO route so parentPort
+// can take one synchronously without exposing an envelope as ordinary data.
+// This exact integer is accepted by port_id but never issued to an endpoint.
+const offerRoute = Number.MAX_SAFE_INTEGER;
 type Envelope = [number,unknown] | [number,number[],WorkerGraph];
+export function parentRoute(packet:Envelope) {
+  return packet.length === 3 ? offerRoute : packet[0];
+}
 const capacity = 128;
 function invalid():never {
   throw new DomError("Invalid, busy, or already transferred MessagePort","DataCloneError");
@@ -101,7 +106,7 @@ export class PortLinks {
     // after graph traversal so the receiving FIFO sees increasing numbers.
     const issue = () => {
       validate();
-      if (this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+      if (this.#next + ports.length > offerRoute) invalid();
       const ids = plans.map(()=>this.side*this.#next++);
       const commit = () => {
         const finish = plans.map(({move,peer},index) => {
@@ -148,7 +153,7 @@ export class PortLinks {
     // water mark rejects duplicate and stale offers without a tombstone set.
     let last = this.#lastAccepted;
     for (const id of ids) {
-      if (!Number.isSafeInteger(id) || -id*this.side <= last) invalid();
+      if (!Number.isSafeInteger(id) || -id*this.side <= last || -id*this.side >= offerRoute) invalid();
       last = -id*this.side;
     }
     const ports = ids.map(id=>connectPort(this.#connection(id)));
@@ -182,13 +187,22 @@ export class PortLinks {
     return message;
   }
 
+  #offer(packet:unknown) {
+    if (!Array.isArray(packet) || packet.length !== 3) invalid();
+    const [first,ids,graph] = packet;
+    if (!Array.isArray(ids) || ids[0] !== first) invalid();
+    return this.#bind(ids,ports => restoreWorkerGraph(graph,ports));
+  }
+
+  receiveOffer() {
+    if (this.side !== -1 || this.#closed) return;
+    const packet = this.receive(offerRoute);
+    if (packet !== undefined) return {message:this.#offer(packet).message};
+  }
+
   deliver(packet:unknown) {
     if (!Array.isArray(packet) || !Number.isSafeInteger(packet[0])) invalid();
-    if (packet.length === 3) {
-      const [route,ids,graph] = packet;
-      if (!Array.isArray(ids) || ids[0] !== route) invalid();
-      return this.#bind(ids,ports => restoreWorkerGraph(graph,ports));
-    }
+    if (packet.length === 3) return this.#offer(packet);
     if (packet.length !== 2) invalid();
     const port = this.#links.get(packet[0]);
     if (!port) return;

@@ -15,7 +15,7 @@ const workerThreadsChannel = channel("worker_threads");
 import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
 import {packWorkerData} from "./worker-data.ts";
-import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
+import {parentRoute,PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 import {
   encodeMessage, packWorkerStartup, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
@@ -68,7 +68,7 @@ export class Worker extends EventEmitter {
   readonly #ports = new PortLinks(1,
     text => !this.#loader && !this.#stopping && this.#id !== -1 && Boolean(rpc("worker_service",this.#id,text)),
     (packet,buffers) => !this.#loader && !this.#stopping && this.#id !== -1 &&
-      Boolean(postWorkerMessage(this.#id,packet,buffers,true)),
+      Boolean(postWorkerMessage(this.#id,packet,buffers,parentRoute(packet))),
     id => !this.#loader && !this.#stopping && this.#id !== -1 ? receiveWorkerPort(this.#id,id) : undefined);
   readonly #name: string;
   readonly #stdin: StdioWriter | null;

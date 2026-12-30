@@ -182,7 +182,9 @@ export const parentPort = connectPort({
     if (closed || exiting) return;
     const entry = waiting.shift();
     if (entry) return {message:unpack(entry)};
-    if (timers) return control("receive");
+    // Both probes are head-only and cannot consume a service frame, a
+    // different endpoint's packet or a later message ahead of either.
+    if (timers) return control("receive") ?? links.receiveOffer();
   },
 });
 
