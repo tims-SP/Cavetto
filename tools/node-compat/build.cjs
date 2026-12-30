@@ -275,7 +275,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     "stream/consumers": 'require("./stream-consumers.ts")',
   };
   const lookup = internalLoader ? [] : [
-    ...Object.keys(aliases).filter(id => id !== "sys"), "path", "net",
+    ...Object.keys(aliases), "path", "net",
   ];
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^(?:node:)?[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/}, args => {
@@ -287,7 +287,10 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       return {path:id, namespace:"worker-builtin"};
     });
     build.onLoad({filter:/.*/,namespace:"worker-builtin"}, args => ({
-      contents:"module.exports = "+aliases[args.path]+";", loader:"js", resolveDir:here,
+      // Cache the util alias before warning listeners can reenter sys.
+      contents:"module.exports = "+aliases[args.path]+";"+
+        (args.path === "sys" ? 'process.emitWarning("sys is deprecated. Use util instead.", "DeprecationWarning", "DEP0025");' : ""),
+      loader:"js", resolveDir:here,
     }));
     build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
     build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
@@ -352,6 +355,9 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
         {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
     };
     require('worker_threads');
+    if (!__CAVETTO_INTERNAL_LOADER__) {
+      process.emitWarning=require("./process-warning.ts").warningEmitter(process,(...args)=>process.nextTick(...args));
+    }
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{
       if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
@@ -367,7 +373,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
         ${lookup.map(id => `case ${JSON.stringify(id)}:return require(${JSON.stringify(id)});`).join("\n")}
         case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
-        case "util":case "sys":return util;
+        case "util":${internalLoader ? 'case "sys":' : ''}return util;
         case "process":return process;
         case "crypto":return require("crypto");
         case "buffer":return require("buffer");
