@@ -32,6 +32,7 @@ const identities = Object.fromEntries(roles.map(role => [role, {
 let policy;
 const builtinAccess = new BuiltinAccess({
   read: async () => structuredClone(policy),
+  readDenials: async () => undefined,
   async transact(expected, next, guard) {
     assert.deepEqual(expected, policy);
     assert.ok(guard());
@@ -39,6 +40,76 @@ const builtinAccess = new BuiltinAccess({
   },
 }, () => ({trusted: true, scope: "apps", actors, identities}));
 await builtinAccess.initialize();
+
+// A refresh reminder belongs to this page and this exact local save. The
+// ordinary Activity selection remains empty until the user chooses the row.
+{
+  const state = structuredClone(policy);
+  let denied = [];
+  const access = new BuiltinAccess({
+    read:async () => structuredClone(state),
+    readDenials:async () => ({version:1, denied}),
+  }, () => ({trusted:true, scope:"activity", actors, identities}));
+  await access.initialize();
+  const activity = {nonce:crypto.randomUUID(), generation:state.rules.save.generation};
+  assert.equal(await builtinAccess.reviewSaveAllowed(activity.generation), false,
+    "a freshly created generation zero is not a policy read from the prior page");
+  const file = "Documents/article-" + first.slice(0, 16) + ".txt";
+  const result = {status:"saved", file, sha256:first, bytes:12};
+  const journal = {folder:"Documents", sha256:first, bytes:12, activity, result};
+  const history = {state:null, replaceState(value) { this.state = structuredClone(value); }};
+  const window = new EventTarget();
+  const host = vm.createContext({
+    crypto, history, self:window, top:window, window, isSecureContext:true,
+    navigation:{currentEntry:{key:"first-page"}}, performance:{getEntriesByType:() => [{type:"reload"}]},
+    library:{read:async () => structuredClone(journal), contents:async () => new ArrayBuffer(12)},
+    FOLDERS:{documents:"Documents"}, LAST_SAVE:"last-save.json", digest:async () => first,
+    builtinAccess:access, stopped:() => false, profile:"release", resources:{open() {}}, boot:{},
+    closed:false, task:null, picker:null, workspace:true, section:"home", sections:["home","activity"],
+    active:4, boardEditing:null, theme:"dark", prefsError:false, packageReview:null, vms:[{initial:{}}], revision:0,
+  });
+  const from = source.indexOf("const localRecovery =");
+  const to = source.indexOf("function startSave(", from);
+  assert.ok(from >= 0 && to > from);
+  vm.runInContext(source.slice(from, to), host);
+  host.activityReminder().remember(activity);
+  const marker = structuredClone(history.state);
+  assert.deepEqual(marker, {cavettoUnread:{entry:"first-page", ...activity}});
+  host.navigation.currentEntry.key = "another-page";
+  assert.equal(host.activityReminder().pending, undefined);
+  host.navigation.currentEntry.key = "first-page";
+  host.receipt = await host.lastSave(host.library, null);
+  vm.runInContext(functions("let historySequence = 0", "let active = 1, picker") +
+    functions("function observe()", "function homePayload(") +
+    functions("function changeSection(", "async function applyImages("), host);
+  assert.equal(history.state, null);
+  await host.apply(0, {action:"workspace", section:"activity"});
+  const projection = () => structuredClone(host.projection([], "shell", {}));
+  const {id, revision} = projection().tasks[0];
+  assert.deepEqual(projection().activityWatch, {selected:null, updated:false, error:false, review:id});
+  assert.ok(!JSON.stringify(projection()).includes(activity.nonce));
+  const eligible = async () => host.canReviewUpdate(await host.checkLocalCopy());
+  denied = ["save"];
+  assert.equal(await eligible(), false);
+  denied = [];
+  journal.activity = {...activity, nonce:crypto.randomUUID()};
+  assert.equal(await eligible(), false, "a different save can have the same file and digest");
+  journal.activity = activity;
+  journal.result = {status:"unknown"};
+  const recovered = await host.lastSave(host.library, null);
+  assert.equal(recovered.status, "recovered");
+  assert.equal(await host.canReviewUpdate(recovered), false);
+  journal.result = result;
+  assert.equal(await eligible(), true);
+  assert.equal(host.followActivity(0, [{event_type:"click", phase:"target", public_id:"activity-follow-" + id}],
+    {action:"follow_activity_task", id, revision}), true);
+  assert.deepEqual(projection().activityWatch, {selected:id, updated:true, error:false});
+  assert.equal(await eligible(), false);
+  host.changeSection("home");
+  await host.apply(0, {action:"workspace", section:"activity"});
+  assert.deepEqual(projection().activityWatch, {selected:id, updated:false, error:false});
+}
+
 const scope = {
   performance, board, boardUnavailable: false, picker: null, receipt: null, snapshot: null,
   task: null, importTask: null, remote: null, active: 2, status: "", builtinAccess, FOLDERS: {documents: "Documents"},

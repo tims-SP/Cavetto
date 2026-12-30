@@ -899,6 +899,14 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     activityWatch: { ...activityWatch, selected: watched.id, updated: true } });
   assert.ok(contains("Save updated · a1b2c3d4 · Check Files"));
   act("activity-review-board", null);
+  const refreshed = { ...watched, phase: "saved", revision: 1 };
+  enter("activity", { tasks: [refreshed], activityWatch: { ...activityWatch, review: refreshed.id } });
+  assert.ok(contains("Review update") && !created("activity-watch-selected"));
+  const beforeReminderExpires = target("activity-follow-a1b2c3d4");
+  act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: refreshed.id, revision: 1 });
+  enter("activity", { tasks: [refreshed], activityWatch });
+  assert.ok(contains("Select") && !contains("Review update"));
+  act("activity-follow-a1b2c3d4", null, beforeReminderExpires);
   const failed = { ...watched, phase: "failed", revision: 132 };
   const review = { tasks: [failed], latestSave: { status: "failed" },
     activityWatch: { ...activityWatch, selected: failed.id } };
