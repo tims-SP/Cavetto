@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
 import {DomError} from "./dom-exception";
-import {requireTransfer} from "./signal-transfer.ts";
+import {isTransferSignal,requireTransfer} from "./signal-transfer.ts";
 import {isWorkerKey,workerKeyId,type Startup,type WorkerGraph} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkTransfer,checkClone} from "./clone-policy";
@@ -19,6 +19,7 @@ export function encodeMessage(value: unknown, transfer: readonly unknown[] = [])
     if (typeof item === "number" && Number.isFinite(item)) return;
     if (typeof item !== "object" || seen.has(item)) throw fail();
     requireFileTransfer(item);
+    requireTransfer(item);
     if (!Array.isArray(item) && ![null, Object.prototype].includes(Object.getPrototypeOf(item))) throw fail();
     seen.add(item);
     for (const child of Object.values(item)) visit(child, depth + 1);
@@ -100,7 +101,8 @@ export function workerTransfers(input:WorkerTransfer, startup=false) {
   if (startup && !Array.isArray(input)) unsupported();
   const seen = new nativeSet<unknown>();
   for (const item of transferItems(input)) {
-    if (seen.size >= 128 || seen.has(item)) unsupported();
+    // Transferable signals have a local follower, never a Worker ticket.
+    if (seen.size >= 128 || seen.has(item) || isTransferSignal(item)) unsupported();
     seen.add(item);
     if (item instanceof NativeBuffer) buffers.push(item);
     else handles.push(item);

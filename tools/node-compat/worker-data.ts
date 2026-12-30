@@ -3,6 +3,7 @@
 // clones startup graphs. Rust clones key leases, preserving their native policy.
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkClone} from "./clone-policy";
+import {requireTransfer} from "./signal-transfer.ts";
 type Codec = {
   id(value: object): number | undefined;
   adopt(descriptor: unknown): object;
@@ -39,6 +40,7 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
     const prior = slots.get(value);
     if (prior) return {...prior};
     requireFileTransfer(value);
+    requireTransfer(value);
     const id = keys?.id(value);
     if (id !== undefined || value instanceof ArrayBuffer || ArrayBuffer.isView(value) ||
         (typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer)) {

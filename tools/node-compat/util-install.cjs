@@ -3,7 +3,9 @@
 // The ordinary Worker already has its own timers and performance timeline.
 const util = require("util");
 const formatting = require("./util-format.ts");
+const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
 Object.assign(util, {
+  transferableAbortController,transferableAbortSignal,
   aborted: require("./abort.ts").aborted,
   ...require("./util-diff.ts"),
   inspect: formatting.inspectValue,

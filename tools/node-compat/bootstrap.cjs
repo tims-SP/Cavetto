@@ -41,8 +41,6 @@ const {stream,streamPromises} = require("./stream-install.cjs");
 const readline = require("./readline.ts");
 
 const util = Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
-const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
-Object.assign(util,{transferableAbortController,transferableAbortSignal});
 require("./util-install.cjs");
 const assert = require("./assert-install.cjs");
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
