@@ -10,7 +10,7 @@ import {abortError} from "./events.ts";
 import {watchAbort} from "./event-abort-listener.ts";
 import {AsyncLocalStorage, AsyncResource} from "./async-hooks.cjs";
 import {tracingChannel} from "./diagnostics.ts";
-import {tapEscape, tapMessage} from "./test-output.ts";
+import {failureText, tapEscape, tapMessage, TestOutput} from "./test-output.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 
@@ -135,18 +135,24 @@ class Subtests {
   #held: boolean;
   failure: Failure | undefined;
 
-  constructor(held: boolean, concurrency: Options["concurrency"], inherited = 1) {
+  constructor(held: boolean, concurrency: Options["concurrency"], readonly output: TestOutput, inherited = 1) {
     this.#held = held;
     this.limit = concurrency === true ? Infinity : concurrency === false ? 1 : concurrency ?? inherited;
   }
-  add(work: Work) {
+  add(name: string, work: (output: TestOutput) => Promise<void>) {
     if (this.#closed) {
       throw failureFor("parent test has already finished", "parentAlreadyFinished");
     }
+    const {output, finish} = this.output.child();
     const ready = new Promise<void>(start => this.#pending.push(start));
     const done = ready.then(() => {
-      if (!this.#closed) return work();
-    });
+      if (!this.#closed) return work(output);
+      if (this.failure) {
+        const error = failureFor("test did not finish before its parent and was cancelled", "cancelledByParent");
+        output.write("FAIL " + name, failureText(error));
+        throw error;
+      }
+    }).finally(finish);
     this.#tasks.add(done);
     const release = () => {
       this.#tasks.delete(done);
@@ -176,7 +182,13 @@ class Subtests {
     const message = this.#failed + (this.#failed === 1 ? " subtest failed" : " subtests failed");
     return {error: failureFor(message, "subtestsFailed")};
   }
-  close() { this.#closed = true; }
+  close() {
+    // Join cancelled declarations immediately, even when all slots are
+    // occupied by siblings still running their teardown hooks.
+    this.#closed = true;
+    this.#held = false;
+    this.#pump();
+  }
   async drain() {
     this.#held = false;
     this.#pump();
@@ -305,8 +317,8 @@ class TestContext {
   todoMode: boolean;
   #reason: string | undefined;
   constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {},
-              readonly expected?: Expectation) {
-    this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
+              readonly expected?: Expectation, readonly output = new TestOutput()) {
+    this.children = new Subtests(suite, options.concurrency, output, parent?.children.limit);
     this.ancestors = parent ? [...parent.ancestors, parent] : [undefined];
     this.name = name;
     this.#tags = options.tags ?? noTags;
@@ -327,14 +339,14 @@ class TestContext {
   todo(message?: string) { this.todoMode = true; this.#reason = message; }
   reportDirective(status: "SKIP" | "TODO") {
     const detail = typeof this.#reason === "string" && this.#reason ? " # " + tapEscape(this.#reason) : "";
-    console.log(status + " " + this.fullName + detail);
+    this.output.write(status + " " + this.fullName + detail);
   }
   diagnostic(message: unknown) {
-    console.log(tapMessage({nesting: this.ancestors.length - 1, message}));
+    this.output.write(tapMessage({nesting: this.ancestors.length - 1, message}));
   }
   log(message: string, data?: unknown) {
     if (typeof message !== "string") invalid("message", "of type string", message);
-    console.log(tapMessage({nesting: this.ancestors.length - 1, message, data}));
+    this.output.write(tapMessage({nesting: this.ancestors.length - 1, message, data}));
   }
 }
 
@@ -489,9 +501,9 @@ function testTrace(context: TestContext) {
   };
 }
 
-async function execute(description: Description, suite: boolean, parent?: TestContext, expected?: Expectation) {
+async function execute(description: Description, suite: boolean, parent?: TestContext, expected?: Expectation, output?: TestOutput) {
   const {callback, name, options} = description;
-  const context = new TestContext(name, suite, parent, options, expected);
+  const context = new TestContext(name, suite, parent, options, expected, output);
   if (options.skip || ((parent?.onlyChildren ?? onlyTopLevel) && !options.only)) {
     context.reportDirective("SKIP");
     return;
@@ -575,14 +587,14 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
     if (context.todoMode) return context.reportDirective("TODO");
     if (matched) {
       const label = typeof expected?.label === "string" && expected.label ? " " + tapEscape(expected.label) : "";
-      console.log("PASS " + context.fullName + " # EXPECTED FAILURE" + label);
+      context.output.write("PASS " + context.fullName + " # EXPECTED FAILURE" + label);
       return;
     }
-    console.log("PASS " + context.fullName);
+    context.output.write("PASS " + context.fullName);
   } catch (error) {
     if (context.passed || !context.error) context.recordResult({error});
     if (context.todoMode) return context.reportDirective("TODO");
-    console.error("FAIL " + context.fullName, String(error));
+    context.output.write("FAIL " + context.fullName, failureText(error));
     throw error;
   } finally {
     context.mock.reset();
@@ -602,19 +614,24 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
   }
   const expected = expectation(description.options.expectFailure) ?? parent?.expected;
   parent?.countAssertion();
-  const work = () => execute(description, suite, parent, expected);
+  const work = (output?: TestOutput) => execute(description, suite, parent, expected, output);
   if (parent) {
-    if (parent.suite || !parent.hooks.before.length) return parent.children.add(work);
+    const name = parent.fullName + " > " + description.name;
+    if (parent.suite || !parent.hooks.before.length) return parent.children.add(name, work);
     const before = parent.hooks.before.slice();
-    return parent.children.add(async () => {
-      await runHooks(before, parent);
-      await work();
+    return parent.children.add(name, async output => {
+      try { await runHooks(before, parent); }
+      catch (error) {
+        output.write("FAIL " + name, failureText(error));
+        throw error;
+      }
+      await work(output);
     });
   }
   if (!__CAVETTO_WEB__ && !registered) {
     registered = true;
     process.on("exit", () => {
-      if (failure) throw new Error(failure.name + ": " + String(failure.error));
+      if (failure) throw new Error(failure.name + ": " + failureText(failure.error));
       if (pending) throw new Error("Unfinished top-level tests: " + pending);
     });
   }
