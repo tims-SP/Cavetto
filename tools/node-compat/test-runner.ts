@@ -200,42 +200,43 @@ class TestContext {
     delay(interval,"options.interval");
     delay(timeout,"options.timeout");
     return new Promise<T>((resolve, reject) => {
-      if (this.signal.aborted) return reject(abortError(this.signal));
       let stopped = false;
       let last: ErrorOptions | undefined;
       let retry: ReturnType<typeof setTimeout> | undefined;
-      let deadline: ReturnType<typeof setTimeout> | undefined;
-      const finish = () => {
+      let dispose: ReturnType<typeof watch> | undefined;
+      const finish = (failure?: Failure) => {
+        if (stopped) return false;
         stopped = true;
-        listener[Symbol.dispose]();
-        if (retry !== undefined) clearDeadline(retry);
-        if (deadline !== undefined) clearDeadline(deadline);
+        const cleanup = dispose?.();
+        failure ??= cleanup;
+        if (retry !== undefined) {
+          try { clearDeadline(retry); }
+          catch (error) { failure ??= {error}; }
+        }
+        if (!failure) return true;
+        reject(failure.error);
+        return false;
       };
-      const listener = addAbortListener(this.signal, () => {
-        finish();
-        reject(abortError(this.signal));
-      });
       const attempt = async () => {
+        retry = undefined;
+        if (stopped) return;
         try {
           const result = await condition();
-          if (stopped) return;
-          finish();
-          resolve(result);
+          if (finish()) resolve(result);
         } catch (cause) {
+          if (stopped) return;
           last = {cause};
-          if (!stopped) {
-            try { retry = scheduleDeadline(attempt, interval); }
-            catch (error) { finish(); reject(error); }
-          }
+          try {
+            retry = scheduleDeadline(attempt, interval);
+            if (stopped) clearDeadline(retry);
+          } catch (error) { finish({error}); }
         }
       };
-      try {
-        deadline = scheduleDeadline(() => {
-          finish();
-          reject(new Error("waitFor() timed out", last));
-        }, timeout);
-      } catch (error) { finish(); reject(error); return; }
-      void attempt();
+      dispose = watch({signal: this.signal, timeout}, undefined, error => finish({error}),
+        () => new Error("waitFor() timed out", last));
+      // Registration itself can synchronously dispatch an abort.
+      if (stopped) dispose();
+      else void attempt();
     });
   }
   readonly filePath = process.argv?.[1];
@@ -360,7 +361,10 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
 
 // A test owns one deadline across its body, descendants and assertion plan.
 // Hooks have their own deadlines. Teardown can still run after cancellation.
-function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, stop: (error: Error) => void) {
+function watch(
+  {timeout, signal}: HookOptions, parent: AbortSignal | undefined,
+  stop: (error: Error) => void, timeoutError?: () => Error,
+) {
   const listeners: ReturnType<typeof addAbortListener>[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   let notify: typeof stop | undefined = stop;
@@ -398,7 +402,7 @@ function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, 
       }
     }
     if (timeout != null && timeout !== Infinity) {
-      timer = scheduleDeadline(() => cancel(failureFor(
+      timer = scheduleDeadline(() => cancel(timeoutError?.() ?? failureFor(
         "test timed out after " + timeout + "ms", "testTimeoutFailure"
       )), timeout);
     }
