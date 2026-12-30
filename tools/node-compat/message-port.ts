@@ -5,7 +5,9 @@ import {DomError} from "./dom-exception.ts";
 import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
-import {bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,MessageEvent} from "./message-events.ts";
+import {
+  bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,receivedMessage,type MessageEvent,
+} from "./message-events.ts";
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
@@ -126,7 +128,7 @@ class Port extends EventTarget {
   #emit(type:string,data:unknown,ports:MessagePort[]) {
     if (!this.#events.count(type)) return false;
     const event = type === "message" || type === "messageerror"
-      ? new MessageEvent(type,{data,ports:ports as unknown as globalThis.MessagePort[]})
+      ? receivedMessage(type,data,ports as unknown as globalThis.MessagePort[])
       : new CustomEvent(type,{detail:data});
     this.#events.emit(event,data);
     return true;

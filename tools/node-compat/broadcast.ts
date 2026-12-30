@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {EventTarget,MessageEvent} from "./message-events.ts";
+import {EventTarget,receivedMessage,type MessageEvent} from "./message-events.ts";
 import {DomError} from "./dom-exception.ts";
 import {checkGraph} from "./clone-policy.ts";
 import {encodeMessage} from "./thread-message.ts";
@@ -56,7 +56,7 @@ function schedule() {
         if(!s.active) break;
         if(s.inbox[0]!==item) continue;
         s.inbox.shift();
-        channel.dispatchEvent(new MessageEvent("message",{data:item.message}));
+        channel.dispatchEvent(receivedMessage("message",item.message));
       }
     }
   };
@@ -72,11 +72,17 @@ export function enqueueBroadcast(id:number,message:unknown) {
   schedule();
 }
 export function receiveBroadcast(channel:BroadcastChannel) { return state(channel).inbox.shift(); }
+// Property handlers keep their position when reassigned and do not consume
+// an independent addEventListener registration of the same callback.
+function dispatchHandler(this:BroadcastChannel,event:MessageEvent) {
+  const type = event.type === "message" ? "message" : "messageerror";
+  return state(this)[type]?.call(this,event);
+}
 function setHandler(channel:BroadcastChannel,type:"message"|"messageerror",fn:Handler) {
   const s=state(channel);
-  if (s[type]) channel.removeEventListener(type,s[type]);
   s[type]=typeof fn==="function" ? fn : null;
-  if (s[type]) channel.addEventListener(type,s[type]);
+  if (s[type]) channel.addEventListener(type,dispatchHandler);
+  else channel.removeEventListener(type,dispatchHandler);
 }
 export class BroadcastChannel extends EventTarget {
   constructor(name:string) {
@@ -124,4 +130,7 @@ export class BroadcastChannel extends EventTarget {
     return depth<0 ? "BroadcastChannel" : `BroadcastChannel { name: ${inspect(name)}, active: ${active} }`;
   }
   get [Symbol.toStringTag]() { return "BroadcastChannel"; }
+}
+for (const key of ["name","close","postMessage","onmessage","onmessageerror"]) {
+  Object.defineProperty(BroadcastChannel.prototype,key,{enumerable:true});
 }

@@ -124,9 +124,21 @@ function port(value:unknown,field:string) {
   return value;
 }
 type MessageInit = Init & {data?:unknown;origin?:string;lastEventId?:string;source?:MessagePort|null;ports?:Iterable<MessagePort>};
+// Delivery already validated the transferred endpoints. Do not consult a
+// mutable global constructor or turn a received undefined into the public
+// constructor's default null.
+export let receivedMessage:(type:string,data:unknown,ports?:readonly MessagePort[])=>MessageEvent;
 export class MessageEvent extends Event {
+  static {
+    receivedMessage = (type,data,ports) => {
+      const event = new MessageEvent(type,Object.create(null));
+      event.#data = data;
+      if (ports?.length) event.#ports = Object.freeze(ports.slice());
+      return event;
+    };
+  }
   get data() { return this.#data; }
-  readonly #data:unknown;
+  #data:unknown;
   get origin() { return this.#origin; }
   readonly #origin:string;
   get lastEventId() { return this.#lastEventId; }
@@ -134,7 +146,7 @@ export class MessageEvent extends Event {
   get source() { return this.#source; }
   readonly #source:MessagePort|null;
   get ports() { return this.#ports; }
-  readonly #ports:readonly MessagePort[];
+  #ports:readonly MessagePort[];
   constructor(type:string,opts:MessageInit={}) {
     if (!arguments.length) required("MessageEvent");
     super(type,opts);
