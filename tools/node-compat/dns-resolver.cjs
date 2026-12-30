@@ -7,17 +7,20 @@ const {isIP} = require('./net-address.ts');
 const {received} = require('./argument-errors.ts');
 const {randomBytes} = require('./crypto.cjs');
 const {AsyncResource} = require('./async-context.cjs');
-const wireQueries = new WeakSet();
+const wireQueries = new WeakMap();
 function queryCallback(promise, cb) {
-  if (!wireQueries.delete(promise)) {
+  const handle = wireQueries.get(promise);
+  if (!handle) {
     promise.then(v=>cb(null,v),e=>cb(e));
     return;
   }
+  wireQueries.delete(promise);
   let resource;
   try {
     resource = new AsyncResource('QUERYWRAP');
   } catch (error) {
     promise.catch(()=>{});
+    try { handle.cancel?.(); } catch { /* Preserve the hook exception. */ }
     throw error;
   }
   const invoke = (...args) => {
@@ -125,9 +128,11 @@ class BaseResolver {
       return Promise.reject(fail('EBADNAME'));
     }
     if (!this.#servers.length) return Promise.reject(fail('ENOTFOUND'));
+    const handle = {cancel:undefined};
     const promise = new Promise((resolve,reject)=>{
       let done=false, socket, timer, attempt=0;
       const cancel=()=>finish(fail('ECANCELLED'));
+      handle.cancel=cancel;
       const cleanup=()=>{
         clearTimeout(timer);
         const old=socket;
@@ -137,6 +142,7 @@ class BaseResolver {
       const finish=(error, value)=>{
         if (done) return;
         done=true;
+        handle.cancel=undefined;
         this.#pending.delete(cancel);
         cleanup();
         if (error) reject(error); else resolve(value);
@@ -172,7 +178,7 @@ class BaseResolver {
       };
       send();
     });
-    wireQueries.add(promise);
+    wireQueries.set(promise,handle);
     return promise;
   }
 }
