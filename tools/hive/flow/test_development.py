@@ -217,6 +217,30 @@ class ImplementationTests(TestCase):
         self.answer = dict(decision='implement', finding='private finding', check='private acceptance',
             edits=[dict(file=k,old=v,new=v.replace('1','2')) for k,v in self.sources.items()])
 
+    def test_draft_names_unavailable_units_without_blocking_valid_siblings(self):
+        self.groups[:] = [('A', 'absent', '缺件', ('app/gone.ts',)),
+                          ('A', 'list', '当前列表', ('app/list.ts',)),
+                          ('A', 'large', '超出预算', ('app/current.ts',))]
+        with patch.object(dev, 'SOURCE_BYTES', len(self.sources['app/list.ts'].encode())):
+            missing = {}
+            batch = dev.plan('part', self.rev, [], source_only=True, unavailable=missing)
+            self.assertEqual(batch.cases, ['list'])
+            self.assertEqual(set(missing), {'absent', 'large'})
+            self.assertIn('missing or invalid', missing['absent'])
+            self.assertIn('oversized', missing['large'])
+            self.assertEqual(list(dev.context(batch)), ['list'])
+            dev.resolve(batch)
+            self.assertEqual(dev.plan('part', self.rev, ['A'], source_only=True).record(), batch.record())
+            for name in missing:
+                for options in ({}, {'since': self.rev}):
+                    with self.subTest(name=name, options=options), self.assertRaisesRegex(Halt, name):
+                        dev.plan('named', self.rev, [], source_only=True, cases=['list', name], **options)
+            with self.assertRaisesRegex(Halt, 'missing or invalid'):
+                dev.plan('whole', self.rev, ['A'])
+            self.groups.append(('A', 'second', '重复', ('app/list.ts',)))
+            with self.assertRaisesRegex(Halt, 'distinct'):
+                dev.plan('conflict', self.rev, [], source_only=True, cases=['list'])
+
     def test_only_source_mode_can_continue_a_registered_long_file(self):
         from test_development_summary import inbox
         key = 'workspace.apps'

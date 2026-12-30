@@ -67,6 +67,12 @@ def available(revision, rows, requested=(), *, cases=(), source_only=False, bind
         groups = restrict(groups, cases, owners=source_only)
         paths = {path for _, _, files in groups.values() for path in files}
     issues = {}
+
+    def issue_key(topic, key):
+        # Only draft work can proceed with part of a topic. Ordinary plans
+        # and acceptance still consider the entire topic indivisible.
+        return key if source_only else topic
+
     try:
         sizes = blob_sizes(revision, paths)
     except Halt:
@@ -75,12 +81,16 @@ def available(revision, rows, requested=(), *, cases=(), source_only=False, bind
             try:
                 sizes.update(blob_sizes(revision, set(files)))
             except Halt:
-                issues[topic] = 'missing or invalid implementation unit ' + key
+                issues[issue_key(topic, key)] = 'missing or invalid implementation unit ' + key
     for key, (topic, goal, files) in list(groups.items()):
-        if topic in issues or sum(sizes[path] for path in files) <= SOURCE_BYTES:
+        if issue_key(topic, key) in issues or sum(sizes[path] for path in files) <= SOURCE_BYTES:
             continue
         if not source_only or key not in regions.REGIONS or files != (regions.REGIONS[key][0],):
-            issues[topic] = 'oversized implementation unit ' + key
+            reason = 'oversized implementation unit ' + key
+            if source_only:
+                cause = 'unregistered regions' if key not in regions.REGIONS else 'region path mismatch'
+                reason += f' ({sum(sizes[path] for path in files)} > {SOURCE_BYTES} bytes, {cause})'
+            issues[issue_key(topic, key)] = reason
             continue
         path, = files
         try:
@@ -91,7 +101,7 @@ def available(revision, rows, requested=(), *, cases=(), source_only=False, bind
             data = read_blobs({path: oid}, limit=count * SOURCE_BYTES)[path]
             parts = regions.intervals(key, data)
         except (Halt, UnicodeError) as exc:
-            issues[topic] = 'invalid implementation regions ' + key + ': ' + str(exc)
+            issues[issue_key(topic, key)] = 'invalid implementation regions ' + key + ': ' + str(exc)
             continue
         del groups[key]
         for child, spans in parts.items():
@@ -100,9 +110,14 @@ def available(revision, rows, requested=(), *, cases=(), source_only=False, bind
             groups[child] = topic, goal, files
             if bindings is not None:
                 bindings[child] = [oid.decode('ascii'), [[a, b] for a, b, _ in spans]]
-    if (requested or cases) and issues:
-        raise Halt(next(iter(issues.values())))
-    eligible = {k:v for k,v in groups.items() if v[0] not in issues}
+    if (cases or (requested and not source_only)) and issues:
+        raise Halt('; '.join(issues.values()) if source_only else next(iter(issues.values())))
+    eligible = {k:v for k,v in groups.items() if issue_key(v[0], k) not in issues}
+    if source_only and requested and not cases:
+        unavailable = set(requested) - {v[0] for v in eligible.values()}
+        if unavailable:
+            raise Halt('; '.join(reason for key, reason in issues.items()
+                                 if groups[key][0] in unavailable))
     return (restrict(eligible, cases, source_only=True) if source_only and cases else eligible), issues
 
 
@@ -303,10 +318,14 @@ def select_inputs(groups, revision, rows, since, prior, *, unchanged=None, reaso
     return selected
 
 
-def restrict(groups, cases, *, source_only=False, owners=False):
-    """Apply a named subset only after checking the whole topic and comparison."""
+def check_cases(cases):
     if not isinstance(cases, (tuple, list)) or not all(isinstance(key, str) for key in cases):
         raise Halt('expected registered implementation cases')
+
+
+def restrict(groups, cases, *, source_only=False, owners=False):
+    """Apply a named subset only after checking the whole topic and comparison."""
+    check_cases(cases)
     if not cases:
         return groups
     keys = {regions.parent(key) for key in cases} if owners else set(cases)
@@ -350,28 +369,38 @@ def source_plan(p, paths):
 
 
 def plan(name, revision, topics, *, since=None, cases=(), workload=None, prior=(), unchanged=None,
-         source_only=False):
+         source_only=False, unavailable=None):
     import engine
     import investigate
     import proposals
     snapshot(revision)
     rows = catalog(N, revision)
-    # History compares availability for whole topics. Keep those semantics
-    # for both revisions so --since never resends an unchanged sibling.
+    # Compare the full eligible scope before applying historical case filters.
     named = cases if source_only and since is None and not prior else ()
     bindings = {}
     groups, issues = available(revision, rows, topics, cases=named, source_only=source_only, bindings=bindings)
+    if source_only and cases and not named:
+        check_cases(cases)
+        for key in cases:
+            owner = regions.parent(key)
+            if owner in issues:
+                raise Halt(issues[owner])
+    if source_only and not cases and unavailable is not None:
+        unavailable.update(issues)
     if not groups:
-        raise Halt(next(iter(issues.values())))
+        raise Halt('; '.join(issues.values()) if source_only else next(iter(issues.values())))
     groups = select_inputs(groups, revision, rows, since, prior, unchanged=unchanged, source_only=source_only)
     groups = restrict(groups, cases, source_only=source_only)
     if not groups:
-        raise Halt('no changed implementation inputs')
+        detail = ' (' + '; '.join(issues.values()) + ')' if source_only and issues else ''
+        raise Halt('no changed implementation inputs' + detail)
     scripts = [Path(f).read_text() for f in (
         __file__, engine.__file__, investigate.__file__, proposals.__file__, proposal_changes.__file__)]
     callers = {key: caller_refs(key) for key in groups if caller_refs(key)}
     bounds = {key: bindings[key] for key in groups if key in bindings}
-    keys = sorted(groups) if cases or prior or bounds else ()
+    # Freeze even an implicit draft selection. Replaying a partial topic
+    # checks exactly those owners, regardless of other unavailable siblings.
+    keys = sorted(groups) if cases or prior or source_only else ()
     base = architecture_base(revision, BASE)
     signature = [scripts, CONTRACT, groups, callers, base, since, keys]
     if source_only:

@@ -327,8 +327,9 @@ def main(args=None):
             started=time.monotonic()
             workload={}
             unchanged={}
+            unavailable={}
             p=plan(a.name,git(N,'rev-parse','HEAD'),a.topic,since=a.since,cases=a.case,workload=workload,
-                   prior=a.prior_inbox,unchanged=unchanged,source_only=a.source_only)
+                   prior=a.prior_inbox,unchanged=unchanged,source_only=a.source_only,unavailable=unavailable)
             if a.prepare_master:
                 coverage,master_check={},{}
                 declare(p,prepare_master=True,coverage=coverage,master_check=master_check)
@@ -338,6 +339,7 @@ def main(args=None):
             result=dict(queued=[p.name],revision=p.revision,topics=p.topics,waiting=Registry().blocked(),
                         workload=workload,queue_seconds=elapsed)
             if p.source_only:result.update(source_only=True)
+            if unavailable:result['unavailable']=unavailable
             if a.prepare_master:result.update(master_prepared=True,context=coverage,master_check=master_check)
             if a.prior_inbox:result['unchanged']=unchanged
             if p.since is not None:result['since']=p.since
