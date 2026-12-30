@@ -299,6 +299,10 @@ pub(crate) fn toggle(node: &SceneNode) -> El {
 
 fn accessible(node: &SceneNode, mut el: El) -> El {
     let role = match node.attrs.get("role").and_then(|v| v.as_str()) {
+        Some("heading") => "heading",
+        Some("paragraph") => "paragraph",
+        Some("status") => "status",
+        Some("alert") => "alert",
         Some("link") => "link",
         Some("navigation") => "navigation",
         Some("grid") => "grid",
