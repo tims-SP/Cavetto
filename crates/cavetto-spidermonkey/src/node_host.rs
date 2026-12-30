@@ -320,6 +320,14 @@ impl NodeHost {
             self.server.write(id, cb, data)
         }
     }
+    pub fn take_worker_port(
+        &self,
+        id: u64,
+        port: i64,
+    ) -> Option<super::spidermonkey::worker_data::ClonePacket> {
+        self.threads.take_port(id, port)
+    }
+
     pub fn take_worker_packet(&mut self, id: u64, slot: usize) -> Option<super::spidermonkey::worker_data::ClonePacket> {
         self.threads.take_packet(id, slot)
     }

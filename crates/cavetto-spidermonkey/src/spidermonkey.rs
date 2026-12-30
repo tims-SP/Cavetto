@@ -1171,7 +1171,7 @@ pub(super) fn run(
                     Err("Worker message outside a child realm".into())
                 } else {
                     call_with(cx, global, result.handle_mut(), |cx, mut slot| {
-                        let port = packet.port;
+                        let port = packet.port.is_some();
                         match packet.read(cx, slot.reborrow()) {
                             Ok(()) if port => Ok(c"__cavettoThreadReceivePort"),
                             Ok(()) => Ok(c"__cavettoThreadReceive"),
@@ -1631,7 +1631,11 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             // An explicitly undefined value is a valid structured message.
             worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT).map(
                 |(mut packet, _)| {
-                    packet.port = req[1][1] == true;
+                    packet.port = if req[1][1] == true {
+                        Some(i64::MIN)
+                    } else {
+                        req[1][1].as_i64().filter(|&id| id != 0)
+                    };
                     Some(packet)
                 },
             )
@@ -1651,7 +1655,7 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         let starting = req[0] == "worker_start";
         let transfers = if packet.is_some() && args.argc_ > 3 {
             let limit = if starting { 262_144 } else { worker_data::MESSAGE_LIMIT };
-            let Some(list) = worker_data::BufferTransfers::check(cx, args, limit) else {
+            let Some(list) = worker_data::BufferTransfers::check(cx, args, limit, 3) else {
                 // The private wrapper maps false to a catchable DataCloneError.
                 args.rval().set(mozjs::jsval::BooleanValue(false));
                 return Ok(());
@@ -1665,6 +1669,19 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             .as_ref()
             .and_then(|h| h.node.as_ref())
             .ok_or("Node compatibility disabled")?;
+        if req[0] == "worker_receive_port" {
+            let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
+            let port = worker_data::port_id(args, 2).ok_or("EINVAL: port ticket")?;
+            let packet = node.borrow().take_worker_port(id, port);
+            let Some(packet) = packet else {
+                args.rval().set(UndefinedValue());
+                return Ok(());
+            };
+            // SAFETY: JSAPI roots the return slot. Neither the host nor the
+            // mailbox is borrowed across deserialization.
+            let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+            return packet.read(cx, rval);
+        }
         if req[0] == "worker_take_clone" {
             let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
             let slot = node_id(args, 2).and_then(|n| usize::try_from(n).ok())

@@ -7,11 +7,10 @@ use crate::{
     node_crypto::{AsymEntry, CryptoTable},
     node_io::Wake,
     node_tasks::sqlite::Databases,
-    node_threads::SharedEnvironment,
+    node_threads::{Inbox, Receiver, Sender, SharedEnvironment},
 };
 use mozjs::rust::JSAutoStructuredCloneBufferWrapper;
 use serde_json::{json, Value as Json};
-use std::sync::mpsc::SyncSender;
 
 const POLICY: js::CloneDataPolicy = js::CloneDataPolicy {
     allowIntraClusterClonableSharedObjects_: true,
@@ -31,22 +30,25 @@ pub(crate) const MESSAGE_LIMIT: usize = 65_536;
 // writer would consume the sender's buffers even on a full queue or a failed
 // worker launch. The native call frame keeps each extra argument rooted
 // through admission. No JS properties are read from a caller-owned array.
-pub(super) struct BufferTransfers<'a>(&'a CallArgs);
+pub(super) struct BufferTransfers<'a>(&'a CallArgs, u32);
 
 impl<'a> BufferTransfers<'a> {
-    const FIRST: u32 = 3;
-
-    pub(super) fn check(cx: &mut JSContext, args: &'a CallArgs, mut budget: usize) -> Option<Self> {
-        if args.argc_ > Self::FIRST + 128 {
+    pub(super) fn check(
+        cx: &mut JSContext,
+        args: &'a CallArgs,
+        mut budget: usize,
+        first: u32,
+    ) -> Option<Self> {
+        if args.argc_ > first + 128 {
             return None;
         }
-        for index in Self::FIRST..args.argc_ {
+        for index in first..args.argc_ {
             let value = args.get(index).get();
             if !value.is_object() {
                 return None;
             }
             rooted!(&in(cx) let object = value.to_object());
-            if (Self::FIRST..index).any(|prior| args.get(prior).get().to_object() == object.get()) {
+            if (first..index).any(|prior| args.get(prior).get().to_object() == object.get()) {
                 return None;
             }
             // SAFETY: The callback and object root are live on the owning
@@ -70,11 +72,11 @@ impl<'a> BufferTransfers<'a> {
                 js::PinArrayBufferOrViewLength(object.get(), false);
             }
         }
-        Some(Self(args))
+        Some(Self(args, first))
     }
 
     pub(super) fn detach(self, cx: &mut JSContext) -> Result<(), String> {
-        for index in Self::FIRST..self.0.argc_ {
+        for index in self.1..self.0.argc_ {
             rooted!(&in(cx) let object = self.0.get(index).get().to_object());
             // SAFETY: check validated the entire list on this same native
             // frame. Admission neither calls back into JS nor moves the input
@@ -87,11 +89,20 @@ impl<'a> BufferTransfers<'a> {
     }
 }
 
+pub(super) fn port_id(args: &CallArgs, index: u32) -> Option<i64> {
+    let value = args.get(index).get();
+    if !value.is_number() {
+        return None;
+    }
+    let id = value.to_number();
+    (id != 0.0 && id.abs() <= 9_007_199_254_740_991.0 && id.fract() == 0.0).then_some(id as i64)
+}
+
 pub(crate) struct ClonePacket {
     data: JSAutoStructuredCloneBufferWrapper,
     message: bool,
     // Route metadata never comes from a property of a public message.
-    pub(crate) port: bool,
+    pub(crate) port: Option<i64>,
 }
 // SAFETY: SpiderMonkey's SameProcess scope guarantees cross-thread move
 // (not copy). This type has a single owner, no callbacks or JS handles,
@@ -151,11 +162,36 @@ impl ClonePacket {
                 Self {
                     data: buf,
                     message,
-                    port: false,
+                    port: None,
                 },
                 size,
             ))
         }
+    }
+
+    // Only parentPort has unwrapped data. A present undefined value needs
+    // a real { message: undefined } result distinct from an empty mailbox.
+    fn read_entry(self, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        rooted!(&in(cx) let mut message = UndefinedValue());
+        self.read(cx, message.handle_mut())?;
+        // SAFETY: Both the newly allocated ordinary result and the decoded
+        // value are rooted in the active realm until the return slot is set.
+        unsafe {
+            rooted!(&in(cx) let object = api::JS_NewPlainObject(cx));
+            if object.get().is_null()
+                || !api::JS_DefineProperty(
+                    cx,
+                    object.handle(),
+                    c"message".as_ptr(),
+                    message.handle(),
+                    js::JSPROP_ENUMERATE as u32,
+                )
+            {
+                return Err(exception(cx));
+            }
+            args.rval().set(mozjs::jsval::ObjectValue(object.get()));
+        }
+        Ok(())
     }
 
     pub(super) fn read(
@@ -197,6 +233,7 @@ pub(crate) enum Outgoing {
 }
 
 pub(crate) struct Init {
+    pub stopped: Arc<std::sync::atomic::AtomicBool>,
     pub timer_origin: Option<std::time::Instant>,
     #[cfg(feature = "node-compat")]
     pub stack_size: Option<usize>,
@@ -207,11 +244,13 @@ pub(crate) struct Init {
     pub environment: Option<Arc<SharedEnvironment>>,
     pub packet: Option<ClonePacket>,
     pub keys: Vec<AsymEntry>,
-    pub sender: SyncSender<Outgoing>,
+    pub sender: Arc<Sender<Outgoing>>,
+    pub inbox: Arc<Receiver<Inbox>>,
     pub wake: Arc<Wake>,
 }
 
 pub(super) struct Child {
+    stopped: Arc<std::sync::atomic::AtomicBool>,
     pub(super) timer_origin: Option<std::time::Instant>,
     #[cfg(target_os = "linux")]
     wait: Arc<crate::node_io::CommandWait>,
@@ -223,7 +262,8 @@ pub(super) struct Child {
     pub(super) crypto: RefCell<CryptoTable>,
     pub(super) databases: RefCell<Databases>,
     pub(super) metrics: Arc<BinaryMetrics>,
-    sender: SyncSender<Outgoing>,
+    sender: Arc<Sender<Outgoing>>,
+    inbox: Arc<Receiver<Inbox>>,
     wake: Arc<Wake>,
 }
 impl Child {
@@ -243,7 +283,9 @@ impl Child {
             crypto: RefCell::new(table),
             databases: RefCell::default(),
             metrics,
+            stopped: init.stopped,
             sender: init.sender,
+            inbox: init.inbox,
             wake: init.wake,
         })
     }
@@ -321,6 +363,25 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 return Err("ENOTSUP: worker.cpuUsage() is not available on this platform".into());
             }
         }
+        "receive" => {
+            let endpoint = if args.argc_ < 2 || args.get(1).get().is_undefined() {
+                0
+            } else {
+                port_id(args, 1).ok_or("EINVAL: port ticket")?
+            };
+            if child.timer_origin.is_some()
+                && !child.stopped.load(std::sync::atomic::Ordering::Acquire)
+            {
+                if let Some(Inbox::Packet(packet)) = child.inbox.take(endpoint) {
+                    return if endpoint == 0 {
+                        packet.read_entry(cx, args)
+                    } else {
+                        packet.read(cx, rval)
+                    };
+                }
+            }
+            args.rval().set(UndefinedValue());
+        }
         "buffers" => {
             let packet = child
                 .packet
@@ -346,8 +407,18 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 }
                 Err(error) => return Err(error),
             };
-            packet.port = op == "post_port_clone";
-            let Some(transfers) = BufferTransfers::check(cx, args, MESSAGE_LIMIT) else {
+            let mut first = 3;
+            if op == "post_port_clone" {
+                // Older bundles supplied the endpoint only inside the
+                // envelope. Reserve a route they can deliver asynchronously.
+                packet.port = Some(if args.argc_ > 3 && args.get(3).get().is_number() {
+                    first = 4;
+                    port_id(args, 3).ok_or("EINVAL: port ticket")?
+                } else {
+                    i64::MIN
+                });
+            }
+            let Some(transfers) = BufferTransfers::check(cx, args, MESSAGE_LIMIT, first) else {
                 // A rejected list is a catchable DataCloneError in the caller.
                 args.rval().set(mozjs::jsval::Int32Value(-1));
                 return Ok(());

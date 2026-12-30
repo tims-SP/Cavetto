@@ -11,16 +11,19 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc::{self, TryRecvError},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
+mod mailbox;
+pub(crate) use mailbox::{Receiver, Sender};
+
 // Preserve ordering with normal messages without interpreting user data as
 // a broadcast subscription or a lock request.
-enum Inbox {
+pub(crate) enum Inbox {
     Message(String),
     Packet(ClonePacket),
     Service(String),
@@ -30,8 +33,8 @@ struct Child {
     loader: bool,
     deferred: VecDeque<Outgoing>,
     reference: TaskReference,
-    tx: Option<SyncSender<Inbox>>,
-    rx: Option<Receiver<Outgoing>>,
+    tx: Option<Arc<Sender<Inbox>>>,
+    rx: Option<Arc<Receiver<Outgoing>>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     owner: Option<JoinHandle<Result<u8>>>,
@@ -219,10 +222,12 @@ impl Threads {
                 let source = source.clone();
                 let engine = self.engine.clone();
                 let wake = self.wake.clone();
-                let (tx, incoming) = mpsc::sync_channel(16);
-                let (outgoing, rx) = mpsc::sync_channel(128);
+                let (tx, incoming) = mailbox::channel(16);
+                let (outgoing, rx) = mailbox::channel(128);
                 let loader = path == "cavetto:module-hooks";
+                let stop = Arc::new(AtomicBool::new(false));
                 let init = Init {
+                    stopped: stop.clone(),
                     timer_origin: (cfg!(target_os = "linux") && !loader).then(Instant::now),
                     #[cfg(feature = "node-compat")]
                     stack_size,
@@ -242,9 +247,9 @@ impl Threads {
                     packet,
                     keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
                     sender: outgoing.clone(),
+                    inbox: incoming.clone(),
                     wake: wake.clone(),
                 };
-                let stop = Arc::new(AtomicBool::new(false));
                 let stopped = stop.clone();
                 let done = Arc::new(AtomicBool::new(false));
                 let finished = done.clone();
@@ -337,6 +342,17 @@ impl Threads {
         Ok(Value::Null)
     }
 
+    pub fn take_port(&self, id: u64, port: i64) -> Option<ClonePacket> {
+        let child = self.children.get(&id)?;
+        if child.loader || !child.deferred.is_empty() {
+            return None;
+        }
+        match child.rx.as_ref()?.take(port)? {
+            Outgoing::Message(packet) => Some(packet),
+            Outgoing::Frame(_) => unreachable!("only clone packets have port routes"),
+        }
+    }
+
     pub fn take_packet(&mut self, id: u64, slot: usize) -> Option<ClonePacket> {
         let item = self.packets.get_mut(slot)?;
         if item.as_ref()?.0 != id {
@@ -357,7 +373,11 @@ impl Threads {
                         Ok(Outgoing::Frame(frame)) => out.push(json!(["worker", id, frame])),
                         Ok(Outgoing::Message(packet)) => {
                             let slot = self.packets.len();
-                            let kind = if packet.port { "port_clone" } else { "clone" };
+                            let kind = if packet.port.is_some() {
+                                "port_clone"
+                            } else {
+                                "clone"
+                            };
                             self.packets.push(Some((id, packet)));
                             out.push(json!(["worker", id, [kind, slot]]));
                         }
@@ -470,8 +490,8 @@ fn run_child(
     engine: JSEngineHandle,
     source: String,
     data: String,
-    incoming: Receiver<Inbox>,
-    outgoing: &SyncSender<Outgoing>,
+    incoming: Arc<Receiver<Inbox>>,
+    outgoing: &Sender<Outgoing>,
     stopped: &AtomicBool,
     wake: &Wake,
 ) -> Result<u8> {
@@ -626,7 +646,7 @@ mod loader_tests {
 
     #[test]
     fn synchronous_registration_preserves_other_frames() -> Result<()> {
-        let (tx, rx) = mpsc::sync_channel(8);
+        let (tx, rx) = mailbox::channel(8);
         let mut deferred = VecDeque::new();
         let frames = [
             json!(["online", null]),
