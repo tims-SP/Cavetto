@@ -498,18 +498,39 @@ module.exports=function install(http){
    if(running)onClose.listener=cb;
    this.on('close',onClose);
   }
+  #addListening(generation,key,listener){
+   generation[key]=listener;
+   try{
+    if(key==='notify')this.once('listening',listener);
+    else this.on('listening',listener);
+   }catch(error){
+    if(this.#listenGeneration===generation){
+     try{this.close()}catch{/* Keep the original registration error. */}
+    }
+    try{this.removeListener('listening',listener)}catch{}
+    throw error;
+   }
+   // A newListener hook can close the server before insertion.
+   if(this.#listenGeneration!==generation)this.removeListener('listening',listener);
+  }
+  #clearListening(generation){
+   const {listener,notify}=generation;
+   generation.listener=generation.notify=undefined;
+   try{if(listener)this.removeListener('listening',listener)}
+   finally{if(notify)this.removeListener('listening',notify)}
+  }
   #releaseListen(generation){
    if(!generation)return;
    if(this.#listenGeneration===generation)this.#listenGeneration=undefined;
-   const {watch,listener}=generation;
-   generation.watch=generation.listener=undefined;
+   const {watch}=generation;
+   generation.watch=undefined;
    // A custom signal remover must not interrupt native teardown.
    try{watch?.[Symbol.dispose]()}catch{}
-   if(listener)this.removeListener('listening',listener);
+   this.#clearListening(generation);
   }
   listen(port=0,host,callback){
    if(this._id!==null||this.#starting)throw fail('ERR_SERVER_ALREADY_LISTEN','server already listening');
-   const generation={watch:undefined,listener:undefined,aborted:false};
+   const generation={watch:undefined,listener:undefined,notify:undefined,aborted:false};
    this.#starting=true;
    try{
     return this.#listen(port,host,callback,generation);
@@ -520,7 +541,10 @@ module.exports=function install(http){
   }
   #listen(port,host,callback,generation){
    if(typeof port==='function'){callback=port;port=0}
-   const signal=typeof port==='object'&&port!==null?port.signal:undefined;
+   const options=typeof port==='object'&&port!==null?port:undefined;
+   const signal=options?.signal;
+   const channel=b.clusterEvents.get(0);
+   const announce=channel&&!options?.exclusive&&options?.reusePort!==true;
    const path=typeof port==='string'&&!/^\d+$/.test(port)?port:port?.path;
    if(typeof port==='object'&&port!==null){callback=typeof host==='function'?host:callback;host=port.host;port=port.port}
    if(typeof host==='function'){callback=host;host=undefined}
@@ -578,33 +602,28 @@ module.exports=function install(http){
      return Reflect.apply(callback,this,args);
     };
     onListening.listener=callback;
-    generation.listener=onListening;
-    try{this.on('listening',onListening)}
-    catch(error){
-     if(this.#listenGeneration===generation){
-      try{this.close()}catch{/* Keep the original registration error. */}
-     }
-     try{this.removeListener('listening',onListening)}catch{}
-     throw error;
-    }
-    if(this.#listenGeneration!==generation)this.removeListener('listening',onListening);
+    this.#addListening(generation,'listener',onListening);
+   }
+   // cluster._getServer registers after the listen callback, so an earlier
+   // listener can close the socket before the primary is notified.
+   if(announce&&a.path===undefined&&this.#listenGeneration===generation&&!generation.aborted){
+    const notify=()=>{
+     if(generation.notify!==notify)return;
+     generation.notify=undefined;
+     if(this.#listenGeneration!==generation||generation.aborted||!this.listening||this.#closeGeneration.closing)return;
+     if(b.clusterEvents.get(0)===channel)require('./cluster-channel.ts').notifyListening(a);
+    };
+    this.#addListening(generation,'notify',notify);
    }
    queueMicrotask(()=>{
     if(this.#listenGeneration!==generation||!this.listening)return;
     if(generation.aborted){this.close();return}
-    if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
-    if(this.#listenGeneration!==generation||!this.listening)return;
-    const cleanup=()=>{
-     const listener=generation.listener;
-     generation.listener=undefined;
-     if(listener)this.removeListener('listening',listener);
-    };
     try{this.emit('listening')}
     catch(error){
-     try{cleanup()}catch{/* Keep the first listener failure. */}
+     try{this.#clearListening(generation)}catch{/* Keep the first listener failure. */}
      throw error;
     }
-    cleanup();
+    this.#clearListening(generation);
    });
    return this
   }
