@@ -39,6 +39,8 @@ function isAbortSignal(value) {
     typeof value.removeEventListener === "function";
 }
 
+/** @type {Readonly<{signal?: AbortSignal, ref?: boolean}>} */
+const emptyOptions = Object.freeze(Object.create(null));
 function validateOptions(options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw invalidArgType("options", "object", options);
@@ -59,7 +61,7 @@ function validateDelay(delay) {
   }
 }
 
-function wait(schedule, delay, value, options = { __proto__: null }, immediate = false) {
+function wait(schedule, delay, value, options = emptyOptions, immediate = false) {
   return new Promise((resolve, reject) => {
     if (!immediate) validateDelay(delay);
     const { signal, ref } = validateOptions(options);
@@ -87,4 +89,4 @@ function wait(schedule, delay, value, options = { __proto__: null }, immediate =
   });
 }
 
-module.exports = { withCodeString, abortError, validateDelay, validateOptions, wait };
+module.exports = { emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait };

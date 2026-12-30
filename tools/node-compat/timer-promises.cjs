@@ -1,6 +1,6 @@
 const timers = require("./timers.cjs");
 const { resistAbort } = require("./abort.ts");
-const { withCodeString, abortError, validateDelay, validateOptions, wait } = require("./timer-wait.cjs");
+const { emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait } = require("./timer-wait.cjs");
 // Scheduler APIs are independently selectable in MockTimers. Holding their
 // real providers here avoids capturing a later per-test timer override.
 const scheduleTimeout = timers.setTimeout;
@@ -10,10 +10,10 @@ const kScheduler = Symbol("kScheduler");
 const kInvalidThis = "ERR_INVALID_THIS";
 const kIllegalConstructor = "ERR_ILLEGAL_CONSTRUCTOR";
 
-function setTimeout(delay, value, options = { __proto__: null }) { return wait(timers.setTimeout, delay, value, options); }
-function setImmediate(value, options = { __proto__: null }) { return wait(timers.setImmediate, 0, value, options, true); }
+function setTimeout(delay, value, options = emptyOptions) { return wait(timers.setTimeout, delay, value, options); }
+function setImmediate(value, options = emptyOptions) { return wait(timers.setImmediate, 0, value, options, true); }
 
-async function* setInterval(delay, value, options = { __proto__: null }) {
+async function* setInterval(delay, value, options = emptyOptions) {
   validateDelay(delay);
   const { signal, ref } = validateOptions(options);
   let pending = 0;
