@@ -65,6 +65,30 @@ function string(name:string, value:unknown): asserts value is string {
   if (typeof value !== "string") throw error("ERR_INVALID_ARG_TYPE",
     'The "' + name + '" argument must be of type string. Received ' + received(value),TypeError);
 }
+function headerObject(name:string, value:unknown) {
+  if(!value || typeof value!=="object" || Array.isArray(value))
+    throw error("ERR_INVALID_ARG_TYPE",'The "'+name+'" argument must be of type object. Received '+received(value),TypeError);
+}
+function invalidArgument(name:string, value:unknown, reason="is invalid"):never {
+  const text=inspect(value);
+  const shown=text.length>128 ? text.slice(0,128)+"..." : text;
+  throw error("ERR_INVALID_ARG_VALUE","The argument '"+name+"' "+reason+". Received "+shown,TypeError);
+}
+
+function linkHeader(value:Value|undefined) {
+  const format='must be an array or string of format "</styles.css>; rel=preload; as=style"';
+  if(typeof value!=="string" && !Array.isArray(value)) invalidArgument("hints",value,format);
+  const items=Array.isArray(value) ? value : [value];
+  let result="";
+  for(let i=0,length=items.length;i<length;i++) {
+    const link=items[i];
+    if(typeof link!=="string" || !/^<[^>\r\n]*>(?:\s*;\s*(?:[^;"\s]+|[^;"\s]+="[^;"\s]*"))*$/.test(link))
+      invalidArgument("hints",link,format);
+    result+=(i ? ", " : "")+link;
+  }
+  return result;
+}
+
 export function validateStreamClose(code:number, callback:unknown) {
   if(typeof code!=="number") throw error("ERR_INVALID_ARG_TYPE",
     'The "code" argument must be of type number. Received '+received(code),TypeError);
@@ -375,11 +399,7 @@ export class Http2ServerResponse extends Stream {
           this.#store(pair[0],pair[1],true);
         }
       } else {
-        if(headers.length%2) {
-          const text=inspect(headers);
-          const shown=text.length>128 ? text.slice(0,128)+"..." : text;
-          throw error("ERR_INVALID_ARG_VALUE","The argument 'headers' is invalid. Received "+shown,TypeError);
-        }
+        if(headers.length%2) invalidArgument("headers",headers);
         for(let i=0;i<headers.length;i+=2) {
           const name=headers[i];
           string("name",name);
@@ -395,12 +415,17 @@ export class Http2ServerResponse extends Stream {
     this.stream.respond(this.#fields,{sendDate:this.sendDate});
     return this;
   }
-  writeInformation(status:number,headers:Fields={}) {
-    if(!Number.isInteger(status)||status<100||status>199||status===101)
+  writeInformation(status:number,headers?:Fields|null) {
+    if(typeof status!=="number" || status<100 || status>199 || status===101)
       throw error("ERR_HTTP2_STATUS_INVALID","Invalid status code: "+status,RangeError);
-    if(this.headersSent || this.destroyed || this.finished) return false;
+    if(this.headersSent || this.#finished) return false;
     const fields:Fields=Object.create(null);
-    for(const [name,value] of Object.entries(headers)) fields[field(name,value)]=value;
+    if(headers!=null) {
+      headerObject("headers",headers);
+      for(const key of Object.keys(headers)) fields[key]=headers[key]!;
+    }
+    // Keep the supplied names in sentInfoHeaders. Only this argument
+    // selects the informational status, even if headers contains :status.
     fields[":status"]=status;
     this.stream.additionalHeaders(fields);
     return true;
@@ -414,16 +439,18 @@ export class Http2ServerResponse extends Stream {
     this.stream.pushResponse(headers,cb);
   }
   writeContinue() { return this.writeInformation(100); }
-  writeEarlyHints(hints:Fields,cb?:()=>void) {
-    if(!hints || typeof hints!=="object" || Array.isArray(hints))
-      throw error("ERR_INVALID_ARG_TYPE","Expected a hints object",TypeError);
-    const links=Array.isArray(hints.link)?hints.link:[hints.link];
-    if(hints.link===undefined || !links.length) return;
-    for(const link of links) {
-      if(typeof link!=="string" || !/^<[^<>\s]+>(?:;[^,\r\n]*)?$/.test(link))
-        throw error("ERR_INVALID_ARG_VALUE","Invalid link",TypeError);
+  writeEarlyHints(hints:Fields) {
+    headerObject("hints",hints);
+    const link=linkHeader(hints.link);
+    const fields:Fields=Object.create(null);
+    for(const key of Object.keys(hints)) {
+      if(key==="link") continue;
+      const value=hints[key]!;
+      fields[field(key,value)]=value;
     }
-    if(this.writeInformation(103,{...hints,link:links.join(", ")}) && cb) process.nextTick(cb);
+    if(!link) return false;
+    fields.Link=link;
+    return this.writeInformation(103,fields);
   }
   flushHeaders() { if(!this.headersSent) this.writeHead(this.statusCode); }
   write(chunk:Uint8Array|string, encoding?:BufferEncoding|Done, cb?:Done) {
@@ -615,16 +642,21 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     finishTrailers?.();
     finishTrailers=undefined;
   };
-  stream.additionalHeaders=fields=>{
+  stream.additionalHeaders=input=>{
+    if(stream.destroyed || stream.closed || stream.closedByUser)
+      throw error("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
     if(stream.headersSent) throw error("ERR_HTTP2_HEADERS_AFTER_RESPOND","Cannot specify additional headers after response initiated");
-    validateFields(fields,"response",this.strictSingleValueFields);
-    const status=Number(fields[":status"]);
+    headerObject("headers",input);
+    const fields=snapshot(input);
+    const status=Number(fields[":status"])|0;
     if(status===101) throw error("ERR_HTTP2_STATUS_101","HTTP status code 101 (Switching Protocols) is forbidden in HTTP/2");
-    if(!Number.isInteger(status) || status<100 || status>=200)
+    if(status<100 || status>=200)
       throw error("ERR_HTTP2_INVALID_INFO_STATUS","Invalid informational status code: "+status,RangeError);
+    fields[":status"]=status;
+    validateFields(fields,"response",this.strictSingleValueFields);
     output.writeInformation(status,outgoing(fields));
     activity();
-    (stream.sentInfoHeaders??=[]).push(snapshot(fields));
+    (stream.sentInfoHeaders??=[]).push(fields);
   };
   // A response can finish while the peer is still uploading. Keep the
   // idle timer for that readable half until the stream actually closes.
