@@ -10,6 +10,8 @@ function render(headers:string[],rows:string[][]) {
   const row=(values:string[])=>"│ "+values.map((value,i)=>value+" ".repeat((sizes[i]??0)-width(value))).join(" │ ")+" │";
   return [line("┌","┬","┐"),row(headers),line("├","┼","┤"),...rows.map(row),line("└","┴","┘")].join("\n");
 }
+// Capture the existing classifier before util-types removes it at bootstrap.
+const classify=(globalThis as {__cavettoBuiltinClass?:(value:object)=>number}).__cavettoBuiltinClass;
 const typedPrototype=Object.getPrototypeOf(Uint8Array.prototype);
 const typedLength=Object.getOwnPropertyDescriptor(typedPrototype,"length")?.get;
 const typedTag=Object.getOwnPropertyDescriptor(typedPrototype,Symbol.toStringTag)?.get;
@@ -39,7 +41,9 @@ function inspectCell(value:unknown, readOptions: () => InspectOptions) {
         (options.customInspect!==false && (Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value)) ||
         (!buffer && (!proto || Object.getPrototypeOf(proto)!==typedPrototype))) return display(value,options);
     const length:number=typedLength.call(value);
-    if(Reflect.ownKeys(value).length!==length) return display(value,options);
+    // node_builtin_class returns 15 only for direct typed arrays without
+    // named or symbol properties. Outside the host, check the keys in JS.
+    if(classify ? classify(value)!==15 : Reflect.ownKeys(value).length!==length) return display(value,options);
     const tag=typedTag.call(value);
     const title=buffer ? "Buffer("+length+") ["+tag+"]" : tag+"("+length+")";
     const items:unknown[]=[];

@@ -2315,6 +2315,19 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
             if !unsafe { api::GetBuiltinClass(cx, object.handle(), &mut class) } {
                 return Err("Failed to inspect built-in class".into());
             }
+            if direct && matches!(class, js::ESClass::Other) {
+                // SAFETY: The object is rooted and direct excludes proxies and
+                // wrappers. Only a native typed array reaches the second call.
+                let plain_view = unsafe {
+                    js::JS_IsTypedArrayObject(object.get())
+                        && !js::NativeObjectHasOwnProperties(object.get())
+                };
+                if plain_view {
+                    // console-table.ts can preview the view without listing its indices.
+                    args.rval().set(mozjs::jsval::Int32Value(15));
+                    return Ok(());
+                }
+            }
         }
         use js::ESClass as Brand;
         let code: i32 = match class {
