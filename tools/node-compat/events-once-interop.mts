@@ -21,8 +21,17 @@ const script = String.raw`{
   (async()=>{
     const state = {};
     {
-      const emitter = new EventEmitter();
+      state.onceCalls = [];
+      class Tracked extends EventEmitter {
+        once(name, listener) {
+          state.onceCalls.push(name);
+          return super.once(name, listener);
+        }
+      }
+      const emitter = new Tracked();
       const pending = once(emitter, "ready");
+      state.wrapped = ["ready", "error"].map(name =>
+        emitter.rawListeners(name)[0].listener === emitter.listeners(name)[0]);
       state.beforeArgs = getEventListeners(emitter, "ready").length;
       state.errorBeforeArgs = getEventListeners(emitter, "error").length;
       emitter.emit("ready", 1, "two", {three:3});
@@ -116,6 +125,7 @@ const script = String.raw`{
     }
     {
       const target = new EventTarget();
+      target.addEventListener("tick", e => e.stopImmediatePropagation(), {once:true});
       const pending = once(target, "tick");
       state.targetBefore = getEventListeners(target, "tick").length;
       target.dispatchEvent(new Event("tick"));

@@ -3,8 +3,8 @@ import {received} from "./argument-errors.ts";
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
 
-const resistantOption = Symbol("resistant");
-type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: boolean};
+export const resistantOption = Symbol("resistant");
+export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: boolean};
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;

@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {received} from "./argument-errors.ts";
-import {resistAbort} from "./abort.ts";
+import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
 import {DomError} from "./dom-exception.ts";
 
 function required(name:string):never {
@@ -165,7 +165,7 @@ export class CloseEvent extends Event {
 
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 export let eventTargetSnapshots: (target: unknown, type: string) => Listener[] | undefined;
-type Registration = {once:boolean;capture:boolean} & (
+type Registration = {once:boolean;capture:boolean;resistant:boolean} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
 const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
@@ -226,7 +226,7 @@ export class EventTarget {
       throw Object.assign(new TypeError(`The "listener" argument must be an instance of EventListener. Received ${received(value)}`),{code:"ERR_INVALID_ARG_TYPE"});
     }
   }
-  addEventListener(type:string,listener:Listener|null,opts:AddEventListenerOptions|boolean={}) {
+  addEventListener(type:string,listener:Listener|null,opts:ResistantOptions|boolean={}) {
     EventTarget.#checkThis(this);
     EventTarget.#checkListener(listener);
     type=`${type}`;
@@ -234,6 +234,7 @@ export class EventTarget {
     if(typeof opts!=="boolean" && typeof opts!=="function") options(opts);
     const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const once=typeof opts!=="boolean" && !!opts?.once;
+    const resistant = typeof opts !== "boolean" && !!opts?.[resistantOption];
     const signal=typeof opts!=="boolean" ? opts?.signal : undefined;
     if (signal!==undefined) {
       if (typeof signal!=="object" || signal===null || !("aborted" in signal)) {
@@ -246,8 +247,8 @@ export class EventTarget {
     for(const r of list) if(live(r)===listener && r.capture===capture)return;
     const resource=typeof opts==="boolean" ? undefined : (opts as { [weakHandler]?: object } | null | undefined)?.[weakHandler];
     const entry:Registration = resource
-      ? {listener:new WeakRef(listener),capture,once,owner:new WeakRef(resource)}
-      : {listener,capture,once};
+      ? {listener:new WeakRef(listener),capture,once,resistant,owner:new WeakRef(resource)}
+      : {listener,capture,once,resistant};
     if (resource) {
       let map=keepAlive.get(resource);
       if(!map) { map=new WeakMap(); keepAlive.set(resource,map); }
@@ -284,7 +285,7 @@ export class EventTarget {
     const list=this.#listeners.get(event.type);
     try {
       for(const r of [...list??[]]) {
-        if (state.stopped) break;
+        if (state.stopped && !r.resistant) continue;
         if (!list?.has(r)) continue;
         const callback=live(r);
         if(!callback)continue;

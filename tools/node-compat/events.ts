@@ -4,7 +4,7 @@ import {EventEmitter} from "node:events";
 import {eventTargetSnapshots} from "./message-events.ts";
 import {received} from "./argument-errors.ts";
 import {setTargetLimit, targetLimit} from "./event-target-limits.ts";
-import {resistAbort} from "./abort.ts";
+import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
 
 import {validateMaxListeners} from "./listener-limit.ts";
 
@@ -29,13 +29,19 @@ export function abortError(signal: AbortSignal) {
   });
 }
 
-function listen(target: Emitter, name: Name, callback: Listener) {
-  if ("on" in target) {
-    target.on(name, callback);
+function isEmitter(target: Emitter): target is EventEmitter {
+  return typeof (target as EventEmitter).on === "function";
+}
+
+function listen(target: Emitter, name: Name, callback: Listener, once = false) {
+  if (isEmitter(target)) {
+    if (once) target.once(name, callback);
+    else target.on(name, callback);
     return () => target.removeListener(name, callback);
   }
   if (typeof name !== "string") throw new TypeError("Expected string event name");
-  target.addEventListener(name, callback);
+  const options: ResistantOptions | undefined = once ? {once: true, [resistantOption]: true} : undefined;
+  target.addEventListener(name, callback, options);
   return () => target.removeEventListener(name, callback);
 }
 
@@ -94,12 +100,27 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
   if (signal?.aborted) throw abortError(signal);
   return new Promise<unknown[]>((resolve, reject) => {
     validateOnceTarget(target);
-    const off: (() => void)[] = [];
-    function cleanup() { for (const remove of off) remove(); }
-    function fail(error: unknown) { cleanup(); reject(error); }
-    off.push(listen(target, name, (...args) => { cleanup(); resolve(args); }));
-    if (name !== "error" && "on" in target) off.push(listen(target, "error", fail));
-    if (signal) off.push(resistAbort(signal, () => fail(abortError(signal))));
+    let removeError: (() => void) | undefined;
+    let removeAbort: (() => void) | undefined;
+    const removeEvent = listen(target, name, (...args) => {
+      removeError?.();
+      removeAbort?.();
+      resolve(args);
+    }, true);
+    if (name !== "error" && isEmitter(target)) {
+      removeError = listen(target, "error", error => {
+        removeEvent();
+        removeAbort?.();
+        reject(error);
+      }, true);
+    }
+    if (signal) {
+      removeAbort = resistAbort(signal, () => {
+        removeEvent();
+        removeError?.();
+        reject(abortError(signal));
+      });
+    }
   });
 }
 
@@ -156,7 +177,7 @@ function privateQueue<T>(
       }
     }
   }));
-  if (name !== "error" && "on" in target) off.push(listen(target, "error", finish));
+  if (name !== "error" && isEmitter(target)) off.push(listen(target, "error", finish));
   if (signal) off.push(resistAbort(signal, () => finish(abortError(signal))));
   for (const event of close) off.push(listen(target, event, () => finish()));
   const iterator: AsyncIterableIterator<T> = {
