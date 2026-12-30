@@ -151,6 +151,10 @@ function trackAbortListeners(signal: EventTarget) {
   });
 }
 
+export function rollbackUntrackedAbort(signal: AbortSignal, listener: EventListener): void {
+  if (!registrations.has(signal)) signal.removeEventListener("abort", listener);
+}
+
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
   const opts = {__proto__: null, once: true, capture: false, [resistantOption]: true};
   const registered = registrations.get(signal);

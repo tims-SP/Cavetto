@@ -2,7 +2,7 @@
 // Shared with readline in Worker realms without the native async_hooks provider.
 import type {EventEmitter} from "node:events";
 import {received} from "./argument-errors.ts";
-import {resistAbort, resistantOption, type ResistantOptions} from "./abort.ts";
+import {resistAbort, resistantOption, rollbackUntrackedAbort, type ResistantOptions} from "./abort.ts";
 import {addAbortListener, invalidArg} from "./event-abort-listener.ts";
 
 export type Emitter = EventEmitter | EventTarget;
@@ -125,7 +125,7 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
         else {
           register(
             () => resistAbort(signal, onAbort),
-            () => signal.removeEventListener("abort", onAbort),
+            () => rollbackUntrackedAbort(signal, onAbort),
           );
           if (!settled && signal.aborted) onAbort();
         }
