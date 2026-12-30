@@ -80,6 +80,7 @@ export class REPLServer extends Interface {
   lines = sessionLines();
   #buffer = "";
   #submitted = false;
+  #loading = false;
   #initialPrompt = this.getPrompt();
   #sequence = 0;
   #historyPath?: string;
@@ -190,8 +191,12 @@ export class REPLServer extends Interface {
               // Feed the same line, history and evaluator path as typed edits.
               const contents = fs.readFileSync(path,"utf8");
               this.#editor(true);
+              this.#loading = true;
               try { this.write(contents); }
-              finally { this.#editor(false); }
+              finally {
+                this.#loading = false;
+                this.#editor(false);
+              }
               if (!this.closed) this.write("\n");
             }
           } catch {
@@ -215,6 +220,10 @@ export class REPLServer extends Interface {
       }
       if (this.editorMode) {
         this.#buffer += line + "\n";
+        // Only a separately typed Enter continues indentation. A paste or
+        // a loaded file already includes its own leading whitespace.
+        const prefix = this._sawKeyPress && !this.#loading ? /^\s+/.exec(line)?.[0] : undefined;
+        if (prefix) this.write(prefix);
         this.#remember(line);
         return;
       }

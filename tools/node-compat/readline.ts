@@ -70,6 +70,7 @@ class LineReader extends EventEmitter {
   #prompt: string;
   completer: Completer | undefined;
   isCompletionEnabled = true;
+  _sawKeyPress = false;
   #lastWasTab = false;
   #question: {prompt: string; answer: Answer} | undefined;
   #questionReject: ((error: Error) => void) | undefined;
@@ -761,6 +762,9 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
     let offset = 0;
     for (const char of text) {
       offset += char.length;
+      if (offset === char.length && options instanceof LineReader) {
+        options._sawKeyPress = char.length === text.length;
+      }
       if (options) options.isCompletionEnabled = offset === text.length;
       pending += char;
       if (pending === escape || pending === escape + escape || /^\x1b{1,2}(?:O\d?|\[\[?\d{0,3}(?:;\d?)?)$/.test(pending)) continue;
