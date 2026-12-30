@@ -1,6 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "buffer";
 import {received} from "./argument-errors.ts";
+import {dataBytes, typedBytes} from "./byte-view.ts";
+
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!;
 
 function normalize(value: string) {
   if (value == null || value === "") return "utf8";
@@ -56,8 +59,9 @@ class Decoder {
   get lastNeed() { return this.#total - this.#held; }
   get lastTotal() { return this.#total; }
   write(input: ArrayBufferView): string {
-    if (!input.byteLength) return "";
-    let data = Buffer.from(input.buffer,input.byteOffset,input.byteLength);
+    const bytes = typedArrayTag.call(input) === undefined ? dataBytes(input) : typedBytes(input);
+    if (!bytes.byteLength) return "";
+    let data = Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     let prefix = "";
     if (this.#held) {
       const count = Math.min(this.#total - this.#held,data.length);
