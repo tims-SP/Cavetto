@@ -2,8 +2,8 @@
 const context=require("./async-context.cjs");
 const control=globalThis.__cavettoNodeControl,write=globalThis.__cavettoNodeWrite,read=globalThis.__cavettoNodeRead,task=globalThis.__cavettoNodeTask,crypto=globalThis.__cavettoNodeCrypto;
 delete globalThis.__cavettoNodeControl;delete globalThis.__cavettoNodeWrite;delete globalThis.__cavettoNodeRead;delete globalThis.__cavettoNodeTask;delete globalThis.__cavettoNodeCrypto;
-function result(r){if(r.error){const e=new Error(r.error);e.code=/^([A-Z0-9_]+):/.exec(r.error)?.[1]||'EIO';throw e;}return r.ok}
-const rpc=(op,...args)=>result(control(JSON.stringify([op,args])));
+const {result,createWorkerBridge}=require("./worker-bridge.cjs");
+const {rpc,workerEvents,startWorker,postWorkerMessage,receiveWorkerPort,stageWorkers,emitWorker}=createWorkerBridge(control);
 const tasks=new Map();
 function decodeTask(id,r,op){
  const v=result(r);
@@ -39,10 +39,6 @@ function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=
 
 const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 const {timer, clear, fire, activeTimers, flushDue}=require("./timer-handles.ts").createTimers(rpc, () => next++);
-const workerEvents = new Map();
-// A suspended poll can already own older packets. A synchronous port read
-// may not leapfrog them, including when a timer yields mid-batch.
-const pendingWorkerFrames = new Map();
 const clusterEvents=new Map();
 const childEvents=new Map();
 const iterations=new Set();
@@ -62,23 +58,7 @@ function pump(standalone){
 function* dispatchBatch(standalone){
  for(const sample of iterations)sample();
  const events=rpc('poll');
- // Materialize native clones before callbacks or timer yields can start
- // another poll. This includes final messages batched with worker exit.
- for(let i=0;i<events.length;i++){
-   const event=events[i];
-   if(event[0]!=='worker')continue;
-   pendingWorkerFrames.set(event[1],(pendingWorkerFrames.get(event[1])||0)+1);
-   const port=event[2][0]==='port_clone';
-   if(!port&&event[2][0]!=='clone')continue;
-   const id=event[1],frame=event[2];
-   try{
-     frame[1]=control('["worker_take_clone",[]]',id,frame[1]);
-     frame[0]=port?'port':'message';
-   }catch(error){
-     frame[0]='messageerror';
-     frame[1]=error;
-   }
- }
+ stageWorkers(events);
  let timerPhase=false;
  // Preserve pending unref notifications if beforeExit schedules new work.
  // A last I/O completion can be ready even when the reference count is zero.
@@ -98,15 +78,7 @@ function* dispatchBatch(standalone){
  try {
  if(kind==='cluster'){clusterEvents.get(id)?.(value);continue}
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
- if(kind==='worker'){
-   const left=pendingWorkerFrames.get(id)-1;
-   if(left)pendingWorkerFrames.set(id,left);
-   else pendingWorkerFrames.delete(id);
-   // A later timer may suspend the batch. Release the pump's reference to
-   // the delivered graph immediately, even when the listener throws.
-   try{workerEvents.get(id)?.(value[0],value[1])}finally{value[1]=undefined}
-   continue;
- }
+ if(kind==='worker'){emitWorker(id,value);continue}
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value,t.op))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){
    // Freeze the cutoff once per poll. Nested timers belong to the next turn.
@@ -168,23 +140,6 @@ function* dispatchBatch(standalone){
  } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
-function workerPacket(request,value,transfer){
- const response=transfer?.length ? control(request,value,undefined,...transfer) : control(request,value);
- if(response===-2) throw Object.assign(new Error("Worker clone packet exceeds its byte budget"),{code:"ENOBUFS"});
- if(response===false) throw new (require("./dom-exception.ts").DomError)("Invalid Worker transfer list","DataCloneError");
- return result(response);
-}
-/** @param {ArrayBuffer[]} [transfer] */
-function receiveWorkerPort(id,port){
- if(!pendingWorkerFrames.has(id))return control('["worker_receive_port",[]]',id,port);
-}
-function postWorkerMessage(id,value,transfer,port=false){
- return workerPacket(JSON.stringify(["worker_post_clone",port?[id,value[0]]:[id]]),value,transfer);
-}
-/** @param {ArrayBuffer[]} [transfer] */
-function startWorker(id,filename,input,ids,buffers,shareEnv,transfer){
- return workerPacket(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers,transfer);
-}
 const watchResources=new Map(), watchTimers=new WeakSet();
 function activeResources() {
  const active=Array(fileQueue.pending).fill('FSReqCallback');
