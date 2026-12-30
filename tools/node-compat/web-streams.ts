@@ -2,6 +2,7 @@
 import * as streams from "web-streams-polyfill";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
+import {cloneForPort} from "./blob-storage.ts";
 
 export {streams};
 
@@ -117,3 +118,95 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
 
 guard("ReadableStream", ["values", "getReader", "cancel"]);
 guard("WritableStream", ["getWriter", "abort", "close"]);
+
+const tee = streams.ReadableStream.prototype.tee;
+const readableLocked = Object.getOwnPropertyDescriptor(streams.ReadableStream.prototype, "locked")!.get!;
+const releaseByob = streams.ReadableStreamBYOBReader.prototype.releaseLock;
+
+// A byte stream's own tee already copies bytes and supports BYOB on both
+// branches. Check the mode without consuming any data or inspecting slots.
+function byteSource(stream: streams.ReadableStream<unknown>) {
+  let reader: streams.ReadableStreamBYOBReader;
+  try {
+    reader = new streams.ReadableStreamBYOBReader(stream as streams.ReadableStream<Uint8Array>);
+  } catch (error) {
+    if (error instanceof TypeError) return false;
+    throw error;
+  }
+  releaseByob.call(reader);
+  return true;
+}
+
+export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneForBranch2 = false) {
+  let locked: boolean;
+  try { locked = readableLocked.call(stream); }
+  catch {
+    throw Object.assign(new TypeError('The "stream" argument must be an instance of ReadableStream. Received ' + received(stream)),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  if (typeof cloneForBranch2 !== "boolean") {
+    throw Object.assign(new TypeError('The "cloneForBranch2" argument must be of type boolean. Received ' + received(cloneForBranch2)),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  if (locked) {
+    throw Object.assign(new TypeError("Invalid state: ReadableStream is locked"), {code: "ERR_INVALID_STATE"});
+  }
+  if (!cloneForBranch2 || byteSource(stream)) return tee.call(stream);
+
+  const reader = new streams.ReadableStreamDefaultReader(stream);
+  trackWebLock(stream, reader, reader.closed);
+  const outputs: (streams.ReadableStreamDefaultController<T> | undefined)[] = [];
+  const reasons: unknown[] = [];
+  let reading = false;
+  let finished = false;
+  let settle!: (result?: Promise<void>) => void;
+  const canceled = new Promise<void>(resolve => { settle = resolve; });
+
+  function end(failed: boolean, error?: unknown) {
+    if (finished) return;
+    finished = true;
+    for (const output of outputs) {
+      if (failed) output?.error(error);
+      else output?.close();
+    }
+    settle();
+  }
+
+  function pull() {
+    if (reading || finished) return;
+    reading = true;
+    void reader.read().then(({done, value}) => {
+      if (finished) return;
+      if (done) return process.nextTick(end, false);
+      try {
+        // Clone before either consumer can mutate the chunk. A canceled
+        // second branch must not cause another clone or reject the first.
+        const second = outputs[1] ? cloneForPort(value, []) : value;
+        reading = false;
+        outputs[0]?.enqueue(value);
+        outputs[1]?.enqueue(second);
+      } catch (error) {
+        end(true, error);
+        void reader.cancel(error).catch(() => {});
+      }
+    }, error => end(true, error));
+  }
+
+  function branch(index: 0 | 1) {
+    return new streams.ReadableStream<T>({
+      start(controller) { outputs[index] = controller; },
+      pull,
+      cancel(reason) {
+        reasons[index] = reason;
+        outputs[index] = undefined;
+        if (!outputs[0] && !outputs[1] && !finished) {
+          finished = true;
+          settle(reader.cancel(reasons));
+        }
+        return canceled;
+      },
+    });
+  }
+  void reader.closed.catch(error => end(true, error));
+  return [branch(0), branch(1)];
+}

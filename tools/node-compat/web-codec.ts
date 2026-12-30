@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {TransformStream, ReadableStream, type TransformStreamDefaultController} from "web-streams-polyfill";
+import {TransformStream, type TransformStreamDefaultController} from "web-streams-polyfill";
 import {codecBytes, codecOutputLimit} from "./codec-options.ts";
 
 declare const __CAVETTO_WEB__: boolean;
@@ -103,7 +103,4 @@ for (const [type, name] of [
     writable: {enumerable: true},
     [Symbol.toStringTag]: {configurable: true, value: name},
   });
-}
-export function ReadableStreamTee<T>(stream: ReadableStream<T>) {
-  return ReadableStream.prototype.tee.call(stream);
 }
