@@ -101,7 +101,7 @@ const formatting = require("./util-format.ts");
 const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
 Object.assign(util,{transferableAbortController,transferableAbortSignal});
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
-Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
+Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("./parse-args.cjs")});
 const assert = require("./assert-install.cjs");
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
