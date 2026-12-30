@@ -433,9 +433,9 @@ module.exports=function install(http){
    }
    // Hyper enforces the hard I/O deadlines. Track application-level
    // inactivity on live, parsed requests until the transport closes.
+   let timer;
    try{
-    if(this._unref)b.rpc('server_ref',a.id,false);
-    this[checkingInterval]=setInterval(()=>{
+    timer=setInterval(()=>{
      const now=performance.now();
      for(const socket of this._connections){
       if(socket._timeoutMs||!socket.timeout||now-socket._activeAt<socket.timeout)continue;
@@ -443,8 +443,15 @@ module.exports=function install(http){
       const handled=socket.emit('timeout');
       if(!this.emit('timeout',socket)&&!handled)socket.destroy();
      }
-    },Math.max(1,Math.min(this.connectionsCheckingInterval,2147483647))).unref();
-   }catch(e){b.rpc('server_close',a.id);throw e}
+    },Math.max(1,Math.min(this.connectionsCheckingInterval,2147483647)));
+    timer.unref();
+    if(this._unref)b.rpc('server_ref',a.id,false);
+    this[checkingInterval]=timer;
+   }catch(e){
+    try{if(timer!==undefined)clearInterval(timer)}catch{}
+    try{b.rpc('server_close',a.id)}catch{}
+    throw e;
+   }
    this._id=a.id;this._address=a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
    this.#listenGeneration=generation;
    if(callback&&!generation.aborted){
