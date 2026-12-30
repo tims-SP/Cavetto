@@ -14,6 +14,7 @@ Object.assign(proc, {
 });
 if (__CAVETTO_WEB__) {
   Object.assign(proc, {
+    ...require("./process-clock.ts").processClock(require("./web-timers.ts").webElapsed),
     argv: ["/cavetto", "/app/index.js"], execArgv: [],
     getBuiltinModule: require("./module-builtins.ts").getBuiltinModule,
   });

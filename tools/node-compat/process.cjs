@@ -34,28 +34,6 @@ function drainTicks() {
 }
 Object.defineProperty(globalThis, "__cavettoNodeTicks", {value: drainTicks});
 
-function hrtime(prev) {
-  const ns = Math.floor(rpc("now") * 1e6);
-  let seconds = Math.floor(ns / 1e9);
-  let remainder = ns % 1e9;
-  if (prev !== undefined) {
-    if (!Array.isArray(prev)) {
-      throw Object.assign(new TypeError("expected a [seconds, nanoseconds] pair"), {code:"ERR_INVALID_ARG_TYPE"});
-    }
-    if (prev.length !== 2) {
-      throw Object.assign(new RangeError('The value of "time" is out of range. It must be 2. Received '+prev.length), {code:"ERR_OUT_OF_RANGE"});
-    }
-    seconds -= prev[0];
-    remainder -= prev[1];
-    if (remainder < 0) {
-      seconds -= 1;
-      remainder += 1e9;
-    }
-  }
-  return [seconds, remainder];
-}
-hrtime.bigint = () => BigInt(Math.floor(rpc("now") * 1e6));
-
 const events = new EventEmitter();
 const emitWarning = require("./process-warning.ts").warningEmitter(events, nextTick);
 // Rune does not grant applications a native addon ABI. Match Node's
@@ -111,7 +89,8 @@ const proc = Object.assign(events, {
       throw Object.assign(error,{path:directory,dest:path,syscall:"chdir"});
     }
   },
-  uptime: () => rpc("now") / 1000, hrtime, emitWarning, getBuiltinModule, dlopen,
+  ...require("./process-clock.ts").processClock(() => rpc("now")),
+  emitWarning, getBuiltinModule, dlopen,
 });
 let exitCode;
 let exiting = false;
