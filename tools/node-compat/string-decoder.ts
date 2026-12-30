@@ -131,7 +131,9 @@ Object.assign(StringDecoder.prototype,{
   },
   end(this: DecoderReceiver, input?: ArrayBufferView | string) {
     const result = input === undefined ? "" : this.write(input);
-    return stateOf(this).finish(result);
+    const state = states.get(this);
+    if (!state) throw new TypeError('Value of "this" must be of type StringDecoder');
+    return state.finish(result);
   },
   text(this: DecoderReceiver, input: Uint8Array | string, offset: number) {
     stateOf(this).reset();
