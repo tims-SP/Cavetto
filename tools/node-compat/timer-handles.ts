@@ -63,20 +63,29 @@ export function createTimers(rpc: Control, allocate: () => number) {
 
     #start() {
       const handle = this;
+      const id = this.#schedule;
       const due = this.#immediate ? 0 : rpc("now") + this.#delay;
       const admitted = this.#immediate
-        ? rpc("immediate", this.#schedule)
-        : rpc("timer", this.#schedule, this.#delay, this.#repeat);
+        ? rpc("immediate", id)
+        : rpc("timer", id, this.#delay, this.#repeat);
       if (!admitted) throw Object.assign(new Error("timer budget exceeded"), {code: "ENOBUFS"});
+      let resource: InstanceType<typeof AsyncResource>;
       try {
-        this.#resource = new AsyncResource(this.#immediate ? "Immediate" : "Timeout");
+        resource = new AsyncResource(this.#immediate ? "Immediate" : "Timeout");
       } catch (error) {
-        rpc("clear", this.#schedule);
+        rpc("clear", id);
         throw error;
       }
-      if (!this.#referenced) rpc("timer_ref", this.#schedule, false);
+      // An init hook can close or refresh an existing handle synchronously.
+      // Only publish the resource if this schedule still owns the handle.
+      if (this.#closed || this.#schedule !== id) {
+        rpc("clear", id);
+        resource.emitDestroy();
+        return;
+      }
+      this.#resource = resource;
+      if (!this.#referenced) rpc("timer_ref", id, false);
       handles.set(this.#id, this);
-      const id = this.#schedule;
       if (this.#immediate) {
         schedules.set(id, function* () { yield* handle.#fire(); });
         return;
@@ -155,7 +164,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
     refresh() {
       if (this.#closed || this.#immediate) return this;
+      const prior = this.#schedule;
       this.#cancel();
+      // A destroy hook may have already closed or replaced the timer.
+      if (this.#closed || this.#schedule !== prior) return this;
       this.#schedule = allocate();
       this.#start();
       return this;
