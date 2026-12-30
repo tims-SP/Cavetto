@@ -6,7 +6,7 @@ const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding,assertFileSignal,fileOptions}=require('./fs-directory.ts');
-const {readArgs}=require('./fs-read-args.cjs');
+const {readArgs,readOptions,destination}=require('./fs-read-args.cjs');
 const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
 const {MAX,fail,rangeError,pos,view,toBytes,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
@@ -117,27 +117,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      .catch(error=>readFailure(badFd(error,'readFile')));
  }
  function fileSize(stats){return (stats[1]&0o170000)===0o100000?stats[8]:0}
- function readBuffer(o){
-  const x=o?.buffer;
-  if(x===undefined||typeof x==='function'||ArrayBuffer.isView(x))return x;
-  throw fail('The "options.buffer" property must be of type function or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(x))
- }
- function readOptions(input){
-  const options=fileOptions(input);
-  const result={__proto__:null,encoding:options.encoding,signal:options.signal};
-  assertEncoding(result);
-  assertFileSignal(result.signal);
-  result.buffer=readBuffer(options);
-  return result;
- }
- function destination(x,size){
-  const factory=typeof x==='function';
-  const v=factory?x(size):x;
-  if(!ArrayBuffer.isView(v))throw fail('The "'+(factory?'options.buffer()':'options.buffer')+'" property must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(v));
-  const target=view(v);
-  if(target.byteLength<size)throw fail("The property 'options.buffer"+(factory?'()':'')+".byteLength' is smaller than the file size of "+size+" bytes. Received "+target.byteLength,'ERR_INVALID_ARG_VALUE');
-  return target;
- }
  function finishRead(target,data,o){
   if(target.byteLength<data.byteLength)throw fail("The property 'options.buffer.byteLength' is smaller than the file size of "+data.byteLength+" bytes. Received "+target.byteLength,'ERR_INVALID_ARG_VALUE');
   target.set(data);
