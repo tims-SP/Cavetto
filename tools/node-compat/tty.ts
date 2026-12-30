@@ -15,6 +15,10 @@ function rejectDescriptor(fd: number): never {
 }
 type Env = Record<string,string|undefined>;
 type Callback = (error?: Error | null) => void;
+const ciDepths = [
+  ["APPVEYOR", 8], ["BUILDKITE", 8], ["CIRCLECI", 24], ["DRONE", 8],
+  ["GITEA_ACTIONS", 24], ["GITHUB_ACTIONS", 24], ["GITLAB_CI", 8], ["TRAVIS", 8],
+] as const;
 function colorDepth(env:Env) {
   const term = env.TERM ?? "";
   const forced = env.FORCE_COLOR;
@@ -24,11 +28,17 @@ function colorDepth(env:Env) {
     if (forced === "3") return 24;
     return 1;
   }
-  if ("NO_COLOR" in env || "NODE_DISABLE_COLORS" in env || term === "dumb") return 1;
+  if (env.NO_COLOR || env.NODE_DISABLE_COLORS || term === "dumb") return 1;
   if (env.TMUX) return 24;
-  if ("CI" in env) {
-    if ("GITHUB_ACTIONS" in env || "GITEA_ACTIONS" in env) return 24;
-    return ["TRAVIS","CIRCLECI","APPVEYOR","GITLAB_CI","BUILDKITE","DRONE"].some(k=>k in env) ? 8 : 1;
+  if (Object.hasOwn(env, "TF_BUILD") && Object.hasOwn(env, "AGENT_NAME")) return 4;
+  if (Object.hasOwn(env, "CI")) {
+    for (const [name, depth] of ciDepths) {
+      if (Object.hasOwn(env, name)) return depth;
+    }
+    return env.CI_NAME === "codeship" ? 8 : 1;
+  }
+  if ("TEAMCITY_VERSION" in env) {
+    return /^(?:9\.0*[1-9]\d*|\d{2,})\./.test(env.TEAMCITY_VERSION ?? "") ? 4 : 1;
   }
   if (env.TERM_PROGRAM === "iTerm.app") return Number.parseInt(env.TERM_PROGRAM_VERSION ?? "0",10) >= 3 ? 24 : 8;
   if (env.TERM_PROGRAM === "Apple_Terminal") return 8;
@@ -65,14 +75,16 @@ export class WriteStream extends Writable {
   }
   getWindowSize(this:{columns:number;rows:number}) { return [this.columns,this.rows]; }
   getColorDepth(env:Env = process.env) { return colorDepth(env); }
-  hasColors(count?:number|Env,env:Env=process.env) {
-    if (count && typeof count === "object") { env = count; count = 16; }
-    if (arguments.length === 0) count = 16;
+  hasColors(count?: number | Env, env?: Env) {
+    if (env === undefined && (count === undefined || (count !== null && typeof count === "object"))) {
+      env = count;
+      count = 16;
+    }
     if (typeof count !== "number")
       throw Object.assign(new TypeError('The "count" argument must be of type number'),{code:"ERR_INVALID_ARG_TYPE"});
-    if (!Number.isInteger(count) || count < 2 || count > 0xffffffff)
+    if (!Number.isInteger(count) || count < 2 || count > Number.MAX_SAFE_INTEGER)
       throw Object.assign(new RangeError('The value of "count" is out of range'),{code:"ERR_OUT_OF_RANGE"});
-    return count <= 2 ** colorDepth(env);
+    return count <= 2 ** colorDepth(env ?? process.env);
   }
   cursorTo(this:NodeJS.WritableStream,x:number,y?:number|Callback,cb?:Callback) { return cursor.cursorTo(this,x,y,cb); }
   moveCursor(this:NodeJS.WritableStream,x:number,y:number,cb?:Callback) { return cursor.moveCursor(this,x,y,cb); }

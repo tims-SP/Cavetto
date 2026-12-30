@@ -21,7 +21,10 @@ const script = String.raw`{
   const tty = process.getBuiltinModule("tty");
   const stream = tty.WriteStream.prototype;
   const colors = [{},{TERM:"xterm-256color"},{TERM:"dumb"},{TERM:"screen"},{COLORTERM:"truecolor"},
-    {FORCE_COLOR:"3"},{NO_COLOR:"1",TERM:"xterm"},{CI:"1",GITHUB_ACTIONS:"true"}].map(
+    {FORCE_COLOR:"3"},{NO_COLOR:"1",TERM:"xterm"},{CI:"1",GITHUB_ACTIONS:"true"},
+    {CI:"1",CI_NAME:"codeship"},{CI:"1",CIRCLECI:""},{CI:"1",DRONE:"",GITHUB_ACTIONS:"1"},
+    {CI:"1",TF_BUILD:"1",AGENT_NAME:"runner"},{TEAMCITY_VERSION:"9.1.1"},
+    {TEAMCITY_VERSION:"9.0.1"},{NO_COLOR:"",TERM:"xterm-256color"}].map(
       env=>[stream.getColorDepth(env),stream.hasColors(env),stream.hasColors(256,env)]);
   const writes = [];
   const output = {columns:80,rows:24,write(data) {writes.push(data);return true;}};
