@@ -7,7 +7,8 @@ import {
   type Expectation, type Failure,
 } from "./test-assertions.ts";
 import {abortError,addAbortListener} from "./events.ts";
-import {AsyncLocalStorage} from "./async-hooks.cjs";
+import {AsyncLocalStorage, AsyncResource} from "./async-hooks.cjs";
+import {tracingChannel} from "./diagnostics.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 
@@ -407,6 +408,30 @@ async function runEach(context: TestContext, kind: "beforeEach" | "afterEach") {
   }
 }
 
+const testChannel = tracingChannel("node.test");
+function testTrace(context: TestContext) {
+  const event = {
+    __proto__: null, name: context.name, file: context.filePath,
+    nesting: context.ancestors.length - 1, type: context.suite ? "suite" : "test",
+  };
+  let end = () => testChannel.end.publish(event);
+  let fail = (error: unknown) => testChannel.error.publish({__proto__: null, ...event, error});
+  return {
+    run(callback: Callback | undefined) {
+      const body = () => callback ? invoke(callback, context) : Promise.resolve();
+      if (!testChannel.start.hasSubscribers) return body();
+      return testChannel.start.runStores(event, () => {
+        // End and error can run long after the subscriber's store scope unwinds.
+        end = AsyncResource.bind(end);
+        fail = AsyncResource.bind(fail);
+        return body();
+      });
+    },
+    error(error: unknown) { if (testChannel.error.hasSubscribers) fail(error); },
+    end() { if (testChannel.end.hasSubscribers) end(); },
+  };
+}
+
 async function execute(description: Description, suite: boolean, parent?: TestContext, expected?: Expectation) {
   const {callback, name, options} = description;
   const context = new TestContext(name, suite, parent, options, expected);
@@ -419,6 +444,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
   try {
     await current.run(context, async () => {
       const {children} = context;
+      const trace = testTrace(context);
       const cancel = (error: unknown) => {
         children.failure ??= {error};
         children.close();
@@ -428,7 +454,9 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       const started = !context.signal.aborted;
       try {
         if (started && !suite) await runEach(context, "beforeEach");
-        if (callback) await limited(() => invoke(callback, context), {signal: context.signal});
+        if (callback || testChannel.start.hasSubscribers) {
+          await limited(() => trace.run(callback), {signal: context.signal});
+        }
         await runHooks(context.hooks.before, context);
         if (suite && context.skipped) children.close();
         await children.drain();
@@ -437,6 +465,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
           if (children.pending) await children.drain();
         }
       } catch (error) {
+        if (started) trace.error(context.signal.aborted && children.failure ? children.failure.error : error);
         children.failure ??= {error};
         if (children.pending) {
           cancel(error);
@@ -452,7 +481,8 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         }
         context.recordResult(children.failure ?? original, matched);
         const hookFailed = (error: unknown) => {
-          if (children.failure) return;
+          if (children.failure || matched) return;
+          trace.error(error);
           children.failure = {error};
           context.recordResult(children.failure);
         };
@@ -469,6 +499,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
           hookFailed(error);
         }
         context.controller.abort();
+        if (started) trace.end();
       }
       if (children.failure) throw children.failure.error;
     });
