@@ -56,7 +56,7 @@ class TLSSocket extends Socket{
    if(wrap)this.#wrapServer(socket,options);
   }catch(error){
    // Socket may already have adopted a reservation before TLS setup failed.
-   try{bound.release(this)}catch{/* Preserve the original constructor error. */}
+   bound.rollback(this);
    throw error;
   }
  }
@@ -432,7 +432,7 @@ function connect(...args) {
   return dial(socket, options);
  }catch(err){
   // Only the new TLS wrapper owns the factory's reservation.
-  try{bound.release(socket)}catch{}
+  bound.rollback(socket);
   throw err;
  }
 }
