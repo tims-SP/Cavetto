@@ -142,7 +142,7 @@ async function prepare(url, deadline, wake, validate, candidate, media, resource
     starting = false;
     return workspace;
   }
-  return openVM(boot, deadline, mailboxes, {wake});
+  return openVM(boot, deadline, mailboxes, {wake, timerWake:resources ? undefined : wake});
 }
 
 // Only the trusted coordinator holds the project ticket. The VM sends
@@ -157,7 +157,52 @@ async function projectRequest(path, ticket, body, signal) {
   return response.json();
 }
 
-async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal, installedPicker}) {
+// A completed Node turn describes its next deadline, never an interval.
+// An alarm only requests a poll. The VM's owner serializes the actual turn
+// with input, picker delivery, reload and any outstanding capability reply.
+function nodeClock(wake, signal) {
+  let enabled = false, alarm, next;
+  function cancel() {
+    if (alarm !== undefined) clearTimeout(alarm);
+    alarm = undefined;
+  }
+  function arm() {
+    cancel();
+    if (!enabled || !next || signal.aborted) return;
+    const entry = next;
+    const remaining = () => entry.delay - (performance.now() - entry.start);
+    // HTML timers have a signed 32-bit delay. Retain the original deadline
+    // across long waits, early callbacks and time spent off the surface.
+    const pending = setTimeout(() => {
+      if (!enabled || signal.aborted || entry !== next || alarm !== pending) return;
+      alarm = undefined;
+      if (remaining() > 0) return arm();
+      entry.ready = true;
+      wake();
+    }, Math.max(0, Math.min(0x7fffffff, Math.ceil(remaining()))));
+    alarm = pending;
+  }
+  signal.addEventListener("abort", cancel, {once:true});
+  return {
+    enable(value) {
+      if (enabled === value) return;
+      enabled = value;
+      if (next) next.ready = false;
+      arm();
+    },
+    update(delay) {
+      next = delay === undefined ? undefined : {delay, start:performance.now(), ready:false};
+      arm();
+    },
+    take() {
+      if (!enabled || signal.aborted || !next?.ready) return false;
+      next = undefined;
+      return true;
+    },
+  };
+}
+
+async function openVM(boot, deadline, mailboxes, {provider = false, wake, timerWake, signal, installedPicker}) {
   function remaining() {
     const ms = Math.ceil(deadline - performance.now());
     if (ms <= 0) throw Error("SpiderMonkey initialization deadline exceeded");
@@ -170,7 +215,8 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   const startup = remaining();
   // The verified, fixed Foundation providers have different state bounds.
   // An independently loaded project may not select a larger mailbox by name.
-  const name = provider ? JSON.parse(boot.manifest).artifact_id.split(":")[0] : "";
+  const manifest = provider || typeof boot.manifest === "string" ? JSON.parse(boot.manifest) : null;
+  const name = provider ? manifest.artifact_id.split(":")[0] : "";
   const {projectTicket, projectPicker, installedStorage, ...application} = boot;
   const maySelect = projectTicket && !provider && projectPicker?.protocol === 1 &&
     typeof projectPicker.appId === "string" && projectPicker.appId &&
@@ -190,6 +236,11 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   }
   const megabytes = maySelect || installedPicker || name === "feed-reader" || name === "books" ? 8 : name === "images" ? 4 : 1;
   const lifetime = new AbortController();
+  // Only the Preview coordinator can supply timerWake. Installed grants,
+  // signed packages and a Worker reply cannot opt a VM into Node.
+  const clock = timerWake && !boot.installation && !installedPicker && !installedStorage &&
+    manifest && Object.hasOwn(manifest, "node_compat") && manifest.node_compat === true
+    ? nodeClock(timerWake, lifetime.signal) : undefined;
   const inputLimit = megabytes << 20;
   let mailbox = mailboxes.allocate(Int32Array.BYTES_PER_ELEMENT + inputLimit, name);
   let worker, size;
@@ -257,6 +308,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     const turnDeadline = Math.min(now + timeout, Number.isFinite(expiresAt) ? expiresAt : Infinity);
     if (now >= turnDeadline) return Promise.reject(new Error("Worker command expired in the queue"));
     const delay = Math.ceil(turnDeadline - now);
+    // Input supersedes a queued alarm. The reply reports the next delay
+    // even when the input cancelled the last timer or threw a dev error.
+    clock?.update(undefined);
     return new Promise((resolve, reject) => {
       // A provider can be retired while its Worker is still waiting on stdin.
       // Closing detaches the Worker, so no response will settle that turn.
@@ -309,6 +363,11 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         if (!devError && !localBatches) {
           return fail("Application Workers may only submit local mutation batches");
         }
+        if (Object.hasOwn(data, "timerDelayMs")) {
+          if (!clock || !localBatches || !Number.isSafeInteger(data.timerDelayMs) ||
+              data.timerDelayMs < 0) return invalidResponse();
+          clock.update(data.timerDelayMs);
+        }
         worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
@@ -360,6 +419,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     initial,
     close,
     signal:lifetime.signal,
+    enableTimers:clock?.enable,
     fitsMailbox:payload => encode(payload).byteLength <= inputLimit,
     activate:projectTicket ? async () => {
       for (let attempt = 0; ; attempt++) {
@@ -392,7 +452,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
     },
     async poll() {
       const message = picker && picker.next();
-      if (!message) return null;
+      if (!message) return clock?.take() ? this.send({timer_wake:true}) : null;
       try {
         // The selection may have queued behind newer events in the same
         // window. Recheck the installation before sending any document text.
@@ -427,6 +487,17 @@ export class SpiderMonkeyWorker {
     this.#resources = resources;
     this.#validate = validate;
     this.#media = media;
+  }
+
+  // The Preview controller's lifetime also covers idle and pending alarms.
+  // Retire the owner immediately, even if a hot-reload candidate is pending.
+  closePreview() {
+    if (this.#resources) throw Error("Not a Preview");
+    if (this.#closing) return;
+    this.#closing = Promise.resolve();
+    const owner = this.#vm;
+    this.#vm = undefined;
+    owner?.close();
   }
 
   // Only the static site owns a single workspace for this instance's lifetime.
@@ -503,7 +574,11 @@ export class SpiderMonkeyWorker {
         this.#send({type:"inspector", payloadJson:JSON.stringify({moduleId, value})});
       }
     }
-    if (!this.#closing) this.#revision = turn.revision;
+    if (!this.#closing) {
+      this.#revision = turn.revision;
+      // Preparing, validating or activating a candidate never runs its timers.
+      this.#vm?.enableTimers?.(true);
+    }
   }
 
   postMessage(command) {

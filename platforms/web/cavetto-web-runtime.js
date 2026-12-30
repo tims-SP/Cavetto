@@ -1607,6 +1607,7 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
         waiter.reject(signal.reason);
       }
       rejectReady(signal.reason);
+      owner.closePreview?.();
     }, {once:true});
     runtimeWorker.onerror = (err) => {
       if (signal.aborted) return;
