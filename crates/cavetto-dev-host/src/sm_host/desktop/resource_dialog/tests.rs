@@ -155,6 +155,22 @@ fn revisiting_apps_between_ticks_retires_earlier_reviews_and_scans() -> Result<(
     assert_eq!(desktop.finish_dispatch(&mut app, &mut rt, error.clone(), true), error);
     assert!(desktop.selection.is_none());
     assert!(!desktop.scan_schedule.can_publish(true));
+
+    desktop.pending_exit_notice = true;
+    let hidden = app.scene().revision();
+    desktop.tick(&mut app, &mut rt)?;
+    assert!(desktop.pending_exit_notice);
+    assert_eq!(app.scene().revision(), hidden);
+    click(&mut desktop, &mut app, &mut rt, "nav-apps", true)?;
+    // Hold the scan so the only publication is the deferred failure.
+    assert!(desktop.scan_schedule.start_if_due(Instant::now()));
+    let visible = app.scene().revision();
+    desktop.tick(&mut app, &mut rt)?;
+    assert!(!desktop.pending_exit_notice);
+    let notified = app.scene().revision();
+    assert_ne!(notified, visible);
+    desktop.tick(&mut app, &mut rt)?;
+    assert_eq!(app.scene().revision(), notified);
     app.close(&mut rt);
     Ok(())
 }

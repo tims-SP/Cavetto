@@ -331,6 +331,7 @@ pub(super) struct Desktop {
     scan_schedule: ScanSchedule,
     children: BTreeMap<Option<String>, DesktopChild>,
     next_poll: Instant,
+    pending_exit_notice: bool,
 }
 
 impl Desktop {
@@ -371,6 +372,7 @@ impl Desktop {
             scan_schedule: ScanSchedule::new(Instant::now()),
             children: BTreeMap::new(),
             next_poll: Instant::now(),
+            pending_exit_notice: false,
         }
     }
 
@@ -633,14 +635,9 @@ impl Desktop {
                     }
                 });
                 self.next_poll = now + APP_POLL;
+                self.pending_exit_notice |= failed;
                 if previous != self.children.len() {
                     self.refresh(workspace, rt, None)?;
-                }
-                if failed {
-                    workspace.report_desktop_error(
-                        rt,
-                        "The app closed unexpectedly or could not start. Check the version in Apps or choose Manage packages.",
-                    )?;
                 }
             }
             if !self.children.is_empty() {
@@ -675,6 +672,15 @@ impl Desktop {
             }
         }
         if workspace.apps_visible() {
+            // Reap children immediately. A notice publishes a new frame, so
+            // keep it for Apps instead of replacing another page's status.
+            if self.pending_exit_notice {
+                workspace.report_desktop_error(
+                    rt,
+                    "The app closed unexpectedly or could not start. Check the version in Apps or choose Manage packages.",
+                )?;
+                self.pending_exit_notice = false;
+            }
             if self.scanning.is_none() && self.scan_schedule.start_if_due(now) {
                 let path = self.profile.clone().expect("checked desktop profile");
                 let previous = self.catalog.clone();
