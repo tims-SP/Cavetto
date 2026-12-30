@@ -84,6 +84,12 @@ mod tests {
         let duplicate = json!({"applications":[listing, listing]});
         assert_eq!(read(2, &serde_json::to_vec(&duplicate).unwrap()), None);
         assert_eq!(read(2, br#"{"applications":[],"applications":[]}"#), None);
+        assert_eq!(read(2, b"[[]]"), None);
+        let positional = json!({"applications":[[
+            "org.example.journal", 1, "日记", "1".repeat(64),
+            ["file.picker","storage.app"], "a".repeat(64)
+        ]]});
+        assert_eq!(read(2, &serde_json::to_vec(&positional).unwrap()), None);
     }
 
     #[test]

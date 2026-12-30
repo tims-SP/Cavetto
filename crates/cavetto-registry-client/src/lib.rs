@@ -112,8 +112,7 @@ impl Entry {
 fn catalog(response: &[u8]) -> Result<Vec<Entry>> {
     // Keep the native public fields and Release API while sharing the wire parser.
     Ok(app::registry::parse(response)?
-        .applications
-        .into_iter()
+        .into_listings()
         .map(|row| Entry {
             id: row.id,
             version: row.version,

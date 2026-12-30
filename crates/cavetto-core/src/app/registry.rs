@@ -3,20 +3,56 @@
 //! A listing supplies neither a publisher pin nor an installation decision.
 
 use super::{validate_declarations, validate_release, AppError, Result};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use serde::de::{value::MapAccessDeserializer, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::{collections::BTreeSet, fmt, marker::PhantomData};
 
 /// Maximum size in bytes of the entire discovery response.
 pub const CATALOG_LIMIT: usize = 512 * 1024;
 /// Maximum number of distinct (application ID, version) pairs.
 pub const MAX_RELEASES: usize = 256;
 
+// Derived struct deserializers also accept positional arrays. Require a JSON
+// object while streaming each key to Serde so it still sees duplicate fields.
+#[derive(Serialize)]
+#[serde(transparent)]
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        struct Named<T>(PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt.write_str("a registry object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> std::result::Result<Self::Value, M::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        input.deserialize_map(Named(PhantomData))
+    }
+}
+
 /// The untrusted discovery envelope. Validate the original bytes with [`parse`].
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
-    /// Releases in the order offered by the distributor.
-    pub applications: Vec<Listing>,
+    applications: Vec<Object<Listing>>,
+}
+
+impl Catalog {
+    /// Consume the catalog in the distributor's original order.
+    pub fn into_listings(self) -> impl Iterator<Item = Listing> {
+        self.applications.into_iter().map(|Object(entry)| entry)
+    }
 }
 
 /// Claims to compare with independently verified [`super::AppInfo`] before review.
@@ -52,13 +88,13 @@ pub fn parse(response: &[u8]) -> Result<Catalog> {
     if response.len() > CATALOG_LIMIT {
         return Err(AppError::Invalid("The registry catalog is too large."));
     }
-    let catalog: Catalog = serde_json::from_slice(response)
+    let Object(catalog): Object<Catalog> = serde_json::from_slice(response)
         .map_err(|_| AppError::Invalid("Malformed registry catalog."))?;
     if catalog.applications.len() > MAX_RELEASES {
         return Err(AppError::Invalid("The registry catalog is too large."));
     }
     let mut seen = BTreeSet::new();
-    for entry in &catalog.applications {
+    for Object(entry) in &catalog.applications {
         validate_release(&entry.id, entry.version)?;
         validate_declarations(&entry.name, &entry.capabilities)?;
         if !seen.insert((entry.id.as_str(), entry.version))
