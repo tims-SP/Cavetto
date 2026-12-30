@@ -210,6 +210,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      const target=readBuffer(o);
      if(target!==undefined)return bufferedAsync(fd,o,target);
      abort(o?.signal);const b=await readBytes(fd);abort(o?.signal);return output(b,o)})}
+   readLines(options=undefined){
+     const {Interface}=require('./readline.ts');
+     return new Interface({input:this.createReadStream(options),crlfDelay:Infinity});
+   }
    writeFile(d,o){return this.#run('writeFile',fd=>writeDescriptor(fd,d,o))}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
