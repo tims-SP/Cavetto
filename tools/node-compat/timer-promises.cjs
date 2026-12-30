@@ -92,13 +92,24 @@ async function* setInterval(delay, value, options = {}) {
     pending += 1;
     resume?.();
   }, delay);
-  if (options.ref === false) interval.unref();
-  const abort = () => {
+  let closed = false;
+  let removeAbort;
+  const close = () => {
+    if (closed) return;
     interval.close();
-    resume?.();
+    closed = true;
   };
-  const removeAbort = signal ? resistAbort(signal, abort) : undefined;
+  const abort = () => {
+    try {
+      close();
+    } finally {
+      resume?.();
+    }
+  };
   try {
+    if (options.ref === false) interval.unref();
+    if (signal?.aborted) throw abortError(signal);
+    if (signal) removeAbort = resistAbort(signal, abort);
     while (!signal?.aborted || pending) {
       if (!pending) {
         await new Promise(resolve => { resume = resolve; });
@@ -111,8 +122,11 @@ async function* setInterval(delay, value, options = {}) {
     }
     throw abortError(signal);
   } finally {
-    interval.close();
-    removeAbort?.();
+    try {
+      close();
+    } finally {
+      removeAbort?.();
+    }
   }
 }
 function invalidThisError() {
