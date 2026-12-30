@@ -363,7 +363,21 @@ function displayCollection(value: Collection, options: InspectOptions) {
   const max = options.maxArrayLength === null ? Infinity : Math.max(0, options.maxArrayLength ?? 100);
   const special = (text: string) => options.colors ? "\x1b[36m" + text + "\x1b[39m" : text;
 
-  function format(collection: Collection, depth: number | null): string {
+  function format(collection: Collection, depth: number | null, useHook = true): string {
+    // Custom inspection runs before depth truncation. Keep replacements in
+    // this traversal so a hook may return its parent without losing cycles.
+    if (useHook && options.customInspect !== false) {
+      const hook = Reflect.get(collection, custom);
+      if (typeof hook === "function" && hook !== inspectValue &&
+          Object.getOwnPropertyDescriptor(collection, "constructor")?.value?.prototype !== collection) {
+        const result: unknown = Reflect.apply(hook, collection, [depth, {...options}, inspectValue]);
+        if (typeof result === "string") return result;
+        if (result !== collection) {
+          if (result instanceof Map || result instanceof Set) return format(result, depth, false);
+          return display(result, {...options, depth, customInspect:false});
+        }
+      }
+    }
     if (active.has(collection)) {
       const id = references.get(collection) ?? references.size + 1;
       references.set(collection, id);
@@ -419,6 +433,7 @@ function displayCollection(value: Collection, options: InspectOptions) {
 }
 
 export function display(value:unknown, options:InspectOptions):string {
+  if (value instanceof Map || value instanceof Set) return displayCollection(value, options);
   if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
     const hook=Reflect.get(value,custom);
     if (Buffer.isBuffer(value) && typeof hook !== "function") {
@@ -431,7 +446,6 @@ export function display(value:unknown, options:InspectOptions):string {
       if(result!==value) return display(result,{...options,customInspect:false});
     }
   }
-  if (value instanceof Map || value instanceof Set) return displayCollection(value, options);
   const buffer = displayBuffer(value,options);
   if (buffer !== undefined) return buffer;
   const expanded = displayExpanded(value,options);

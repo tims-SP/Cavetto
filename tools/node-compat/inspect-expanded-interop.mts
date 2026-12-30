@@ -71,11 +71,24 @@ function run(){
   loop.set("self", loop);
   const getter = new Set([1]);
   Object.defineProperty(getter, "note", {enumerable:true,get(){throw Error("unexpected getter");}});
+  const labelled = new Set([1]);
+  Object.defineProperty(labelled, inspect.custom, {value(depth, options) {
+    return "label(" + depth + "," + options.depth + ")";
+  }});
+  const self = new Map([["x",1]]);
+  Object.defineProperty(self, inspect.custom, {value(){return this;}});
+  const parent = new Set([new Map()]);
+  Object.defineProperty([...parent][0], inspect.custom, {value(){return parent;}});
   result.collections = [
     inspect(map), inspect(set), inspect(loop), inspect(getter),
     inspect(map,{maxArrayLength:1}), inspect(set,{maxArrayLength:0}),
     inspect(map,{maxArrayLength:null,compact:false}), inspect(set,{sorted:true,maxArrayLength:2}),
     inspect(new Set([map]),{depth:0}),
+    process.getBuiltinModule("util").format("%s",new Set([labelled])),
+    process.getBuiltinModule("util").format("%s",labelled),
+    inspect(new Map([[labelled,self]]),{depth:null}),
+    inspect(new Set([labelled]),{depth:0,customInspect:false}),
+    inspect(parent),
     process.getBuiltinModule("util").formatWithOptions({maxArrayLength:1},"%s",map),
   ];
 
