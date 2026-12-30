@@ -126,11 +126,27 @@ async function writeAll(ticket:FileTicket, bytes:Buffer, position:number|null, s
 
 type Lease = {ticket:FileTicket; busy:number; streams:number; finishClose?:()=>void};
 const leases = new WeakMap<object,Lease>();
+// Hold only the lease, never the FileHandle or any of its streams. A pending
+// operation can still own the descriptor after the handle becomes unreachable.
+const abandoned = new FinalizationRegistry<Lease>(lease => {
+  const finish = () => {
+    try { discardFile(lease.ticket); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOBUFS") throw error;
+      retire(lease.ticket);
+    }
+  };
+  if (lease.busy) lease.finishClose=finish;
+  else finish();
+});
 export function returnId(handle:object) {
   const lease=leases.get(handle);
   return lease?.busy===0 && lease.streams===0 && !activeFileStream(handle) ? lease.ticket.id : undefined;
 }
-export function detach(handle:object) {leases.delete(handle);}
+export function detach(handle:object) {
+  abandoned.unregister(handle);
+  leases.delete(handle);
+}
 
 const transferred = Symbol("transferred FileHandle");
 const closing = Symbol("FileHandle closing");
@@ -141,7 +157,9 @@ class FileHandle extends EventEmitter {
   constructor(token: typeof transferred, ticket: FileTicket) {
     super();
     if (token !== transferred) throw makeError("ERR_ILLEGAL_CONSTRUCTOR");
-    leases.set(this,{ticket,busy:0,streams:0});
+    const lease:Lease = {ticket,busy:0,streams:0};
+    leases.set(this,lease);
+    abandoned.register(this,lease,this);
   }
 
   // Reserve before evaluating any options getters. A call to close detaches
