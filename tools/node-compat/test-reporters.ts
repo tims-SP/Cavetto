@@ -305,7 +305,8 @@ function tapFields(indent: string, value: object, seen: Set<object>): string {
   if ("actual" in assertion && "expected" in assertion) {
     output += tapField(indent, "expected", assertion.expected, new Set(seen));
     output += tapField(indent, "actual", assertion.actual, new Set(seen));
-    output += tapField(indent, "operator", assertion.operator ?? error.operator);
+    const operator = assertion.operator ?? error.operator;
+    if (operator) output += tapField(indent, "operator", operator);
   }
   const stack = cause?.stack ?? error.stack;
   const frames = typeof stack === "string" ? stack.split(/\r?\n/).filter(line => /^    at ./.test(line)) : [];
