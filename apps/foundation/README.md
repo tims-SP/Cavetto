@@ -48,6 +48,8 @@ Reader 有多篇文章时，可用 **Titles** 找标题。查找正文时，点 
 
 文章保存后，选择 **Show receipt → Find in Home** 可按回执中的相对路径查找文件。已移走的文件不会出现在当前列表。打开 **Books → Saved articles & excerpts**，核对路径后选择 **Import book**，即可在书架上阅读这份副本。已导入的副本可直接按文件名在书架查找。独立 Web 中经 Board 保存的摘录也可在 Files 按回执中的完整相对路径定位。在 Books 的 **Saved articles & excerpts** 中选择同一路径即可重新导入 TXT 副本。副本和原书各自保留阅读位置。
 
+在支持文件预览的独立 Web 站点，选择 **Preview** 并确认读取，再点 **Share to Board…**。确认 **Share once** 后，Board 保存一份独立的文本副本。点 **Open shared text on Board** 可直接查看这份副本。没有快捷入口时，按回执中的编号到 Board 的 **Text shared from Files** 打开对应文本。重新选择文件或更改共享权限会关闭该快捷入口。阻止后续分享不会删除已保存的文本。共享区最多保存 32 条，含记录信息在内共 256 KiB，达到限制时保留已有副本。
+
 Books 还支持按书名或作者搜索书架。多条摘录可按正文、章节或标题搜索。若所选摘录来自书架上的另一本书，选择 **Open source book** 恢复该书的阅读进度，再用 **Go to passage** 回到摘录位置。移除原书之后，仍可选择 **Export excerpt** 保存摘录。
 
 Images 可在当前分组内按文件名或标签筛选。选择 **Edit tags**，输入新标签并按 **Add tag**，也可移除已有标签。每张图片最多 16 个标签，每个标签不超过 32 个 UTF-8 字节。选择 **Export PNG** 后可在 **Exported images** 中找到副本，核对路径再按 **Import image**。Video 可在 **Load subtitles** 前搜索字幕文件名。

@@ -885,6 +885,12 @@ assert.equal(act("board-excerpt-next", "click", undefined, heldNext), null, "a q
   assert.ok(textShown(b.text));
   present(a, file(b.snapshotId, "Replacement"));
   assert.equal(textShown("Replacement"), false, "new text requires a fresh open");
+  receive({type:"state", value:{items:[], fileSnapshots:[a,b], fileSnapshotFocus:b.snapshotId}});
+  tick();
+  assert.ok(textShown(b.text), "the Files receipt selects only the matching Board snapshot");
+  assert.equal(act(close), null);
+  present(a,b);
+  assert.equal(textShown(b.text), false, "a later refresh cannot replay the receipt");
   assert.equal(receive({type: "drain"}), "null");
 }
 assert.deepEqual(warnings,[],"compiled app must not hide reactive diagnostics");

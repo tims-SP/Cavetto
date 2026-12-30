@@ -277,9 +277,12 @@ for (const id of ["save-1", 1]) {
   await files.load(viewed);
   const body = files.node("file-preview-text")[0];
   const share = files.node("files-share-board-share-a")[0];
-  await files.load({...viewed, fileSharing: {...viewed.fileSharing, status: "Shared with Board."}});
+  await files.load({...viewed, fileSharing: {...viewed.fileSharing, status: "Shared with Board.", shared: "snapshot-a"}});
+  const show = files.node("files-open-board-snapshot-a")[0];
+  await files.click("files-open-board-snapshot-a", {action: "open_shared_text", id: "snapshot-a"}, show);
   assert.equal(files.node("file-preview-text")[0], body, "a sharing receipt preserves the selected text");
   files.queue({...viewed, fileSharing: {generation: 2, blocked: true}});
+  await files.click("files-open-board-snapshot-a", null, show);
   await files.click("files-share-board-share-a", null, share);
   assert.equal(files.has(share), false);
   const close = files.node("file-preview-close")[0];

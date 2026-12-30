@@ -48,6 +48,7 @@ interface BoardState {
   articleEdit?: BoardArticleEdit;
   fileSnapshots?: readonly unknown[];
   fileSnapshotError?: string;
+  fileSnapshotFocus?: string;
   boardImages?: readonly string[];
   boardHistory?: readonly string[];
   boardSnapshot?: SharedSnapshot;
@@ -98,6 +99,9 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   });
   const [selectedSharedFile, selectSharedFile] = createSignal<FilesTextSnapshot | undefined>(previous => {
     const files = sharedFiles();
+    const { fileSnapshotFocus, fileSnapshotError } = state();
+    if (fileSnapshotError) return;
+    if (fileSnapshotFocus) return files.find(row => row.snapshotId === fileSnapshotFocus);
     return previous && files.find(row => row.snapshotId === previous.snapshotId && row.text === previous.text);
   });
   const [query,setQuery]=createSignal("");
@@ -352,6 +356,13 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
       <Show when={sharedFiles().length > 0}>
         <column id="board-file-shares" gap={8} minWidth={0}>
           <Heading level={2}>Text shared from Files</Heading>
+          <Show when={selectedSharedFile()} keyed>{row => (
+            <column gap={8} minWidth={0}>
+              <Action id="board-file-share-close" quiet onClick={() =>
+                selectSharedFile(current => current === row ? undefined : current)}>Close shared text</Action>
+              <label id="board-file-share-text" width="full" selectable>{row.text}</label>
+            </column>
+          )}</Show>
           <row gap={8} flexWrap={true}>
             <For each={sharedFiles()}>{(row, index) => (
               <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => {
@@ -362,13 +373,6 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
               </Action>
             )}</For>
           </row>
-          <Show when={selectedSharedFile()} keyed>{row => (
-            <column gap={8} minWidth={0}>
-              <label id="board-file-share-text" width="full" selectable>{row.text}</label>
-              <Action id="board-file-share-close" quiet onClick={() =>
-                selectSharedFile(current => current === row ? undefined : current)}>Close shared text</Action>
-            </column>
-          )}</Show>
         </column>
       </Show>
       <Show when={state().boardItemError}>
@@ -601,4 +605,4 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     )) return null;
     throw error;
   }
-},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1}),board_item_protocol:()=>({version:1})});
+},board_list_protocol:()=>({version:1}),board_file_text_protocol:()=>({version:1,openShared:true}),board_item_protocol:()=>({version:1})});

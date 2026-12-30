@@ -2124,6 +2124,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const signal = AbortSignal.any([controller.signal, endpoints.sender.signal, endpoints.recipient.signal]);
     const op = {source, endpoints, controller, snapshotId:crypto.randomUUID()};
     filesShare = op;
+    source.shared = undefined;
     filesShareStatus = undefined;
     filesPolicyStatus = undefined;
     const live = () => filesShare === op && !signal.aborted && liveFilesBoard() && filesBoard === endpoints &&
@@ -2151,6 +2152,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             const current = fileSharePolicy(value);
             return !current.blocked && current.generation === policy.generation;
           }}, {...source, signal:approved});
+        if (live()) source.shared = {id:op.snapshotId, generation:policy.generation};
         // Board numbers the first occurrence of each snapshot in storage order.
         return `Shared with Board. Under “Text shared from Files”, choose “Open shared text ${ids.size + 1}”.`;
       });
@@ -2158,7 +2160,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     void share().then(result => {
       if (live()) filesShareStatus = result;
     }).catch(error => {
-      if (filesShare === op && filesVisible()) filesShareStatus = error?.code === "DENIED"
+      if (live()) filesShareStatus = error?.code === "DENIED"
         ? "File share cancelled." : "Could not share this file. Check Board sharing and select it again.";
     }).finally(() => {
       if (filesShare !== op) return;
@@ -2168,9 +2170,30 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     });
   }
 
+  function sharedTextReceipt() {
+    const source = filesPreviewPin;
+    const receipt = source?.shared;
+    if (receipt && liveFilesBoard() && filesBoard.openShared && filesVisible() &&
+        !filesShare && !filesOperation && !task && !picker && !importTask &&
+        source.requestId === filesRequest && source.preview === filesPreview &&
+        filesPolicy && !filesPolicy.blocked && filesPolicy.generation === receipt.generation) return receipt;
+  }
+
+  async function locateSharedText(id, gesture) {
+    const receipt = sharedTextReceipt();
+    if (!receipt || receipt.id !== id || !gesture?.()) return;
+    try {
+      const policy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT));
+      if (receipt === sharedTextReceipt() && !policy.blocked && policy.generation === receipt.generation) {
+        return {id, text:filesPreviewPin.preview.text};
+      }
+    } catch { /* A missing policy cannot confirm the shortcut. */ }
+  }
+
   async function setFilesSharePolicy(generation, gesture) {
     if (!liveFilesBoard() || !filesVisible() || !gesture?.()) return;
     cancelFilesShare();
+    if (filesPreviewPin) filesPreviewPin.shared = undefined;
     filesShareStatus = undefined;
     filesPolicyStatus = undefined;
     try {
@@ -3552,7 +3575,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }
         const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
           blocked:filesPolicy.blocked, selection:filesPolicy.blocked ? undefined : filesPreviewPin?.selection,
-          status:filesShareStatus ?? filesPolicyStatus};
+          shared:sharedTextReceipt()?.id, status:filesShareStatus ?? filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
         if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
@@ -3606,7 +3629,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A controlled editor sends its own value and inputEpoch. An opted-in
   // Books VM does not need an identical second state round trip for that
   // edit. Keep every provider read, access check and Shell publication.
-  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit} = {}) {
+  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit, boardFileFocus} = {}) {
     const draftEcho = vms[6]?.bookDraftEcho;
     const priorBookFrame = draftEcho?.frame;
     if (draftEcho) draftEcho.frame = null;
@@ -3647,6 +3670,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         try {
           if (!filesOperation) boardSnapshotRows = boardFileSnapshots(await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
           const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
+          if (boardFileFocus) {
+            // Navigation only. Deliver the Board-owned copy, never the file
+            // preview or a new grant, and never fall back to a namesake.
+            const matches = boardSnapshotRows?.filter(item => item.snapshotId === boardFileFocus.id);
+            if (matches?.length === 1 && matches[0].text === boardFileFocus.text) {
+              withSnapshots.fileSnapshotFocus = boardFileFocus.id;
+            } else withSnapshots.fileSnapshotError = "Could not find the shared text. Check the saved items on Board.";
+          }
           payload = vms[2].fitsMailbox({message:stateMessage(withSnapshots)}) ? withSnapshots :
             {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
         } catch {
@@ -4754,6 +4785,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else clearFilesPreview();
       return publish(skin, {filesPreviewOnly:true});
     }
+    let boardFileFocus;
+    if (action?.action === "open_shared_text") {
+      const first = events[0];
+      if (owner !== 3 || events.length !== 1 || first.phase !== "target" || first.origin_node_id != null ||
+          first.event_type !== "click" || typeof action.id !== "string" || first.public_id !== `files-open-board-${action.id}` ||
+          Object.keys(action).some(key => key !== "action" && key !== "id")) throw Error("Choose the shared text directly in Files.");
+      boardFileFocus = await locateSharedText(action.id, gesture);
+      if (!boardFileFocus) {
+        filesShareStatus = "Could not confirm this selection. Open Board to review shared texts.";
+        return publish(skin, {filesPreviewOnly:true});
+      }
+    }
     if (action?.action === "share_home_export" || action?.action === "set_files_board_sharing") {
       const first = events[0];
       const share = action.action === "share_home_export";
@@ -4930,10 +4973,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       packageReview.show();
       return publish();
     }
-    const opened = action && await apply(owner, action, gesture);
+    let opened;
+    if (boardFileFocus) {
+      active = 2;
+      opened = NAMES[active];
+    } else opened = action && await apply(owner, action, gesture);
     if (epubImport && !booksVisible()) cancelEpubImport();
     const bookEdit = draft && echoesBookEdit(local[0], action) ? draft : undefined;
-    const turn = await publish(skin, {bookEdit});
+    const turn = await publish(skin, {bookEdit, boardFileFocus});
     if (workspace && opened && !failedProviders().includes(opened)) {
       recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
     }
@@ -5022,7 +5069,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         typeof resources.confirmFilesBoardShare === "function") {
       try {
         const protocol = await message(2, {type:"board_file_text_protocol"});
-        if (protocol?.version === 1) filesBoard = Object.freeze({sender:vms[3], recipient:vms[2]});
+        if (protocol?.version === 1) filesBoard = Object.freeze({
+          sender:vms[3], recipient:vms[2], openShared:protocol.openShared === true,
+        });
       } catch { /* Earlier Board releases retain their existing entry points. */ }
     }
     // Only the standard static release fetch plus successful WASI open supplies

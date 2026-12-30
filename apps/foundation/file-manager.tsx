@@ -45,7 +45,7 @@ interface FileState {
   filePreview?: { file: string; text: string };
   fileDownload?: string;
   filePreviewStatus?: string;
-  fileSharing?: { generation: number; blocked: boolean; selection?: string; status?: string };
+  fileSharing?: { generation: number; blocked: boolean; selection?: string; shared?: string; status?: string };
   task?: FileTask;
   receipt?: SaveReceipt;
   storage?: StorageInfo;
@@ -401,6 +401,12 @@ start<FileState>({ files: [] }, (state, request) => {
             <Show when={sharing.status}>
               <label id="files-board-sharing-status" role="status">{sharing.status}</label>
             </Show>
+            <Show when={!sharing.blocked && sharing.selection && sharing.shared} keyed>{id => (
+              <Action id={`files-open-board-${id}`} compact onClick={() => {
+                flush();
+                if (state().fileSharing === sharing) request("open_shared_text", { id });
+              }}>Open shared text on Board</Action>
+            )}</Show>
             <Action id="files-board-sharing-policy" compact quiet onClick={() => {
               flush();
               if (state().fileSharing?.generation === sharing.generation) {
