@@ -23,6 +23,25 @@ def check_ordinary(page,pool):
         if pool[key]:assert f"{title} {pool[key]}" in notes
 
 
+def check_history(page,snapshot):
+    rows=page.locator('#modelHistory span').all_text_contents()
+    assert len(rows)==2
+    for text,source in zip(rows,(snapshot,snapshot['provider'])):
+        timing=source.get('timing') or {}
+        for key,label,unit in (('busy_percent','忙碌占比','%'),('idle_seconds','累计空档',' 秒'),
+                               ('longest_gap_seconds','最长空档',' 秒')):
+            if not timing.get('calls'):
+                assert label not in text
+                continue
+            shown=text.partition(label+' ')[2].partition(' · ')[0]
+            value=timing.get(key)
+            if value is None:assert shown=='—'
+            elif 0<value<0.001:assert shown=='<0.001'+unit
+            else:
+                assert shown.endswith(unit)
+                assert abs(float(shown.removesuffix(unit).replace(',',''))-value)<0.001
+
+
 def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None,ordinary=False):
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CAVETTO_CHROME','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
@@ -37,6 +56,7 @@ def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None,ordinary=F
             snapshot=json.loads(page.locator('#payload').text_content())
             assert 'ordinary' not in snapshot
             check_ordinary(page,snapshot.get('ordinary_summary'))
+            check_history(page,snapshot)
             assert page.locator('#slots .on').count()==snapshot['active']
             roles=snapshot.get('active_by_role')
             if roles:

@@ -115,6 +115,9 @@ function init(){
       "平均并发 "+value(stats.mean_active),
       "峰值 "+value(stats.peak)+"（累计 "+value(stats.peak_seconds," 秒")+"）",
       "忙碌 "+value(stats.busy_seconds," 秒"),
+      "忙碌占比 "+value(stats.busy_percent,"%"),
+      "累计空档 "+value(stats.idle_seconds," 秒"),
+      "最长空档 "+value(stats.longest_gap_seconds," 秒"),
       "时间窗 "+value(stats.window_seconds," 秒")].join(" · ");
   }
   breakdown("modelHistory",[history("本库全部",data.timing),history("本模型",limit.timing)]);
