@@ -192,6 +192,50 @@ mod tests {
     }
 
     #[test]
+    fn h11_mixer_resolves_top_priority_conflict_and_composes_deltas() {
+        use CompositionRule::{Additive, Multiply, Replace};
+
+        let channel = MotionPropertyChannel::Left;
+        let slot = |track_id: &str, priority, submission_order, composition, value, velocity| {
+            ChannelSlotSubmission {
+                track_id: track_id.into(),
+                element_id: "card".into(),
+                channel,
+                priority,
+                submission_order,
+                composition,
+                value: MotionValue::Scalar { value },
+                velocity: vec![velocity],
+            }
+        };
+        let submissions = [
+            slot("winner", 2, 30, Replace, 10.0, 7.0),
+            slot("scale", 2, 50, Multiply, 2.0, 5.0),
+            slot("low", 1, 60, Replace, 100.0, 9.0),
+            slot("alpha", 2, 20, Replace, 20.0, 3.0),
+            slot("nudge", 2, 40, Additive, 3.0, 4.0),
+            slot("zeta", 2, 10, Replace, 30.0, 1.0),
+        ];
+        let (resolved, diagnostics) = PropertyMixer::resolve(&submissions, 1234);
+
+        assert_eq!(diagnostics.len(), 1);
+        let conflict = &diagnostics[0];
+        assert_eq!(conflict.code, "MOTION_PROPERTY_CONFLICT");
+        assert_eq!(conflict.severity, DiagnosticSeverity::Warning);
+        assert_eq!(conflict.element_id, "card");
+        assert_eq!(conflict.channel, Some(channel));
+        assert_eq!(conflict.timestamp_us, 1234);
+        assert_eq!(conflict.track_ids, ["zeta", "alpha", "winner"]);
+
+        assert_eq!(resolved.len(), 1);
+        let output = &resolved[&("card".into(), channel)];
+        assert_eq!(output.winning_track_id, "winner");
+        assert_eq!(output.value, MotionValue::Scalar { value: 26.0 });
+        assert_eq!(output.velocity, [7.0]);
+        assert_eq!(output.contributor_track_ids, ["winner", "nudge", "scale"]);
+    }
+
+    #[test]
     fn h11_property_conflict_detection_vs_additive_composition() {
         let mut domain = MotionDomain::default();
         domain.clock.set_mode(ClockMode::DeterministicTest);
