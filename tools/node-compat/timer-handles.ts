@@ -247,11 +247,17 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
       }
       return this.#id;
     }
-    [Symbol.dispose]() { this.close(); }
   }
 
-  class Timeout extends Handle {}
-  class Immediate extends Handle {}
+  const closeHandle = Handle.prototype.close;
+  class Timeout extends Handle {
+    [Symbol.dispose]() { clear(this); }
+  }
+  class Immediate extends Handle {
+    [Symbol.dispose]() { clear(this, true); }
+  }
+  Object.defineProperty(Timeout.prototype, Symbol.dispose, {enumerable: true});
+  Object.defineProperty(Immediate.prototype, Symbol.dispose, {enumerable: true});
   Object.defineProperty(Timeout, "name", {value: "Timeout"});
   Object.defineProperty(Immediate, "name", {value: "Immediate"});
 
@@ -267,14 +273,15 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
 
   function clear(value: unknown, immediate = false) {
     if (immediate) {
-      if (value instanceof Immediate) value.close();
+      if (value instanceof Immediate) apply(closeHandle, value, []);
       return;
     }
-    if (value instanceof Timeout) value.close();
+    if (value instanceof Timeout) apply(closeHandle, value, []);
     else if (typeof value === "number" || typeof value === "string") {
       const id = +value;
       if (typeof value === "string" && String(id) !== value) return;
-      knownTimersById.get(id)?.deref()?.close();
+      const handle = knownTimersById.get(id)?.deref();
+      if (handle) apply(closeHandle, handle, []);
     }
   }
 
