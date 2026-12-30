@@ -1,5 +1,9 @@
 //! Shared bounded codec state. The caller owns stream lifetimes and scheduling.
 mod brotli_stream;
+#[cfg(not(target_os = "wasi"))]
+mod zstd_stream;
+#[cfg(not(target_os = "wasi"))]
+pub(crate) use zstd_stream::Zstd;
 #[cfg(target_os = "wasi")]
 mod web;
 #[cfg(target_os = "wasi")]
