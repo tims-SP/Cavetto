@@ -109,31 +109,75 @@ def duration_stats(intervals):
         return round(ordered[math.ceil(len(ordered)*q)-1],1) if ordered else 0
     return dict(p50=pct(.5),p95=pct(.95),longest=pct(1))
 
-def call_stats(calls,model=None,*,codex_only=False,observe=None):
-    ev=[]; intervals=[];slots=set()
-    outcomes=Counter()
-    usage=Counter()
-    measured=missing=0
-    for begin,end,slot,outcome,tag,tokens in calls:
-        if model is not None and tag!=model:continue
-        if codex_only and tokens is None:continue
+class _CallStats:
+    """One scope in the shared sweep of completed local calls."""
+    def __init__(self):
+        self.intervals=[]
+        self.slots=set()
+        self.outcomes=Counter()
+        self.usage=Counter()
+        self.measured=self.missing=0
+        self.first=self.last=None
+        self.active=self.peak=0
+        self.busy=self.area=self.peak_time=0
+
+    def record(self,slot,outcome,tokens,duration):
         if tokens:
-            usage.update(tokens)
-            measured+=1
-        elif tokens is not None:missing+=1
-        # The historical duration floor applies to timing, never to known token usage.
-        if end<begin+.20:continue
-        ev.extend([(begin,1),(end,-1)])
-        intervals.append(end-begin)
-        if observe is not None:observe((begin,end-begin))
-        outcomes[outcome]+=1
-        slots.add(slot)
-    peak=active=0
-    for t,d in sorted(ev):
-        active+=d;peak=max(peak,active)
-    if measured:usage['total_tokens']=usage['input_tokens']+usage['output_tokens']
-    return dict(peak=peak,calls=len(intervals),**duration_stats(intervals),slots=len(slots),outcomes=dict(outcomes),
-                codex_tokens=dict(measured=measured,missing=missing,totals=dict(usage) if measured else None))
+            self.usage.update(tokens)
+            self.measured+=1
+        elif tokens is not None:self.missing+=1
+        if duration is not None:
+            self.intervals.append(duration)
+            self.outcomes[outcome]+=1
+            self.slots.add(slot)
+
+    def edge(self,t,delta):
+        # Charge [last,t) at its old occupancy. At equal times all ends
+        # precede starts, so a handoff cannot inflate the peak.
+        if self.first is None:self.first=t
+        if self.active:
+            elapsed=t-self.last
+            self.busy+=elapsed
+            self.area+=elapsed*self.active
+            if self.active==self.peak:self.peak_time+=elapsed
+        self.last=t
+        self.active+=delta
+        if self.active>self.peak:
+            self.peak=self.active
+            self.peak_time=0
+
+    def result(self):
+        if self.measured:self.usage['total_tokens']=self.usage['input_tokens']+self.usage['output_tokens']
+        window=self.last-self.first if self.first is not None else None
+        return dict(peak=self.peak,calls=len(self.intervals),**duration_stats(self.intervals),
+                    slots=len(self.slots),outcomes=dict(self.outcomes),window_seconds=window,
+                    busy_seconds=self.busy if window else None,mean_active=self.area/window if window else None,
+                    peak_seconds=self.peak_time if window else None,
+                    codex_tokens=dict(measured=self.measured,missing=self.missing,
+                                      totals=dict(self.usage) if self.measured else None))
+
+
+def _call_stats(calls,models,*,codex_only=False,observe=None):
+    stats=[_CallStats() for _ in models]
+    events=[]
+    for begin,end,slot,outcome,tag,tokens in calls:
+        if codex_only and tokens is None:continue
+        targets=tuple(i for i,model in enumerate(models) if model is None or tag==model)
+        if not targets:continue
+        # The timing floor does not apply to known token usage.
+        duration=end-begin if end>begin and end>=begin+.20 else None
+        for i in targets:stats[i].record(slot,outcome,tokens,duration)
+        if duration is None:continue
+        events.extend(((begin,1,targets),(end,-1,targets)))
+        if observe is not None:observe((begin,duration))
+    events.sort()
+    for t,delta,targets in events:
+        for i in targets:stats[i].edge(t,delta)
+    return tuple(item.result() for item in stats)
+
+
+def call_stats(calls,model=None,*,codex_only=False,observe=None):
+    return _call_stats(calls,(model,),codex_only=codex_only,observe=observe)[0]
 
 # Classify the registered job, never a model label, task name or suggested action.
 LEASE_ROLES={
@@ -520,19 +564,20 @@ def report(db=DB,run=None,*,include_catalog=True):
         total=dict(Counter(x['state'] for x in tasks))
         busy=[dict(r) for r in c.execute("SELECT resource,id FROM writer ORDER BY resource")]
         first=c.execute("SELECT min(at) FROM event WHERE id LIKE 'flowintake-%'").fetchone()[0]
-    # Both peaks use the same completed intervals, even as the usage log grows.
-    calls=list(recorded_calls(I/'usage.jsonl',first or 0,now))
+    # Both populations share one read and one chronological sweep.
+    calls=recorded_calls(I/'usage.jsonl',first or 0,now)
+    all_timing,model_timing=_call_stats(calls,(None,provider.MODEL))
     window=WINDOW.status()
     window['probing']=bool(window.pop('probe',None))
     window.update(name=provider.PROVIDER,model=provider.MODEL,leases=remote,
-                  timing=call_stats(calls,provider.MODEL))
+                  timing=model_timing)
     # The service does not expose a per-request concurrency counter. Completed
     # command intervals and SQLite leases are deliberately separate metrics.
     result=dict(now=now,base=BASE,revision=git(N,'rev-parse','HEAD'),limit=target,base_limit=LIMIT,adaptive_max=ADAPTIVE_MAX,active=sum(active_by_role.values()),
                 active_by_role=active_by_role,expired=expired,
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
                 declarations=declarations,unstarted_proposals=proposals,
-                unstarted_development=development,ordinary=ordinary,timing=call_stats(calls))
+                unstarted_development=development,ordinary=ordinary,timing=all_timing)
     if run:result['selected_run']=run
     result['dispatch']=admission_log.summary(result)
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
