@@ -43,6 +43,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
   const schedules = new Map<number, (early?: boolean) => Generator<void>>();
   const deadlines = new TimerDeadlines();
   const firing = new Map<number, Handle>();
+  const executing = new WeakSet<InstanceType<ResourceClass>>();
   class Handle {
     readonly #id = allocate();
     #schedule = this.#id;
@@ -139,12 +140,17 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
         this.#remove();
         if (!this.#immediate) firing.set(this.#id, this);
       }
+      const outermost = resource !== undefined && !executing.has(resource);
+      if (outermost) executing.add(resource);
       try {
         if (resource) resource.runInAsyncScope(this.#callback, this, ...this.#args);
         else apply(this.#callback, this, this.#args);
       } finally {
         firing.delete(this.#id);
-        if (!this.#repeat) resource?.emitDestroy();
+        if (outermost) {
+          executing.delete(resource);
+          if (this.#resource !== resource) resource.emitDestroy();
+        }
         if (!this.#repeat && !this.#immediate && !this.#closed && !schedules.has(this.#schedule) && typeof this._repeat === "number" && this._repeat > 0) {
           this.#duration = coerceDelay(this._repeat);
           this.#delay = Math.trunc(this.#duration);
@@ -186,7 +192,7 @@ export function createTimers(rpc: Control, allocate: () => number, ordered = fal
       if (schedules.has(this.#schedule)) {
         this.#remove();
         rpc("clear", this.#schedule);
-        resource?.emitDestroy();
+        if (resource && !executing.has(resource)) resource.emitDestroy();
       }
     }
 
