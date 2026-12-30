@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md. All file operations use the scoped fs adapter.
 import {posix as path} from "node:path";
-import {Minimatch} from "minimatch";
+import {GLOBSTAR, Minimatch} from "minimatch";
 import type {Dirent, Stats} from "node:fs";
 
 import {received} from "./argument-errors.ts";
@@ -120,7 +120,16 @@ function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Genera
         if (match===undefined && rule.match(candidate)) {
           match=opt.withFileTypes?entry:candidate;
         }
-        if (entry.isDirectory() && rule.match(candidate,true)) descend=true;
+        if (!descend && entry.isDirectory()) {
+          const parts=candidate.split("/");
+          descend=rule.set.some(branch=>{
+            let end=branch.length;
+            while (end>0 && branch[end-1]==="") end--;
+            if (end===0) return false;
+            if (branch[end-1]!==GLOBSTAR) end--;
+            return end>0 && rule.matchOne(parts,branch.slice(0,end),true);
+          });
+        }
       }
       if (descend && !entry.isSymbolicLink()) todo.push(relative);
       if (match!==undefined) yield {match};
