@@ -71,6 +71,10 @@ export function enqueueBroadcast(id:number,message:unknown) {
   s.inbox.push({message});
   schedule();
 }
+// A closed BroadcastChannel has already dropped its MessagePort handle.
+export function isOpenBroadcastChannel(value:unknown):value is BroadcastChannel {
+  return states.get(value as BroadcastChannel)?.active === true;
+}
 export function receiveBroadcast(channel:BroadcastChannel) { return state(channel).inbox.shift(); }
 // Property handlers keep their position when reassigned and do not consume
 // an independent addEventListener registration of the same callback.

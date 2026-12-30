@@ -4,7 +4,7 @@ import {cloneForPort,registerPortCodec} from "./blob-storage.ts";
 import {DomError} from "./dom-exception.ts";
 import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
-import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
+import {type BroadcastChannel,isOpenBroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 import {
   bindPortEvents,CustomEvent,Event,EventTarget,receivedMessage,setMessageHandler,type MessageEvent,
 } from "./message-events.ts";
@@ -95,7 +95,6 @@ class Port extends EventTarget {
       peers.set(peer,this);
     }
   }
-  get [Symbol.toStringTag]() { return "MessagePort"; }
   on(type:string,listener:(value:unknown)=>void) {
     this.#events.add(type,listener,false);
     return this;
@@ -223,8 +222,9 @@ class Port extends EventTarget {
   unref() { unreference(this); }
   hasRef() { return references.has(this); }
   close(callback?: () => void) {
-    if (closing.has(this) || !queues.has(this)) return;
+    if (!queues.has(this)) return;
     if (typeof callback === "function") this.once("close", callback);
+    if (closing.has(this)) return;
     connections.get(this)?.close();
     connections.delete(this);
     const peer = peers.get(this);
@@ -280,10 +280,11 @@ export const MessageChannel=new Proxy(Channel,{apply(){
 for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageChannel"]] as const) {
   Object.defineProperty(ctor,"name",{value:name,configurable:true});
   Object.defineProperty(ctor.prototype,"constructor",{value:ctor,configurable:true,writable:true});
+  Object.defineProperty(ctor.prototype,Symbol.toStringTag,{value:name,configurable:true});
 }
 export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
-  if(port instanceof BroadcastChannel) return receiveBroadcast(port);
-  if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
+  if (isOpenBroadcastChannel(port)) return receiveBroadcast(port);
+  if (!isPort(port)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
   // Already dispatched entries precede any packets still in the native FIFO.
   const entry = queues.get(port)?.shift() ?? connections.get(port)?.receive?.();
   finishIfDrained(port);
