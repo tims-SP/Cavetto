@@ -14,6 +14,7 @@ function charWidth(codePoint: number, char: string): number {
   if (codePoint >= 0x2E80 && codePoint <= 0xA4CF) return 2;
   if (codePoint >= 0xAC00 && codePoint <= 0xD7A3) return 2;
   if (codePoint >= 0xF900 && codePoint <= 0xFAFF) return 2;
+  if (codePoint >= 0xFE10 && codePoint <= 0xFE19) return 2;
   if (codePoint >= 0xFE30 && codePoint <= 0xFE6F) return 2;
   if (codePoint >= 0xFF00 && codePoint <= 0xFF60) return 2;
   if (codePoint >= 0xFFE0 && codePoint <= 0xFFE6) return 2;
