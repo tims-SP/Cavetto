@@ -223,6 +223,64 @@ fn selecting_an_interrupted_save_rechecks_content_without_confirming_authorship(
 }
 
 #[test]
+fn activity_update_does_not_consume_a_replaced_selection() -> Result<(), String> {
+    let profile = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(profile.path().join("vm"), WAIT)?;
+    let mut app = Workspace::start_with_spaces(
+        &mut runtime,
+        dashboard_sources(),
+        StorageSpaces::unified(profile.path()),
+    )?;
+    let files = app.apps[&FILES].subject.clone();
+    let board = app.apps[&BOARD].subject.clone();
+    let home = app.core.home_root().to_owned();
+    let index = app.core.data_dir(&files)?.join("activity-save.json");
+    let lock = fs::File::create(home.join(".save.lock")).unwrap();
+    lock.lock().unwrap();
+    app.open_section(crate::workspace::Section::Activity)?;
+    let follow = |app: &mut Workspace, data: Vec<u8>| -> Result<TaskId, String> {
+        let lease = app.core.hold_app_storage(&board, ())?;
+        let (id, _) = queue_save(
+            &mut app.core,
+            &board,
+            &files,
+            lease,
+            &home,
+            Folder::Documents,
+            data,
+        )?;
+        let row = app.core.tasks().snapshot(&files, &id)?;
+        assert!(!row.is_terminal());
+        app.follow_activity_task(&id.as_str()[..8], row.revision)?;
+        Ok(id)
+    };
+    let prior = follow(&mut app, ARTICLE.to_vec())?;
+    let checkpoint = fs::read(&index).unwrap();
+    let current = follow(&mut app, changed_article())?;
+    // Restore a valid, unread cursor before either worker publishes.
+    fs::write(&index, &checkpoint).unwrap();
+    drop(lock);
+    for id in [&prior, &current] {
+        app.core.tasks().watch(&files, id)?.wait(WAIT)?;
+    }
+
+    let state = app.workspace_state(&runtime);
+    assert_eq!(
+        state["activityWatch"],
+        json!({"selected":null,"updated":false,"error":true})
+    );
+    assert_eq!(fs::read(&index).unwrap(), checkpoint);
+    // A new visit may adopt the saved choice, exactly once.
+    app.open_section(crate::workspace::Section::Activity)?;
+    let state = app.workspace_state(&runtime);
+    assert_eq!(state["activityWatch"]["selected"], &prior.as_str()[..8]);
+    assert_eq!(state["activityWatch"]["updated"], true);
+    assert_eq!(app.take_activity_completion()?, None);
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
 fn closing_board_keeps_only_the_admitted_task_and_never_reuses_its_lease() -> Result<(), String> {
     let profile = tempfile::tempdir().unwrap();
     let spaces = StorageSpaces::unified(profile.path());
