@@ -209,6 +209,40 @@ fn stale_secondary_down_cannot_add_or_clear_current_press_origins() {
 }
 
 #[test]
+fn stationary_release_rechecks_a_rectangular_clip_after_resize() {
+    for clip in [
+        json!(["attr", 4, "clip", true]),
+        json!(["attr", 4, "overflow", "hidden"]),
+    ] {
+        let (mut rt, sink) = runtime();
+        change(
+            &mut rt,
+            &[
+                json!(["create", 4, "element", "panel", ""]),
+                json!(["attr", 4, "width", 100]),
+                json!(["attr", 4, "height", 32]),
+                clip,
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 3, null]),
+            ],
+        );
+        let (x, y) = rt.find(&node_key(1, 3)).unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(0.);
+        change(&mut rt, &[json!(["attr", 4, "width", 24])]);
+        rt.pointer_up(x, y);
+        rt.frame(0.);
+        assert!(sink.0.lock().is_empty());
+        rt.pointer_down(12., y);
+        rt.pointer_up(12., y);
+        rt.frame(0.);
+        let events = sink.0.lock();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "click");
+    }
+}
+
+#[test]
 fn context_pointer_respects_a_translated_rounded_clip_but_keyboard_keeps_its_anchor() {
     let (mut rt, sink) = runtime();
     let (x, y) = rounded_menu(&mut rt);

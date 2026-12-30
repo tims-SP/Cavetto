@@ -182,9 +182,11 @@ fn clip_masks(
         let placement = clip_placement(node, kind, &layout);
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
-        let corners = if has_clip
-            && (layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true))
-        {
+        // A stationary held press can survive an ancestor shrinking.
+        // Recheck the current bounds even when all radii are zero.
+        let clips_bounds =
+            layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true);
+        let corners = if clips_bounds {
             visual
                 .corner_radii
                 .unwrap_or([visual.radius.unwrap_or_default(); 4])
@@ -192,7 +194,7 @@ fn clip_masks(
             [0.; 4]
         };
         let rect = motion_clip(placement, visual.clip_rect);
-        (rect.is_some() || corners.iter().any(|r| *r > 0.)).then_some((node.id, corners, rect))
+        (rect.is_some() || clips_bounds).then_some((node.id, corners, rect))
     })
 }
 
