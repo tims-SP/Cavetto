@@ -104,21 +104,22 @@ export class Dir<T extends DirentLike> {
   }
   #fill(batch:Batch) {
     const end=Math.min(batch.items.length,batch.cursor+2*this.#batchSize);
+    if(end===batch.cursor) return false;
     this.processReadResult(batch.path,batch.items.slice(batch.cursor,end));
     batch.cursor=end;
-    return end<batch.items.length;
+    return true;
   }
   #next() {
     const entries=this.#entries;
     if(!entries) throw closed();
-    if(this.#cursor===entries.length) {
-      entries.length=this.#cursor=0;
-      const child=this.#queue.shift();
-      if(child) {
-        if(this.#fill(child)) this.#queue.push(child);
-      } else if(this.#root.cursor<this.#root.items.length) this.#fill(this.#root);
+    if(this.#cursor===entries.length) entries.length=this.#cursor=0;
+    while(this.#queue.length) {
+      const child=this.#queue.shift()!;
+      if(this.#fill(child)) this.#queue.push(child);
+      if(this.#cursor<entries.length) break;
     }
-    if(!entries.length) return null;
+    if(this.#cursor===entries.length&&this.#root.cursor<this.#root.items.length) this.#fill(this.#root);
+    if(this.#cursor===entries.length) return null;
     const entry=entries[this.#cursor++]!;
     if(this.#recursive&&entry.isDirectory()) this.readSyncRecursive(entry);
     return entry;
@@ -135,7 +136,11 @@ export class Dir<T extends DirentLike> {
   }
   closeSync() {this.#checkSync(); this.#release();}
   close(callback?:Callback<void>) {
-    return this.#enqueue(()=>{this.#release();},callback);
+    if (callback !== undefined && typeof callback !== "function") throw invalidType("callback","function",callback);
+    if (!this.#entries || this.#pending) return this.#enqueue(()=>{this.#release();},callback);
+    this.#release();
+    if (callback === undefined) return Promise.resolve();
+    Promise.resolve().then(()=>callback(null));
   }
   [Symbol.dispose]() {if (this.#entries) this.closeSync();}
   async [Symbol.asyncDispose]() {if (this.#entries) await this.close();}
@@ -143,7 +148,7 @@ export class Dir<T extends DirentLike> {
     try {
       for (let next = await this.read(); next != null; next = await this.read()) yield next;
     } finally {
-      if (this.#entries) await this.close();
+      await this.close();
     }
   }
 }
