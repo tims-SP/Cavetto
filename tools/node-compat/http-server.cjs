@@ -61,7 +61,8 @@ module.exports=function install(http){
      // and the final chunk in one poll, as for a corked Node response.
      b.rpc('http_end',this.id,res._trailers);
      res.flushHeaders();
-     this.writable=false;
+     // The terminating chunk belongs to this response, not the connection.
+     if(this._connection===undefined)this.writable=false;
     }else if(line===''){
      res.flushHeaders();
     }else{
@@ -185,6 +186,8 @@ module.exports=function install(http){
   if(!server.emit('request',req,res)){res.statusCode=404;res.end()}
  }
  const responseServers=new WeakMap();
+ const responseConnections=new WeakMap();
+ const connectionWatch=new WeakMap();
  const removedConnections=new WeakSet();
  class ServerResponse extends OutgoingMessage{
   removeHeader(name){
@@ -392,6 +395,21 @@ module.exports=function install(http){
    cb(this._id===undefined&&this.socket?.errored===e?null:e);
   }
   _complete(ok){
+   const connection=responseConnections.get(this);
+   if(connection){
+    responseConnections.delete(this);
+    // A later pipelined request may already own the same transport.
+    if(connection.id===this._id&&(!connection._httpMessage||connection._httpMessage===this)){
+     connection.id=null;
+     connection._httpMessage=null;
+     connection._chunk=connection._remaining=connection._delimiter=undefined;
+     if(!connection.destroyed){
+      connection.setTimeout(0);
+      connection._betweenRequests=true;
+      if(!ok)connection.destroy();
+     }
+    }
+   }
    if(!this.req.complete&&!this.req.destroyed)this.req.destroy();
    this._nativeClosed=true;const pending=[...this._pending.values()];this._pending.clear();
    // A truly incomplete response is a transport close, not an unhandled
@@ -399,7 +417,7 @@ module.exports=function install(http){
    // writes), and let Writable emit its single close after destruction.
    if((pending.length||!ok&&!this.finished)&&!this.destroyed)this.destroy();
    for(const cb of pending)cb(fail('ECONNRESET','response ended before write completion'));
-   if(!this.socket.destroyed){this.socket.destroyed=true;this.socket.readable=this.socket.writable=false;this.socket.emit('close',!ok)}
+   if(!connection&&!this.socket.destroyed){this.socket.destroyed=true;this.socket.readable=this.socket.writable=false;this.socket.emit('close',!ok)}
    if(!this.destroyed&&this.writableFinished)this.destroy()
   }
  }
@@ -589,22 +607,31 @@ module.exports=function install(http){
     this.close(err=>err?reject(err):resolve());
    });
   }
-  _watchTimeout(req,res){
-   // Reuse the socket's one-shot inactivity timer. A short setTimeout()
-   // must not wait for the server's periodic connection scan.
-   const socket=req.socket;
-   if(socket instanceof RequestSocket)socket.server=this;
+  _watchTimeout(req,res,socket=req.socket){
+   // Native HTTP/1 sockets outlive their individual requests. Injected
+   // Duplex streams retain their single request until the socket closes.
+   const native=socket instanceof RequestSocket;
+   if(native)socket.server=this;
    const onTimeout=()=>{
-    const incoming=!req.complete&&req.emit('timeout',socket);
-    const outgoing=res.socket===socket&&res.emit('timeout',socket);
+    const current=native?socket._httpMessage:res;
+    const input=native?current?.req:req;
+    const incoming=input&&!input.complete&&input.emit('timeout',socket);
+    const outgoing=current?.socket===socket&&current.emit('timeout',socket);
     if(!this.emit('timeout',socket)&&!incoming&&!outgoing)socket.destroy();
    };
-   socket.prependListener('timeout',onTimeout);
-   socket.once('close',()=>{
+   const release=()=>{
+    if(native){
+     connectionWatch.delete(socket);
+     this._connections.delete(socket);
+     socket.setTimeout(0);
+    }
     socket.removeListener('timeout',onTimeout);
-    if(socket instanceof RequestSocket)socket.setTimeout(0);
-   });
-   if(socket instanceof RequestSocket||this.timeout)socket.setTimeout(socket.timeout??this.timeout);
+    socket.removeListener('close',release);
+   };
+   if(native)connectionWatch.set(socket,release);
+   socket.prependListener('timeout',onTimeout);
+   socket.once('close',release);
+   if(native||this.timeout)socket.setTimeout(socket.timeout??this.timeout);
   }
   // An application may hand an already accepted Duplex to the HTTP
   // server. Native listeners always go through Hyper. This bounded parser
@@ -733,6 +760,8 @@ module.exports=function install(http){
     socket._connection=key;
     this._incoming.set(key,socket);
     this.#requestsPerConnection.set(key,0);
+    this._connections.add(socket);
+    this._watchTimeout(null,null,socket);
    }
    this.emit('connection',socket);
    if(this._http2)this._session(key,socket);
@@ -741,6 +770,7 @@ module.exports=function install(http){
    this.#requestsPerConnection.delete(key);
    const socket=this._incoming.get(key);
    this._incoming.delete(key);
+   if(socket)connectionWatch.get(socket)?.();
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
   }
   _closed(){
@@ -766,7 +796,17 @@ module.exports=function install(http){
     b.rpc('http_abort',id);return;
    }
    const req=new (this.options.IncomingMessage||IncomingMessage)();
-   this._incoming.delete(m.connection);
+   if(m.upgrade&&incoming){
+    // The upgrade stream now owns the transport. Retire the HTTP facade
+    // without ending or aborting the transferred connection.
+    this._incoming.delete(m.connection);
+    connectionWatch.get(incoming)?.();
+    incoming._connection=undefined;
+    incoming.id=null;
+    incoming._httpMessage=null;
+    incoming.readable=incoming.writable=false;
+    incoming.destroyed=true;
+   }
    req.socket=m.upgrade?new UpgradeSocket(id,m):incoming||new RequestSocket(id,m);
    req.socket.id=id;
    if(!this._http2)req.socket._connection=m.connection;
@@ -784,10 +824,19 @@ module.exports=function install(http){
      const limit=m.headerDeadlineMs;
      responseServers.set(res,{server:this,limit:Number.isFinite(limit)&&limit>0?limit:2147483647});
     }
-    this._watchTimeout(req,res);
+    if(incoming){
+     responseConnections.set(res,socket);
+     if(socket._betweenRequests){
+      socket._betweenRequests=false;
+      if(!socket.timeout)socket.setTimeout(this.timeout);
+     }
+     socket._touch();
+    }else this._watchTimeout(req,res);
    }
-   this._connections.add(socket);
-   socket.once('close',()=>this._connections.delete(socket));
+   if(!incoming){
+    this._connections.add(socket);
+    socket.once('close',()=>this._connections.delete(socket));
+   }
    if(m.streaming){
     req._read=()=>{if(!req.complete&&!b.rpc('http_read',id))req.destroy()};
     req.once('close',()=>{if(!req.complete)b.rpc('http_abort',id)});
