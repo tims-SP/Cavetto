@@ -1029,7 +1029,12 @@ class Server extends EventEmitter{
   process.nextTick(callback,null,this._connections.size);
   return this;
  }
- address(){return this._address}
+ address(){
+  const address=this._address;
+  if(address===null||typeof address==='string')return address;
+  // The host can still be draining this listener's TLS handshakes.
+  return this.#generation.closing?null:{...address};
+ }
  close(cb){
   const generation=this.#generation;
   const running=this._id!==null&&!generation.closing;
