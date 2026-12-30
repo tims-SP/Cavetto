@@ -37,33 +37,44 @@ function moduleFile(fs:FS, target:string):string|undefined {
   const files=target.endsWith(".json")||target.endsWith(".node")?[target]:[target+".json",target+".node"];
   for(const file of files)if(isFile(fs,file))return fs.realpathSync(file);
 }
-function packageEntry(fs:FS, dir:string):string|undefined {
-  const manifest=posix.join(dir,"package.json");
-  if(isFile(fs,manifest)){
-    const data=readManifest(fs,manifest);
-    const main=data.main;
-    if(typeof main==="string" && main.length>0){
-      const target=posix.resolve(dir,main);
-      if(target!==dir && (target+"/").startsWith(dir+"/")){
-        if(mainEntry(target))return target;
-        const found=moduleFile(fs,target);
-        if(found)return found;
-        if(isDirectory(fs,target)){
-          const nested=moduleFile(fs,posix.join(target,"index"));
-          if(nested)return nested;
-        }
-      }
+function packageEntry(fs: FS, dir: string, request: string): string | undefined {
+  const manifest = posix.join(dir, "package.json");
+  const main = isFile(fs, manifest) ? readManifest(fs, manifest).main : undefined;
+  const index = posix.join(dir, "index");
+  if (typeof main !== "string" || !main) return moduleFile(fs, index);
+
+  const target = posix.resolve(dir, main);
+  if (target !== dir && target.startsWith(dir === "/" ? "/" : dir + "/")) {
+    if (mainEntry(target)) return target;
+    const found = moduleFile(fs, target);
+    if (found) return found;
+    if (isDirectory(fs, target)) {
+      const nested = moduleFile(fs, posix.join(target, "index"));
+      if (nested) return nested;
     }
   }
-  return moduleFile(fs,posix.join(dir,"index"));
+
+  // An explicit main owns this lookup. A broken package must not silently
+  // resolve to another installation farther up the caller's search path.
+  const fallback = moduleFile(fs, index);
+  if (!fallback) {
+    const message = `Cannot find module '${target}'. Please verify that the package.json has a valid "main" entry`;
+    throw Object.assign(new Error(message),
+      {code: "MODULE_NOT_FOUND", path: manifest, requestPath: request});
+  }
+  if (target !== dir) {
+    process.emitWarning("Invalid 'main' field in '" + manifest + "' of '" + main +
+      "'. Please either fix that or report it to the module author", "DeprecationWarning", "DEP0128");
+  }
+  return fallback;
 }
-function resolvePath(fs: FS, path: string, directoryOnly: boolean): string | undefined {
+function resolvePath(fs: FS, path: string, request: string, directoryOnly: boolean): string | undefined {
   if (!directoryOnly) {
     if (mainEntry(path)) return path;
     const found = moduleFile(fs, path);
     if (found) return found;
   }
-  if (isDirectory(fs, path)) return packageEntry(fs, path);
+  if (isDirectory(fs, path)) return packageEntry(fs, path, request);
 }
 // Both package maps terminate at an exact private JSON file. No extension
 // probing, main entry, native addon or second package search is permitted.
@@ -119,7 +130,7 @@ export function findModuleFile(
       }
     }
     const path=posix.resolve(base,id);
-    const found = resolvePath(fs, path, directoryOnly);
+    const found = resolvePath(fs, path, id, directoryOnly);
     if(found)return found;
   }
 }
