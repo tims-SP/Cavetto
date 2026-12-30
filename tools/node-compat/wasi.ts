@@ -5,8 +5,9 @@ import {rpc, taskSync} from "./bridge.cjs";
 import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
-  directoryEntries, directoryMetadata, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
-  syncDirectory, uint64, validTimeFlags, type Directory, type Rights,
+  directoryEntries, directoryMetadata, directoryRights, directoryStat, directoryTimes,
+  fileRights, pathNames, pathOperations, syncDirectory, uint64, validTimeFlags, writeStat,
+  type Directory, type Rights,
 } from "./wasi-path.ts";
 
 type Options = {
@@ -242,6 +243,8 @@ export class WASI {
     }
     function setTimes(fd:number,at:unknown,mt:unknown,flags:number):number {
       if (!validTimeFlags(flags) || !uint64(at) || !uint64(mt)) return INVAL;
+      const dir = dirs.get(fd);
+      if (dir) return directoryTimes(dir,at,mt,flags);
       return withFile(fd,file=>{
         const current = fs.fstatSync(file,{bigint:true});
         const now = BigInt(Date.now()) * 1000000n;

@@ -543,6 +543,12 @@ impl Authority {
                 #[cfg(target_os = "linux")]
                 "fs.wasi.open" => wasi::open(&self.files, dir, &p, args),
                 #[cfg(target_os = "linux")]
+                "fs.wasi.subdirTimes" => {
+                    let entry = dir.open(".").map_err(ioerr)?;
+                    let request = wasi::times(args, &entry.metadata().map_err(ioerr)?)?;
+                    edit_metadata(&entry, "fs.fd.utimes", &request)
+                }
+                #[cfg(target_os = "linux")]
                 "fs.wasi.sync" => {
                     // Reopen "." on the verified directory. A capability
                     // handle may itself be O_PATH and unsuitable for fsync.

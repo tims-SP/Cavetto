@@ -136,6 +136,15 @@ pub(super) fn bind(app: &Dir, name: &str, args: &Value) -> Result<Bound, String>
             }
         }
         "symlink" => ("fs.symlink", json!([path, relative(&args[5])?])),
+        "times" if Path::new(path) == Path::new(".") => {
+            // A preopen is an authority boundary, including when opened
+            // again as ".". Only a verified child may change its own times.
+            if args[1] == root["dev"] && args[2] == root["ino"] {
+                return Err("ENOTSUP: cannot change WASI root metadata".into());
+            }
+            args[8].as_bool().ok_or("EINVAL: WASI lookup flags")?;
+            ("fs.wasi.subdirTimes", json!([path, args[5], args[6], args[7]]))
+        }
         "times" => {
             let target = lookup(&dir, path, &args[8])?;
             let op = if args[8].as_bool() == Some(true) {

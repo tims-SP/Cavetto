@@ -81,6 +81,11 @@ export function writeStat(view: DataView, out: number, stat: BigIntStats) {
   return 0;
 }
 
+export function directoryTimes(dir: Directory, access: bigint, modified: bigint, flags: number, name=".", follow=true) {
+  taskSync("fs.wasi.times",[...target(dir,name),access.toString(),modified.toString(),flags,follow]);
+  return 0;
+}
+
 export function directoryMetadata(dir: Directory, name=".", follow=true) {
   return taskSync("fs.wasi.stat",[...target(dir,name),follow]);
 }
@@ -188,8 +193,7 @@ export function pathOperations(
       case "path_filestat_set_times": {
         const access = args[4], modified = args[5], flags = at(6);
         if (!uint64(access) || !uint64(modified) || !validTimeFlags(flags)) return INVAL;
-        taskSync("fs.wasi.times",[...target(dir,name),access.toString(),modified.toString(),flags,at(1) === 1]);
-        return 0;
+        return directoryTimes(dir,access,modified,flags,name,at(1) === 1);
       }
       case "path_symlink": {
         const destination = relative(view,at(0),at(1));
