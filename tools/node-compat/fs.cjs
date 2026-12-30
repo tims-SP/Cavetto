@@ -2,7 +2,7 @@
 const {Buffer}=require('buffer');
 const {Dir,dirOptions,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
-const encoding=o=>typeof o==='string'?o:o?.encoding;
+const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
 const {received}=require('./argument-errors.ts');
 function rawPath(p,label='path'){
   if(p instanceof URL)p=require('./url-helpers.ts').fileURLToPath(p);
@@ -28,7 +28,6 @@ function name(p,label='path'){
   const cwd=process.cwd();
   return cwd==='/'||p.startsWith('/')?p:cwd+'/'+p;
 }
-function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
 function wrap(start,cb,voidResult){
  if(typeof cb!=='function')throw Object.assign(TypeError('callback required'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -209,23 +208,7 @@ function operationError(error,op,path,other){
 const s=(op,p,...a)=>{p=name(p);try{return taskSync('fs.'+op,[p,...a])}catch(e){throw operationError(e,op,p,a[0])}};
 const a=async(op,p,...args)=>{p=name(p);try{return await taskAsync('fs.'+op,[p,...args])}catch(e){throw operationError(e,op,p,args[0])}};
 const abort=signal=>{if(signal?.aborted)throw Object.assign(Error('The operation was aborted'),{name:'AbortError',code:'ABORT_ERR'})};
-async function gather(data,o){
- const signal=o?.signal;abort(signal);
- if(typeof data==='string'||ArrayBuffer.isView(data))return toBytes(data,o);
- if(!data||!(data[Symbol.asyncIterator]||data[Symbol.iterator]))throw Object.assign(TypeError('invalid file data'),{code:'ERR_INVALID_ARG_TYPE'});
- const chunks=[];let length=0;
- for await(const chunk of data){
-   abort(signal);
-   const text=typeof chunk==='string';
-   if(!text&&!ArrayBuffer.isView(chunk))throw Object.assign(TypeError('invalid file chunk'),{code:'ERR_INVALID_ARG_TYPE'});
-   const b=toBytes(chunk,o);
-   length+=b.length;
-   if(length>8*1024*1024)throw Object.assign(Error('file budget'),{code:'EFBIG'});
-   // toBytes aliases views. Snapshot their exact bytes before the next yield can refill them.
-   chunks.push(text?b:Buffer.from(b));
- }
- abort(signal);return Buffer.concat(chunks,length);
-}
+const gather=(data,o)=>gatherBytes(data,o,abort);
 
 const {statfsCounters,ownership,permissions,timestamp,creationMode}=require('./fs-metadata.ts');
 function invalidMkdirType(value, expected, label) {

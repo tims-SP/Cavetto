@@ -30,4 +30,24 @@ function writeArgs(data,offset,length,position){
  return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }
 
-module.exports={MAX,fail,rangeError,pos,view,writeArgs};
+const encoding=o=>typeof o==='string'?o:o?.encoding;
+function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
+async function gatherBytes(data,o,abort){
+ const signal=o?.signal;abort(signal);
+ if(typeof data==='string'||ArrayBuffer.isView(data))return toBytes(data,o);
+ if(!data||!(data[Symbol.asyncIterator]||data[Symbol.iterator]))throw Object.assign(TypeError('invalid file data'),{code:'ERR_INVALID_ARG_TYPE'});
+ const chunks=[];let length=0;
+ for await(const chunk of data){
+   abort(signal);
+   const text=typeof chunk==='string';
+   if(!text&&!ArrayBuffer.isView(chunk))throw Object.assign(TypeError('invalid file chunk'),{code:'ERR_INVALID_ARG_TYPE'});
+   const b=toBytes(chunk,o);
+   length+=b.length;
+   if(length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
+   // toBytes aliases views. Snapshot their exact bytes before the next yield can refill them.
+   chunks.push(text?b:Buffer.from(b));
+ }
+ abort(signal);return Buffer.concat(chunks,length);
+}
+
+module.exports={MAX,fail,rangeError,pos,view,writeArgs,encoding,toBytes,gatherBytes};

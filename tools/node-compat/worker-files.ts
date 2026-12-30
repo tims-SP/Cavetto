@@ -2,12 +2,15 @@
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { Readable } from "node:stream";
-import { writeArgs } from "./fs-write-args.cjs";
-import { fileChunk, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
+import { MAX, fail, gatherBytes, toBytes, writeArgs } from "./fs-write-args.cjs";
+import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
 export function setupFiles(send:typeof transmit) { transmit=send; }
 
 type FileEncoding = BufferEncoding | "buffer";
+type FileOptions = BufferEncoding | { encoding?: BufferEncoding | null; signal?: AbortSignal; flush?: boolean };
+type FileChunk = string | NodeJS.ArrayBufferView;
+type FileData = FileChunk | Iterable<FileChunk> | AsyncIterable<FileChunk>;
 type PendingEntry = { resolve: (reply: FileReply) => void; reject: (error: Error) => void };
 type CreateReadStreamOptions = {
   encoding?: FileEncoding;
@@ -21,6 +24,7 @@ type CreateReadStreamOptions = {
 
 const pending = new Map<number, PendingEntry>();
 let nextRequestId = 1;
+let activeOperations = 0;
 
 function makeError(code: string, message?: string): Error {
   const error = new Error(message ?? code) as Error & { code?: string };
@@ -56,12 +60,44 @@ function send(ticket: FileTicket, operation: FileOperation): Promise<FileReply> 
   });
 }
 
+function checkAborted(signal?:AbortSignal) {
+  if (signal?.aborted) throw Object.assign(makeError("ABORT_ERR","The operation was aborted"),
+    {name:"AbortError",cause:signal.reason});
+}
+
+function fileOptions(options: FileOptions) {
+  const encoding = typeof options === "string" ? options : options?.encoding;
+  const signal = typeof options === "string" ? undefined : options?.signal;
+  if (encoding != null && !Buffer.isEncoding(encoding)) {
+    throw fail(`Unknown encoding: ${encoding}`,"ERR_INVALID_ARG_VALUE");
+  }
+  if (signal !== undefined && typeof signal?.aborted !== "boolean") throw fail("Invalid AbortSignal");
+  return {encoding,signal};
+}
+
+async function readChunk(ticket:FileTicket, length:number, position:number|null) {
+  const reply = await send(ticket,{op:"read",length:Math.min(length,fileChunk),position});
+  return Buffer.from(reply.data ?? "", "base64");
+}
+
 async function writeChunk(ticket: FileTicket, bytes: Buffer, position: number | null) {
   const chunk = bytes.subarray(0, fileChunk);
+  const length = chunk.length;
   const {bytesWritten} = await send(ticket, {op:"write", data:chunk.toString("base64"), position});
   if (bytesWritten === undefined || !Number.isSafeInteger(bytesWritten) || bytesWritten < 0 ||
-      bytesWritten > chunk.length) throw makeError("EIO");
+      bytesWritten > length) throw makeError("EIO");
   return bytesWritten;
+}
+
+async function writeAll(ticket:FileTicket, bytes:Buffer, position:number|null, signal?:AbortSignal) {
+  let written = 0;
+  do {
+    checkAborted(signal);
+    const count = await writeChunk(ticket,bytes.subarray(written),position === null ? null : position + written);
+    checkAborted(signal);
+    if (count === 0 && written < bytes.length) throw makeError("EIO","File write made no progress");
+    written += count;
+  } while (written < bytes.length);
 }
 
 type Lease = {ticket:FileTicket; busy:number; streams:number; finishClose?:()=>void};
@@ -88,9 +124,15 @@ class FileHandle extends EventEmitter {
   async #run<T>(operation:(ticket:FileTicket)=>Promise<T>):Promise<T> {
     const lease=leases.get(this);
     if (!lease) throw makeError("EBADF", "EBADF: file descriptor is closed");
+    // Reserve before snapshotting a potentially large multi-frame input.
+    if (activeOperations >= fileInflight) throw makeError("EAGAIN");
+    activeOperations++;
     lease.busy++;
     try { return await operation(lease.ticket); }
-    finally { if (--lease.busy === 0) lease.finishClose?.(); }
+    finally {
+      activeOperations--;
+      if (--lease.busy === 0) lease.finishClose?.();
+    }
   }
 
   write<T extends string | NodeJS.ArrayBufferView>(data:T, offset?:unknown, length?:unknown, position?:unknown) {
@@ -119,47 +161,51 @@ class FileHandle extends EventEmitter {
     }
     return this.#run(async ticket => {
       if (length === 0) return {bytesRead:0,buffer};
-      const reply = await send(ticket,{op:"read",length:Math.min(length,fileChunk),position:position===-1?null:position});
-      const chunk = Buffer.from(reply.data ?? "", "base64");
+      const chunk = await readChunk(ticket,length,position===-1?null:position);
       const bytesRead = Math.min(chunk.length, length);
       new Uint8Array(buffer.buffer,buffer.byteOffset+offset,bytesRead).set(chunk.subarray(0,bytesRead));
       return { bytesRead, buffer };
     });
   }
 
-  async readFile(
-    options: BufferEncoding | { encoding?: BufferEncoding | null; signal?: AbortSignal } = {},
-  ): Promise<Buffer | string> {
-    const encoding = typeof options === "string" ? options : options.encoding;
-    const signal = typeof options === "string" ? undefined : options.signal;
-    if (encoding != null && !Buffer.isEncoding(encoding)) {
-      throw Object.assign(new TypeError(`Unknown encoding: ${encoding}`),{code:"ERR_INVALID_ARG_VALUE"});
-    }
-    const checkAborted = () => {
-      if (signal?.aborted) {
-        const error = new Error("The operation was aborted") as Error & { code?: string; cause?: unknown };
-        error.name = "AbortError";
-        error.code = "ABORT_ERR";
-        error.cause = signal.reason;
-        throw error;
+  readFile(options:FileOptions = {}): Promise<Buffer | string> {
+    return this.#run(async ticket => {
+      const {encoding,signal} = fileOptions(options);
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for (;;) {
+        checkAborted(signal);
+        const chunk = await readChunk(ticket,fileChunk,null);
+        checkAborted(signal);
+        if (!chunk.length) break;
+        total += chunk.length;
+        if (total > MAX) throw makeError("EFBIG", "EFBIG: file too large");
+        chunks.push(chunk);
       }
-    };
-    const limit = 8 * 1024 * 1024;
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for (;;) {
-      checkAborted();
-      const buffer=Buffer.allocUnsafe(fileChunk);
-      const {bytesRead}=await this.read(buffer,0,fileChunk,null);
-      checkAborted();
-      if (bytesRead === 0) break;
-      total += bytesRead;
-      if (total > limit) throw makeError("EFBIG", "EFBIG: file too large");
-      chunks.push(buffer.subarray(0, bytesRead));
-    }
-    const data = Buffer.concat(chunks, total);
-    return encoding != null ? data.toString(encoding) : data;
+      const data = Buffer.concat(chunks, total);
+      return encoding != null ? data.toString(encoding) : data;
+    });
   }
+
+  writeFile(data:FileData, options:FileOptions = {}) {
+    return this.#run(async ticket => {
+      const config = fileOptions(options);
+      const flush = typeof options === "string" ? undefined : options?.flush;
+      if (flush != null && typeof flush !== "boolean") throw fail("Invalid options.flush");
+      checkAborted(config.signal);
+      // Validate the whole byte budget before the first write. Keep a fixed
+      // snapshot while later frames wait for earlier acknowledgements.
+      const view = ArrayBuffer.isView(data);
+      const bytes = view || typeof data === "string" ? toBytes(data,config)
+        : await gatherBytes(data,config,checkAborted);
+      if (bytes.length > MAX) throw makeError("EFBIG","EFBIG: file too large");
+      await writeAll(ticket,view ? Buffer.from(bytes) : bytes,null,config.signal);
+    });
+  }
+
+  // Descriptor mode, append flag and cursor remain those of the original open.
+  appendFile(data:FileData, options:FileOptions = {}) { return this.writeFile(data,options); }
+
   createReadStream(options:CreateReadStreamOptions={}) {
     return createReadStream(null,{...options,fd:this});
   }

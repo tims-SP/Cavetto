@@ -1,11 +1,10 @@
 // Spec: docs/specs/node-compat.md
 import type {FileHandle} from "node:fs/promises";
 import {Buffer} from "node:buffer";
-import {fileChunk,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
+import {fileChunk,fileInflight,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
 
 type FileOwner={held:Map<number,FileHandle>; active:number};
 const owners=new Map<number,FileOwner>();
-const maxInflight=8;
 
 export function attachFile(thread:number,id:number,handle:FileHandle) {
   const owner=owners.get(thread) ?? {held:new Map<number,FileHandle>(),active:0};
@@ -44,7 +43,7 @@ export class FileHub {
     };
     const handle=owner?.held.get(frame.id);
     if(!owner || !handle) return send({error:"EBADF"});
-    if(owner.active>=maxInflight && frame.op!=="close") return send({error:"EAGAIN"});
+    if(owner.active>=fileInflight && frame.op!=="close") return send({error:"EAGAIN"});
     owner.active++;
     try {
       if(frame.op==="close") {

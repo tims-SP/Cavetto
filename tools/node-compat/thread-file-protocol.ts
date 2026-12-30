@@ -8,3 +8,4 @@ export type FileOperation =
 export type FileRequest={kind:"file";id:number;request:number} & FileOperation;
 export type FileReply={kind:"file";request:number;data?:string;bytesWritten?:number;error?:string};
 export const fileChunk=24*1024;
+export const fileInflight=8;
