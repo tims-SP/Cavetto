@@ -24,8 +24,11 @@ function parseArgs(config = {}) {
   // Expose synthetic negations only on lookup. Keep the provider's
   // validation order, original option receivers and short-flag selection.
   const negativeErrors = new Map();
+  // The underlying parser ends with Object.entries(options). Retain that
+  // enumeration so a default getter can even remove its own option.
+  const entries = new Map();
   const expanded = new Proxy(Object.create(null), {
-    ownKeys() { return Reflect.ownKeys(options); },
+    ownKeys() { entries.clear(); return Reflect.ownKeys(options); },
     getOwnPropertyDescriptor(_, key) {
       const descriptor = Object.getOwnPropertyDescriptor(options, key);
       if (descriptor) return {configurable:true, enumerable:descriptor.enumerable};
@@ -37,7 +40,11 @@ function parseArgs(config = {}) {
       return {configurable:true, enumerable:false};
     },
     get(_, key) {
-      if (own(options, key)) return options[key];
+      if (own(options, key)) {
+        const entry = options[key];
+        entries.set(key, entry);
+        return entry;
+      }
       return {type:"boolean"};
     },
   });
@@ -53,8 +60,13 @@ function parseArgs(config = {}) {
     }
     throw error;
   }
-  if (!result.tokens.some(token => token.kind === "option" &&
-      token.value === undefined && token.name.startsWith("no-"))) {
+  const affected = new Set();
+  for (const token of result.tokens) {
+    if (token.kind !== "option" || token.value !== undefined || !token.name.startsWith("no-")) continue;
+    affected.add(token.name);
+    affected.add(token.name.slice(3));
+  }
+  if (affected.size === 0) {
     if (!tokens) delete result.tokens;
     return result;
   }
@@ -63,6 +75,10 @@ function parseArgs(config = {}) {
     if (token.kind !== "option") continue;
     let name = token.name;
     if (name === "__proto__") continue;
+    if (!affected.has(name)) {
+      if (own(result.values, name)) values[name] = result.values[name];
+      continue;
+    }
     let value = token.value ?? true;
     if (token.value === undefined && name.startsWith("no-")) {
       name = token.name = name.slice(3);
@@ -72,9 +88,13 @@ function parseArgs(config = {}) {
     if (option != null && get(option, "multiple")) (values[name] ??= []).push(value);
     else values[name] = value;
   }
-  for (const [name, option] of Object.entries(options)) {
+  for (const [name, entry] of entries) {
     if (name === "__proto__" || own(values, name)) continue;
-    const fallback = get(option, "default");
+    if (!affected.has(name)) {
+      if (own(result.values, name)) values[name] = result.values[name];
+      continue;
+    }
+    const fallback = entry == null ? undefined : get(entry, "default");
     if (fallback !== undefined) values[name] = fallback;
   }
   result.values = values;
