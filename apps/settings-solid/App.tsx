@@ -214,7 +214,7 @@ export default function App() {
             {`status:${saveState()} retries:${retryCount()}`}
           </Badge>
         </row>
-        <ButtonGroup id="header-actions">
+        <ButtonGroup id="header-actions" name="Appearance and profile">
           <Button
             id="theme-toggle-btn"
             theme={theme()}
