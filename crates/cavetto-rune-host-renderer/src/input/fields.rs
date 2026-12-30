@@ -300,8 +300,6 @@ pub(crate) fn measure_field(view: &RuneView, node: &SceneNode, style: TextStyle)
         // long document to a surrounding scroll container.
         rune::col()
             .min_w(0.)
-            .min_h(0.)
-            .shrink()
             .scroll(rune::ScrollSpec::default())
             .child(document(editor))
     } else {

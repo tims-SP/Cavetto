@@ -528,8 +528,14 @@ fn element(
         let key = rounded_clip::viewport_key(view.generation, id);
         let mut editor = rounded_clip::editor(frame, el, key, &layout, visual.clip_rect);
         if needs_measure {
-            // Keep the editable subtree first on every frame.
-            editor = editor.child(input::measure_field(view, node, font.style()));
+            // Only the snapshot inside a field's own constrained window
+            // should shrink to the viewport. In a measuring panel it must
+            // keep the same flex defaults as the live textarea among peers.
+            let mut measure = input::measure_field(view, node, font.style());
+            if category == NodeCategory::Textarea {
+                measure = measure.min_h(0.).shrink();
+            }
+            editor = editor.child(measure);
         }
         return Some(editor);
     }
