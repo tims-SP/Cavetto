@@ -3,7 +3,7 @@
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream, type ReadableOptions} from "node:stream";
 import {channel} from "./diagnostics.ts";
-import {SessionControl, sessionLimits, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
+import {constants, SessionControl, sessionLimits, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import type {PingCallback} from "./http2-ping.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
@@ -248,10 +248,12 @@ export class Http2ServerRequest extends Readable {
     this.#rawHeaders=rawHeaders;
     requests.set(stream,this);
     const timeout=()=>this.emit("timeout");
-    const trailers=(headers:Fields,raw?:string[])=>{
+    const trailers=(headers:Fields,_flags:number,raw?:string[])=>{
       Object.assign(this.trailers,headers);
       if(raw) this.rawTrailers.push(...raw);
-      else for (const [key,value] of Object.entries(headers)) this.rawTrailers.push(key,String(value));
+      else for (const [key,value] of Object.entries(headers)) {
+        for(const item of Array.isArray(value) ? value : [value]) this.rawTrailers.push(key,String(item));
+      }
     };
     const end=()=>{ if(!this.destroyed) this.push(null); };
     const aborted=()=>{
@@ -625,7 +627,9 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.session[kTimeout]?.refresh();
   }
   stream.id=meta.streamId;
-  stream.endAfterHeaders=meta.endAfterHeaders;
+  // A local PUSH_PROMISE has no incoming request header block. The host
+  // creates its reply with the parent metadata, including the parent's EOF.
+  stream.endAfterHeaders=!meta.pushed && meta.endAfterHeaders;
   stream.session=sessionFor(this,meta.connection,input.socket);
   activity();
   input.on("data",(chunk:Buffer)=>{
@@ -634,9 +638,10 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   });
   input.once("end",()=>{
     activity();
-    if(input.rawTrailers.length) {
+    if(!meta.pushed && input.rawTrailers.length) {
       const names=(input as IncomingMessage & {_sensitiveTrailers?:string[]})._sensitiveTrailers;
-      stream.emit("trailers",receivedFields(Object.assign(Object.create(null),input.trailers),names),input.rawTrailers);
+      const fields=receivedFields(Object.assign(Object.create(null),input.trailers),names);
+      stream.emit("trailers",fields,constants.NGHTTP2_FLAG_END_HEADERS | constants.NGHTTP2_FLAG_END_STREAM,input.rawTrailers);
     }
     stream.push(null);
     if(!stream.readableLength) stream.read(0);
@@ -781,8 +786,12 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     process.nextTick(meta.pushed,null,res);
     return;
   }
-  const handled=stream.session.emit("stream",stream,headers,0,raw);
-  if((this.emit("stream",stream,headers,0,raw) || handled) && !this.listenerCount("request")) return;
+  // The host exposes complete header blocks and records END_STREAM on
+  // the original HEADERS frame, including ordinary and extended CONNECT.
+  const flags=constants.NGHTTP2_FLAG_END_HEADERS |
+    (meta.endAfterHeaders ? constants.NGHTTP2_FLAG_END_STREAM : constants.NGHTTP2_FLAG_NONE);
+  const handled=stream.session.emit("stream",stream,headers,flags,raw);
+  if((this.emit("stream",stream,headers,flags,raw) || handled) && !this.listenerCount("request")) return;
   const req=new Http2ServerRequest(stream,headers,{},raw);
   const res=new Http2ServerResponse(stream);
   if(meta.method==="CONNECT") {
