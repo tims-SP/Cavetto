@@ -23,7 +23,7 @@ function stamp() {
 
 // node-fetch 2 starts each redirect synchronously inside its response
 // listener. A nested *public* fetch enters a fresh scope instead.
-function within<T>(trace: Trace, call: () => T): T {
+function within<T>(trace: Trace | undefined, call: () => T): T {
   const previous = current;
   current = trace;
   try { return call(); }
@@ -37,7 +37,12 @@ export function observe(fetch: Function & {default: Function}, performance: Perf
     apply(target, receiver, args) {
       const startTime = stamp();
       const call = () => apply(target, receiver, args);
-      return startTime === undefined ? call() : within({info:{startTime}}, call);
+      if (startTime === undefined) return within(undefined, call);
+      // Optional URL, size and phase fields must never come from application
+      // properties on Object.prototype or invoke setters during HTTP dispatch.
+      const info = {__proto__: null, startTime};
+      const trace = {__proto__: null, info};
+      return within(trace, call);
     },
   });
   fetch.default = measured;
@@ -113,8 +118,10 @@ class Exchange {
   }
 
   header(key: string, value: string) {
-    if (key === "content-type") this.#contentType = value;
-    if (key === "content-encoding") this.#encoding = value;
+    if (key === "content-type" && !this.#contentType) this.#contentType = value;
+    if (key === "content-encoding") {
+      this.#encoding = this.#encoding ? this.#encoding + ", " + value : value;
+    }
   }
 
   headersReceived(status: number) {
@@ -133,9 +140,10 @@ class Exchange {
     delete trace.current;
     const name = trace.name;
     const status = this.#status;
+    if (!name || status === undefined) return;
     const endTime = stamp();
-    if (!name || status === undefined || endTime === undefined) return;
-    const info: TimingInfo = {...trace.info, endTime};
+    if (endTime === undefined) return;
+    const info = {__proto__: null, ...trace.info, endTime};
     if (bytes !== undefined) {
       info.encodedBodySize = bytes;
       if (!this.#encoding || apply(lower, this.#encoding, []) === "identity") info.decodedBodySize = bytes;
