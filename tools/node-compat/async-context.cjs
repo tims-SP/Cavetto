@@ -99,23 +99,42 @@ function executionAsyncResource() { return snapshot().get(currentResource) ?? ro
 function executionAsyncId() { return snapshot().get(currentResource)?.asyncId() ?? 1; }
 function triggerAsyncId() { return snapshot().get(currentResource)?.triggerAsyncId() ?? 0; }
 
+const destroyRegistry = new FinalizationRegistry(id => emit("destroy", id));
+function hasDestroyHook() {
+  for (const hook of hooks) {
+    if (hookCallbacks.get(hook).destroy !== undefined) return true;
+  }
+  return false;
+}
+
 class AsyncResource {
-  #scope = new Map(snapshot());
-  #id = next++;
+  #scope;
+  #id;
   #trigger;
   #destroyed = false;
-  constructor(type, options = {}) {
+  constructor(type, options = Object.create(null)) {
     if (typeof type !== "string") throw invalid("type must be a string");
-    this.#trigger = typeof options === "number" ? options : options.triggerAsyncId ?? executionAsyncId();
+    let requireManualDestroy = false;
+    if (typeof options === "number") {
+      this.#trigger = options;
+    } else {
+      this.#trigger = options.triggerAsyncId === undefined ? executionAsyncId() : options.triggerAsyncId;
+      requireManualDestroy = !!options.requireManualDestroy;
+    }
     if (!Number.isSafeInteger(this.#trigger) || this.#trigger < -1) {
       throw Object.assign(new RangeError("invalid triggerAsyncId"), {code: "ERR_INVALID_ASYNC_ID"});
     }
+    this.#scope = new Map(snapshot());
+    this.#id = next++;
     this.#scope.set(currentResource, this);
     if (hasInitHook()) {
       if (type === "") {
         throw Object.assign(new TypeError("type must not be empty"), {code: "ERR_ASYNC_TYPE"});
       }
       emit("init", this.#id, type, this.#trigger, this);
+    }
+    if (!requireManualDestroy && !this.#destroyed && hasDestroyHook()) {
+      destroyRegistry.register(this, this.#id, this);
     }
   }
   static bind(fn, type, receiver) {
@@ -140,10 +159,10 @@ class AsyncResource {
     }, undefined, []);
   }
   emitDestroy() {
-    if (!this.#destroyed) {
-      this.#destroyed = true;
-      emit("destroy", this.#id);
-    }
+    if (this.#destroyed) return this;
+    this.#destroyed = true;
+    destroyRegistry.unregister(this);
+    emit("destroy", this.#id);
     return this;
   }
   asyncId() { return this.#id; }
