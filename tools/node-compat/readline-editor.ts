@@ -1,4 +1,18 @@
 // Spec: docs/specs/node-compat.md
+export const editKey = Symbol("editKey");
+export function completionPrefix(hits: string[]): string {
+  let prefix: string | undefined;
+  for (const hit of hits) {
+    if (!hit) continue;
+    if (prefix === undefined) { prefix = hit; continue; }
+    let i = 0;
+    while (i < prefix.length && prefix[i] === hit[i]) i++;
+    prefix = prefix.slice(0, i);
+    if (!prefix) break;
+  }
+  return prefix ?? "";
+}
+
 export class TerminalEditor {
   line = "";
   #cursor = 0;

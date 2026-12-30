@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {inspect, promisify} from "node:util";
 import {received} from "./argument-errors.ts";
-import {TerminalEditor} from "./readline-editor.ts";
+import {TerminalEditor, completionPrefix, editKey} from "./readline-editor.ts";
 import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
 import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
@@ -13,7 +13,7 @@ import {columns, displayPosition} from "./readline-display.ts";
 type CompleterResult = [string[], string];
 type Completer = (line: string, callback: (error: Error | null, result?: CompleterResult) => void) => void | CompleterResult | Promise<CompleterResult>;
 
-type EditKey = Parameters<TerminalEditor["edit"]>[0];
+export type EditKey = Parameters<TerminalEditor["edit"]>[0];
 type Options = LineHistoryOptions & {
   tabSize?: number;
   input: NodeJS.ReadableStream;
@@ -147,7 +147,7 @@ class LineReader extends EventEmitter {
     input.setRawMode?.(mode);
   };
 
-  #handleKey(key: EditKey): boolean {
+  protected [editKey](key: EditKey, repeatTab = true): boolean {
     const {name} = key;
     const previousTab = this.#lastWasTab;
     this.#lastWasTab = name === "tab";
@@ -160,7 +160,7 @@ class LineReader extends EventEmitter {
     }
     if (name === "enter" || name === "return") return false;
     if (name === "tab" && !ctrl && !key.meta && this.completer && this.isCompletionEnabled) {
-      this.#complete(previousTab);
+      this.#complete(repeatTab && previousTab);
       return true;
     }
     if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
@@ -205,7 +205,7 @@ class LineReader extends EventEmitter {
 
   #keypress = (text: string | undefined, key?: EditKey) => {
     if (!key) this.#lastWasTab = false;
-    if (!this.#dumb && key && this.#handleKey(key)) return;
+    if (!this.#dumb && key && this[editKey](key)) return;
     if (text) this.#data(text, true);
   };
 
@@ -340,15 +340,7 @@ class LineReader extends EventEmitter {
       if (!result) return;
       const [hits, complete] = result;
       if (!hits?.length) return;
-      let prefix: string | undefined;
-      for (const hit of hits) {
-        if (!hit) continue;
-        if (prefix === undefined) { prefix = hit; continue; }
-        let i = 0;
-        while (i < prefix.length && prefix[i] === hit[i]) i++;
-        prefix = prefix.slice(0, i);
-      }
-      if (!this.#applyCompletion(prefix ?? "", complete) && previousTab) {
+      if (!this.#applyCompletion(completionPrefix(hits), complete) && previousTab) {
         this.#editor.record();
         this.#writeCompletions(hits);
       }
@@ -460,7 +452,7 @@ class LineReader extends EventEmitter {
     this.resume();
     if (this.terminal) {
       if (!key) this.#lastWasTab = false;
-      if (key && this.#handleKey(key)) return;
+      if (key && this[editKey](key)) return;
       if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r", true);
       this.#prefix = undefined;
     }

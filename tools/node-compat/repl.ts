@@ -1,7 +1,8 @@
 // Spec: docs/specs/node-compat.md
 import {EventEmitter} from "node:events";
 import {inspect} from "node:util";
-import {Interface} from "./readline.ts";
+import {Interface, type EditKey} from "./readline.ts";
+import {completionPrefix, editKey} from "./readline-editor.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 declare const __cavettoNodeSyntax: (source: string) => boolean;
@@ -43,7 +44,20 @@ type Options = {
   terminal?: boolean; eval?: Evaluate; writer?: typeof writer; ignoreUndefined?: boolean;
   useGlobal?: boolean; useColors?: boolean; replMode?: symbol; historySize?: number;
   breakEvalOnSigint?: boolean;
+  completer?: (line: string, callback: Completion) => void | [string[], string];
 };
+
+// Follow inherited data properties without reading an accessor or skipping
+// an own accessor that masks a prototype member.
+function member(object: unknown, name: string): unknown {
+  const seen = new Set<unknown>();
+  while (object != null && !seen.has(object)) {
+    seen.add(object);
+    const descriptor = Object.getOwnPropertyDescriptor(object, name);
+    if (descriptor) return Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+    object = Object.getPrototypeOf(object);
+  }
+}
 
 export class REPLServer extends Interface {
   readonly _domain = new EventEmitter();
@@ -85,7 +99,13 @@ export class REPLServer extends Interface {
         {code:"ERR_INVALID_ARG_TYPE"});
     }
     const tty = "isTTY" in output && !!output.isTTY;
-    super({input, output, terminal: opts.terminal ?? tty, prompt:opts.prompt ?? "> "});
+    const complete = opts.completer;
+    super({input, output, terminal: opts.terminal ?? tty, prompt: opts.prompt ?? "> ",
+      completer: typeof complete === "function" && complete.length !== 2
+        ? (line, callback) => callback(null, Reflect.apply(complete, undefined, [line]))
+        : complete ?? ((line, callback) =>
+          this.#complete(line, this.editorMode ? this.completeOnEditorMode(callback) : callback))
+    });
     this.useGlobal = opts.useGlobal ?? false;
     this.useColors = opts.useColors ?? (this.terminal && tty);
     this.ignoreUndefined = opts.ignoreUndefined ?? false;
@@ -226,15 +246,14 @@ export class REPLServer extends Interface {
     if (this.#buffer) this.output?.write("... ");
     else this.prompt();
   }
-  override write(data: string | Buffer | null, key?: {name: string; ctrl?: boolean}) {
-    if (key?.name === "tab" && this.terminal) {
-      this.completer(this.line, (error,result) => {
-        if (error || !result) return;
-        const [items,token] = result;
-        if (items.length === 1 && items[0]?.startsWith(token)) super.write(items[0].slice(token.length));
-      });
-    } else if (key?.ctrl && key.name === "d") this.endInput();
-    else if (data !== null) super.write(data);
+  protected override [editKey](key: EditKey): boolean {
+    if (this.editorMode) {
+      if (key.ctrl && !key.shift) {
+        if (key.name === "d") { this.endInput(); return true; }
+        if (key.name === "n" || key.name === "p") return true;
+      } else if (key.name === "up" || key.name === "down") return true;
+    }
+    return super[editKey](key, !this.editorMode);
   }
   protected override endInput() {
     if (!this.editorMode) return super.endInput();
@@ -250,15 +269,13 @@ export class REPLServer extends Interface {
       const [items, token = ""] = result;
       const matches = items.filter(Boolean);
       if (!token || !matches.length) return callback(null,[matches,token]);
-      let prefix = matches[0]!;
-      for (const match of matches) while (!match.startsWith(prefix)) prefix = prefix.slice(0,-1);
-      callback(null,[[prefix],token]);
+      callback(null, [[completionPrefix(matches)], token]);
     };
   }
-  override completer = (line: string, callback: Completion) => {
-    this.complete(line, this.editorMode ? this.completeOnEditorMode(callback) : callback);
-  };
-  complete(line:string, callback: Completion) {
+  complete(line: string, callback: Completion) {
+    this.completer?.(line, callback);
+  }
+  #complete(line: string, callback: Completion) {
     const token = /[.\w$]*$/.exec(line)?.[0] ?? "";
     const keys = new Set<string>();
     if (token.startsWith(".")) {
@@ -271,7 +288,7 @@ export class REPLServer extends Interface {
       for (const part of parts) {
         // Never invoke accessors during tab completion.
         if (target == null) break;
-        target = Object.getOwnPropertyDescriptor(target,part)?.value;
+        target = member(target, part);
       }
       if (!prefix) for (const name of Object.getOwnPropertyNames(globalThis)) keys.add(name);
       const seen = new Set<unknown>();
