@@ -191,3 +191,21 @@ fn older_delivery_cannot_rollback_or_resurrect_a_texture() {
     texture.present(frame(3, RED));
     assert_eq!(pixels.size(), (0, 0));
 }
+
+#[test]
+fn a_second_retirement_finishes_an_interrupted_clear() {
+    let texture = Texture {
+        pixels: Pixels::new(),
+        serial: Mutex::new(Some(0)),
+    };
+    texture.present(UiMediaFrame {
+        serial: 1,
+        width: 1,
+        height: 1,
+        rgba: BLUE.into(),
+    });
+    // A stream revoker stopped deliveries but has not cleared Pixels yet.
+    *texture.serial.lock() = None;
+    texture.retire();
+    assert_eq!(texture.pixels.size(), (0, 0));
+}

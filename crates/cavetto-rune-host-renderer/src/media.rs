@@ -23,7 +23,11 @@ impl UiMediaSink for Texture {
     }
 
     fn retire(&self) {
-        if self.serial.lock().take().is_some() {
+        // Wait for an in-flight delivery and stop further ones. A concurrent
+        // revoker may already have marked this texture but not yet erased it.
+        // Clear outside the serial lock: Pixels::set notifies subscribers.
+        *self.serial.lock() = None;
+        if self.pixels.size() != (0, 0) {
             self.pixels.set(0, 0, Vec::new());
         }
     }
@@ -58,6 +62,9 @@ impl Media {
             (Some(current), Some(next)) if current.binding.same_display(next) => return false,
             _ => {}
         }
+        // Subscribing can immediately replay the latest frame. Retire all
+        // retained copies of the outgoing plane before entering that callback.
+        drop(self.0.take());
         self.0 = binding.map(|binding| {
             let texture = Arc::new(Texture {
                 pixels: Pixels::new(),
