@@ -52,7 +52,7 @@ impl ClipTargets {
         let kind =
             cavetto_scene_mutation::contract::NodeCategory::from_node(&node.kind, &node.name);
         let (layout, _, _, _) = scene.parse_node_layout(node, &mut Vec::new());
-        super::renderer::supports_motion_clip(kind, layout.overflow)
+        super::renderer::supports_motion_clip(scene, node, kind, layout.overflow)
     }
 }
 

@@ -95,7 +95,8 @@ impl InputState {
             scene.input_path(id, id)
                 && (self.scene.same_button_binding(scene, id)
                     || self.scene.same_canvas_binding(scene, id)
-                    || self.scene.same_toggle_binding(scene, id))
+                    || self.scene.same_toggle_binding(scene, id)
+                    || self.scene.same_leaf_binding(scene, id))
                 && self
                     .scene
                     .node(id)
@@ -433,12 +434,23 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
     })
 }
 
+fn clickable_leaf(scene: &Scene, id: u64) -> bool {
+    scene.has_listener(id, "click")
+        && scene.node(id).is_some_and(|node| {
+            node.kind == "element"
+                && (category(node) == NodeCategory::Image
+                    || (category(node) == NodeCategory::Text
+                        && node.name.eq_ignore_ascii_case("label")))
+        })
+}
+
 pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
     let extra = match kind {
         NodeCategory::Button => "contextmenu",
         // The mask can disappear before release. A canvas must still pair
         // that release with a down accepted by the mask on its own frame.
         NodeCategory::CustomPaint => return view.scene.has_listener(id, "click"),
+        NodeCategory::Image | NodeCategory::Text => return clickable_leaf(&view.scene, id),
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
         NodeCategory::Container | NodeCategory::Row | NodeCategory::Column => {
             if !view.scene.has_listener(id, "click") {
@@ -472,10 +484,14 @@ pub(super) fn clipped_press(
 ) -> El {
     let generation = view.generation;
     let origin = view.scene.clone();
+    let return_label = return_focus::masked_return_label(view, id);
     el.on_any_press(move |view: &mut RuneView, button, p, tx| {
         tx.live_only();
         if view.generation != generation || !view.scene.same_snapshot(&origin) {
             return;
+        }
+        if return_label && overlay::current_dismissal(view, id) {
+            view.inputs.returning = return_focus::State::default();
         }
         let secondary = match button {
             rune::PointerButton::Primary if primary => false,

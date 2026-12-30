@@ -65,6 +65,17 @@ impl Scene {
         self.same_click_binding(other, id, NodeCategory::CustomPaint)
     }
 
+    /// Compare image or label click identity. The renderer checks leaf layout.
+    pub fn same_leaf_binding(&self, other: &Self, id: u64) -> bool {
+        let label = |scene: &Scene| {
+            scene.node(id).is_some_and(|node| {
+                node.kind == "element" && node.name.eq_ignore_ascii_case("label")
+            })
+        };
+        self.same_click_binding(other, id, NodeCategory::Image)
+            || (label(self) && label(other) && self.same_click_binding(other, id, NodeCategory::Text))
+    }
+
     fn same_click_binding(&self, other: &Self, id: u64, kind: NodeCategory) -> bool {
         let matches = |scene: &Scene| {
             scene.has_listener(id, "click")

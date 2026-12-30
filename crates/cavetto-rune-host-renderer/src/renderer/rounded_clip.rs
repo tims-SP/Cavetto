@@ -31,14 +31,16 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
 }
 
 pub(super) fn motion_clip(
+    scene: &cavetto_scene_mutation::Scene,
+    node: &cavetto_scene_mutation::SceneNode,
     kind: NodeCategory,
     overflow: Option<OverflowProp>,
     rect: Option<[f32; 4]>,
 ) -> Option<[f32; 4]> {
-    if !super::supports_motion_clip(kind, overflow) {
+    let bounds @ [_, _, w, h] = rect?;
+    if !super::supports_motion_clip(scene, node, kind, overflow) {
         return None;
     }
-    let bounds @ [_, _, w, h] = rect?;
     if w > 0. && h > 0. && bounds.iter().all(|v| v.is_finite() && v.abs() <= 65536.) {
         Some(bounds)
     } else {
@@ -73,8 +75,8 @@ fn clip_masks(
         let kind = NodeCategory::from_node(&node.kind, &node.name);
         let has_clip = node.attrs.contains_key("clip") || node.attrs.contains_key("overflow");
         if !has_clip
-            && (!super::supports_motion_clip(kind, None)
-                || !view.stream.has_clip_rect(&view.scene, node))
+            && (!view.stream.has_clip_rect(&view.scene, node)
+                || !super::supports_motion_clip(&view.scene, node, kind, None))
         {
             return None;
         }
@@ -90,7 +92,7 @@ fn clip_masks(
         } else {
             [0.; 4]
         };
-        let rect = motion_clip(kind, layout.overflow, visual.clip_rect);
+        let rect = motion_clip(&view.scene, node, kind, layout.overflow, visual.clip_rect);
         (rect.is_some() || corners.iter().any(|r| *r > 0.)).then_some((node.id, corners, rect))
     })
 }

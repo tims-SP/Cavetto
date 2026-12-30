@@ -69,6 +69,29 @@ fn scope(scene: &Scene, node: &SceneNode) -> bool {
         && scene.input_path(node.id, node.id)
 }
 
+fn return_button(scene: &Scene, node: &SceneNode) -> Option<u64> {
+    let [id] = node.children.as_slice() else {
+        return None;
+    };
+    let button = scene.node(*id)?;
+    (category(button) == NodeCategory::Button
+        && focusable(button)
+        && scene.has_listener(*id, "click")
+        && scene.input_path(*id, node.id))
+    .then_some(*id)
+}
+
+pub(super) fn masked_return_label(view: &RuneView, id: u64) -> bool {
+    view.scene.node(id).is_some_and(|node| {
+        category(node) == NodeCategory::Text
+            && super::clickable_leaf(&view.scene, id)
+            && single(&view.scene)
+            && mounted(&view.scene, id)
+            && parse_focus_props(&node.attrs).restore_focus == Some(true)
+            && return_button(&view.scene, node).is_some()
+    })
+}
+
 pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) -> El {
     if !single(&view.scene) {
         return el;
@@ -84,47 +107,42 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
             && view.scene.same_snapshot(&snapshot)
             && super::overlay::current_dismissal(view, id)
     };
-    if props.restore_focus == Some(true)
-        && mounted(&view.scene, node.id)
-        && node.children.len() == 1
-        // Rune has one passive press observer per element. A clipped
-        // command owns that slot and cannot act as a return wrapper too.
-        && !super::masked_command(view, node.id, category(node))
-    {
-        let id = node.children[0];
-        if view.scene.node(id).is_some_and(|button| {
-            category(button) == NodeCategory::Button
-                && focusable(button)
-                && view.scene.has_listener(id, "click")
-                && view.scene.input_path(id, node.id)
-        }) {
-            let pressed = current.clone();
-            el = el
-                .on_any_press(move |view: &mut RuneView, _, _, _| {
+    let wrapper =
+        props.restore_focus == Some(true) && mounted(&view.scene, id) && node.children.len() == 1;
+    let masked = wrapper && super::masked_command(view, id, category(node));
+    let button = wrapper.then(|| return_button(&view.scene, node)).flatten();
+    let return_label = masked && category(node) == NodeCategory::Text && button.is_some();
+    if wrapper && (!masked || return_label) {
+        if let Some(id) = button {
+            // A masked label shares the passive observer in clipped_press.
+            if !return_label {
+                let pressed = current.clone();
+                el = el.on_any_press(move |view: &mut RuneView, _, _, _| {
                     if pressed(view) {
                         view.inputs.returning = State::default();
                     }
-                })
-                .on_key_preview(move |view: &mut RuneView, event, _| {
-                    if !current(view) {
-                        return false;
-                    }
-                    let mods = event.mods;
-                    let activation = event.key == Key::Enter;
-                    if activation
-                        && !mods.shift
-                        && !mods.ctrl
-                        && !mods.alt
-                        && !mods.cmd
-                        && !mods.logo
-                        && view.inputs.focused == Some(id)
-                    {
-                        view.inputs.returning.activate(&view.scene, generation, id);
-                    } else {
-                        view.inputs.returning.cancel_pending();
-                    }
-                    false
                 });
+            }
+            el = el.on_key_preview(move |view: &mut RuneView, event, _| {
+                if !current(view) {
+                    return false;
+                }
+                let mods = event.mods;
+                let activation = event.key == Key::Enter;
+                if activation
+                    && !mods.shift
+                    && !mods.ctrl
+                    && !mods.alt
+                    && !mods.cmd
+                    && !mods.logo
+                    && view.inputs.focused == Some(id)
+                {
+                    view.inputs.returning.activate(&view.scene, generation, id);
+                } else {
+                    view.inputs.returning.cancel_pending();
+                }
+                false
+            });
         }
     } else if scope(&view.scene, node) {
         let closing = current.clone();
