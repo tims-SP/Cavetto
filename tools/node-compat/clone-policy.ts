@@ -43,9 +43,11 @@ export function checkGraph(
   }
   function property(item:object,key:string) {
     const d=descriptor(item,key);
-    if(d && hasOwn(d,"value")) enqueue(d.value);
+    if(!d || !hasOwn(d,"value")) return false;
+    enqueue(d.value);
+    return object(d.value);
   }
-  if(signals && hasTransferSignals()) prepareSignals(signals,enqueue);
+  let transfer=signals && hasTransferSignals() ? prepareSignals(signals,enqueue) : undefined;
   while(pending.length) {
     const item=pending.pop()!;
     if(seen.has(item)) continue;
@@ -54,8 +56,17 @@ export function checkGraph(
     requireTransfer(item,signals);
     // Error.cause is serialized even when non-enumerable, including on a
     // branded DOMException that otherwise stops the graph walk.
-    if(item instanceof Error) property(item,"cause");
+    const cause=item instanceof Error && property(item,"cause");
     if(visit?.(item) || ArrayBuffer.isView(item) || item instanceof ArrayBuffer) continue;
+    const aggregate=item instanceof AggregateError;
+    if(aggregate) property(item,"errors");
+    if(signals && (cause || aggregate)) {
+      // The engine follows native Error slots directly. Keep their graph in
+      // one representation to avoid duplicating aliases or invoking getters
+      // again through a second, projected copy.
+      transfer ??= prepareSignals(signals,enqueue);
+      transfer.nativeErrors=true;
+    }
     if(item instanceof Set) setForEach.call(item,enqueue);
     else if(item instanceof Map) mapForEach.call(item,(v:unknown,k:unknown)=>{
       enqueue(k);

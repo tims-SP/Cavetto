@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {AbortController,AbortSignal,resistantOption,type ResistantOptions} from "./abort.ts";
+import {projectHosts} from "./clone-projection.ts";
 import {DomError} from "./dom-exception.ts";
 
 const mapForEach = Map.prototype.forEach, mapGet = Map.prototype.get;
@@ -7,7 +8,7 @@ const mapSet = Map.prototype.set, mapClear = Map.prototype.clear;
 const setForEach = Set.prototype.forEach, setHas = Set.prototype.has;
 const setAdd = Set.prototype.add, setClear = Set.prototype.clear;
 const descriptor = Object.getOwnPropertyDescriptor, define = Object.defineProperty;
-const hasOwn = Object.hasOwn, ownKeys = Object.keys;
+const hasOwn = Object.hasOwn, ownKeys = Object.keys, remove = Reflect.deleteProperty;
 const aborted = descriptor(AbortSignal.prototype,"aborted")!.get!;
 const defer = globalThis.setImmediate;
 const transferable = new WeakSet<object>();
@@ -57,7 +58,7 @@ function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) 
 }
 
 type Signal = globalThis.AbortSignal;
-type Snapshot = {sources:Signal[]; reasons:({value:unknown} | null)[]};
+type Snapshot = {sources:Signal[]; reasons:({value:unknown} | null)[]; nativeErrors?:boolean};
 const prepared = new WeakMap<Set<Signal>,Snapshot>();
 
 // Reasons already present at transfer participate in the same clone graph.
@@ -75,10 +76,10 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
       // A message getter can abort its signal during serialization. Inspect
       // the real flag at the end of the same envelope, after the message,
       // so a reason pointing into that message reuses its clone.
-      define(snapshot.reasons,snapshot.reasons.length,{
-        enumerable:true,
+      const pending = {__proto__:null,enumerable:true,
         get:()=>aborted.call(source) ? {value:source.reason} : null,
-      });
+      };
+      define(snapshot.reasons,snapshot.reasons.length,pending);
     }
   });
   prepared.set(signals,snapshot);
@@ -90,26 +91,27 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
 export function cloneWithHosts<T>(
   clone:typeof structuredClone, value:T, signals:Set<Signal>, copies:Map<object,object>,
 ):T {
-  const {sources,reasons} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
+  const {sources,reasons,nativeErrors} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
   prepared.delete(signals);
   const hosts:object[] = [], targets:object[] = [];
-  const causes:{index:number; value:unknown}[] = [];
   mapForEach.call(copies,(copy:object,source:object)=>{
-    if (source instanceof Error) {
-      const d = descriptor(source,"cause");
-      if (d && hasOwn(d,"value")) causes.push({index:hosts.length,value:d.value});
-    }
     hosts.push(source);
     targets.push(copy);
   });
-  const packet = clone([value,sources,hosts,causes,reasons] as const);
+  const projection = nativeErrors ? undefined : projectHosts(hosts,sources);
+  const graph = {value,sources,hosts,reasons};
+  const {packet,missing,tag} = clone({
+    packet:projection ? projection.project(graph) as typeof graph : graph,
+    missing:projection?.missing,
+    tag:projection?.tag,
+  });
   const replacements = new Map<object,object>();
-  for (let i=0; i<hosts.length; i++) mapSet.call(replacements,packet[2][i]!,targets[i]!);
+  for (let i=0; i<hosts.length; i++) mapSet.call(replacements,packet.hosts[i]!,targets[i]!);
   const controllers:AbortController[] = [];
   for (let i=0; i<sources.length; i++) {
     const controller = transferableAbortController();
     controllers.push(controller);
-    mapSet.call(replacements,packet[1][i]!,controller.signal);
+    mapSet.call(replacements,packet.sources[i]!,controller.signal);
   }
 
   const seen = new Set<object>();
@@ -124,20 +126,30 @@ export function cloneWithHosts<T>(
     }
     return item;
   }
-  const root = replace(packet[0]);
-  for (let i=0; i<packet[3].length; i++) {
-    const {index,value:cause} = packet[3][i]!;
-    define(targets[index]!,"cause",{value:replace(cause),writable:true,configurable:true});
+  function replaceEntry(value:unknown) {
+    if (tag && value && typeof value === "object" && descriptor(value,"tag")?.value === tag) {
+      return replace(descriptor(value,"value")?.value);
+    }
+    return replace(value);
   }
-  for (let i=0; i<packet[4].length; i++) {
-    const record = packet[4][i];
+  const root = replace(packet.value);
+  for (let i=0; i<targets.length; i++) {
+    const target = targets[i]!;
+    if (!(target instanceof Error)) continue;
+    const cause = descriptor(packet.hosts[i]!,"cause");
+    if (cause && hasOwn(cause,"value") && (!missing || cause.value !== missing)) {
+      define(target,"cause",{value:replace(cause.value),writable:true,configurable:true});
+    }
+  }
+  for (let i=0; i<packet.reasons.length; i++) {
+    const record = packet.reasons[i];
     if (record) record.value = replace(record.value);
   }
   while (pending.length) {
     const obj = pending.pop()!;
     if (obj instanceof Map) {
       const entries:{key:unknown; value:unknown}[] = [];
-      mapForEach.call(obj,(v:unknown,k:unknown)=>entries.push({key:replace(k),value:replace(v)}));
+      mapForEach.call(obj,(v:unknown,k:unknown)=>entries.push({key:replaceEntry(k),value:replaceEntry(v)}));
       mapClear.call(obj);
       for (let i=0; i<entries.length; i++) {
         const entry = entries[i]!;
@@ -145,7 +157,7 @@ export function cloneWithHosts<T>(
       }
     } else if (obj instanceof Set) {
       const entries:unknown[] = [];
-      setForEach.call(obj,(item:unknown)=>entries.push(replace(item)));
+      setForEach.call(obj,(item:unknown)=>entries.push(replaceEntry(item)));
       setClear.call(obj);
       for (let i=0; i<entries.length; i++) setAdd.call(obj,entries[i]);
     } else {
@@ -153,11 +165,16 @@ export function cloneWithHosts<T>(
       if (obj instanceof Error) {
         const cause = descriptor(obj,"cause");
         if (cause && !cause.enumerable) keys.push("cause");
+        if (obj instanceof AggregateError && !descriptor(obj,"errors")?.enumerable) keys.push("errors");
       }
       for (let i=0; i<keys.length; i++) {
         const key = keys[i]!;
         const d = descriptor(obj,key);
         if (!d || !hasOwn(d,"value")) continue;
+        if (missing && d.value === missing) {
+          remove(obj,key);
+          continue;
+        }
         const next = replace(d.value);
         if (next !== d.value) define(obj,key,{value:next});
       }
@@ -166,7 +183,7 @@ export function cloneWithHosts<T>(
   // Serialization can fail. Subscribe only once the complete graph exists.
   for (let i=0; i<controllers.length; i++) {
     const controller = controllers[i]!;
-    const record = packet[4][i];
+    const record = packet.reasons[i];
     if (record) controller.abort(record.value);
     else follow(sources[i]!,new WeakRef(controller));
   }
