@@ -84,8 +84,9 @@ impl<'db> Cursor<'db> {
         let now = Instant::now();
         self.remaining = self.remaining.saturating_sub(now.duration_since(start));
         match outcome {
-            Poll::Ready(result) => result.map(|()| None),
-            Poll::Pending if now >= end => Err(InvalidQuery),
+            Poll::Ready(Err(error)) => Err(error),
+            _ if now >= end => Err(InvalidQuery),
+            Poll::Ready(Ok(())) => Ok(None),
             Poll::Pending => self.row.take().map(Some).ok_or(InvalidQuery),
         }
     }
