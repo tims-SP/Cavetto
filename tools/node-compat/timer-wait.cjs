@@ -62,6 +62,7 @@ function validateDelay(delay) {
 }
 
 const NativePromise = Promise;
+const promiseReject = NativePromise.reject.bind(NativePromise);
 const promiseThen = NativePromise.prototype.then;
 const apply = Reflect.apply;
 
@@ -108,4 +109,4 @@ function wait(schedule, delay, value, options = emptyOptions, immediate = false)
   });
 }
 
-module.exports = { emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait };
+module.exports = { NativePromise, promiseReject, emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait };

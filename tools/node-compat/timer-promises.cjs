@@ -1,6 +1,6 @@
 const timers = require("./timers.cjs");
 const { resistAbort } = require("./abort.ts");
-const { emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait } = require("./timer-wait.cjs");
+const { NativePromise, promiseReject, emptyOptions, withCodeString, abortError, validateDelay, validateOptions, wait } = require("./timer-wait.cjs");
 // Scheduler APIs are independently selectable in MockTimers. Holding their
 // real providers here avoids capturing a later per-test timer override.
 const scheduleTimeout = timers.setTimeout;
@@ -22,7 +22,7 @@ async function* setInterval(delay, value, options = emptyOptions) {
     if (!resume) return;
     const resolve = resume;
     resume = undefined;
-    resolve(aborted ? Promise.reject(abortError(signal)) : undefined);
+    resolve(aborted ? promiseReject(abortError(signal)) : undefined);
   };
   const interval = timers.setInterval(() => {
     pending += 1;
@@ -48,7 +48,7 @@ async function* setInterval(delay, value, options = emptyOptions) {
     if (signal) removeAbort = resistAbort(signal, abort);
     while (!signal?.aborted || pending) {
       if (!pending) {
-        await new Promise(resolve => { resume = resolve; });
+        await new NativePromise(resolve => { resume = resolve; });
       }
       while (pending > 0) {
         pending -= 1;

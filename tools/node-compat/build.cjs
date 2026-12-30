@@ -328,6 +328,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("./timer-wait.cjs");
       require("perf_hooks");
       require("./path-install.cjs");
       require("./web-stream-install.cjs");
