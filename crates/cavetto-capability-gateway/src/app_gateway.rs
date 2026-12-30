@@ -18,6 +18,7 @@ pub struct AppGateway {
     permissions: Arc<DynamicPermissionEngine>,
     backend: Arc<dyn CapabilityBackend>,
     network: crate::NetworkGateway,
+    create_review: bool,
     state: Mutex<State>,
 }
 
@@ -207,6 +208,13 @@ impl AppGateway {
                 "missing app generation",
             ));
         }
+        let create_review = declarations.iter().any(|id| id == crate::CAP_HTTP_CREATE_REVIEW);
+        if create_review && declarations.iter().any(|id| id == crate::CAP_NET_HTTP) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "host-reviewed transfers cannot declare ambient HTTP",
+            ));
+        }
         let lock = Self::lock_authority(root, installation)?;
         Self::bind_owner(root, installation, policy)?;
         let grants = root.join("grants.json");
@@ -220,13 +228,14 @@ impl AppGateway {
             Some(grants),
             Some(lock),
             credential_owner,
+            create_review,
         )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
+        Self::bind(storage, generation, None, None, None, false).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -243,6 +252,7 @@ impl AppGateway {
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
         credential_owner: Option<&str>,
+        create_review: bool,
     ) -> io::Result<Self> {
         if generation.trim().is_empty() {
             return Err(io::Error::new(
@@ -269,6 +279,7 @@ impl AppGateway {
                 .map_err(io::Error::other)?,
             permissions,
             backend,
+            create_review,
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
@@ -293,7 +304,10 @@ impl AppGateway {
         capability: &str,
     ) -> Result<MutexGuard<'_, State>, String> {
         let state = self.active(generation)?;
-        if state.os_denied.contains(capability) {
+        if state.os_denied.contains(capability)
+            || (self.create_review && capability == crate::CAP_NET_HTTP
+                && state.os_denied.contains(crate::CAP_HTTP_CREATE_REVIEW))
+        {
             return Err(format!("OS policy denies '{capability}'"));
         }
         Ok(state)
@@ -308,6 +322,9 @@ impl AppGateway {
         args: &Value,
     ) -> Result<Value, String> {
         let _state = self.admitted(generation, capability)?;
+        if capability == crate::CAP_HTTP_CREATE_REVIEW || (self.create_review && capability == crate::CAP_NET_HTTP) {
+            return Err("this HTTP operation requires native confirmation".into());
+        }
         // Only a trusted portal result may convey picker consent.
         if args.get("picked_path").is_some() {
             return Err("app cannot provide an OS picker result".into());
@@ -334,6 +351,9 @@ impl AppGateway {
         on_registered: impl FnOnce(Uuid) -> Result<(), String>,
     ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
+        if self.create_review {
+            return Err("this HTTP operation requires native confirmation".into());
+        }
         self.network
             .execute_guarded(&self.ctx, spec, admission, on_registered)
     }
@@ -556,6 +576,13 @@ impl AppGateway {
         capability: &str,
         os: bool,
     ) -> Result<(), String> {
+        // The declaration itself holds no grant. A withdrawal of the
+        // dedicated role must also retire all of its transport handles.
+        let capability = if self.create_review && capability == crate::CAP_HTTP_CREATE_REVIEW {
+            crate::CAP_NET_HTTP
+        } else {
+            capability
+        };
         let result = self
             .permissions
             .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")

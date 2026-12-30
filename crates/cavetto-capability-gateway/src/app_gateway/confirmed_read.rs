@@ -8,6 +8,8 @@ use std::{fmt, sync::Arc};
 use thiserror::Error;
 use uuid::Uuid;
 
+pub(crate) mod transfer;
+
 const MAX_HANDLES: usize = 256;
 const READ_TIMEOUT_MS: u64 = 10_000;
 const READ_MAX_BYTES: usize = 1024 * 1024;
@@ -248,7 +250,19 @@ impl AppGateway {
     ) -> Result<HttpReadReview, ConfirmedReadError> {
         // Validate the same wire path as a scoped request. Keep the original
         // query in the binding so a same-host substitution cannot reuse it.
-        let scope = read_scope(resource)?;
+        if self.create_review {
+            return Err(ConfirmedReadError::Denied);
+        }
+        self.bind_http_review(generation, resource, read_scope(resource)?, "confirmed-http-read")
+    }
+
+    fn bind_http_review(
+        self: &Arc<Self>,
+        generation: &str,
+        resource: &str,
+        scope: HttpScope,
+        kind: &str,
+    ) -> Result<HttpReadReview, ConfirmedReadError> {
         let admission = self
             .admitted(generation, CAP_NET_HTTP)
             .map_err(|_| ConfirmedReadError::Denied)?;
@@ -265,7 +279,7 @@ impl AppGateway {
                 CAP_NET_HTTP,
                 generation,
                 scope.host(),
-                "confirmed-http-read",
+                kind,
                 Arc::new(|| {}),
             )
             .map_err(|_| ConfirmedReadError::Denied)?;
@@ -367,7 +381,7 @@ impl AppGateway {
             &mut dyn FnMut(Uuid) -> Result<(), String>,
         ) -> Result<HttpResponseData, String>,
     ) -> Result<HttpResponseData, ConfirmedReadError> {
-        self.read_once(generation, request, resource, Delivery::Immediate, send)
+        self.request_once(generation, request, resource, Delivery::Immediate, None, send)
     }
 
     fn read_for_delivery_with(
@@ -380,19 +394,20 @@ impl AppGateway {
             &mut dyn FnMut(Uuid) -> Result<(), String>,
         ) -> Result<HttpResponseData, String>,
     ) -> Result<HeldHttpResponse, ConfirmedReadError> {
-        let value = self.read_once(generation, request, resource, Delivery::AtHost, send)?;
+        let value = self.request_once(generation, request, resource, Delivery::AtHost, None, send)?;
         Ok(HeldHttpResponse {
             request: request.clone(),
             value: Some(value),
         })
     }
 
-    fn read_once(
+    fn request_once(
         &self,
         generation: &str,
         request: &ConfirmedHttpRead,
         resource: &str,
         delivery: Delivery,
+        create: Option<&str>,
         send: impl FnOnce(
             HttpRequestSpec,
             &mut dyn FnMut(Uuid) -> Result<(), String>,
@@ -411,11 +426,18 @@ impl AppGateway {
             *phase = ReadPhase::Starting;
         }
 
+        let (method, headers) = match create {
+            Some(_) => ("PUT", vec![
+                ("If-None-Match".into(), "*".into()),
+                ("Content-Type".into(), "text/plain; charset=utf-8".into()),
+            ]),
+            None => ("GET", Vec::new()),
+        };
         let spec = HttpRequestSpec {
-            method: "GET".into(),
+            method: method.into(),
             url: binding.resource.clone(),
-            headers: Vec::new(),
-            body: None,
+            headers,
+            body: create.map(str::to_owned),
             timeout_ms: READ_TIMEOUT_MS,
             max_bytes: READ_MAX_BYTES,
             max_redirects: 0,

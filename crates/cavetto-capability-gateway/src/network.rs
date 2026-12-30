@@ -178,6 +178,8 @@ impl Drop for NetworkGateway {
 pub(crate) enum ResponseText {
     Lossy,
     Utf8,
+    TransferStatus,
+    TransferUtf8,
 }
 
 impl ResponseText {
@@ -530,12 +532,14 @@ impl NetworkGateway {
                     return HopOutcome::ProtocolErr("restricted destination".into());
                 }
                 // Handle redirects manually so EVERY hop is re-checked for SSRF & host scope.
-                let client = match Client::builder()
+                let mut client = Client::builder()
                     .redirect(Policy::none())
                     .no_proxy()
-                    .resolve_to_addrs(&host, &addresses)
-                    .build()
-                {
+                    .resolve_to_addrs(&host, &addresses);
+                if matches!(decoding, ResponseText::TransferStatus | ResponseText::TransferUtf8) {
+                    client = client.https_only(true).retry(reqwest::retry::never());
+                }
+                let client = match client.build() {
                     Ok(c) => c,
                     Err(e) => {
                         return HopOutcome::TransportErr(format!("build reqwest client: {e}"))
@@ -570,6 +574,21 @@ impl NetworkGateway {
                         status: status.as_u16(),
                         location: loc,
                     };
+                }
+                // A conditional create has no response-body authority. Return
+                // only the status, even if the server sends arbitrary data.
+                if matches!(decoding, ResponseText::TransferStatus) {
+                    return HopOutcome::Complete {
+                        status: status.as_u16(),
+                        body: Vec::new(),
+                        truncated: false,
+                    };
+                }
+                if matches!(decoding, ResponseText::TransferUtf8)
+                    && (status == reqwest::StatusCode::PARTIAL_CONTENT
+                        || resp.headers().contains_key(reqwest::header::CONTENT_RANGE))
+                {
+                    return HopOutcome::ProtocolErr("partial HTTP readback".into());
                 }
                 let mut buf = Vec::new();
                 let mut truncated = false;
@@ -673,7 +692,13 @@ impl NetworkGateway {
                 status: status_u16,
                 final_url_redacted: redacted,
                 bytes_read: buf.len(),
-                body: decoding.decode(buf)?,
+                // A byte limit can split a UTF-8 character. An incomplete
+                // readback is rejected by the caller before delivery.
+                body: if truncated && matches!(decoding, ResponseText::TransferUtf8) {
+                    String::new()
+                } else {
+                    decoding.decode(buf)?
+                },
                 truncated,
             });
         }

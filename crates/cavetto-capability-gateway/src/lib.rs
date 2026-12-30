@@ -6,6 +6,10 @@ mod persistence;
 mod app_gateway;
 mod installed_access;
 pub use installed_access::{AccessChange, AccessOrigin, InstalledAccess};
+pub use app_gateway::confirmed_read::transfer::{
+    ConfirmedHttpCreate, ConfirmedHttpReadback, ConfirmedTransferError, HttpCreateReview,
+    HttpReadbackReview, CAP_HTTP_CREATE_REVIEW,
+};
 pub use app_gateway::confirmed_read::{
     ConfirmedHttpRead, ConfirmedReadError, HeldHttpResponse, HttpReadReview, HttpSiteReview,
 };
