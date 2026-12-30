@@ -92,13 +92,15 @@ function parse(input, sep, eq, options) {
     if (!inValue) key = last;
     const value = inValue ? last : '';
     inValue = false;
-    const existing = out[key];
-    if (existing === undefined) {
+    if (out[key] === undefined) {
       out[key] = value;
-    } else if (Array.isArray(existing)) {
-      existing[existing.length] = value;
     } else {
-      out[key] = [existing, value];
+      const existing = out[key];
+      if (existing.pop) {
+        existing[existing.length] = value;
+      } else {
+        out[key] = [existing, value];
+      }
     }
   };
 
