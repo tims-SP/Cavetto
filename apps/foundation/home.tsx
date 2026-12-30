@@ -94,23 +94,35 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
     const next = state().placements[(position() + step + count()) % count()];
     if (next) setSelection({ visit: state().visit, id: next.id });
   };
-  // A reset can reuse an ID for a different provider during one visit.
-  // Moving an unchanged widget still preserves its listener.
-  const editKey = createMemo(() => selection() && JSON.stringify([selection()?.visit, selected()]));
-  const edit = (key: string, edit: string) => {
-    flush();
+  // A new selection of the same ID must retire the original press. A reset
+  // can also replace the widget without changing either ID or visit.
+  type EditTarget = { selection: Selection; key: string };
+  const editTarget = createMemo<EditTarget | undefined>(previous => {
     const current = selection();
-    if (current && editKey() === key && editing() && !state().storageDenied) {
-      request("home_edit", { edit, id: current.id });
+    const item = selected();
+    if (!editing() || !current || item?.id !== current.id) return;
+    const key = JSON.stringify([item.provider, item.contract, item.size, item.hidden]);
+    return previous?.selection === current && previous.key === key ? previous : { selection: current, key };
+  });
+  const edit = (target: EditTarget, edit: string) => {
+    flush();
+    if (editTarget() === target && editing() && !state().storageDenied) {
+      request("home_edit", { edit, id: target.selection.id });
     }
   };
-  function removeIncompatible(scope: string) {
-    flush();
-    // The host removes the whole group, including hidden widgets. Its
-    // first ID alone cannot identify which layout the user reviewed.
+  // The host removes the whole group, including hidden widgets. Its first
+  // ID alone cannot identify which layout the user reviewed.
+  type RemovalGroup = { scope: string; id: number };
+  const removalGroup = createMemo<RemovalGroup | undefined>(previous => {
     const first = incompatible()[0];
-    if (first && editing() && !state().storageDenied && resetScope() === scope) {
-      request("home_edit", { edit: "remove_incompatible", id: first.id });
+    if (!first || !editing() || state().storageDenied) return;
+    const scope = resetScope();
+    return previous?.scope === scope ? previous : { scope, id: first.id };
+  });
+  function removeIncompatible(group: RemovalGroup) {
+    flush();
+    if (removalGroup() === group) {
+      request("home_edit", { edit: "remove_incompatible", id: group.id });
     }
   }
   const open = (app: string | undefined) => {
@@ -201,10 +213,10 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
           <Show when={full()}>
             <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
           </Show>
-          <Show when={incompatible().length > 0 && resetScope()} keyed>
-            {scope => (
+          <Show when={removalGroup()} keyed>
+            {group => (
               <row flexWrap={true} align="center" gap={6}>
-                <Action id="home-remove-incompatible" compact danger onClick={() => removeIncompatible(scope)}>
+                <Action id="home-remove-incompatible" compact danger onClick={() => removeIncompatible(group)}>
                   {"Remove incompatible widgets (" + incompatible().length + ")"}
                 </Action>
                 <Show when={incompatible().some(item => item.hidden)}>
@@ -221,7 +233,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
             <row gap={6} flexWrap={true}>
               <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
               <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
-              <Show when={editKey()} keyed>
+              <Show when={editTarget()} keyed>
                 {current => <>
                   <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(current, "earlier")}>Earlier</Action>
                   <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit(current, "later")}>Later</Action>

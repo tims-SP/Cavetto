@@ -46,6 +46,16 @@ function press(publicId: string, expected: unknown = null, targetNodeId?: number
 
 publish(layout);
 press("home-edit");
+const heldRemove = controls.get("home-remove");
+assert.ok(heldRemove);
+publish({ ...layout, placements: [news, files] });
+publish(layout);
+assert.equal(controls.get("home-remove"), heldRemove);
+press("home-next");
+press("home-prev");
+assert.notEqual(controls.get("home-remove"), heldRemove);
+press("home-remove", null, heldRemove);
+press("home-resize", { action: "home_edit", edit: "resize", id: 1 });
 press("home-reset");
 press("home-add-news", { action: "home_add", provider: "news" });
 press("home-reset-confirm");
@@ -96,6 +106,8 @@ assert.ok(previousGroup);
 scene.__cavettoReceive({ type: "state", value: { ...mixed, placements: [files, broken, news, { ...broken, id: 7 }] } });
 press("home-remove-incompatible", null, previousGroup);
 assert.notEqual(controls.get("home-remove-incompatible"), previousGroup);
+publish({ ...mixed, placements: [files, broken] });
+press("home-remove-incompatible", null, previousGroup);
 const previousItem = controls.get("home-remove");
 assert.ok(previousItem);
 publish({ ...mixed, placements: [{ ...files, provider: "News" }, broken, news] });
