@@ -424,7 +424,14 @@ const promises={
  async lutimes(p,at,mt){await a('lutimes',p,timestamp(at),timestamp(mt))},
  async chmod(p,mode){await a('chmod',p,permissions(mode))},
  async readFile(p,o){abort(o?.signal);const v=await a('read',p);abort(o?.signal);return output(v,o)},
- async writeFile(p,d,o){p=name(p);const data=await gather(d,o);abort(o?.signal);try{await taskAsync('fs.write',[p,o?.flag??'w',creationMode(o?.mode,0o666)],data)}catch(e){throw decorate(e,'write',p)}abort(o?.signal)},
+ async writeFile(p,d,o){
+  p=name(p);
+  const request=[p,o?.flag??'w',creationMode(o?.mode,0o666)];
+  const data=await gather(d,o);
+  abort(o?.signal);
+  try{await taskAsync('fs.write',request,data)}catch(e){throw decorate(e,'write',p)}
+  abort(o?.signal);
+ },
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag??'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},

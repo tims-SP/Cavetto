@@ -86,7 +86,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return new Stats(0,fd===0?0o010400:0o010200,1,0,0,0,4096,fd+1);
  }
  function openS(p,flags='r',m){p=name(p);try{return taskSync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
- async function openA(p,flags='r',m){p=name(p);try{return await taskAsync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
+ function openRequest(p,flags,m){
+   return [name(p),checkFlags(flags),creationMode(mode(m),0o666)];
+ }
+ async function submitOpen(request){
+   try{return await taskAsync('fs.fd.open',request)}
+   catch(e){throw decorate(e,'open',request[0])}
+ }
+ async function openA(p,flags='r',m){return submitOpen(openRequest(p,flags,m))}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
@@ -410,12 +417,21 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function checkSize(bytes){
    if(bytes.length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
  }
+ // Select the fast path and the eventual open using the same flag value.
+ // A getter or an asynchronous input iterator can mutate the options.
+ function writeOptions(o,own){
+   if(o==null||typeof o==='string')return o;
+   const result={__proto__:null,encoding:o.encoding,flush:o.flush,signal:o.signal};
+   if(own){result.flag=o.flag;result.mode=o.mode}
+   return result;
+ }
  function directPath(o){
    return o?.flag==null||['w','wx','a','ax'].includes(o.flag);
  }
  function writeSyncFile(p,d,o,append){
-   const flush=validateWrite(d,o);
    const own=typeof p!=='number';
+   o=writeOptions(o,own);
+   const flush=validateWrite(d,o);
    if(!flush&&own&&directPath(o))return (append?appendFileSync:writeFileSync)(p,d,o);
    const bytes=dataBytes(d,o);
    checkSize(bytes);
@@ -442,6 +458,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    abort(signal);
  }
  async function writeAsyncFile(p,d,o,append,callback){
+   if(!callback)o=writeOptions(o,true);
    const flush=callback?o?.flush===true:validateWrite(d,o,true);
    if(callback && typeof p==='number'){
      await writeDescriptor(p,d,o);
@@ -449,10 +466,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      return;
    }
    if(!flush&&directPath(o))return (append?appendFile:writeFile)(p,d,o);
+   // Resolve the provider name and mode now, but never open with truncation
+   // until the entire payload passes the existing byte and abort checks.
+   const request=openRequest(p,o?.flag??(append?'a':'w'),o?.mode);
    const bytes=await gather(d,o);
    checkSize(bytes);
    abort(o?.signal);
-   const fd=await openA(p,o?.flag??(append?'a':'w'),o?.mode);
+   const fd=await submitOpen(request);
    try{
      await call('writeFile',fd,[],bytes);
      if(flush)await invoke(fs,'fsync',fd);
@@ -462,6 +482,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function writeCallback(p,d,o,cb,append){
    if(typeof o==='function'){cb=o;o=undefined}
    mustCallback(cb);
+   o=writeOptions(o,typeof p!=='number');
    validateWrite(d,o);
    if(typeof p!=='number'){name(p);checkFlags(o?.flag??(append?'a':'w'))}
    wrapVoid(()=>writeAsyncFile(p,d,o,append,true),cb);
