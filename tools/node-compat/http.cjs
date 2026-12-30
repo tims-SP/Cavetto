@@ -279,7 +279,18 @@ class ClientRequest extends OutgoingMessage {
     const list=o.headers;
     if(!Array.isArray(list[0])&&list.length%2)throw error('ERR_INVALID_ARG_VALUE','Odd number of header elements');
     const pairs=Array.isArray(list[0])?list:Array.from({length:list.length/2},(_,i)=>[list[i*2],list[i*2+1]]);
-    for(const [k,v] of pairs)this.setHeader(k,this.hasHeader(k)?[].concat(this.getHeader(k),v):v);
+    const cookies=[];
+    let offset=0;
+    for(const [k,v] of pairs){
+      this.setHeader(k,this.hasHeader(k)?[].concat(this.getHeader(k),v):v);
+      if(k.toLowerCase()==='cookie'){
+        cookies.push({name:k,offset});
+        offset+=Array.isArray(v)?v.length:1;
+      }
+    }
+    // Keep raw Cookie rows separate. setHeader replaces the record (and
+    // therefore these row boundaries) when the caller edits the field.
+    if(cookies.length>1)this.headers.get('cookie').cookies=cookies;
   }else if(o.headers)for(const [k,v] of Object.entries(o.headers))this.setHeader(k,v);
   if(!Array.isArray(o.headers)&&o.auth&&!this.hasHeader('authorization'))this.setHeader('Authorization','Basic '+Buffer.from(o.auth).toString('base64'));
    if(this.options.setDefaultHeaders!==false&&this.options.setHost!==false&&!Array.isArray(this.options.headers)&&!this.hasHeader('host')){const host=this.host.includes(':')?'['+this.host+']':(this.options.hostname||this.options.host||'localhost');this.setHeader('Host',host+((this.protocol==='https:'?443:80)===this.port?'':':'+this.port))}
@@ -529,10 +540,21 @@ class ClientRequest extends OutgoingMessage {
    const method=String(this.method),target=String(path);
    let raw=method+' '+target+' HTTP/1.1\r\n';
    const hosts=[];
-   for(const {name,value} of this.headers.values())for(const x of Array.isArray(value)?value:[value]){
-     const text=String(x);
-     if(snapshot&&name.toLowerCase()==='host')hosts.push(text);
-     raw+=name+': '+text+'\r\n';
+   for(const {name,value,cookies} of this.headers.values()){
+     const values=Array.isArray(value)?value:[value];
+     if(name.toLowerCase()==='cookie'){
+       const rows=cookies??[{name,offset:0}];
+       for(let i=0;i<rows.length;i++){
+         const parts=values.slice(rows[i].offset,rows[i+1]?.offset);
+         if(parts.length)raw+=rows[i].name+': '+(parts.length===1?String(parts[0]):parts.join('; '))+'\r\n';
+       }
+       continue;
+     }
+     for(const x of values){
+       const text=String(x);
+       if(snapshot&&name.toLowerCase()==='host')hosts.push(text);
+       raw+=name+': '+text+'\r\n';
+     }
    }
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
