@@ -5,7 +5,7 @@ import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
-function abortError(cause?: Error) {
+export function abortError(cause?: Error) {
   return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
 }
 

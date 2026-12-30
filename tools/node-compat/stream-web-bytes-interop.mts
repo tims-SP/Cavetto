@@ -149,6 +149,33 @@ async function run(){
   await duAliasWeb.writable.getWriter().close();
   state.invalidArgs.duplex=invalidArg(()=>Duplex.toWeb({}));
   state.invalidArgs.duplexOptions=invalidArg(()=>Duplex.toWeb(new Duplex({read(){}}),null));
+  state.writerModes=[];
+  for(const objectMode of [false,true]){
+    const chunks=[];
+    const sink=new Writable({objectMode,highWaterMark:8,write(chunk,_enc,done){
+      chunks.push(objectMode ? chunk : Array.from(chunk));
+      done();
+    }});
+    const writer=Writable.toWeb(sink).getWriter();
+    const initial=writer.desiredSize;
+    const writing=writer.write(objectMode ? {id:1} : new Uint8Array([1,2,3]).buffer);
+    const remaining=writer.desiredSize;
+    await writing;
+    await writer.close();
+    state.writerModes.push({initial,remaining,chunks});
+  }
+  {
+    const failure=new Error("stalled write");
+    let started;
+    const writing=new Promise(resolve=>{started=resolve;});
+    const sink=new Writable({highWaterMark:1,write(){started();}});
+    const writer=Writable.toWeb(sink).getWriter();
+    const written=writer.write(new Uint8Array([1])).catch(err=>err===failure);
+    const closed=writer.closed.catch(err=>err===failure);
+    await writing;
+    sink.destroy(failure);
+    state.failedWrite=await Promise.all([written,closed]);
+  }
   state.closedWriters=[];
   for(const mode of ["destroyed","ended","disabled"]){
     const stream = mode === "disabled"
@@ -196,6 +223,11 @@ try{
   assert.equal(ref.eofEmpty.done,true);
   assert.equal(ref.eofNonEmpty.r2.done,true);
   assert.equal(ref.sourceError.same,true);
+  assert.deepEqual(ref.writerModes,[
+    {initial:8,remaining:5,chunks:[[1,2,3]]},
+    {initial:8,remaining:7,chunks:[{id:1}]},
+  ]);
+  assert.deepEqual(ref.failedWrite,[true,true]);
   assert.equal(ref.closedSides.length,3);
   assert.ok(ref.closedSides.every((side:[string,boolean])=>side[1]));
   assert.deepEqual(actual,ref);

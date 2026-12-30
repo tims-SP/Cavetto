@@ -1,8 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {toReadable, invalidStreamArgument} from "./web-readable.ts";
+import {abortError, toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
-import {Duplex, Readable, Writable} from "node:stream";
+import {Duplex, finished, Readable, Writable} from "node:stream";
+import {types} from "node:util";
 import type {ReadableOptions, WritableOptions} from "node:stream";
 
 function asError(reason: unknown) {
@@ -14,6 +15,8 @@ function fromReadable(stream: ReadableStream, options?: ReadableOptions) {
   return Readable.from(stream, {objectMode: false, ...options});
 }
 
+type PendingWrite = {resolve(): void; reject(error: unknown): void};
+
 function toWritable(stream: Writable) {
   if (!stream || typeof stream.write !== "function" || typeof stream.on !== "function") {
     invalidStreamArgument("streamWritable", stream, "an stream.Writable");
@@ -23,27 +26,56 @@ function toWritable(stream: Writable) {
     void closed.close();
     return closed;
   }
-  let onError: (error: Error) => void;
-  return new WritableStream({
-    start(controller) {
-      onError = error => controller.error(error);
-      stream.on("error", onError);
-      stream.once("close", () => stream.off("error", onError));
+  const objectMode = stream.writableObjectMode;
+  const highWaterMark = stream.writableHighWaterMark;
+  const strategy = objectMode ? {highWaterMark} : {
+    highWaterMark,
+    size(chunk: unknown) {
+      const data = chunk as {byteLength?: number; length?: number} | null;
+      return data?.byteLength ?? data?.length ?? 1;
     },
-    write(chunk) {
-      return new Promise<void>((resolve, reject) => {
-        stream.write(chunk, error => error ? reject(error) : resolve());
+  };
+  // A write is accepted as soon as Node buffers it. Only backpressure
+  // blocks the next write. Closing still waits for the sink to finish.
+  let drain: PendingWrite | undefined;
+  let closing: PendingWrite | undefined;
+  function onDrain() {
+    drain?.resolve();
+    drain = undefined;
+  }
+  return new WritableStream<unknown>({
+    start(controller) {
+      stream.on("drain", onDrain);
+      const cleanup = finished(stream, {readable: false}, error => {
+        cleanup();
+        stream.off("drain", onDrain);
+        if (!error && closing) {
+          closing.resolve();
+        } else {
+          const reason = error?.code === "ERR_STREAM_PREMATURE_CLOSE" ? abortError(error) : error ?? abortError();
+          drain?.reject(reason);
+          closing?.reject(reason);
+          controller.error(reason);
+        }
+        drain = closing = undefined;
       });
     },
+    write(chunk) {
+      const value = !objectMode && types.isAnyArrayBuffer(chunk) ? new Uint8Array(chunk) : chunk;
+      if (stream.write(value) || !stream.writableNeedDrain) return;
+      return new Promise<void>((resolve, reject) => { drain = {resolve, reject}; });
+    },
     close() {
+      if (stream.writableEnded) return;
       return new Promise<void>((resolve, reject) => {
-        stream.end((error?: Error) => error ? reject(error) : resolve());
+        closing = {resolve, reject};
+        stream.end();
       });
     },
     abort(reason) {
       stream.destroy(asError(reason));
     },
-  });
+  }, strategy);
 }
 
 function fromWritable(stream: WritableStream, options?: WritableOptions) {
