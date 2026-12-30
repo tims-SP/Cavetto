@@ -11,7 +11,7 @@ function nextTick(callback, ...args) {
   queueMicrotask(() => callback(...args));
 }
 Object.assign(proc, {
-  env: {}, platform: "cavetto", nextTick, cwd: () => "/",
+  env: __CAVETTO_WEB__ ? require("./process-env.ts").environment({}) : {}, platform: "cavetto", nextTick, cwd: () => "/",
   emitWarning: __CAVETTO_WEB__ ? require("./process-warning.ts").warningEmitter(proc, nextTick)
     : message => console.warn(message),
 });
