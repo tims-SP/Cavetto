@@ -353,7 +353,7 @@ export function UIKitShowcaseApp() {
                   <Carousel id="showcase-carousel" index={carouselIdx()} onIndexChange={setCarouselIdx} items={[<label>Slide 1</label>, <label>Slide 2</label>]} />
                   <Resizable id="showcase-resizable" left={<label>Left Pane</label>} right={<label>Right Pane</label>} />
                 </row>
-                <Table id="showcase-table" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
+                <Table id="showcase-table" name="Current selections" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
                   { k: "List", v: selVal() }, { k: "Combo", v: comboVal() },
                 ]} />
                 <DataTable id="showcase-datatable" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />

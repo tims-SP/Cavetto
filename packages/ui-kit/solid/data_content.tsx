@@ -2,7 +2,7 @@ import { createMemo, createSignal, For, Show, type Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
 import { Slider } from "./inputs.jsx";
-import { liveChoice, type ControlProps } from "./control";
+import { controlName, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ScrollAreaProps extends BaseProps { height?: number | string | undefined; width?: number | string | undefined; }
@@ -20,8 +20,9 @@ interface ResizableProps extends BaseProps, ControlProps {
 }
 interface TableColumn { header: string; key: string; sortable?: boolean; render?: (row: () => TableRow) => Element; }
 type TableRow = Record<string, unknown>;
-interface TableProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
-interface DataTableProps extends TableProps {
+interface TableDataProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
+interface TableProps extends TableDataProps { name?: string | undefined; }
+interface DataTableProps extends TableDataProps {
   onSort?: ((key: string) => void) | undefined;
   rowKey?: ((row: TableRow, index: number) => string | number) | undefined;
   selectedRowId?: string | number | undefined;
@@ -128,17 +129,17 @@ export function Table(props: TableProps) {
   const cols = () => props.columns || [];
   const rows = () => props.rows || [];
   return (
-    <column id={props.id} role="table" borderColor={themes.dark.border} borderWidth={1} radius={6}>
-      <row background={themes.dark.secondary} color={themes.dark.secondaryForeground} padding={6} gap={8}>
+    <column id={props.id} role="table" name={controlName(props.name)} borderColor={themes.dark.border} borderWidth={1} radius={6}>
+      <row role="row" background={themes.dark.secondary} color={themes.dark.secondaryForeground} padding={6} gap={8}>
         <For each={cols()}>
-          {(c: TableColumn) => <label fontWeight="bold" flex={1}>{c.header}</label>}
+          {(c: TableColumn) => <label role="columnheader" fontWeight="bold" flex={1}>{c.header}</label>}
         </For>
       </row>
       <For each={rows()}>
         {(r: TableRow) => (
-          <row padding={6} gap={8}>
+          <row role="row" padding={6} gap={8}>
             <For each={cols()}>
-              {(c: TableColumn) => <label flex={1}>{String(r[c.key] ?? "")}</label>}
+              {(c: TableColumn) => <label role="cell" flex={1}>{String(r[c.key] ?? "")}</label>}
             </For>
           </row>
         )}
