@@ -162,14 +162,19 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   let settle!: (result?: Promise<void>) => void;
   const canceled = new Promise<void>(resolve => { settle = resolve; });
 
-  function end(failed: boolean, error?: unknown) {
+  function end(reason: "close" | "error" | "cloneError", error?: unknown) {
     if (finished) return;
     finished = true;
     for (const output of outputs) {
-      if (failed) output?.error(error);
-      else output?.close();
+      if (reason === "close") output?.close();
+      else output?.error(error);
     }
-    settle();
+    if (reason !== "cloneError") return settle();
+    // A failed copy leaves no consumer for the source. Report the original
+    // error on both live outputs and let any prior cancellation wait for
+    // upstream cleanup. With no cancel caller, handle cleanup failure here.
+    const cleanup = reader.cancel(error);
+    settle(outputs[0] && outputs[1] ? cleanup.catch(() => {}) : cleanup);
   }
 
   function pull() {
@@ -177,19 +182,18 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
     reading = true;
     void reader.read().then(({done, value}) => {
       if (finished) return;
-      if (done) return process.nextTick(end, false);
+      if (done) return process.nextTick(end, "close");
+      reading = false;
       try {
-        // Clone before either consumer can mutate the chunk. A canceled
-        // second branch must not cause another clone or reject the first.
+        // Clone before either consumer can mutate the chunk. The canceled
+        // second branch no longer needs a copy.
         const second = outputs[1] ? cloneForPort(value, []) : value;
-        reading = false;
         outputs[0]?.enqueue(value);
         outputs[1]?.enqueue(second);
       } catch (error) {
-        end(true, error);
-        void reader.cancel(error).catch(() => {});
+        end("cloneError", error);
       }
-    }, error => end(true, error));
+    }, error => end("error", error));
   }
 
   function branch(index: 0 | 1) {
@@ -207,6 +211,6 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
       },
     });
   }
-  void reader.closed.catch(error => end(true, error));
+  void reader.closed.catch(error => end("error", error));
   return [branch(0), branch(1)];
 }
