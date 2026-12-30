@@ -50,6 +50,48 @@ function portNumber(port){
   throw Object.assign(RangeError('Port should be >= 0 and < 65536. Received '+received(port)+'.'),{code:'ERR_SOCKET_BAD_PORT'});
  return +port+0;
 }
+function connectFailure(reason,address,port){
+ const failure=error(reason||'socket closed');
+ const match=/\(os error ([1-9][0-9]*)\)$/.exec(reason);
+ if(match&&Number.isSafeInteger(+match[1])){
+  const errno=-Number(match[1]);
+  const code=require('util').getSystemErrorName(errno);
+  if(/^E[A-Z0-9]+$/.test(code))Object.assign(failure,{code,errno});
+ }else if(reason==='TCP timeout')failure.code='ETIMEDOUT';
+ return Object.assign(failure,{syscall:'connect',address,port});
+}
+function candidates(socket,host,port,value,all,current){
+ const rows=Array.isArray(value)?value:[value];
+ if(!rows.length)throw error('No addresses returned by lookup','ENOTFOUND');
+ const preferred=[],alternate=[],seen=new Set();
+ let firstError;
+ for(const row of rows){
+  const {address,family}=row??{};
+  if(!current())return [];
+  socket.emit('lookup',null,address,family,host);
+  if(!current())return [];
+  const actual=isIP(address);
+  if(!actual||actual!==family){
+   firstError??=!actual?
+    Object.assign(TypeError('Invalid IP address: '+address),{code:'ERR_INVALID_IP_ADDRESS'}):
+    Object.assign(RangeError('Invalid address family: '+family+' '+host+':'+port),{code:'ERR_INVALID_ADDRESS_FAMILY',host,port});
+   if(!all)throw firstError;
+   continue;
+  }
+  if(!all)return [{address,family}];
+  if(seen.has(address))continue;
+  seen.add(address);
+  const group=!preferred.length||preferred[0].family===family?preferred:alternate;
+  group.push({address,family});
+ }
+ if(!preferred.length)throw firstError;
+ const ordered=[];
+ for(let i=0;i<preferred.length||i<alternate.length;i++){
+  if(i<preferred.length)ordered.push(preferred[i]);
+  if(i<alternate.length)ordered.push(alternate[i]);
+ }
+ return ordered;
+}
 function writeAfterFIN(data,encoding,callback){
  if(!this.writableEnded)return Duplex.prototype.write.call(this,data,encoding,callback);
  const err=error('This socket has been ended by the other party','EPIPE');
@@ -109,7 +151,7 @@ class Socket extends Duplex{
  }
  _connect(o,name,ca,alpnProtocols=null,session=null,onConnect){
   if(netClientSocketChannel.hasSubscribers){ netClientSocketChannel.publish({socket:this}); }
-  const {path,localPort,localAddress}=o;
+  const {path,localPort,localAddress,rejectUnauthorized,[route]:proxy}=o;
   const pipe=path!=null;
   const suppliedPort=pipe?undefined:o.port;
   if(!pipe&&suppliedPort===undefined)
@@ -155,6 +197,7 @@ class Socket extends Duplex{
   const blockList=checkList(o.blockList??this.blockList);
   if(onConnect)this.once('connect',onConnect);
   this.#signal=undefined;
+  delete this.autoSelectFamilyAttemptedAddresses;
   const attempt=this.#attempt={onConnect};
   const current=()=>this.#attempt===attempt&&!this.destroyed;
   const fail=err=>{if(current())this.destroy(err)};
@@ -189,6 +232,10 @@ class Socket extends Duplex{
    const type=family===6?'IPv6':'IPv4';
    if(blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
    if(!current())return;
+   this.emit('connectionAttempt',ip,port,family);
+   if(!current())return;
+   attempt.address=ip;attempt.family=family;attempt.port=port;
+   attempt.addresses?.push(ip+':'+port);
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
     throw Object.assign(error('connect EINVAL','EINVAL'),{syscall:'connect',address:ip,port});
@@ -197,16 +244,35 @@ class Socket extends Duplex{
    const source=localPort?new BoundSocket({host:localAddress||(family===6?'::':'0.0.0.0'),port:localPort}):null;
    try{
     const id=source?bound.reserved(source).id:reservation?.id;
-    dial('connect',ip,port,name,name!==null,false,ca,source?undefined:localAddress,o.rejectUnauthorized===false,null,o[route],id,alpnProtocols,
+    dial('connect',ip,port,name,name!==null,false,ca,source?undefined:localAddress,rejectUnauthorized===false,null,proxy,id,alpnProtocols,
       name!==null && !!this._trace,session,name!==null && !!this.encrypted,
       this._tlsVersion);
    }finally{
     if(source)bound.release(source);
    }
   };
+  const start=(ip,family)=>{
+   try{open(ip,family)}
+   catch(e){
+    if(current())this.emit('connectionAttemptFailed',ip,port,family,e);
+    throw e;
+   }
+  };
+  const wait=pending=>{
+   // A TLS application check can already own the write barrier. DNS
+   // completion must never release it before the native handshake.
+   this._resolving??=pending;
+   pending.then(()=>{if(current()&&this._resolving===pending)this._resolving=null},fail);
+  };
   const family=isIP(host);
   if(family){
-   try{open(host,family)}catch(e){queueMicrotask(()=>fail(e))}
+   if(reservation){
+    try{start(host,family)}catch(e){queueMicrotask(()=>fail(e))}
+   }else{
+    // Let the caller install attempt listeners. Hold any immediate writes
+    // until the host accepts this specific connection generation.
+    wait(Promise.resolve().then(()=>start(host,family)));
+   }
   }else{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
    const requested=o.family;
@@ -217,27 +283,20 @@ class Socket extends Duplex{
    // write, destroy and even start another connection on the same Socket.
    if(!current())return this;
    const {promise,resolve,reject}=Promise.withResolvers();
-   const pending=promise.then(value=>{
+   wait(promise.then(value=>{
     if(!current())return;
-    const rows=Array.isArray(value)?value:[value];
-    if(!rows.length)throw error('No addresses returned by lookup','ENOTFOUND');
+    const rows=candidates(this,host,port,value,all,current);
+    if(rows.length>1)this.autoSelectFamilyAttemptedAddresses=attempt.addresses=[];
     for(const [i,row] of rows.entries()){
      if(!current())return;
-     const {address,family}=row??{};
-     if(!family||isIP(address)!==family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
-     this.emit('lookup',null,address,family,host);
-     try{open(address,family);return}catch(e){
-      if(i===rows.length-1||e.code!=='EACCES')throw e;
+     try{start(row.address,row.family);return}catch(e){
+      if(i===rows.length-1||!['EACCES','ERR_IP_BLOCKED'].includes(e.code))throw e;
      }
     }
    },e=>{
     if(current())this.emit('lookup',e,undefined,undefined,host);
     throw e;
-   });
-   // A TLS application check can already own the write barrier. DNS
-   // completion must never release it before the native handshake.
-   this._resolving??=pending;
-   pending.then(()=>{if(current()&&this._resolving===pending)this._resolving=null},fail);
+   }));
    try{
     if(lookup==null){
      // Implicit loopback needs no DNS capability, but still uses the lookup turn.
@@ -276,10 +335,18 @@ class Socket extends Duplex{
  hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
  hostClosed(reason){
   const attempt=this.#attempt;
-  this._id=null;this.connecting=false;
-  this.#drainWrites(error(reason||'socket closed'));
+  const failed=this.connecting&&attempt?.address;
+  this._id=null;
+  const failure=failed?connectFailure(reason,attempt.address,attempt.port):error(reason||'socket closed');
+  if(failed){
+   const {address,port,family}=attempt;
+   this.emit('connectionAttemptFailed',address,port,family,failure);
+   if(this.destroyed||this.#attempt!==attempt)return;
+  }
+  this.connecting=false;
+  this.#drainWrites(failure);
   if(this.destroyed||this.#attempt!==attempt)return;
-  if(reason)this.destroy(error(reason));else{this.push(null);this.destroy()}
+  if(reason)this.destroy(failure);else{this.push(null);this.destroy()}
  }
  #drainWrites(err){
   // A failed native write can reenter _destroy through Duplex.onwrite.
