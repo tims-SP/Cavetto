@@ -37,13 +37,25 @@ export function getEnabledCategories(): string | undefined {
 }
 
 export function createTracing(options: {categories: readonly string[]}) {
-  if (!Array.isArray(options?.categories) || options.categories.some(item => typeof item !== "string")) {
+  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+    throw Object.assign(new TypeError("Expected options object"), {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  const input = options.categories;
+  if (!Array.isArray(input)) {
     throw Object.assign(new TypeError("Expected categories array"), {code: "ERR_INVALID_ARG_TYPE"});
   }
-  if (!options.categories.length) {
+  const length = input.length;
+  if (!length) {
     throw Object.assign(new TypeError("Expected a trace category"), {code: "ERR_TRACE_EVENTS_CATEGORY_REQUIRED"});
   }
-  const categories = [...options.categories];
+  const categories: string[] = [];
+  for (let index = 0; index < length; index++) {
+    const item = input[index];
+    if (typeof item !== "string") {
+      throw Object.assign(new TypeError("Expected categories array"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    categories.push(item);
+  }
   if (categories.some(category => !supported.has(category))) {
     throw Object.assign(new Error("Trace provider unavailable for this category"), {code: "ENOTSUP"});
   }
@@ -53,19 +65,25 @@ export function createTracing(options: {categories: readonly string[]}) {
     get categories() { return categories.join(","); },
     enable() {
       if (active) return;
+      const wasTracing = tracing("node.async_hooks");
       active = true;
-      for (const key of categories) enabled.set(key, (enabled.get(key) ?? 0) + 1);
-      if (tracing("node.async_hooks")) hook.enable();
+      for (let i = 0; i < categories.length; i++) {
+        const key = categories[i]!;
+        enabled.set(key, (enabled.get(key) ?? 0) + 1);
+      }
+      if (!wasTracing && tracing("node.async_hooks")) hook.enable();
     },
     disable() {
       if (!active) return;
+      const wasTracing = tracing("node.async_hooks");
       active = false;
-      for (const key of categories) {
+      for (let i = 0; i < categories.length; i++) {
+        const key = categories[i]!;
         const count = enabled.get(key) ?? 0;
         if (count <= 1) enabled.delete(key);
         else enabled.set(key, count - 1);
       }
-      if (!tracing("node.async_hooks")) hook.disable();
+      if (wasTracing && !tracing("node.async_hooks")) hook.disable();
     },
   };
 }
