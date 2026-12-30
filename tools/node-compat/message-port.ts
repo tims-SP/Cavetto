@@ -141,7 +141,7 @@ class Port extends EventTarget {
       : new CustomEvent(type,{detail:data});
     const delivered = this.#events.emit(event,data);
     if (entry && !delivered) discardPorts(entry,this);
-    else if (entry && delivered === "value") releaseUnused(entry,this);
+    else if (entry && (delivered === "value" || !ports.length)) releaseUnused(entry,this);
     return true;
   }
   postMessage(message: unknown, transferList: WorkerTransfer = []) {

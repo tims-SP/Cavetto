@@ -34,7 +34,7 @@ export function discardTransfer(frame:Transfer):void {
     else send({kind:"net",op:"release",id:ticket.id});
   }
 }
-export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[]=[]) {
+export function unpackTransfer(frame:Transfer,retire:(tickets:Transfer["tickets"])=>void,buffers:unknown[]=[],keys:unknown[]=[]) {
   const handles=frame.tickets.map(ticket=>{
     if("file" in ticket) return adoptFile(ticket);
     const handle=Object.create(BoundSocket.prototype) as BoundSocket;
@@ -43,7 +43,30 @@ export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[
     cleanup.register(handle,ticket.id,handle);
     return handle;
   });
-  return unpackWorkerData(frame.data,[...handles,...buffers],keys);
+  const used = new Set<unknown>();
+  function discard(all:boolean) {
+    const tickets:Transfer["tickets"] = [];
+    handles.forEach((handle,index) => {
+      if (!all && used.has(handle)) return;
+      const ticket = frame.tickets[index]!;
+      if ("file" in ticket) detach(handle);
+      else {
+        cleanup.unregister(handle);
+        held.delete(handle as BoundSocket);
+      }
+      tickets.push(ticket);
+    });
+    if (tickets.length) retire(tickets);
+  }
+  try {
+    const message = unpackWorkerData(frame.data,[...handles,...buffers],keys,used);
+    // File and socket handles are only accessible through the message.
+    // They are never included in a DOM MessageEvent's ports array.
+    return {message,ports:[],discard:()=>discard(true),releaseUnused:()=>discard(false)};
+  } catch (error) {
+    discard(true);
+    throw error;
+  }
 }
 export function sendBack(value:unknown,list:readonly unknown[],post:(frame:Returned)=>void) {
   checkTransfer(list);

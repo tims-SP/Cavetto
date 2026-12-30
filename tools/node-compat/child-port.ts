@@ -58,6 +58,10 @@ process.env=input.variables===null
   ? environment({},request=>post("env",JSON.stringify(request)))
   : environment(Object.fromEntries(input.variables));
 const outboxLimit = 128;
+const inboxLimit = 16;
+// Startup can own unused tickets before the service providers are installed.
+const retiring: Transfer["tickets"] = [];
+let retirementFailure:Error|undefined;
 let count = 0;
 let size = 0;
 let exiting = false;
@@ -65,15 +69,16 @@ const links = new PortLinks(-1,
   text => { if (exiting) return false; transmit("service",text); return true; },
   (packet,buffers) => { postPacket(packet,buffers,packet[0]); return true; },
   id => timers && !exiting ? control("receive",id) : undefined);
-function startupMessage(ids:number[]) {
-  const offer = links.accept({kind:"ports",ids,data:input.data},control("buffers"),control("keys"));
+function startupMessage() {
+  const buffers = control("buffers"), keys = control("keys");
+  const offer = input.ports && timers
+    ? links.accept({kind:"ports",ids:input.ports,data:input.data},buffers,keys)
+    : input.tickets && unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},retire,buffers,keys);
+  if (!offer) return unpackWorkerData(input.data,buffers,keys);
   offer.releaseUnused();
   return offer.message;
 }
-const decoded = input.ports && timers
-  ? startupMessage(input.ports)
-  : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
-  : unpackWorkerData(input.data,control("buffers"),control("keys"));
+const decoded = startupMessage();
 // Loader and legacy bundles carry their environment in JSON. Ordinary
 // Workers clone both fields together, including nested Worker generations.
 const snapshot = input.environment === undefined
@@ -185,7 +190,7 @@ export const parentPort = connectPort({
   receive() {
     if (closed || exiting) return;
     const entry = waiting.shift();
-    if (entry) return entry.kind === "ports" ? entry.offer : {message:unpack(entry)};
+    if (entry) return entry.kind === "message" ? {message:entry.value} : unpack(entry);
     // Both probes are head-only and cannot consume a service frame, a
     // different endpoint's packet or a later message ahead of either.
     if (timers) return control("receive") ?? links.receiveOffer();
@@ -207,31 +212,33 @@ Object.defineProperty(process, "stderr", {value: stderrStream, configurable: tru
 // The owner's 16-entry inbox also carries service replies. A paused port
 // cannot stop that queue. Retain at most one inbox of already bounded frames,
 // leaving transfer tickets with the owner until an actual listener exists.
-const inboxLimit = 16;
 type Incoming = Transfer | {kind:"message"; value:unknown} | {kind:"ports"; offer:PortDelivery};
 const waiting: Incoming[] = [];
-const retiring: Transfer["tickets"] = [];
 function drop(entry:Incoming) {
   if (entry.kind === "ports") return entry.offer.discard();
   if (entry.kind === "message") return;
   if (!timers) return discardTransfer(entry);
+  retire(entry.tickets);
+}
+function retire(tickets:Transfer["tickets"]) {
   // A ticket needs one service frame. Never adopt it for a discarded
   // message, or rely on a JS finalizer to return a file or socket.
-  if (retiring.length + entry.tickets.length > inboxLimit * outboxLimit) {
+  if (retiring.length + tickets.length > inboxLimit * outboxLimit) {
     // A terminal overflow disconnects the owner and releases all leases.
-    throw Object.assign(new Error("Worker transfer backlog full"), {code:"ENOBUFS"});
+    retirementFailure ??= Object.assign(new Error("Worker transfer backlog full"), {code:"ENOBUFS"});
+    throw retirementFailure;
   }
-  retiring.push(...entry.tickets);
+  retiring.push(...tickets);
 }
-function unpack(entry:Exclude<Incoming,{kind:"ports"}>) {
-  return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
+function unpack(entry:Exclude<Incoming,{kind:"message"}>) {
+  return entry.kind === "ports" ? entry.offer : unpackTransfer(entry,retire);
 }
 function dispatch(entry:Incoming) {
   // An explicit start() can consume a message without a listener. Return
   // its tickets before adopting any native file or socket handles.
   if (!parentPort.listenerCount("message")) return drop(entry);
-  if (entry.kind === "ports") return emitTransferred(parentPort,entry.offer);
-  parentPort.emit("message",unpack(entry));
+  if (entry.kind !== "message") return emitTransferred(parentPort,unpack(entry));
+  parentPort.emit("message",entry.value);
 }
 function receivePort(entry:Incoming) {
   if (closed || exiting) return drop(entry);
@@ -284,6 +291,9 @@ function outputPending() {
     || (!stderrStream.destroyed && stderrStream.writableLength > 0);
 }
 host.__cavettoThreadTake = () => {
+  // A synchronous receive can catch a cleanup error as messageerror. A
+  // terminal ticket overflow still needs the owner's disconnect cleanup.
+  if (retirementFailure) throw retirementFailure;
   if (closed || exiting) {
     while (waiting.length) drop(waiting.shift()!);
   }
