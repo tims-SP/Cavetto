@@ -461,7 +461,9 @@ fn watch_metadata(m: cap_std::fs::Metadata) -> Value {
     }
 }
 
-fn watch_entry(name: &std::ffi::OsStr, metadata: Value) -> Value {
+// A canonical path or watch entry can be used for a later lookup. Keep
+// Linux names distinct even when their lossy UTF-8 spellings are identical.
+fn virtual_name(name: &std::ffi::OsStr) -> Value {
     #[cfg(target_os = "linux")]
     let key = match name.to_str() {
         Some(text) => Value::String(text.to_owned()),
@@ -473,7 +475,11 @@ fn watch_entry(name: &std::ffi::OsStr, metadata: Value) -> Value {
     };
     #[cfg(not(target_os = "linux"))]
     let key = Value::String(name.to_string_lossy().replace('\\', "/"));
-    Value::Array(vec![key, metadata])
+    key
+}
+
+fn watch_entry(name: &std::ffi::OsStr, metadata: Value) -> Value {
+    Value::Array(vec![virtual_name(name), metadata])
 }
 
 /// Bounded native codec for common one-shot operations.
@@ -806,14 +812,16 @@ impl Authority {
                     }
                     // cap-std returns a path relative to the directory capability.
                     let canonical = dir.canonicalize(&p).map_err(ioerr)?;
-                    let components: Vec<_> = canonical
-                        .components()
-                        .filter_map(|c| match c {
-                            Component::Normal(part) => Some(part.to_string_lossy()),
-                            _ => None,
-                        })
-                        .collect();
-                    empty(json!(format!("/{}", components.join("/"))))
+                    let mut result = std::ffi::OsString::from("/");
+                    for component in canonical.components() {
+                        if let Component::Normal(part) = component {
+                            if result.len() > 1 {
+                                result.push("/");
+                            }
+                            result.push(part);
+                        }
+                    }
+                    empty(virtual_name(&result))
                 }
                 "fs.truncate" => {
                     let length = args[1].as_u64().ok_or("EINVAL: invalid file length")?;
