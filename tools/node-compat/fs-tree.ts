@@ -93,6 +93,18 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
     } else {
       if (!source.isFile()) throw failure("ENOTSUP",file);
       if (existing?.isDirectory()) throw failure("ERR_FS_CP_NON_DIR_TO_DIR",target);
+      if (existing?.isFile() && existing.dev && existing.ino &&
+          existing.dev===source.dev && existing.ino===source.ino) {
+        if (Number.isSafeInteger(source.dev) && Number.isSafeInteger(source.ino)) {
+          throw failure("ERR_FS_CP_EINVAL",target);
+        }
+        const srcIdentity=(yield io.linkIdentity(file)) as BigIntStats;
+        const destIdentity=(yield io.linkIdentity(target)) as BigIntStats;
+        if (destIdentity.dev && destIdentity.ino && destIdentity.dev===srcIdentity.dev &&
+            destIdentity.ino===srcIdentity.ino) {
+          throw failure("ERR_FS_CP_EINVAL",target);
+        }
+      }
       if (existing?.isSymbolicLink() && io.statTarget) {
         const referent=io.statTarget(target);
         if (referent && referent.dev===source.dev && referent.ino===source.ino) {
