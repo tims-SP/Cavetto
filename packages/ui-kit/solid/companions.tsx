@@ -1,5 +1,5 @@
-import { For, Show, type Element } from "solid-js";
-import { hasContent, liveChoice } from "./control";
+import { createMemo, For, Show, type Element } from "solid-js";
+import { contentName, hasContent, liveChoice } from "./control";
 import { scales, resolveTheme } from "../tokens.js";
 
 interface ThemeProp { theme?: string | undefined; }
@@ -14,10 +14,12 @@ interface TitleBarProps extends ThemeProp {
 export function TitleBar(props: TitleBarProps) {
   const current = liveChoice(() => props);
   const t = () => themeOf(props);
+  const title = createMemo(() => props.title || "Cavetto Window");
   return (
     <row
       id={props.id}
       role="banner"
+      name={contentName(title())}
       height={40}
       padding={[6, 12, 6, 12]}
       gap={10}
@@ -32,7 +34,7 @@ export function TitleBar(props: TitleBarProps) {
       <row gap={8} align="center">
         {props.leading}
         <column gap={1}>
-          <label fontSize={13} fontWeight="semibold">{props.title || "Cavetto Window"}</label>
+          <label fontSize={13} fontWeight="semibold">{title()}</label>
           <Show when={props.subtitle}>
             <label fontSize={11} color={t().mutedForeground}>{props.subtitle}</label>
           </Show>
@@ -333,10 +335,12 @@ interface TopBarProps extends ThemeProp { id?: string | undefined; canGoBack?: b
 export function TopBar(props: TopBarProps) {
   const back = liveChoice(() => props.canGoBack ? props.onBack : undefined);
   const t = () => themeOf(props);
+  const title = createMemo(() => props.title || "Screen");
   return (
     <row
       id={props.id}
       role="banner"
+      name={contentName(title())}
       height={46}
       padding={[6, 12, 6, 12]}
       gap={10}
@@ -356,7 +360,7 @@ export function TopBar(props: TopBarProps) {
           </button>
         </Show>
         <column gap={1}>
-          <label fontSize={14} fontWeight="semibold">{props.title || "Screen"}</label>
+          <label fontSize={14} fontWeight="semibold">{title()}</label>
           <Show when={props.subtitle}>
             <label fontSize={11} color={t().mutedForeground}>{props.subtitle}</label>
           </Show>

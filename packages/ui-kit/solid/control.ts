@@ -11,6 +11,12 @@ export function controlName(value: string | undefined) {
   return value?.trim() ? value : undefined;
 }
 
+/** Name a landmark from plain visible content without stringifying JSX. */
+export function contentName(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return typeof value === "string" ? controlName(value) : undefined;
+}
+
 /** Preserve the visible label and give an unnamed choice a usable alternative. */
 export function choiceName(label: string, value: string, index: number, count: number) {
   return label.trim() ? label : value.trim() || `Option ${index + 1} of ${count}`;
