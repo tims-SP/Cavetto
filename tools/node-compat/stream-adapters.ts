@@ -41,6 +41,7 @@ function toWritable(stream: Writable) {
   // blocks the next write. Closing still waits for the sink to finish.
   let drain: PendingWrite | undefined;
   let closing: PendingWrite | undefined;
+  let settled = false;
   function onDrain() {
     drain?.resolve();
     drain = undefined;
@@ -48,6 +49,7 @@ function toWritable(stream: Writable) {
   return new WritableStream<unknown>({
     start(controller) {
       const cleanup = finished(stream, {readable: false}, error => {
+        settled = true;
         cleanup();
         stream.off("drain", onDrain);
         if (!stream.listeners?.("error").includes(ignoreLateError)) stream.on("error", ignoreLateError);
@@ -61,16 +63,18 @@ function toWritable(stream: Writable) {
         }
         drain = closing = undefined;
       });
+      // Keep the registration order from toWeb(). A later drain listener
+      // can fail the stream, but the accepted write has already drained.
+      stream.on("drain", onDrain);
     },
     write(chunk) {
       const value = !objectMode && types.isAnyArrayBuffer(chunk) ? new Uint8Array(chunk) : chunk;
       if (stream.write(value) || !stream.writableNeedDrain) return;
-      // A legacy sink can emit error synchronously in write(), then finish
-      // that write asynchronously. Register after it returns so finished()
-      // cannot remove the listener before this backpressure wait exists.
       return new Promise<void>((resolve, reject) => {
         drain = {resolve, reject};
-        stream.once("drain", onDrain);
+        // A legacy sink can emit error inside write(), removing our listener
+        // before it returns false. That write still awaits its own drain.
+        if (settled) stream.once("drain", onDrain);
       });
     },
     close() {
