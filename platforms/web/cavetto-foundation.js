@@ -3947,11 +3947,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     homeNotice = "";
     return true;
   }
+  // A Worker may exit after replying while a sibling, bundle read or
+  // replacement VM is still pending. No retired provider can join this boot.
+  function checkDeckBoot() {
+    resources.providerSignal?.()?.throwIfAborted();
+    for (const vm of vms) vm.signal?.throwIfAborted();
+  }
   // The optional shell and every mounted provider have delivered their
   // first state. Only Rune can identify a missing or occupied layout slot.
   async function restoreDeck(packet, mounted, value) {
     const deck = vms[0];
-    deck.signal?.throwIfAborted();
+    checkDeckBoot();
     try {
       validate([packet], true);
       return;
@@ -3960,7 +3966,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           error !== "invalid candidate scene: surface slot is occupied" &&
           error !== "invalid candidate scene: missing shell root") throw error;
     }
-    deck.signal?.throwIfAborted();
+    checkDeckBoot();
     const bundle = await loadShellBundle("shell");
     const manifest = JSON.parse(bundle.manifest);
     if (manifest.artifact_id !== "shell:" + profile || (builtinAccess && !builtinIdentity("shell", bundle))) {
@@ -3969,11 +3975,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // Both shells support two slots. Keep the user's layout and the exact
     // batches already produced by each provider. This is still preparation,
     // so the active workspace and persistent preference have not changed.
-    deck.signal?.throwIfAborted();
-    resources.providerSignal?.()?.throwIfAborted();
+    checkDeckBoot();
     deck.close();
     const standard = await open(bundle);
     vms[0] = standard;
+    checkDeckBoot();
     if (Boolean(hasButton(standard, "nav-apps")) !== workspace) throw Error("Incompatible workspace skin");
     currentShell = "shell";
     manifests[0] = manifest;
@@ -3985,7 +3991,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     value.status = status;
     if (workspace) value.workspace = projection(mounted, currentShell, manifest, standard);
     await state(0, value);
-    if (standard.signal?.aborted) throw standard.signal.reason;
+    checkDeckBoot();
     packet.surfaces[0] = [...changes[0]];
     validate([packet], true);
   }
@@ -4092,7 +4098,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         delete boardState.fileSnapshotRemovalStatus;
         retireRemoval();
       }
-      if (initialDeck) vms[0].signal?.throwIfAborted();
+      if (initialDeck) checkDeckBoot();
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
         : state(0, shellState)];

@@ -119,14 +119,16 @@ async function checkSavedDeck(base) {
     ["no-slot", "missing surface slot"], ["occupied", "surface slot is occupied"],
     ["no-root", "missing shell root"], ["base", "missing surface slot"],
     ["cancel-load", "missing surface slot"], ["cancel-page", "missing surface slot"],
+    ["late-sibling", "missing surface slot"], ["sibling-open", "missing surface slot"],
   ]);
   for (const fault of ["healthy", "stopped", "cancel-turn", "throw", "legacy-code",
                        "denied", "transport", "sibling", "provider-root", ...slots.keys()]) {
     const delivered = [], closed = [], opened = [];
-    const deck = new AbortController(), page = new AbortController();
+    const deck = new AbortController(), page = new AbortController(), home = new AbortController();
+    const terminal = Error("Home Worker exited after its reply");
     if (fault === "stopped") deck.abort();
     function actor(name) {
-      const life = name === "shell-deck" ? deck : new AbortController();
+      const life = name === "shell-deck" ? deck : name === "home" ? home : new AbortController();
       return {
         signal:life.signal, initial:{batches:[[name + "-initial"]], engine:"engine"}, nodes:1,
         close() { closed.push(name); life.abort(); },
@@ -147,7 +149,12 @@ async function checkSavedDeck(base) {
             assert.equal(message.value.skin, "deck");
             assert.equal(message.value.workspace.shell, name);
           }
-          return {revision:1, nodes:2, batches:[[name + "-state"]]};
+          const result = {revision:1, nodes:2, batches:[[name + "-state"]]};
+          if (name === "board" && fault === "late-sibling") {
+            // Home has replied successfully by the time Board returns.
+            return Promise.resolve().then(() => { home.abort(terminal); return result; });
+          }
+          return result;
         },
       };
     }
@@ -166,7 +173,12 @@ async function checkSavedDeck(base) {
         if (fault === "cancel-page") page.abort();
         return standard;
       },
-      open(bundle) { assert.equal(bundle, standard); opened.push(bundle); return actor("shell"); },
+      open(bundle) {
+        assert.equal(bundle, standard);
+        opened.push(bundle);
+        if (fault === "sibling-open") home.abort(terminal);
+        return actor("shell");
+      },
       validate([packet], reset) {
         assert.equal(reset, true);
         if (fault === "provider-root") throw "invalid candidate scene: missing provider root";
@@ -177,11 +189,12 @@ async function checkSavedDeck(base) {
     };
     vm.runInNewContext(functions("function collect(", "const boardVmGenerations=") +
       functions("const stateMessage =", "let readerSaveBusy") +
-      functions("async function restoreDeck(", "function cancel("), host);
+      functions("function checkDeckBoot(", "function cancel("), host);
     const initial = host.publish("deck", {initialDeck:true});
     if (["stopped", "cancel-turn", "cancel-load"].includes(fault)) {
       await assert.rejects(initial, error => error === deck.signal.reason);
     } else if (fault === "cancel-page") await assert.rejects(initial, error => error === page.signal.reason);
+    else if (["late-sibling", "sibling-open"].includes(fault)) await assert.rejects(initial, error => error === terminal);
     else if (fault === "throw") await assert.rejects(initial, /Deck unavailable/);
     else if (fault === "legacy-code") await assert.rejects(initial, /Unclassified Worker failure/);
     else if (fault === "sibling") await assert.rejects(initial, /Home state failed/);
@@ -199,8 +212,9 @@ async function checkSavedDeck(base) {
       assert.equal(packet.replaceShell, undefined);
       if (shell === "shell") assert.equal(host.builtinBundles[0], standard);
     }
-    const fallback = ["no-slot", "occupied", "no-root", "base"].includes(fault);
+    const fallback = ["no-slot", "occupied", "no-root", "base", "sibling-open"].includes(fault);
     assert.equal(opened.length, Number(fallback));
+    assert.equal(delivered.includes("shell"), fallback && fault !== "sibling-open");
     assert.deepEqual(closed, fallback ? ["shell-deck"] : []);
     for (const actor of ["shell-deck", "home", "board"]) {
       assert.equal(delivered.filter(name => name === actor).length, fault === "stopped" ? 0 : 1);
