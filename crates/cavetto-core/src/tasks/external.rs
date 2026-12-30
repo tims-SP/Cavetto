@@ -52,10 +52,10 @@ impl ExternalCancellation {
     pub fn remaining(&self) -> Duration {
         if !self.caller.is_live()
             || !self.provider.is_live()
-            || !self
-                .job
-                .upgrade()
-                .is_some_and(|job| job.record.lock().unwrap().snapshot.status == Status::Running)
+            || !self.job.upgrade().is_some_and(|job| {
+                let record = job.record.lock().unwrap();
+                !record.deciding && record.snapshot.status == Status::Running
+            })
         {
             return Duration::ZERO;
         }
@@ -80,7 +80,9 @@ pub trait ExternalSaveProvider: Send + 'static {
     /// Issue one conditional creation under the original approval.
     ///
     /// # Errors
-    /// Once invoked, any error leaves the outcome unknown.
+    /// This call hands off the content. Its return cannot establish whether
+    /// an error occurred before or after transmission. Only a confirmed
+    /// refusal may return `Ok(ExternalCreate::Conflict)`.
     fn create_only(
         &mut self,
         content: &[u8],
@@ -153,11 +155,11 @@ impl Job {
             if cancel.is_cancelled() || !writer.is_authorized() {
                 return Status::Cancelled;
             }
-            if let Err(error) = writer.prepare(cancel) {
+            if writer.prepare(cancel).is_err() {
                 return if cancel.is_cancelled() {
                     Status::Cancelled
                 } else {
-                    Status::Failed(error)
+                    Status::Failed(SaveError::Io)
                 };
             }
             prepared = true;
@@ -173,22 +175,36 @@ impl Job {
                 Err(_) => UNKNOWN,
             }
         }));
-        let status = result.unwrap_or_else(|_| {
+        let mut status = result.unwrap_or_else(|_| {
             if attempted {
                 UNKNOWN
             } else {
                 Status::Failed(SaveError::Io)
             }
         });
+        let verified = matches!(status, Status::ExternalSucceeded(_));
+        let authorized =
+            verified && catch_unwind(AssertUnwindSafe(|| writer.is_authorized())).unwrap_or(false);
+        {
+            // Serialize the decision with cancel() only. Never call a
+            // provider or access storage under the task publication lock.
+            let mut record = self.record.lock().unwrap();
+            let cancelled = record.snapshot.status == Status::CancellationRequested
+                || !cancel.caller.is_live()
+                || !cancel.provider.is_live()
+                || Instant::now() >= cancel.deadline;
+            if verified && (!authorized || cancelled) {
+                status = UNKNOWN;
+            } else if !attempted && cancelled {
+                status = Status::Cancelled;
+            }
+            record.deciding = true;
+        }
         if !prepared {
             return status;
         }
-        let confirmed = catch_unwind(AssertUnwindSafe(|| {
-            writer.finish(&status).is_ok()
-                && (!matches!(status, Status::ExternalSucceeded(_))
-                    || (writer.is_authorized() && !cancel.is_cancelled()))
-        }))
-        .unwrap_or(false);
+        let confirmed =
+            catch_unwind(AssertUnwindSafe(|| writer.finish(&status).is_ok())).unwrap_or(false);
         if confirmed
             || matches!(
                 status,

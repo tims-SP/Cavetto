@@ -186,6 +186,10 @@ struct Record {
     // Keep existing journal encodings and committed digests byte-for-byte.
     #[serde(default, skip_serializing_if = "is_local")]
     external: bool,
+    // Stop accepting cancellation before either journal sees the decision.
+    // The snapshot stays nonterminal until its durable write completes.
+    #[serde(skip)]
+    deciding: bool,
 }
 
 #[cfg(unix)]
@@ -258,7 +262,8 @@ impl Job {
     }
 
     fn cancel(&self) -> bool {
-        self.request_cancel(&mut self.record.lock().unwrap().snapshot)
+        let mut record = self.record.lock().unwrap();
+        !record.deciding && self.request_cancel(&mut record.snapshot)
     }
 
     fn cancel_admitted(&self, root: &Path) -> bool {
@@ -664,6 +669,14 @@ impl Tasks {
         {
             return Err(io::Error::other("invalid external admission"));
         }
+        if matches!(
+            (record.external, &snapshot.status),
+            (false, Status::ExternalSucceeded(_)) | (true, Status::Succeeded(_))
+        ) {
+            // Downgrading a contradictory destination to Unknown could
+            // make an external task eligible for local file recovery.
+            return Err(io::Error::other("task destination mismatch"));
+        }
         let valid_receipt = |bytes: u64, sha256: &str| {
             snapshot.completed == snapshot.total
                 && bytes == snapshot.total
@@ -674,13 +687,9 @@ impl Tasks {
         };
         let invalid = match &snapshot.status {
             Status::Succeeded(receipt) => {
-                record.external
-                    || !valid_name(&receipt.name)
-                    || !valid_receipt(receipt.bytes, &receipt.sha256)
+                !valid_name(&receipt.name) || !valid_receipt(receipt.bytes, &receipt.sha256)
             }
-            Status::ExternalSucceeded(receipt) => {
-                !record.external || !valid_receipt(receipt.bytes, &receipt.sha256)
-            }
+            Status::ExternalSucceeded(receipt) => !valid_receipt(receipt.bytes, &receipt.sha256),
             _ => false,
         };
         if invalid {
@@ -1075,6 +1084,7 @@ impl Tasks {
             admission_authority,
             recovery_binding,
             external,
+            deciding: false,
         };
         record.persist(&self.root).map_err(|e| e.to_string())?;
         let job = Job::new(record);
