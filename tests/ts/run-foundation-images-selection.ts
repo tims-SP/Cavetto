@@ -342,6 +342,26 @@ click(activeButton, { action: "images_share_item", selectionId: first.selectionI
   click(approvedButton, { action: "images_confirm_share", ...binding, requestId: approved.requestId });
   loadSharing(a.id, current);
   click(approvedButton, null, approvedNode);
+
+  const receipt = (notice: string, openId: string, selection: ShareSelection = current) => {
+    receive({ type: "state", value: { items: [a, b], selected: a.id,
+      imageSharing: { selection, notice, openId } } });
+    tick();
+    assert.equal(JSON.parse(receive({ type: "drain" })), null);
+  };
+  const open = "image-open-board-copy";
+  receipt("unconfirmed", "copy");
+  receipt("sent", "copy", pending);
+  receipt("sent", "copy", { ...current, id: b.id });
+  assert.equal(nodes.has(open), false, "a shortcut requires a delivered copy for this exact selection");
+  receipt("sent", "copy");
+  const shortcut = node(open);
+  receipt("sent", "later");
+  click(open, null, shortcut);
+  click("image-open-board-later", { action: "images_open_shared", id: "later" });
+  const previous = node("image-open-board-later");
+  loadSharing(a.id, current);
+  click("image-open-board-later", null, previous);
   assert.deepEqual(warnings, []);
 }
 

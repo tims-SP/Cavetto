@@ -55,7 +55,7 @@ On Web, cancel the browser's file chooser to leave without selecting a file. Whi
 
 1. In the installed desktop workspace, open **Images**, choose a picture and check the preview. Select **Load preview** if needed. The bundled Images and Board apps both need private storage access.
 2. Choose **Share to Board…**, then **Share preview once** or **Cancel share**. Board receives the displayed PNG with your current edits, up to 256 pixels on the longest side and 288 KiB. The original, file name, tags and source location stay private. Reselecting, editing, leaving Images or losing access retires the request. An approval expires after 65 seconds.
-3. Open **Board → Shared images** and select **Open image** with the number of a copy. Each confirmed share creates its own copy. You can still open it after removing the original from Images. If sharing could not be confirmed, check Board before trying again.
+3. Choose **Open shared image on Board** to see the copy you just sent. The shortcut expires after 65 seconds or when the selection or copy changes. You can also open **Board → Shared images** and select **Open image** with the number of a copy. Each confirmed share creates its own copy. You can still open it after removing the original from Images. If sharing could not be confirmed, check Board before trying again.
 4. Choose **Close shared item** to keep the copy. To free one of the 32 slots, choose **Remove this copy…** and **Remove copy** while that preview is still open. The source image and all other copies stay unchanged. The list can change order, so check the preview before confirming.
 
 ### Preview and share a saved text

@@ -115,13 +115,10 @@ mod tests {
         let a = "00000000-0000-4000-8000-000000000001";
         let b = "00000000-0000-4000-8000-000000000002";
         let data = b"same bytes";
-        for id in [b, a] {
-            let image = Index::image(root, id, true)?;
-            assert!(image.bytes().is_none());
-            image.commit(data.to_vec(), || true)?;
-        }
+        Index::image(root, b, true)?.commit(data.to_vec(), || true)?;
+        let opened = Index::image(root, a, true)?.commit_displayed(data.to_vec(), || true)?;
+        assert!(opened.same_revision(&Index::image(root, a, false)?));
         assert_eq!(Index::list_images(root)?, [a, b]);
-        let opened = Index::image(root, a, false)?.displayed()?;
         let sibling = Index::image(root, b, true)?;
         assert!(sibling.remove_image(&opened, || true).is_err());
         drop(sibling);
@@ -131,6 +128,7 @@ mod tests {
         drop(current);
         storage::write_private(&root.join(format!("board-image-{a}.png")), data)?;
         let replacement = Index::image(root, a, true)?;
+        assert!(!opened.same_revision(&replacement));
         assert!(replacement.remove_image(&opened, || true).is_err());
         drop(replacement);
         assert_eq!(Index::list_images(root)?, [a, b]);
