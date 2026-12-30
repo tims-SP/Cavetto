@@ -564,8 +564,14 @@ class Socket extends Duplex{
    const expected=Number.isInteger(tos)?'>= 0 && <= 255':'an integer';
    throw Object.assign(RangeError('The value of "tos" is out of range. It must be '+expected+'. Received '+tos),{code:'ERR_OUT_OF_RANGE'});
   }
-  this._tos=tos;
-  if(!this.connecting&&!this._pipe)this._option('tos',tos);
+  if(this._id===null||this.connecting||this._pipe){
+   this._tos=tos;
+   return this;
+  }
+  if(tos!==this._tos){
+   this._tos=tos;
+   this._option('tos',tos);
+  }
   return this;
  }
  getTypeOfService(){
