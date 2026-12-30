@@ -15,6 +15,7 @@ type Glob = {cwd?: string | URL; followSymlinks?: boolean; exclude?: string[] | 
 type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
 type IO = {
   linkIdentity(file: string): Maybe<BigIntStats>;
+  follow(file: string): Maybe<BigIntStats | undefined>;
   copyLink: CopyLink;
   stat(file: string): Maybe<Stats | undefined>;
   statTarget?(file: string): Stats | undefined;
@@ -139,7 +140,7 @@ function stringPatterns(values: readonly unknown[], name: string) {
 function normalizeGlob(patterns: string | string[],opt: Glob={},name: (p: unknown) => string) {
   if (typeof opt!=="object" || opt===null || Array.isArray(opt)) throw invalidType("options","object",opt);
   const {exclude,cwd: root,followSymlinks,withFileTypes}=opt;
-  const cwd=name(root??process.cwd());
+  const cwd=path.resolve(name(root??process.cwd()));
   if (followSymlinks!=null && typeof followSymlinks!=="boolean")
     throw invalidType("options.followSymlinks","boolean",followSymlinks);
   if (exclude!=null && !Array.isArray(exclude) && typeof exclude!=="function")
@@ -156,20 +157,41 @@ function normalizeGlob(patterns: string | string[],opt: Glob={},name: (p: unknow
   }
   const include=(Array.isArray(patterns)?stringPatterns(patterns,"patterns"):[patterns])
     .map(expr=>compile(expr.replace(/^\.\//,"")));
-  return {cwd,include,ignore,exclude,withFileTypes};
+  return {cwd,include,ignore,exclude,withFileTypes,followSymlinks};
 }
 
-function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Maybe<Dirent[]> | {match: string | Dirent},void,Dirent[]> {
-  const {cwd,include,ignore,exclude,withFileTypes}=options;
+type Probe = Dirent[] | BigIntStats | undefined;
+type GlobStep = {read: Maybe<Probe>} | {match: string | Dirent};
+
+function missingTarget(error: unknown) {
+  const code=(error as NodeJS.ErrnoException)?.code;
+  if (code==="ENOENT" || code==="ENOTDIR" || code==="ELOOP") return undefined;
+  throw error;
+}
+
+function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<GlobStep,void,Probe> {
+  const {cwd,include,ignore,exclude,withFileTypes,followSymlinks}=options;
   if (!include.length) return;
-  const todo=[""];
+  const todo=[{prefix:"",ancestors:new Set<string>()}];
   while (todo.length) {
-    const prefix=todo.pop()!;
+    const {prefix,ancestors}=todo.pop()!;
     const dir=path.resolve(cwd,prefix);
     // A pattern ending in /** can match the directory with a trailing slash
     // even when it doesn't suppress the directory entry itself.
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
-    const list=yield io.list(path.join(cwd,prefix));
+    let branch=ancestors;
+    if (followSymlinks) {
+      const target=yield {read:io.follow(dir)};
+      if (!target || Array.isArray(target) || !target.isDirectory()) continue;
+      // Only break cycles on this branch. A sibling alias of the same
+      // directory must still yield matches under its own logical path.
+      if (typeof target.dev!=="bigint" || typeof target.ino!=="bigint") throw failure("ENOTSUP",dir);
+      const identity=String(target.dev)+":"+target.ino;
+      if (ancestors.has(identity)) continue;
+      branch=new Set(ancestors).add(identity);
+    }
+    const list=yield {read:io.list(dir)};
+    if (!Array.isArray(list)) continue;
     for (const entry of list) {
       const relative=path.join(prefix,entry.name);
       const absolute=path.resolve(cwd,relative);
@@ -182,7 +204,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Mayb
         if (match===undefined && rule.match(candidate)) {
           match=withFileTypes?entry:candidate;
         }
-        if (!descend && entry.isDirectory()) {
+        if (!descend && (entry.isDirectory() || (followSymlinks && entry.isSymbolicLink()))) {
           const parts=candidate.split("/");
           descend=rule.set.some(branch=>{
             let end=branch.length;
@@ -193,7 +215,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>): Generator<Mayb
           });
         }
       }
-      if (descend && !entry.isSymbolicLink()) todo.push(relative);
+      if (descend) todo.push({prefix:relative,ancestors:branch});
       if (match!==undefined) yield {match};
     }
   }
@@ -205,6 +227,10 @@ export function tree(
 ) {
   const sync: IO={
     linkIdentity:file=>fs.lstatSync(file,{bigint:true}),
+    follow:file=>{
+      try { return fs.statSync(file,{bigint:true}); }
+      catch (error) { return missingTarget(error); }
+    },
     copyLink:links.sync,
     times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
     statTarget:file=>fs.statSync(file,{throwIfNoEntry:false}),
@@ -216,6 +242,7 @@ export function tree(
   };
   const asyncIO: IO={
     linkIdentity:file=>promises.lstat(file,{bigint:true}),
+    follow:file=>promises.stat(file,{bigint:true}).catch(missingTarget),
     copyLink:links.async,
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
     stat:async file=>{
@@ -248,9 +275,11 @@ export function tree(
     const matches: (Dirent|string)[]=[];
     let step=work.next();
     while(!step.done) {
-      if (step.value instanceof Promise) throw invalid("Expected synchronous readdir");
-      if (Array.isArray(step.value)) step=work.next(step.value);
-      else {
+      if ("read" in step.value) {
+        const value=step.value.read;
+        if (value instanceof Promise) throw invalid("Expected synchronous filesystem operation");
+        step=work.next(value);
+      } else {
         matches.push(step.value.match);
         step=work.next();
       }
@@ -261,10 +290,9 @@ export function tree(
     const work=glob(asyncIO,options);
     let step=work.next();
     while(!step.done) {
-      const value=await step.value;
-      if (Array.isArray(value)) step=work.next(value);
+      if ("read" in step.value) step=work.next(await step.value.read);
       else {
-        yield value.match;
+        yield step.value.match;
         step=work.next();
       }
     }
