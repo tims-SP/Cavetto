@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Resolve only application files and functions already compiled into this bundle.
 import {mainEntry} from "./module-main.ts";
+import {packageSelf} from "./package-json.ts";
 import {commonJSConditions, invalidTarget, packageTarget} from "./module-exports.ts";
 import {Buffer} from "node:buffer";
 import {posix} from "node:path";
@@ -63,33 +64,46 @@ function resolvePath(fs:FS, path:string):string|undefined {
 }
 // Only bare package requests go through exports. Once a map is found,
 // never fall through to main, extension probing or a parent package.
-function packageExport(fs: FS, dir: string, subpath: string, conditions: readonly string[]): string | undefined {
-  const manifest = posix.join(dir, "package.json");
-  if (!isFile(fs, manifest)) return;
-  const data = readManifest(fs, manifest);
-  if (!Object.hasOwn(data, "exports") || data.exports == null) return;
-  const target = packageTarget(data.exports, subpath, manifest, conditions);
+function exportFile(fs: FS, manifest: string, map: unknown, subpath: string, conditions: readonly string[]) {
+  const dir = posix.dirname(manifest);
+  const target = packageTarget(map, subpath, manifest, conditions);
   const path = posix.join(dir, target);
   if (!path.endsWith(".json") || !isFile(fs, path)) {
     throw Object.assign(new Error("Cannot find module '" + path + "'"), {code: "MODULE_NOT_FOUND", path: dir});
   }
   const file = fs.realpathSync(path);
-  if (!file.startsWith(fs.realpathSync(dir) + "/") || !file.endsWith(".json")) invalidTarget(manifest, subpath, target);
+  const relative = posix.relative(fs.realpathSync(dir), file);
+  if (!relative || !relative.endsWith(".json") || posix.isAbsolute(relative) ||
+      relative.split("/").some(part => part === ".." || part.toLowerCase() === "node_modules")) {
+    invalidTarget(manifest, subpath, target);
+  }
   return file;
 }
 
-export function findModuleFile(id:string, roots:string[], conditions:readonly string[]=commonJSConditions) {
+export function findModuleFile(
+  id: string, roots: string[], conditions: readonly string[] = commonJSConditions, parentFile?: string,
+) {
   const fs=process.getBuiltinModule("fs");
   if(!fs || id.startsWith("node:"))return;
   const parts = id.split("/");
   const name = parts.splice(0, id.startsWith("@") ? 2 : 1);
   const bare = name.every(part => part && part !== "." && part !== "..");
+  const subpath = parts.length ? "./" + parts.join("/") : ".";
+  if (bare && parentFile) {
+    const self = packageSelf(fs, parentFile, name.join("/"));
+    if (self) return exportFile(fs, self.manifest, self.map, subpath, conditions);
+  }
   const bases=posix.isAbsolute(id)?["/"]:roots;
   for(const base of bases){
     if (bare) {
       const dir = posix.resolve(base, ...name);
-      const found = packageExport(fs, dir, parts.length ? "./" + parts.join("/") : ".", conditions);
-      if (found) return found;
+      const manifest = posix.join(dir, "package.json");
+      if (isFile(fs, manifest)) {
+        const data = readManifest(fs, manifest);
+        if (Object.hasOwn(data, "exports") && data.exports != null) {
+          return exportFile(fs, manifest, data.exports, subpath, conditions);
+        }
+      }
     }
     const path=posix.resolve(base,id);
     if(mainEntry(path))return path;

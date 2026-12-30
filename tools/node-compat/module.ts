@@ -79,7 +79,7 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active);
+      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active,isMain?undefined:file);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";

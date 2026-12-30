@@ -27,6 +27,18 @@ function nearest(fs:Files, file:string) {
   }
 }
 
+// A caller can reference its own named package only through the nearest
+// package scope. Never walk beyond a node_modules boundary for this lookup.
+export function packageSelf(fs: Files, file: string, name: string) {
+  if (!name || !path.isAbsolute(file)) return;
+  const scope = nearest(fs, file);
+  if (!scope) return;
+  const data = scope.data as Record<string, unknown>;
+  if (!Object.hasOwn(data, "name") || data.name !== name ||
+      !Object.hasOwn(data, "exports") || data.exports == null) return;
+  return {manifest: scope.manifest, map: data.exports};
+}
+
 function barePackage(fs:Files, id:string, base:URL) {
   if (base.protocol !== "file:") throw moduleError("ERR_INVALID_URL", "Invalid URL");
   const from = fileURLToPath(base);
@@ -37,9 +49,8 @@ function barePackage(fs:Files, id:string, base:URL) {
     throw moduleError("ERR_INVALID_MODULE_SPECIFIER",
       'Invalid module "' + id + '" is not a valid package name imported from ' + from);
   }
-  const local = nearest(fs, from);
-  if (local && "name" in local.data && local.data.name === name &&
-      "exports" in local.data && local.data.exports != null) return local.manifest;
+  const local = packageSelf(fs, from, name);
+  if (local) return local.manifest;
   for (const dir of ancestors(from)) {
     if (!name) break;
     const target = path.join(dir, "node_modules", name);
