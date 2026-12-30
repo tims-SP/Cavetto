@@ -183,15 +183,22 @@ function installWebMethods() {
       then(completion.closed, finish, error => {
         if (!done) return;
         if (!completion.released) return finish(error);
-        // A lock handoff is not a stream error. Observe its replacement, or
-        // report that there is no longer a public completion source.
+        // The old lock rejected on release. Its replacement owns EOF.
+        observeOwner();
+      });
+    }
+    function observeOwner() {
+      const current = webCompletion(target);
+      if (current) return follow(current);
+      // finished(web) commonly precedes getReader()/getWriter() in the
+      // same turn. Give the caller that turn without locking or reading.
+      queueMicrotask(() => {
+        if (!done) return;
         const next = webCompletion(target);
         if (next) follow(next);
         else finish(unavailable());
       });
     }
-    const completion = webCompletion(target);
-    if (!completion) throw unavailable();
     if (signal) {
       installing = true;
       try {
@@ -203,7 +210,7 @@ function installWebMethods() {
       } finally { installing = false; }
       if (interrupted) notifyAbort();
     }
-    if (done) follow(completion);
+    if (done) observeOwner();
     return cleanup;
   }
 
