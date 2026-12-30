@@ -9,7 +9,7 @@ const dc=require('./diagnostics.ts');
 const netClientSocketChannel=dc.channel('net.client.socket');
 const netServerSocketChannel=dc.channel('net.server.socket');
 const netServerListen=dc.tracingChannel('net.server.listen');
-const addresses=require('./net-address.ts');
+const {BlockList,SocketAddress,isIP,isIPv4,isIPv6}=require('./net-address.ts');
 const bound=require('./net-bound.ts');
 const {BoundSocket}=bound;
 const dns=require('./dns.cjs').promises;
@@ -151,7 +151,7 @@ class Socket extends Duplex{
    if(this._unref)this._option("ref",false);
    if(this._wantRead)this._read();
   };
-  const family=addresses.isIP(host);
+  const family=isIP(host);
   if(family){
    try{open(host,family)}catch(e){queueMicrotask(()=>this.destroy(e))}
   }else{
@@ -173,7 +173,7 @@ class Socket extends Duplex{
     if(!rows.length)throw error('No addresses returned by lookup','ENOTFOUND');
     if(this.destroyed)return;
     for(const [i,row] of rows.entries()){
-     if(!row||!row.family||addresses.isIP(row.address)!==row.family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
+     if(!row||!row.family||isIP(row.address)!==row.family)throw error('Invalid address returned by lookup','ERR_INVALID_IP_ADDRESS');
      this.emit('lookup',null,row.address,row.family,host);
      try{open(row.address,row.family);return}catch(e){
       if(i===rows.length-1||e.code!=='EACCES')throw e;
@@ -189,7 +189,7 @@ class Socket extends Duplex{
   return this;
  }
  _adoptEndpoints(info){
-  const endpoint=(address,port,family)=>address ? {address,port,family:family??('IPv'+addresses.isIP(address))} : null;
+  const endpoint=(address,port,family)=>address ? {address,port,family:family??('IPv'+isIP(address))} : null;
   this._local=endpoint(info.localAddress,info.localPort,info.localFamily);
   this._peer=endpoint(info.remoteAddress,info.remotePort,info.remoteFamily);
  }
@@ -473,8 +473,13 @@ function callable(ctor,name){
  return wrapper;
 }
 const TcpSocket=callable(Socket,'Socket'), TcpServer=callable(Server,'Server');
-module.exports={BoundSocket,getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
- getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,Socket:TcpSocket,Stream:TcpSocket,connect:createConnection,createConnection,...addresses,Server:TcpServer,createServer:(...args)=>new Server(...args)};
+module.exports={
+ BlockList,SocketAddress,BoundSocket,
+ connect:createConnection,createConnection,createServer:(...args)=>new Server(...args),
+ isIP,isIPv4,isIPv6,Server:TcpServer,Socket:TcpSocket,Stream:TcpSocket,
+ getDefaultAutoSelectFamily:()=>selectFamily,setDefaultAutoSelectFamily,
+ getDefaultAutoSelectFamilyAttemptTimeout:()=>attemptTimeout,setDefaultAutoSelectFamilyAttemptTimeout,
+};
 
 // Host-backed platform feature probe for the official common/net helper.
 Object.defineProperty(module.exports,Symbol.for("cavetto.net.canBindLoopback"),{
