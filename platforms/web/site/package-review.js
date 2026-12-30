@@ -86,6 +86,17 @@ function checkRecord(saved, id) {
       (active.version === saved.highest && active.digest !== saved.digest))) {
     throw Error("Invalid active release");
   }
+  const previous = saved.previous;
+  if (previous !== undefined && (!active || !validStorage(active) || !validInstallation(saved.installation) ||
+      previous?.installation !== saved.installation || previous.slot !== (active.slot === "a" ? "b" : "a") ||
+      !version(previous.version) || previous.version >= active.version ||
+      !hash(previous.digest) || previous.digest === active.digest ||
+      !version(previous.epoch) || previous.epoch === active.epoch ||
+      !version(previous.revision) || !version(previous.frame) ||
+      typeof previous.archived !== "boolean" || (candidate && (!previous.archived || candidate.epoch === previous.epoch)) ||
+      previous.storage !== undefined || previous.picker !== undefined || previous.token !== undefined)) {
+    throw Error("Invalid rollback release");
+  }
   if (state === "pending" || state === "activating") {
     // Interrupted read-only trials from an older site have no private data.
     // They may be rolled back on reopen, never promoted or granted access.
@@ -128,6 +139,7 @@ async function inspect(verify, digest, bytes, key, signal) {
 function settled(record, active = record.active) {
   const result = {...record, active, state:active ? "stable" : "uninstalled", candidate:null};
   if (!active?.storage) delete result.installation;
+  if (!active) delete result.previous;
   if (active && record.retained) {
     result.cleanup = {installation:record.retained.installation};
     delete result.retained;
@@ -253,6 +265,38 @@ async function confirmedTrial(trial, candidate, info, signal, storage) {
   return {epoch, revision:receipt.revision, frame:receipt.frame};
 }
 
+async function requireSelection(store, record, signal) {
+  const current = await store.read(record.id);
+  signal.throwIfAborted();
+  if (JSON.stringify(current) !== JSON.stringify(record)) throw Error("Installation changed");
+}
+
+// A new trial reuses the inactive slot. Preserve the last confirmed rollback
+// package before touching it. Private data never comes from that old slot.
+async function preservePrevious(store, record, digest, signal) {
+  const previous = record?.previous;
+  if (!previous || previous.archived) return record;
+  const {id} = record;
+  let bytes;
+  try { bytes = await store.load(id, previous.slot, MAX_PACKAGE); }
+  catch (error) { if (error?.name !== "NotFoundError") throw error; }
+  const archived = {...record};
+  if (bytes instanceof ArrayBuffer && bytes.byteLength > 64 && bytes.byteLength <= MAX_PACKAGE &&
+      await digest(bytes) === previous.digest) {
+    await requireSelection(store, record, signal);
+    const copy = await store.stage(id, "previous", bytes);
+    if (await digest(copy) !== previous.digest) throw Error("Incomplete rollback package");
+    archived.previous = {...previous, archived:true};
+  } else {
+    // A missing or damaged fallback cannot authorize rollback, but must
+    // not permanently prevent a newer signed release from being installed.
+    delete archived.previous;
+  }
+  await requireSelection(store, record, signal);
+  await store.select(id, archived);
+  return archived;
+}
+
 async function install(store, digest, verify, trial, selection, signal, committing) {
   const {bytes, key, info} = selection;
   const {id, publisher, version} = info;
@@ -261,6 +305,9 @@ async function install(store, digest, verify, trial, selection, signal, committi
   if (JSON.stringify(previous) !== selection.snapshot) throw Error("Selection changed");
   if (previous?.active?.digest === info.digest) throw Error("Already installed");
   const slot = previous?.active?.slot === "a" ? "b" : "a";
+  signal.throwIfAborted();
+  const source = await preservePrevious(store, previous, digest, signal);
+  if (source !== previous) await requireSelection(store, source, signal);
   signal.throwIfAborted();
   const staged = await store.stage(id, slot, bytes);
   if (await digest(staged) !== info.digest) throw Error("Incomplete package");
@@ -274,8 +321,9 @@ async function install(store, digest, verify, trial, selection, signal, committi
   const record = {schema:1, id, publisher, installation, publicKey:Array.from(new Uint8Array(key)),
     highest:version, digest:info.digest, active:previous?.active ?? null, state:"pending", candidate};
   if (previous?.retained) record.retained = previous.retained;
+  if (source?.previous) record.previous = source.previous;
   checkRecord(record, id);
-  if (JSON.stringify(await store.read(id)) !== selection.snapshot) throw Error("Installation changed");
+  if (JSON.stringify(await store.read(id)) !== JSON.stringify(source)) throw Error("Installation changed");
   signal.throwIfAborted();
   await store.select(id, record);
   let lease;
@@ -305,6 +353,14 @@ async function install(store, digest, verify, trial, selection, signal, committi
     signal.throwIfAborted();
     committing();
     const stable = settled(record, {slot, version, digest:info.digest, storage, ...painted});
+    // Only an earlier confirmed release of this installation can be restored.
+    // Never save permissions, candidate tokens or an unselected package.
+    if (previous?.installation === installation && validStorage(previous.active)) {
+      const prior = previous.active;
+      stable.previous = {installation, archived:false, slot:prior.slot, version:prior.version,
+        digest:prior.digest, epoch:prior.epoch, revision:prior.revision, frame:prior.frame};
+    }
+    checkRecord(stable, id);
     await store.select(id, stable);
     if (stable.cleanup) {
       // A cleanup failure cannot undo a successful installation. The manager

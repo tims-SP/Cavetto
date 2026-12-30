@@ -1236,6 +1236,7 @@ export async function openLibrary(installation, authority) {
             if (removePackages) await remove(["system", "packages", id, slot]);
             if (installation) await remove(businessPath(id, installation, slot));
           }
+          if (removePackages) await remove(["system", "packages", id, "previous"]);
           if (installation) await remove(["sandboxes", id, "business", installation]);
         },
         readBusiness:(id, installation, slot, limit) =>
@@ -1554,6 +1555,7 @@ export async function openLibrary(installation, authority) {
           if (removePackages) last = table.delete("system/packages/" + id + "/" + slot);
           if (installation) last = table.delete(businessPath(id, installation, slot).join("/"));
         }
+        if (removePackages) last = table.delete("system/packages/" + id + "/previous");
         return last;
       }),
       readBusiness:(id, installation, slot) =>
