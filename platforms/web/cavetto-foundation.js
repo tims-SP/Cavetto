@@ -3958,9 +3958,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     try {
       result = await deck.dispatch({message});
     } catch (error) {
-      // The VM exposes a local thrown value as Error. Keep typed platform
-      // failures (including access denials and cancellation) observable.
-      if (error?.name !== "Error" || error.code !== undefined) throw error;
+      // A rejected host post, timeout or permission check is not a local
+      // application reply, even when both arrive as ordinary Errors.
+      if (error?.code !== "APPLICATION_TURN_FAILED") throw error;
       return false;
     }
     collect(0, result);
@@ -3970,8 +3970,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function restoreDeck(packet, mounted, value, delivered) {
     const deck = vms[0];
     const reason = deck.signal?.reason;
-    if (deck.signal?.aborted && reason?.name && reason.name !== "AbortError" &&
-        (reason.name !== "Error" || reason.code !== undefined)) throw reason;
+    if (deck.signal?.aborted && reason && reason.name !== "AbortError" &&
+        reason.code !== "APPLICATION_TURN_FAILED") throw reason;
     if (delivered && !deck.signal?.aborted) {
       try {
         // The actual Rune composer knows whether both slots survived the

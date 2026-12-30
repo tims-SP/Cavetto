@@ -106,8 +106,86 @@ async function checkShellRejection(status) {
     assert.deepEqual(ops.findLast(([op, id]) => op === "text" && id === text),
       ["text", text, "Source changed or missing. Reopen the article in Reader."]);
     await checkAppsRemount(host);
+    await checkSavedDeck(host);
   } finally {
     rmSync(folder, {recursive:true, force:true});
+  }
+}
+
+// The saved optional Shell may reject its first state after the remaining
+// providers have opened. Exercise publication and capture what would be
+// committed, including the provider batches that must never be replayed.
+async function checkSavedDeck(base) {
+  for (const fault of ["healthy", "stopped", "throw", "no-slot", "denied", "transport", "sibling", "provider-root", "base"]) {
+    const delivered = [], closed = [], opened = [];
+    function actor(name) {
+      const life = new AbortController();
+      if (name === "shell-deck" && fault === "stopped") life.abort();
+      return {
+        signal:life.signal, initial:{batches:[[name + "-initial"]], engine:"engine"}, nodes:1,
+        close() { closed.push(name); life.abort(); },
+        dispatch({message}) {
+          delivered.push(name);
+          if (name === "shell-deck") {
+            if (fault === "denied") throw Object.assign(Error("Access denied"), {name:"NotAllowedError"});
+            if (fault === "transport") throw Error("Host write failed");
+            if (["throw", "sibling", "base"].includes(fault)) {
+              throw Object.assign(Error("Deck unavailable"), {code:"APPLICATION_TURN_FAILED"});
+            }
+          }
+          if (name === "home" && fault === "sibling") throw Error("Home state failed");
+          if (name === "shell") {
+            if (fault === "base") throw Error("Standard Shell failed");
+            assert.equal(message.value.skin, "deck");
+            assert.equal(message.value.workspace.shell, name);
+          }
+          return {revision:1, nodes:2, batches:[[name + "-state"]]};
+        },
+      };
+    }
+    const vms = ["shell-deck", "reader", "board", "files", "home"].map(actor);
+    const standard = {manifest:JSON.stringify({artifact_id:"shell:release"})};
+    const host = {
+      ...base, vms, active:4, status:"Ready", profile:"release", workspace:true, theme:"dark",
+      skin:"deck", currentShell:"shell-deck", VALID_SKINS:new Set(["deck"]), NAMES:["","reader","board","files","home"],
+      builtinAccess:null, builtinBundles:[{}], manifests:[{}], changes:vms.map(actor => [...actor.initial.batches]),
+      companionFor:() => 2, providerPayload:index => ({index}), projection:(_, shell) => ({shell}),
+      hasButton:() => true,
+      loadShellBundle(name) { assert.equal(name, "shell"); return standard; },
+      open(bundle) { assert.equal(bundle, standard); opened.push(bundle); return actor("shell"); },
+      validate([packet], reset) {
+        assert.equal(reset, true);
+        if (fault === "provider-root") throw "invalid candidate scene: missing provider root";
+        if (fault === "no-slot" && packet.surfaces[0][0][0] === "shell-deck-initial") {
+          throw "invalid candidate scene: missing surface slot";
+        }
+      },
+    };
+    vm.runInNewContext(functions("function collect(", "const boardVmGenerations=") +
+      functions("const stateMessage =", "let readerSaveBusy") +
+      functions("async function firstDeckState(", "function cancel("), host);
+    const initial = host.publish("deck", {initialDeck:true});
+    if (fault === "sibling") await assert.rejects(initial, /Home state failed/);
+    else if (fault === "denied") await assert.rejects(initial, /Access denied/);
+    else if (fault === "transport") await assert.rejects(initial, /Host write failed/);
+    else if (fault === "provider-root") await assert.rejects(initial, reason =>
+      reason === "invalid candidate scene: missing provider root");
+    else if (fault === "base") await assert.rejects(initial, /Standard Shell failed/);
+    else {
+      const [packet] = (await initial).batches;
+      const shell = fault === "healthy" ? "shell-deck" : "shell";
+      assert.equal(host.currentShell, shell);
+      assert.deepEqual(structuredClone(packet.surfaces[0]), [[shell + "-initial"], [shell + "-state"]]);
+      assert.deepEqual(structuredClone(packet.mounts), [{slot:"app-surface",surface:4}, {slot:"aux-surface",surface:2}]);
+      assert.equal(packet.replaceShell, undefined);
+      if (shell === "shell") assert.equal(host.builtinBundles[0], standard);
+    }
+    const fallback = ["stopped", "throw", "no-slot", "base"].includes(fault);
+    assert.equal(opened.length, Number(fallback));
+    assert.deepEqual(closed, fallback ? ["shell-deck"] : []);
+    assert.equal(delivered.filter(name => name === "home").length, 1);
+    assert.equal(delivered.filter(name => name === "board").length, 1);
+    assert.equal(host.skin, "deck");
   }
 }
 

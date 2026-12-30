@@ -239,11 +239,17 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   const fail = message => close(new Error(
     typeof message === "string" && message ? message : "Invalid SpiderMonkey Worker response"));
   const invalidResponse = () => fail();
+  // Only an explicit application rejection or termination has this
+  // provenance. Host writes, protocol errors and deadline failures retain
+  // their ordinary errors and must not look like an optional app failure.
+  const applicationError = message => Object.assign(Error(message), {code:"APPLICATION_TURN_FAILED"});
+  const exited = message => typeof message === "string" && message
+    ? close(applicationError(message)) : invalidResponse();
   function afterTurn({data}) {
     // After the reply the command must block on stdin. Only a terminal
     // error is expected here, and any other message also retires the VM.
     if (worker?.onmessage !== afterTurn) return;
-    fail(data?.error);
+    exited(data?.error);
   }
   function turn(send, timeout, expiresAt) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
@@ -271,7 +277,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       async function receive({data}) {
         if (!current()) return;
         if (!data || typeof data !== "object" || Array.isArray(data)) return invalidResponse();
-        if ("error" in data) return fail(data.error);
+        if ("error" in data) return exited(data.error);
         if ("dev_error" in data && typeof data.dev_error !== "string") return invalidResponse();
         if (data.capability) {
           // The same Worker thread is blocked in WASI stdin. Only a complete
@@ -294,7 +300,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
-        if (devError) reject(Error(devError));
+        if (devError) reject(applicationError(devError));
         else resolve(data);
       }
       worker.onmessage = receive;
