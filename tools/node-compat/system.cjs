@@ -11,6 +11,7 @@ module.exports=function install(os,proc) {
   },
  });
  Object.defineProperty(os,'devNull',{value:'/dev/null',configurable:true,enumerable:true,writable:false});
+ Object.defineProperty(os,'EOL',{value:'\n',configurable:true,enumerable:true,writable:false});
  function installPrimitive(fn){
   Object.defineProperty(fn,Symbol.toPrimitive,{value:()=>fn(),configurable:true,enumerable:true,writable:true});
  }
