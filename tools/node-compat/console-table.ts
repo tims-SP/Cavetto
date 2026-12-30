@@ -30,15 +30,52 @@ function fitsLine(fields:string[],open:string,{compact=3,breakLength=Infinity,co
   return true;
 }
 
-function arrayText(items:unknown[],length:number,options:InspectOptions,open="[") {
+function groupedRows(fields:string[],numeric:boolean,options:InspectOptions) {
+  const {compact=3,breakLength=Infinity,maxArrayLength}=options;
+  if(typeof compact!=="number" || compact<1) return;
+  // Keep the truncation notice out of the column measurements.
+  const count=fields.length-Number((maxArrayLength ?? Infinity)<fields.length);
+  const widths:number[]=[];
+  let widest=0,total=0;
+  for(let i=0;i<count;i++) {
+    const size=width(fields[i]!);
+    widths.push(size);
+    widest=Math.max(widest,size+2);
+    total+=size+2;
+  }
+  // Node's inspect groups short, similarly sized entries into roughly square
+  // blocks when at least three columns fit. Each column includes ", ".
+  if(widest*3>=breakLength || (widest>8 && total<=5*widest)) return;
+  const bias=Math.max(widest-3-Math.sqrt(widest-total/fields.length),1);
+  const columns=Math.min(Math.round(Math.sqrt(2.5*bias*count)/bias),Math.floor(breakLength/widest),
+    Math.floor(compact*4),15);
+  if(!(columns>1)) return;
+  const sizes=new Array<number>(columns).fill(0);
+  widths.forEach((size,i)=>{sizes[i%columns]=Math.max(sizes[i%columns]!,size);});
+  const rows:string[]=[];
+  let row="";
+  for(let i=0;i<count;i++) {
+    const padding=" ".repeat(sizes[i%columns]!-widths[i]!);
+    row+=(numeric ? padding : "")+fields[i]!;
+    if((i+1)%columns===0 || i+1===count) {
+      rows.push(row);
+      row="";
+    } else row+=", "+(numeric ? "" : padding);
+  }
+  if(count<fields.length) rows.push(fields[count]!);
+  return rows;
+}
+
+function arrayText(items:unknown[],length:number,options:InspectOptions,open:string,numeric=true) {
   if(!length && !options.showHidden) return open+"]";
   const fields=items.map(item=>display(item,options));
   const more=length-items.length;
   if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
   if(options.showHidden) fields.push("[length]: "+display(length,options));
-  if(fitsLine(fields,open,options)) return open+" "+fields.join(", ")+" ]";
+  const rows=fields.length>6 ? groupedRows(fields,numeric,options) : undefined;
+  if(!rows && fitsLine(fields,open,options)) return open+" "+fields.join(", ")+" ]";
   if(options.compact===true) return open+(open==="[" ? " " : "\n  ")+fields.join(",\n  ")+" ]";
-  return open+"\n  "+fields.join(",\n  ")+"\n]";
+  return open+"\n  "+(rows ?? fields).join(",\n  ")+"\n]";
 }
 function inspectCell(value:unknown, readOptions: () => InspectOptions) {
   const typed=types.isTypedArray(value);
@@ -81,26 +118,31 @@ function inspectCell(value:unknown, readOptions: () => InspectOptions) {
     for(let i=0;i<Math.min(length,limit);i++) items.push(value[i]);
     return arrayText(items,length,options,title+" [");
   }
-  const preview=():unknown[]|undefined=>{
+  const preview=()=>{
     try {
       if((options.depth ?? 0)<0 || Object.getOwnPropertySymbols(value).length ||
           Object.getPrototypeOf(value)!==Array.prototype ||
           Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value ||
           keys.length!==value.length || Object.getOwnPropertyNames(value).length!==keys.length+1) return;
       const items:unknown[]=[];
+      // Node decides alignment from the source slots corresponding to the
+      // output fields, including the slot occupied by a truncation notice.
+      const count=Math.min(keys.length,limit)+Number(keys.length>limit)+Number(!!options.showHidden);
+      let numeric=count>6 && count<=keys.length;
       for(let i=0;i<keys.length;i++) {
         const d=Object.getOwnPropertyDescriptor(value,i);
         if(keys[i]!==String(i) || !d || !Object.hasOwn(d,"value") ||
             (d.value!==null && typeof d.value==="object") || typeof d.value==="function") return;
+        if(numeric && i<count && typeof d.value!=="number" && typeof d.value!=="bigint") numeric=false;
         if(i<limit) items.push(d.value);
       }
-      return items;
+      return {items,numeric};
     } catch {
       return;
     }
   };
-  const items=preview();
-  return items ? arrayText(items,keys.length,options) : display(value,options);
+  const data=preview();
+  return data ? arrayText(data.items,keys.length,options,"[",data.numeric) : display(value,options);
 }
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && (typeof value==="object" || typeof value==="function");
