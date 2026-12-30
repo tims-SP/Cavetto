@@ -13,9 +13,7 @@ mod custom_paint;
 #[cfg(test)]
 mod message_scroll_tests;
 mod rounded_clip;
-#[cfg(not(target_family = "wasm"))]
-pub(super) use rounded_clip::check_rounded_clips;
-pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
+pub(super) use rounded_clip::{check_rounded_clips, if_inside_rounded_clips, rounded_clips};
 
 pub(super) fn supports_motion_clip(kind: NodeCategory, overflow: Option<OverflowProp>) -> bool {
     rounded_clip::motion_clip(kind, overflow, Some([0.; 4])).is_some()
