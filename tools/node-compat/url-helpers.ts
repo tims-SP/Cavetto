@@ -84,11 +84,12 @@ function filePath(input: string | URL, windows: boolean, bytes: boolean): string
   if (!url || typeof url !== "object" || !("href" in url) || !("protocol" in url) || "auth" in url) throw invalid("ERR_INVALID_ARG_TYPE", `The "path" argument must be of type string or an instance of URL. Received ${received(input)}`);
   if (url.protocol !== "file:") throw invalid("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
   if (!windows && url.hostname !== "") throw invalid("ERR_INVALID_FILE_URL_HOST", "File URL host must be localhost or empty");
-  if (typeof url.pathname !== "string") throw new TypeError("Expected a URL pathname");
-  if (!bytes && (/%2f/i.test(url.pathname) || (windows && /%5c/i.test(url.pathname)))) {
+  const pathname = url.pathname;
+  if (typeof pathname !== "string") throw new TypeError("Expected a URL pathname");
+  if (!bytes && (/%2f/i.test(pathname) || (windows && /%5c/i.test(pathname)))) {
     throw fileUrlPathInvalid(url, windows ? "File URL path must not include encoded \\\\ or / characters" : "File URL path must not include encoded / characters");
   }
-  const path = bytes ? url.pathname : decodeURIComponent(url.pathname);
+  const path = bytes ? pathname : decodeURIComponent(pathname);
   if (!windows) return bytes ? decodeFilePathBuffer(path) : path;
   const converted = path.replaceAll("/", "\\");
   if (url.hostname) {
