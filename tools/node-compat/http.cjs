@@ -445,7 +445,7 @@ class ClientRequest extends OutgoingMessage {
         if(info.statusCode===100)this.emit('continue');
         this.emit('information',{statusCode:info.statusCode,statusMessage:info.statusMessage,
           httpVersion:info.versionMajor+'.'+info.versionMinor,httpVersionMajor:info.versionMajor,httpVersionMinor:info.versionMinor,
-          headers:joined(info.headers),rawHeaders:info.headers.slice()});
+          headers:joined(info.headers,!!this.options.joinDuplicateHeaders),rawHeaders:info.headers.slice()});
         return true;
       }
       if(res)throw error('HPE_INVALID_CONSTANT','duplicate response');
