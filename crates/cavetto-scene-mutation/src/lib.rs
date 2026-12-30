@@ -399,6 +399,7 @@ impl Scene {
         // No half-applied visible batch on malformed bridge input.
         let mut candidate = (*self.data).clone();
         let mut removed_candidates: Vec<u64> = Vec::new();
+        let mut renamed_motion = BTreeMap::new();
         let mut needs_diag_recompute = false;
         let mut changed_attrs = BTreeSet::new();
         for mutation in batch {
@@ -427,6 +428,7 @@ impl Scene {
             if let Mutation::Remove { id, .. } = mutation {
                 removed_candidates.push(*id);
             }
+            candidate.note_motion_rename(mutation, &mut renamed_motion);
             candidate.apply(mutation)?;
         }
         let mut detached_names = BTreeMap::new();
@@ -442,8 +444,8 @@ impl Scene {
                 pruned = true;
             }
         }
-        if pruned {
-            candidate.prune_motion(&detached_names);
+        if pruned || !renamed_motion.is_empty() {
+            candidate.prune_motion(&detached_names, &renamed_motion);
         }
         if candidate.next_motion_seq != self.data.next_motion_seq && !candidate.clip_requests.is_empty() {
             candidate.project_clip_declarations(batch, &self.data);

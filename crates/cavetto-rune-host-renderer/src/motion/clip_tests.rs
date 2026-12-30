@@ -185,6 +185,58 @@ fn admitted_track_replaces_the_old_element_before_reusing_its_key() {
 }
 
 #[test]
+fn remount_does_not_apply_a_renamed_nodes_track_to_its_replacement() {
+    let shell = panels();
+    let mut provider = panels();
+    let mut domain = domain();
+    let mut stream = Stream::default();
+    let epoch = Instant::now();
+    let mount = |source: &Scene, rev| shell.mount_surfaces(&[("other", source, 7)], rev).unwrap();
+    stream.sample(&mut domain, &mount(&provider, 10), epoch, true);
+    stream.sample(
+        &mut domain,
+        &shell.mount_surfaces(&[], 11).unwrap(),
+        epoch,
+        true,
+    );
+
+    let mut alias = submit(2, "alias", "width");
+    alias[2]["track"]["identity"]["element_id"] = json!("other");
+    provider
+        .apply_batch(&[submit(2, "grow", "width"), alias])
+        .unwrap();
+    provider
+        .apply_batch(&[
+            json!(["attr", 2, "id", "temporary"]),
+            json!(["attr", 2, "id", "hero"]),
+        ])
+        .unwrap();
+    assert!(provider.motion_tracks().contains_key("grow"));
+
+    provider
+        .apply_batch(&[
+            json!(["attr", 2, "id", "renamed"]),
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "id", "hero"]),
+            json!(["insert", 1, 4, null]),
+        ])
+        .unwrap();
+    assert!(!provider.motion_tracks().contains_key("grow"));
+    assert!(provider.motion_tracks().contains_key("alias"));
+    stream.sample(&mut domain, &mount(&provider, 12), epoch, true);
+    assert_eq!(domain.scene_owner("@surface/7/hero"), None);
+    assert!(!stream.overrides.contains_key("@surface/7/hero"));
+    assert!(stream.overrides.contains_key("@surface/7/other"));
+
+    provider.apply_batch(&[submit(4, "grow", "width")]).unwrap();
+    stream.sample(&mut domain, &mount(&provider, 13), epoch, true);
+    assert_eq!(
+        domain.scene_owner("@surface/7/hero"),
+        Some((7_u64 << 32) | 4)
+    );
+}
+
+#[test]
 fn provider_rejection_and_retirement_never_target_the_shell() {
     let mut shell = panels();
     let mut provider = panels();

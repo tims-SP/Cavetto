@@ -54,7 +54,7 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 原生输入携带来源 Scene 和代次，事件经过活动挂载核验后才转给 JS。控制请求按已绘制布局解析目标，并走严格修订校验，不产生真实用户授权。应用身份与存储许可仍由 [Core](runtime-and-core.md) 和[能力网关](capability-and-platform.md) 决定。
 
-[Skeleton 和 Spinner](../../packages/ui-kit/solid/base.tsx)、[Animated 和 Transition](../../packages/ui-kit/solid/motion.tsx) 未指定标识时，由 Scene 按节点和通道生成动效轨道名，避免同屏实例替换彼此的轨道。显式指定的名称继续生效。
+[Skeleton 和 Spinner](../../packages/ui-kit/solid/base.tsx)、[Animated 和 Transition](../../packages/ui-kit/solid/motion.tsx) 未指定标识时，由 Scene 按节点和通道生成动效轨道名，避免同屏实例替换彼此的轨道。显式指定的名称继续生效。若节点在批次结束时已改名，Scene 在原有动效日志中撤销仍归该节点的旧名。重新挂载时，重用该名称的新节点不会继承旧轨道。其他元素的显式别名和已重新登记的名称保留。
 
 ### 画布和图表
 

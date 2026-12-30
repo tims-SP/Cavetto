@@ -1,7 +1,7 @@
 //! Motion keys follow the node that registered them across atomic batches.
 //! A deferred subtree removal must never evict a newer owner of the same name.
 
-use super::{surface, MotionOp, SceneData};
+use super::{contract, surface, MotionOp, Mutation, SceneData};
 use std::collections::{BTreeMap, BTreeSet};
 
 // A panel owns one current declaration. Keep both directions so renaming
@@ -306,7 +306,52 @@ impl SceneData {
         }
     }
 
-    pub(super) fn prune_motion(&mut self, detached: &BTreeMap<String, u64>) {
+    // Only a node's own name follows a selector change. A declaration
+    // can explicitly address another element (e.g. a spinner's container).
+    pub(super) fn note_motion_rename(
+        &self,
+        mutation: &Mutation,
+        renamed: &mut BTreeMap<String, u64>,
+    ) {
+        match mutation {
+            Mutation::Attribute { id, key, .. }
+                if !self.motion_elements.is_empty()
+                    && contract::PUBLIC_ID_KEYS.contains(&key.as_str()) =>
+            {
+                let Some(node) = self.nodes.get(id) else {
+                    return;
+                };
+                let name = contract::extract_public_id(&node.attrs)
+                    .unwrap_or_else(|| format!("node-{id}"));
+                if self.motion_elements.get(&name) == Some(&Some(*id)) {
+                    renamed.insert(name, *id);
+                }
+            }
+            Mutation::Motion {
+                id: Some(_),
+                command,
+            } if !renamed.is_empty() => {
+                // An explicit later registration supersedes the old name.
+                let identity = match command {
+                    MotionOp::RegisterIdentity { identity, .. } => identity,
+                    MotionOp::SubmitTrack { track }
+                        if track.channel != cavetto_motion::MotionPropertyChannel::ClipRect =>
+                    {
+                        &track.identity
+                    }
+                    _ => return,
+                };
+                renamed.remove(&identity.element_id);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn prune_motion(
+        &mut self,
+        detached: &BTreeMap<String, u64>,
+        renamed: &BTreeMap<String, u64>,
+    ) {
         // One scan after pruning all removed roots, including identities
         // whose label was changed or which never had a public selector.
         let mut evicted = Vec::new();
@@ -314,10 +359,20 @@ impl SceneData {
             let Some(node) = owner.or_else(|| detached.get(name).copied()) else {
                 return true;
             };
-            if self.nodes.contains_key(&node) {
-                return true;
-            }
-            evicted.push((node, name.clone()));
+            let reason = if let Some(current) = self.nodes.get(&node) {
+                if renamed.get(name) != Some(&node)
+                    || contract::extract_public_id(&current.attrs)
+                        .unwrap_or_else(|| format!("node-{node}"))
+                        == *name
+                {
+                    // A same-batch rename back to the original name is inert.
+                    return true;
+                }
+                "motion owner renamed"
+            } else {
+                "node detached from scene"
+            };
+            evicted.push((node, name.clone(), reason));
             false
         });
         let mut candidates = BTreeSet::new();
@@ -335,13 +390,13 @@ impl SceneData {
                         .motion_elements
                         .contains_key(&track.identity.element_id))
         });
-        for (node, element_id) in evicted {
+        for (node, element_id, reason) in evicted {
             candidates.remove(&(node, element_id.clone()));
             self.push_motion_log(
                 Some(node),
                 MotionOp::EvictElement {
                     element_id,
-                    reason: "node detached from scene".into(),
+                    reason: reason.into(),
                 },
             );
         }
