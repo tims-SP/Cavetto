@@ -279,7 +279,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         if (!current()) return;
         if (!data || typeof data !== "object" || Array.isArray(data)) return invalidResponse();
         if ("error" in data) return exited(data);
-        if (awaitingCapability) return invalidResponse();
+        // A development exception can end this turn while its capability is
+        // pending. Detaching receive below makes current() discard that reply.
+        if (awaitingCapability && !Object.hasOwn(data, "dev_error")) return invalidResponse();
         if ("dev_error" in data && (!devTurn || typeof data.dev_error !== "string" ||
             "reply" in data || "capability" in data)) return invalidResponse();
         if ("capability" in data) {
