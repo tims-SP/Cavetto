@@ -151,6 +151,7 @@ modules.constants = Object.assign({}, __CAVETTO_WEB__ ? fileCodes : modules.fs.c
 if (!__CAVETTO_WEB__) {
   modules.constants.defaultCipherList = modules.constants.defaultCoreCipherList = modules.tls.DEFAULT_CIPHERS;
 }
+Object.freeze(modules.constants);
 if (Object.keys(modules).length !== modules.module.builtinModules.length ||
     modules.module.builtinModules.some(id => modules[id] == null)) {
   throw new Error("Node registry and host bootstrap disagree");
