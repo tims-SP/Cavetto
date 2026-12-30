@@ -16,14 +16,18 @@ function trackAbortListeners(signal: EventTarget) {
   let current: Event | undefined;
   let recording = false;
   const resistant = new Set<EventListener>();
+  const cleanups = new Map<EventListener, Set<() => void>>();
   function forget(fn: Handler, capture: boolean) {
     const variants = entries.get(fn);
     const entry = variants?.get(capture);
     if (entry && variants?.delete(capture)) {
       ordered.delete(entry);
       resistant.delete(entry);
+      const releases = cleanups.get(entry);
+      cleanups.delete(entry);
+      if (!variants.size) entries.delete(fn);
+      if (releases) for (const release of releases) release();
     }
-    if (!variants?.size) entries.delete(fn);
   }
   // A manually dispatched event must not consume the recorder. Capture the
   // controller's event before onabort can stop delivery to protected listeners.
@@ -37,12 +41,39 @@ function trackAbortListeners(signal: EventTarget) {
     listeners: {value: (type: string) => type === "abort"
       ? Array.from(ordered.values()) : []},
     addEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
-      if (type !== "abort" || !fn) return add(type, fn, opts);
+      if (type !== "abort") return add(type, fn, opts);
       const capture = typeof opts === "boolean" ? opts : !!opts?.capture;
       const once = typeof opts === "object" && !!opts?.once;
+      const passive = typeof opts === "object" && !!opts?.passive;
       const isResistant = typeof opts === "object" && !!opts?.[resistantOption];
+      const stop = typeof opts === "object" ? opts?.signal : undefined;
+      if (stop !== undefined) {
+        try {
+          baseAborted.call(stop);
+        } catch {
+          throw Object.assign(new TypeError('The "options.signal" argument must be an instance of AbortSignal. Received ' + received(stop)),
+            {code: "ERR_INVALID_ARG_TYPE"});
+        }
+        if (signalAborted(stop)) return;
+      }
+      if (!fn) return add(type, fn, opts);
+      let bound: EventListener | undefined;
+      const release = stop && resistAbort(stop, () => {
+        if (!bound || entries.get(fn)?.get(capture) !== bound) return;
+        remove(type, bound, capture);
+        forget(fn, capture);
+      });
       const group = entries.get(fn) ?? new Map<boolean, EventListener>();
-      if (group.has(capture)) return;
+      const existing = group.get(capture);
+      if (existing) {
+        bound = existing;
+        if (release) {
+          const releases = cleanups.get(existing) ?? new Set<() => void>();
+          releases.add(release);
+          cleanups.set(existing, releases);
+        }
+        return;
+      }
       const invoke = (event: Event) => {
         // The base dispatcher may have retained a listener removed by an earlier callback.
         if (entries.get(fn)?.get(capture) !== invoke) return;
@@ -50,7 +81,14 @@ function trackAbortListeners(signal: EventTarget) {
         if (typeof fn === "function") fn.call(signal, event);
         else fn.handleEvent(event);
       };
-      add(type, invoke, opts);
+      try {
+        add(type, invoke, {capture, once, passive});
+      } catch (error) {
+        release?.();
+        throw error;
+      }
+      bound = invoke;
+      if (release) cleanups.set(invoke, new Set([release]));
       group.set(capture, invoke);
       if (isResistant) resistant.add(invoke);
       entries.set(fn, group);
@@ -91,7 +129,7 @@ function trackAbortListeners(signal: EventTarget) {
 }
 
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
-  const opts: ResistantOptions = {once: true, [resistantOption]: true};
+  const opts: ResistantOptions = {once: true, signal: undefined, [resistantOption]: true};
   signal.addEventListener("abort", listener, opts);
   return () => signal.removeEventListener("abort", listener, opts);
 }
