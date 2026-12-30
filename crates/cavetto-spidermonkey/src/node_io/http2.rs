@@ -160,8 +160,19 @@ async fn fetch(
                         tokio::pin!(read);
                         return tokio::select! {
                             biased;
-                            reply = &mut read => reply,
                             sent = &mut send => { sent?; read.await }
+                            reply = &mut read => {
+                                // END_STREAM on the response closes only the
+                                // readable half. Allow end(data) from an end
+                                // listener and retain the permit until sent.
+                                let mut value = reply?;
+                                value["pendingUpload"] = json!(true);
+                                emitter.send(Event::Http2(
+                                    socket, json!([request_id, value]), None,
+                                ));
+                                send.await?;
+                                Ok(json!({"uploadComplete":true}))
+                            }
                         };
                     }
                     Some(head)

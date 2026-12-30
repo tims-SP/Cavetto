@@ -21,7 +21,7 @@ import {promises as dns} from "./dns.cjs";
 
 import {authority,rawFields,wireOrder,validateFields,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
-  {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null});
+  {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null;pendingUpload?:boolean});
 type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
 export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
@@ -154,6 +154,7 @@ class ClientSession extends EventEmitter {
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
   #pending = new Map<number, ClientStream>();
   #extended = new WeakSet<ClientStream>();
+  #responseEnded = new WeakSet<ClientStream>();
   #queue = new Map<ClientStream, [string|undefined,Pair[]|undefined]>();
   closed = false;
   destroyed = false;
@@ -196,7 +197,7 @@ class ClientSession extends EventEmitter {
     this.#queue.clear();
     this.emit("connect", this, this.socket);
   }
-  hostResponse([id, result]: [number, Result|SessionUpdate|{promised:Headers;sensitive?:string[]}]) {
+  hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{promised:Headers;sensitive?:string[]}]) {
     if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result || "ping" in result || "pong" in result) {
       this.#control.receive(result);
       return;
@@ -212,8 +213,16 @@ class ClientSession extends EventEmitter {
       return;
     }
     const stream = this.#pending.get(id);
-    if ("trailers" in result || "error" in result) this.#pending.delete(id);
-    stream?.deliver(result);
+    if ("uploadComplete" in result) {
+      this.#pending.delete(id);
+    } else {
+      if ("trailers" in result && result.pendingUpload) {
+        if(stream) this.#responseEnded.add(stream);
+      } else if ("trailers" in result || "error" in result) {
+        this.#pending.delete(id);
+      }
+      stream?.deliver(result);
+    }
     this.#finish();
   }
   hostClosed(reason: string) {
@@ -241,6 +250,9 @@ class ClientSession extends EventEmitter {
     this.#streamId+=2;
     this.#pending.set(stream.id, stream);
     stream.once("close", () => {
+      // After a remote half-close, normal Duplex auto-destruction can
+      // precede the native write acknowledgement. Let it finish draining.
+      if(this.#responseEnded.has(stream) && stream.readableEnded && stream.writableFinished) return;
       if(this.#extended.delete(stream) && this.#pending.has(stream.id) && !this.destroyed && this.#id!==undefined) {
         // A stream can close before SETTINGS or before its deferred body.
         // Only an admitted stream can receive this terminal continuation.
