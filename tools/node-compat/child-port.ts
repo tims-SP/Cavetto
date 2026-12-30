@@ -52,13 +52,14 @@ export function setEnvironmentData(key: unknown, value?: unknown) {
   if (value === undefined) env.delete(key);
   else env.set(key, value);
 }
+const outboxLimit = 128;
 let count = 0;
 let closed = false;
 let checkingExit = false;
 let exiting = false;
 let size = 0;
 function transmit(kind:"post"|"service",text:string) {
-  if (count >= 128 || size + text.length > 262144) throw new Error("Worker outbox full");
+  if (count >= outboxLimit || size + text.length > 262144) throw new Error("Worker outbox full");
   post(kind,text);
   ++count;
   size+=text.length;
@@ -73,11 +74,7 @@ host.__cavettoThreadService = frame => {
   if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
-  if (frame.kind === "bindings") {
-    if (closed || exiting) discardTransfer(frame);
-    else parentPort.emit("message", unpackTransfer(frame));
-    return;
-  }
+  if (frame.kind === "bindings") return receivePort(frame);
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
     else if ("ack" in frame) {
@@ -106,11 +103,11 @@ class ParentPort extends EventEmitter {
     if(transfer.length) return sendBack(value,transfer,frame=>transmit("service",encodeMessage(frame)));
     // Loader registration is a synchronous, private JSON exchange.
     if (isInternalThread) return transmit("post",encodeMessage(value));
-    if (count >= 128 || size >= 262144) throw new Error("Worker outbox full");
+    if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     const snapshot = prepareWorkerMessage(value,262144 - size);
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;
-    if (count >= 128 || size >= 262144) throw new Error("Worker outbox full");
+    if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     const bytes = post("post_clone",snapshot,262144 - size);
     count++;
     size += bytes;
@@ -131,24 +128,80 @@ if (!input.stdin) stdinStream.finish();
 Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
-host.__cavettoThreadReceive = message => { if (!closed && !exiting) parentPort.emit("message", message); };
+// The owner's 16-entry inbox also carries service replies. A paused port
+// cannot stop that queue. Retain at most one inbox of already bounded frames,
+// leaving transfer tickets with the owner until an actual listener exists.
+const inboxLimit = 16;
+type Incoming = Transfer | {kind:"message"; value:unknown};
+const waiting: Incoming[] = [];
+const retiring: Transfer["tickets"] = [];
+function drop(entry:Incoming) {
+  if (entry.kind !== "bindings") return;
+  if (!timers) return discardTransfer(entry);
+  // A ticket needs one service frame. Never adopt it for a discarded
+  // message, or rely on a JS finalizer to return a file or socket.
+  if (retiring.length + entry.tickets.length > inboxLimit * outboxLimit) {
+    // A terminal overflow disconnects the owner and releases all leases.
+    throw Object.assign(new Error("Worker transfer backlog full"), {code:"ENOBUFS"});
+  }
+  retiring.push(...entry.tickets);
+}
+function dispatch(entry:Incoming) {
+  parentPort.emit("message", entry.kind === "bindings" ? unpackTransfer(entry) : entry.value);
+}
+function receivePort(entry:Incoming) {
+  if (closed || exiting) return drop(entry);
+  if (parentPort.listenerCount("message")) {
+    if (!waiting.length) return dispatch(entry);
+    // Fresh input can win the race with an immediate wake. Give this turn
+    // to the oldest entry without overtaking it or overflowing a full inbox.
+    const oldest = waiting.shift()!;
+    waiting.push(entry);
+    return dispatch(oldest);
+  }
+  if (!timers || waiting.length >= inboxLimit) {
+    drop(entry);
+    if (timers) parentPort.emit("messageerror",workerMessageError(
+      Object.assign(new Error("Worker message queue full"),{code:"ENOBUFS"})));
+    return;
+  }
+  waiting.push(entry);
+}
+host.__cavettoThreadReceive = message => receivePort({kind:"message",value:message});
 host.__cavettoThreadMessageError = () => { if (!closed && !exiting) parentPort.emit("messageerror", workerMessageError()); };
+let lastPortTurn = false;
 if (timers) {
   let firing = false;
   Object.defineProperty(host, "__cavettoThreadTimer", {value() {
-    if (exiting || firing) return;
+    if (exiting || firing || retiring.length) return;
     firing = true;
-    try { timers.runOne(); }
-    finally { firing = false; }
+    try {
+      // One listener call per owner turn. Alternate with already due timers
+      // and recheck after Promise jobs, once() removals and close().
+      const due = timers.delay() === 0;
+      lastPortTurn = !closed && waiting.length > 0 && parentPort.listenerCount("message") > 0
+        && (!lastPortTurn || !due);
+      if (lastPortTurn) dispatch(waiting.shift()!);
+      else if (due) timers.runOne();
+    } finally { firing = false; }
   }});
 }
 function outputPending() {
   return stdoutStream.writableLength > 0 || stderrStream.writableLength > 0;
 }
 host.__cavettoThreadTake = () => {
+  if (closed || exiting) {
+    while (waiting.length) drop(waiting.shift()!);
+  }
+  if (retiring.length && !count) {
+    // Use an otherwise empty turn. A busy outbox requests an immediate
+    // cleanup turn below, without taking slots from the next user callback.
+    discardTransfer({kind:"bindings",tickets:retiring.splice(0,outboxLimit),data:null});
+  }
   count = 0;
   size = 0;
-  const idle = !exiting && (closed || !parentPort.listenerCount("message"))
+  const listening = !closed && parentPort.listenerCount("message") > 0;
+  const idle = !exiting && !listening && !retiring.length
     && !timers?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
@@ -167,7 +220,8 @@ host.__cavettoThreadTake = () => {
   }
   // Unreferenced timers can run while another operation keeps the Worker
   // alive. Exit listeners and final stdio acknowledgements cannot restart it.
-  const delay = !exiting && timers ? timers.delay() : -1;
+  const ready = retiring.length > 0 || (listening && waiting.length > 0);
+  const delay = !exiting && timers ? (ready ? 0 : timers.delay()) : -1;
   return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: [],
     timerDelayMs: delay >= 0 ? delay : undefined});
 };
