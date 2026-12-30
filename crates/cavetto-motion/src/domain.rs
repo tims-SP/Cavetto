@@ -861,7 +861,7 @@ impl MotionDomain {
     }
 
     pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), MotionError> {
-        let result = self.stage_track(desc);
+        let result = self.stage_track(desc, false);
         self.resolve_frame_channels();
         result
     }
@@ -869,19 +869,37 @@ impl MotionDomain {
     /// Consecutive submissions are part of a single committed Scene. Preserve
     /// retarget order and per-track diagnostics, but mix only the visible state.
     pub fn submit_tracks(&mut self, tracks: impl IntoIterator<Item = MotionTrackDescriptor>) {
-        for track in tracks {
+        self.submit_tracks_with_clip_rect_support(tracks.into_iter().map(|track| (track, false)));
+    }
+
+    /// The adapter may prove ClipRect support for each target in this Scene batch.
+    pub fn submit_tracks_with_clip_rect_support(
+        &mut self,
+        tracks: impl IntoIterator<Item = (MotionTrackDescriptor, bool)>,
+    ) {
+        for (track, supports_clip_rect) in tracks {
             // Unsupported channels and invalid paths report diagnostics in stage_track.
-            let _ = self.stage_track(track);
+            let _ = self.stage_track(track, supports_clip_rect);
         }
         self.resolve_frame_channels();
     }
 
-    fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), MotionError> {
+    fn stage_track(
+        &mut self,
+        mut desc: MotionTrackDescriptor,
+        supports_clip_rect: bool,
+    ) -> Result<(), MotionError> {
         let now_us = self.clock.now_us;
         // Capability negotiation (H13/H14)
-        let capability = self
-            .capabilities
-            .check_channel(desc.channel, desc.declared_fallback.as_deref());
+        let capability = if supports_clip_rect
+            && matches!(desc.channel, MotionPropertyChannel::ClipRect)
+            && !self.capabilities.supports_clip_rect
+        {
+            CapabilityStatus::Supported
+        } else {
+            self.capabilities
+                .check_channel(desc.channel, desc.declared_fallback.as_deref())
+        };
         // Negotiating a fallback informs the caller. An unsupported channel
         // must never run merely because a fallback was named in the request.
         if let CapabilityStatus::Unsupported { ref reason }
