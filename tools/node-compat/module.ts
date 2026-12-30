@@ -25,29 +25,39 @@ export function _initPaths() {
 }
 _initPaths();
 
-function lookupPaths(filename:string, request:string) {
-  if (typeof request !== "string") throw invalidType("request", "string", request);
-  if (isBuiltin(request)) return null;
+function moduleDirectory(filename: string) {
   const file = filename.startsWith("file:") ? fileURLToPath(filename) : filename;
-  let dir = posix.dirname(file.endsWith("/") ? file+"index.js" : file);
-  if (/^\.{1,2}(?:\/|$)/.test(request)) return [dir];
-  const paths:string[] = [];
+  return posix.dirname(file.endsWith("/") ? file + "index.js" : file);
+}
+
+function localPaths(filename: string) {
+  let dir = posix.resolve(moduleDirectory(filename));
+  const paths: string[] = [];
   for (;;) {
     if (posix.basename(dir) !== "node_modules") paths.push(posix.join(dir, "node_modules"));
-    if (dir === posix.dirname(dir)) break;
+    if (dir === posix.dirname(dir)) return paths;
     dir = posix.dirname(dir);
   }
+}
+
+function lookupPaths(filename: string, request: string, parent?: Module) {
+  if (typeof request !== "string") throw invalidType("request", "string", request);
+  if (isBuiltin(request)) return null;
+  if (/^\.{1,2}(?:\/|$)/.test(request)) return [moduleDirectory(filename)];
+  // User edits to module.paths affect bare requests. Keep NODE_PATH separate
+  // so _initPaths() takes effect without mutating any existing module.
+  const paths = parent ? parent.paths ?? [] : localPaths(filename);
   return paths.concat(searchRoots);
 }
 
 // require.resolve(id, {paths}) searches the supplied roots instead of the
 // caller's directory chain. Relative requests resolve against each root and
 // bare requests are looked up inside each root's node_modules directory.
-function resolvePaths(id:string, options:unknown, file:string):string[] {
-  if(options===undefined || options===null)return lookupPaths(file,id)??[];
+function resolvePaths(id:string, options:unknown, file:string, parent?: Module):string[] {
+  if(options===undefined || options===null)return lookupPaths(file,id,parent)??[];
   if(typeof options!=="object" || Array.isArray(options))throw invalidType("options","object",options);
   const paths=(options as {paths?:unknown}).paths;
-  if(paths===undefined)return lookupPaths(file,id)??[];
+  if(paths===undefined)return lookupPaths(file,id,parent)??[];
   if(!Array.isArray(paths))throw Object.assign(new TypeError("The property 'options.paths' is invalid. Received "+inspect(paths)),{code:"ERR_INVALID_ARG_VALUE"});
   const roots:string[]=[];
   for(const entry of paths){
@@ -56,31 +66,33 @@ function resolvePaths(id:string, options:unknown, file:string):string[] {
     if(!roots.includes(resolved))roots.push(resolved);
   }
   if(/^\.{1,2}(?:\/|$)/.test(id) || posix.isAbsolute(id))return roots;
-  return roots.flatMap(root=>lookupPaths(posix.join(root,"index.js"),id)??[]);
+  return [...new Set(roots.flatMap(root=>lookupPaths(posix.join(root,"index.js"),id)??[]))];
 }
 
 const cache:Record<string,Module> = Object.create(null);
-// Repeated requires from the same directory can reuse a resolved file. The
-// module cache remains authoritative when a caller explicitly deletes a key.
-const aliases=new Map<string,string>();
+// Two callers in one directory may have different module.paths. Share
+// loaded modules by filename, but keep request shortcuts local to the caller.
+const aliases = new WeakMap<Module, Map<string, string>>();
 
 // Synthetic filenames support ordinary path lookup only. For the two
 // filename-less Node entry points the working directory can supply a
 // package scope, but preload has no package-private import privileges.
-type PackageParent = {file:string,imports:boolean};
-function packageParent(parent:Module):PackageParent|undefined {
+type PackageParent = {parent: Module; file?: string; imports: boolean};
+function packageParent(parent:Module):PackageParent {
   const file=parent.filename;
-  if(file)return {file,imports:true};
+  if(file)return {parent,file,imports:true};
   const repl=parent.id==="<repl>";
   if(repl || parent.id==="internal/preload"){
-    try {return {file:posix.join(process.cwd(),"/"),imports:repl};} catch {return undefined;}
+    try {return {parent,file:posix.join(process.cwd(),"/"),imports:repl};} catch { /* No package scope. */ }
   }
+  return {parent, imports: false};
 }
 
 function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false,origin?:PackageParent) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
-  const roots=options===undefined?undefined:resolvePaths(id,options,file);
+  const parent = origin?.parent;
+  const roots=options===undefined?undefined:resolvePaths(id,options,file,parent);
   function fallback(request:string,context?:{conditions?:readonly string[]}):ResolveResult {
     if(typeof request!=="string")throw invalidType("path","string",request);
     const active=context?.conditions===undefined?conditions:context.conditions;
@@ -93,7 +105,7 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
       const base=request.startsWith("#") && !origin?.imports?undefined:origin?.file;
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[],active,base);
+      const target=request && findModuleFile(request,roots??lookupPaths(file,request,parent)??[],active,base);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
@@ -167,15 +179,16 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
   // Hooks may turn any request into a package import. Key the shortcut by
   // the same parent used by fallback(), even for an apparently bare name.
   const origin=packageParent(parent);
-  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,origin?.file,origin?.imports]):"";
-  const previous=aliases.get(alias);
+  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,origin.file,origin.imports]):"";
+  let shortcuts = aliases.get(parent);
+  const previous = shortcuts?.get(alias);
   if(previous!==undefined){
     const existing=cache[previous];
     if(existing){
       if(!parent.children.includes(existing))parent.children.push(existing);
       return existing.exports;
     }
-    aliases.delete(alias);
+    shortcuts?.delete(alias);
   }
   const resolution=resolveRequest(id,file,false,undefined,false,origin);
   // Node permits an explicit local cache entry to shadow a bare builtin.
@@ -194,13 +207,17 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
   if(builtin)return loadRequest(resolution);
   const mod=new Module(filename,parent);
   cache[filename]=mod;
-  aliases.set(alias,filename);
+  if (!shortcuts) {
+    shortcuts = new Map();
+    aliases.set(parent, shortcuts);
+  }
+  shortcuts.set(alias,filename);
   try {
     initialize(mod,filename,resolution);
     return mod.exports;
   } catch(error) {
     delete cache[filename];
-    aliases.delete(alias);
+    shortcuts.delete(alias);
     const index=parent.children.indexOf(mod);
     if(index>=0)parent.children.splice(index,1);
     throw error;
@@ -210,7 +227,7 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
 function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   if(mod.loaded)throw Object.assign(new Error("Module already loaded"),{code:"ERR_INTERNAL_ASSERTION"});
   mod.filename=filename;
-  mod.paths=lookupPaths(posix.resolve(filename),"package")??[];
+  mod.paths ??= localPaths(posix.resolve(filename));
   mod.exports=loadRequest(resolution,mod);
   mod.loaded=true;
 }
@@ -259,7 +276,7 @@ export function createRequire(filename: string | URL) {
   if(file.endsWith("/"))file+="noop.js";
   const parent=new Module(file);
   parent.filename=file;
-  parent.paths=lookupPaths(file,"package")??[];
+  parent.paths=localPaths(file);
   return makeRequire(parent,file);
 }
 
@@ -269,7 +286,7 @@ function makeRequire(parent:Module,file:string) {
     if(typeof id!=="string")throw invalidType("request","string",id);
     return resolvedName(id,resolveRequest(id,file,true,options,false,packageParent(parent)).url);
   };
-  return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
+  return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id,parent)})});
 }
 
 import {posix} from "node:path";
