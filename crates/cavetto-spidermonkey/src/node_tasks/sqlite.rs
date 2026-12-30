@@ -19,7 +19,7 @@ use std::{
     io::{self, Write},
     sync::mpsc::{sync_channel, Receiver, SyncSender},
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -467,39 +467,53 @@ fn tables(mut input: &[u8]) -> rusqlite::Result<Value> {
     Ok(json!(names))
 }
 
-// SQLite rolls back the whole apply on ABORT. Ask JS for one missing
-// decision at a time, replaying prior decisions without repeating callbacks.
-fn apply(owner: &Owner, args: &Value, mut input: &[u8]) -> rusqlite::Result<Value> {
-    use ConflictAction::*;
+// Suspend this one changeset operation at each conflict. Reapplying a prefix
+// would repeat triggers and JavaScript functions even after SQLite rolled back.
+fn apply(
+    owner: &Owner,
+    args: &Value,
+    mut input: &[u8],
+    callbacks: Callbacks,
+) -> rusqlite::Result<Value> {
+    use ConflictAction::SQLITE_CHANGESET_ABORT;
     let skip: HashSet<String> =
         serde_json::from_value(args[1].clone()).map_err(|_| InvalidQuery)?;
-    let decisions: Vec<i32> = serde_json::from_value(args[2].clone()).map_err(|_| InvalidQuery)?;
-    if decisions.len() > MAX_ROWS {
-        return Err(InvalidQuery);
-    }
-    let pending = Arc::new(AtomicI32::new(0));
-    let signal = pending.clone();
-    let cursor = AtomicUsize::new(0);
+    let has_handler = args[2].as_bool().ok_or(InvalidQuery)?;
+    let failed = Arc::new(AtomicBool::new(false));
+    let failure = failed.clone();
+    let count = AtomicUsize::new(0);
     owner.applying.store(true, Ordering::Relaxed);
     let result = owner.db.apply_strm(
         &mut input,
         Some(move |name: &str| !skip.contains(name)),
-        move |kind, _| match decisions.get(cursor.fetch_add(1, Ordering::Relaxed)) {
-            Some(0) => SQLITE_CHANGESET_OMIT,
-            Some(1) => SQLITE_CHANGESET_REPLACE,
-            _ => {
-                signal.store(kind as i32, Ordering::Relaxed);
-                SQLITE_CHANGESET_ABORT
+        move |kind, _| {
+            if !has_handler {
+                return SQLITE_CHANGESET_ABORT;
             }
+            if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
+                if let Ok(action) = callbacks.conflict(kind) {
+                    return action;
+                }
+            }
+            failure.store(true, Ordering::Relaxed);
+            SQLITE_CHANGESET_ABORT
         },
     );
     owner.applying.store(false, Ordering::Relaxed);
-    let kind = pending.load(Ordering::Relaxed);
-    if kind != 0 {
-        return Ok(json!(kind));
+    // Callback exceptions, transport failures and the conflict budget are
+    // errors. Only a normal SQLite abort maps to the public false result.
+    if failed.load(Ordering::Relaxed) {
+        return Err(InvalidQuery);
     }
-    result?;
-    Ok(json!(0))
+    match result {
+        Ok(()) => Ok(json!(true)),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::OperationAborted =>
+        {
+            Ok(json!(false))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn handle(value: &Value) -> rusqlite::Result<u32> {
@@ -694,7 +708,7 @@ impl State {
                     Ok(Value::Null)
                 }),
             "sqlite.tables" => tables(input),
-            "sqlite.apply" => apply(owner, args, input),
+            "sqlite.apply" => apply(owner, args, input, self.callbacks.clone()),
             _ => CURRENT.set(db, || execute(db, op, args)),
         }
     }

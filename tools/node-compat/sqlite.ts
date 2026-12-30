@@ -346,11 +346,15 @@ export class DatabaseSync {
       throw invalid("database cannot be accessed from an authorizer callback", "ERR_INVALID_STATE");
     }
   }
-  #call(method: string, args: unknown[], input?: Uint8Array): unknown {
+  #call(method: string, args: unknown[], input?: Uint8Array, conflict?: (kind: number) => number): unknown {
     this.#access();
     const groups = new Map<number, unknown>();
     let next = 0;
     const invoke = ([phase, id, key, values]: Invocation) => {
+      if (phase === "conflict") {
+        if (!conflict) throw invalid("Unknown SQLite callback", "ERR_INVALID_STATE");
+        return conflict(id);
+      }
       if (phase === "authorize") {
         const fn = this.#authorizer;
         const code = fn?.(...values);
@@ -544,17 +548,15 @@ export class DatabaseSync {
       const tables = this.#call("sqlite.tables", [id], bytes) as string[];
       for (const name of tables) if (!filter(name)) skip.push(name);
     }
-    const decisions: number[] = [];
-    for (;;) {
-      const kind = this.#call("sqlite.apply", [id, skip, decisions], bytes) as number;
-      if (!kind) return true;
-      const action = onConflict ? onConflict(kind) : constants.SQLITE_CHANGESET_ABORT;
-      if (action === constants.SQLITE_CHANGESET_ABORT) return false;
-      if (action !== constants.SQLITE_CHANGESET_REPLACE && action !== constants.SQLITE_CHANGESET_OMIT) {
+    const decide = onConflict && ((kind: number) => {
+      const action = Reflect.apply(onConflict, null, [kind]);
+      if (action !== constants.SQLITE_CHANGESET_ABORT && action !== constants.SQLITE_CHANGESET_REPLACE &&
+          action !== constants.SQLITE_CHANGESET_OMIT) {
         throw Object.assign(invalid("bad parameter or other API misuse", "ERR_SQLITE_ERROR"), {errcode:21});
       }
-      decisions.push(action);
-    }
+      return action;
+    });
+    return this.#call("sqlite.apply", [id, skip, !!decide], bytes, decide) as boolean;
   }
   serialize(dbName = "main") {
     check(dbName, "dbName", "string");

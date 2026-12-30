@@ -4,6 +4,7 @@ use super::{handle, parameter, sql_value, InvalidQuery, MAX_RESULT};
 use rusqlite::{
     functions::{Aggregate, Context, FunctionFlags, WindowAggregate},
     hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
+    session::{ConflictAction, ConflictType},
     types::Value as SqlValue,
     Connection, Result,
 };
@@ -50,6 +51,17 @@ impl Callbacks {
                     self.0.send(Frame::Done(result)).map_err(|_| InvalidQuery)?;
                 }
             }
+        }
+    }
+
+    pub(super) fn conflict(&self, kind: ConflictType) -> Result<ConflictAction> {
+        use ConflictAction::*;
+        let code = self.invoke(json!(["conflict", kind as i32, 0, []]))?;
+        match code.as_i64() {
+            Some(0) => Ok(SQLITE_CHANGESET_OMIT),
+            Some(1) => Ok(SQLITE_CHANGESET_REPLACE),
+            Some(2) => Ok(SQLITE_CHANGESET_ABORT),
+            _ => Err(InvalidQuery),
         }
     }
 
