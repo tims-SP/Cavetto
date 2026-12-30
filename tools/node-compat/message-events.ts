@@ -211,7 +211,11 @@ export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
   names():string[];
   clear(type?:string):void;
 };
-type Registration = {once:boolean;capture:boolean;passive:boolean;resistant:boolean;node:boolean} & (
+type Registration = {
+  once:boolean;capture:boolean;passive:boolean;resistant:boolean;node:boolean;
+  previous?:Registration|undefined;
+  next?:Registration|undefined;
+} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
 // Each event has at most one property handler. A null assignment keeps
@@ -219,7 +223,27 @@ type Registration = {once:boolean;capture:boolean;passive:boolean;resistant:bool
 // towards warnings, listener snapshots or the active listener count.
 class ListenerList extends Set<Registration> {
   inactive:Registration|undefined;
+  #last:Registration|undefined;
   get active() { return this.size - (this.inactive ? 1 : 0); }
+
+  // The Set retains membership and snapshot order. Link registrations for
+  // dispatch so an in-flight cursor still knows a removed listener's successor.
+  override add(entry:Registration):this {
+    if (this.has(entry)) return this;
+    entry.previous=this.#last;
+    entry.next=undefined;
+    if (this.#last) this.#last.next=entry;
+    this.#last=entry;
+    return super.add(entry);
+  }
+  override delete(entry:Registration):boolean {
+    if (!super.delete(entry)) return false;
+    if (entry.previous) entry.previous.next=entry.next;
+    if (entry.next) entry.next.previous=entry.previous;
+    else this.#last=entry.previous;
+    entry.previous=undefined;
+    return true;
+  }
 }
 const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
 const weakHandler=Symbol.for("cavetto.events.weakHandler");
@@ -418,9 +442,15 @@ export class EventTarget {
     try {
       const type = event.type;
       const list=this.#listeners.get(type);
-      for(const r of [...list??[]]) {
+      if (!list) return;
+      // Cache exactly one successor before invoking a listener. An append
+      // at the tail is visible only if a later listener reaches that tail.
+      let next:Registration|undefined=list.values().next().value;
+      while (next) {
+        const r:Registration=next;
+        next=r.next;
         if (state.stopped && !r.resistant) continue;
-        if (!list?.has(r) || list.inactive===r) continue;
+        if (!list.has(r) || list.inactive===r) continue;
         const callback=live(r);
         if(!callback)continue;
         if (r.once) this.removeEventListener(type,callback,r.capture);
