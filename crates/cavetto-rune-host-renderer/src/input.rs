@@ -475,6 +475,7 @@ pub(super) fn tracks_press(view: &RuneView, id: u64, kind: NodeCategory) -> bool
         NodeCategory::CustomPaint
         | NodeCategory::Image
         | NodeCategory::Surface
+        | NodeCategory::OverlayScope
         | NodeCategory::Text
         | NodeCategory::Container
         | NodeCategory::List
@@ -495,14 +496,16 @@ pub(super) fn tracks_press(view: &RuneView, id: u64, kind: NodeCategory) -> bool
 pub(super) fn clipped_press(
     view: &RuneView,
     id: u64,
-    el: El,
     primary: bool,
     secondary: bool,
-) -> El {
+) -> impl Fn(&mut RuneView, rune::PointerButton, rune::PointerEvent, &mut rune::Tx) + 'static {
     let generation = view.generation;
     let origin = view.scene.clone();
     let return_wrapper = return_focus::masked_return_wrapper(view, id);
-    el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+    move |view: &mut RuneView,
+          button: rune::PointerButton,
+          p: rune::PointerEvent,
+          tx: &mut rune::Tx| {
         tx.live_only();
         if view.generation != generation || !view.scene.same_snapshot(&origin) {
             return;
@@ -545,7 +548,7 @@ pub(super) fn clipped_press(
                 },
             );
         }
-    })
+    }
 }
 
 // Register a context action only at an explicit button. Rune handles pointer

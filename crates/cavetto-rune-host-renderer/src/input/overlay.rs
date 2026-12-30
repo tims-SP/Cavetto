@@ -377,7 +377,14 @@ fn behavior(
                     && view.scene.input_path(id, id)
             })
             .map(|id| (id, node_key(generation, id)));
+        // Rune keeps one passive observer per node. A dismissible panel
+        // must still record the start of its own click in the original frame.
+        let click = (view.scene.has_listener(id, "click") && view.scene.input_path(id, id))
+            .then(|| super::clipped_press(view, id, true, false));
         el = el.on_any_press(move |view: &mut RuneView, button, p, tx| {
+            if let Some(record) = &click {
+                record(view, button, p, tx);
+            }
             if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
                 return;
             }

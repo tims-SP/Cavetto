@@ -842,7 +842,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
     let tracked = input::tracks_press(view, id, kind);
     if tracked {
         let secondary = kind == NodeCategory::Button && view.scene.has_listener(id, "contextmenu");
-        el = input::clipped_press(view, id, el, primary, secondary);
+        el = el.on_any_press(input::clipped_press(view, id, primary, secondary));
     }
     if primary {
         if kind == NodeCategory::Button {
