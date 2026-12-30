@@ -2,11 +2,14 @@
 import {EventTarget} from "event-target-shim";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
-import {recordPerformance} from "./trace-events.ts";
 
 declare const __CAVETTO_WEB__: boolean;
-const native: typeof import("./bridge.cjs") | undefined = __CAVETTO_WEB__ ? undefined : require("./bridge.cjs");
-const histograms: typeof import("./histogram.ts") | undefined = __CAVETTO_WEB__ ? undefined : require("./histogram.ts");
+declare const __CAVETTO_CHILD__: boolean;
+// Only main realms provide tracing. A child has the local timeline and
+// its existing scheduler clock, with no native app or async_hooks bridge.
+const trace: typeof import("./trace-events.ts") | undefined = __CAVETTO_CHILD__ ? undefined : require("./trace-events.ts");
+const native: typeof import("./bridge.cjs") | undefined = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : require("./bridge.cjs");
+const histograms: typeof import("./histogram.ts") | undefined = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : require("./histogram.ts");
 export const createHistogram = histograms?.createHistogram;
 export const importHistogram = histograms?.importHistogram;
 export const createSlidingWindowHistogram = histograms?.createSlidingWindowHistogram;
@@ -24,8 +27,8 @@ type MeasureOptions = {start?: number | string; end?: number | string; duration?
 
 // WASI and native realms each provide a monotonic clock. Only the absolute
 // time origin consults the wall clock, once before application evaluation.
-const now: () => number = __CAVETTO_WEB__
-  ? require("./web-timers.ts").webElapsed
+const now: () => number = __CAVETTO_CHILD__ ? require("./thread-timers.ts").workerElapsed
+  : __CAVETTO_WEB__ ? require("./web-timers.ts").webElapsed
   : () => native!.rpc("now");
 // Node queues observer delivery and resource-buffer overflow as immediates
 // after the current microtask checkpoint. Retain the real provider.
@@ -333,7 +336,7 @@ export class PerformanceObserver {
 
 function record<T extends PerformanceEntry>(entry: T): T {
   if (entry.entryType !== "function") timeline.push(entry);
-  recordPerformance(entry);
+  trace?.recordPerformance(entry);
   for (const observer of observers) observer[publish](entry);
   return entry;
 }

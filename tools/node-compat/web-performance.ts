@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-// Only the realm-local timeline is available in Web Preview. No event-loop
+// Web Preview and ordinary Workers share a realm-local timeline. No event-loop
 // statistics, histograms or operating system counters can be inferred from it.
 export {
   Performance,

@@ -263,6 +263,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     sys: 'require("util")',
     string_decoder: 'require("./string-decoder.ts")',
     diagnostics_channel: 'require("./diagnostics.ts")',
+    perf_hooks: 'require("./performance-install.cjs")',
     querystring: 'require("./querystring.cjs")',
     url: 'require("./url-install.cjs")',
     http: localAlias("http",'require("./http-headers.ts")'),
@@ -326,6 +327,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("perf_hooks");
       require("./path-install.cjs");
       require("./web-stream-install.cjs");
       globalThis.URLPattern=require("url").URLPattern;

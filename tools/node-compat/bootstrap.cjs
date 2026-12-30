@@ -67,11 +67,7 @@ Object.assign(events, {
 });
 const crypto = require("./crypto.cjs");
 globals.installCrypto(crypto);
-const perf = __CAVETTO_WEB__ ? require("./web-performance.ts") : require("./performance.ts");
-for (const key of ["performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
-  "PerformanceObserver", "PerformanceObserverEntryList", "PerformanceResourceTiming"]) {
-  globalThis[key] = perf[key];
-}
+const perf = require("./performance-install.cjs");
 globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
 const path = require("./path-install.cjs");
