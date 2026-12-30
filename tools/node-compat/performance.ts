@@ -39,10 +39,28 @@ function schedule(callback: () => void): void {
 }
 
 function duration(value: number) {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw Object.assign(new RangeError("Invalid performance timestamp"), {code: "ERR_OUT_OF_RANGE"});
+  if (typeof value !== "number") {
+    throw Object.assign(new TypeError('The "startTime" argument must be of type number. Received ' + received(value)),
+      {code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (value < 0) {
+    throw Object.assign(new TypeError(`${value} is not a valid timestamp`),
+      {code:"ERR_PERFORMANCE_INVALID_TIMESTAMP"});
   }
   return value;
+}
+
+const markTimes = new Map<string,number>();
+const reservedMarks = new Set<string>([
+  "nodeStart","v8Start","environment","loopStart","loopExit","bootstrapComplete",
+]);
+function writableMarkName(name: string): string {
+  const key = `${name}`;
+  if (reservedMarks.has(key)) {
+    throw Object.assign(new TypeError("The argument 'name' is invalid. Received " + inspect(key)),
+      {code:"ERR_INVALID_ARG_VALUE"});
+  }
+  return key;
 }
 
 type EntryData = {name:string; entryType:Kind; startTime:number; duration:number; detail:unknown};
@@ -70,7 +88,10 @@ export class PerformanceEntry {
 
 export class PerformanceMark extends PerformanceEntry {
   constructor(name: string, options: MarkOptions = {}) {
-    super(createEntry,"mark",name,duration(options.startTime ?? now()),0,structuredClone(options.detail ?? null));
+    const key = writableMarkName(name);
+    const timestamp = duration(options?.startTime ?? now());
+    markTimes.set(key,timestamp);
+    super(createEntry,"mark",key,timestamp,0,structuredClone(options?.detail ?? null));
   }
   get detail() { return entryValues(this).detail; }
   override toJSON() { return {...super.toJSON(),detail:this.detail}; }
@@ -277,13 +298,22 @@ function clear(type: string, name?: string) {
   timeline.length = count;
 }
 
-function resolveMark(mark: string | number) {
+function resolveMark(mark: string | number): number {
   if (typeof mark === "number") return duration(mark);
-  for (let index = timeline.length - 1; index >= 0; index--) {
-    const entry = timeline[index];
-    if (entry?.entryType === "mark" && entry.name === mark) return entry.startTime;
+  const key = `${mark}`;
+  if (native && reservedMarks.has(key)) {
+    switch (key) {
+      case "nodeStart":
+      case "environment":
+      case "loopStart":
+      case "loopExit":
+      case "bootstrapComplete":
+        return performance.nodeTiming[key];
+    }
   }
-  throw Object.assign(new Error("Unknown performance mark: " + mark), {name: "SyntaxError"});
+  const timestamp = markTimes.get(key);
+  if (timestamp !== undefined) return timestamp;
+  throw new DOMException(`The "${key}" performance mark has not been set`,"SyntaxError");
 }
 
 class FunctionEntry extends PerformanceEntry {
@@ -426,21 +456,30 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
 
   now() { return now(); }
   mark(name: string, options?: MarkOptions) { return record(new PerformanceMark(name, options)); }
-  clearMarks(name?: string) { clear("mark", name); }
+  clearMarks(name?: string) {
+    const key = name === undefined ? undefined : writableMarkName(name);
+    if (key === undefined) markTimes.clear();
+    else markTimes.delete(key);
+    clear("mark",key);
+  }
   clearMeasures(name?: string) { clear("measure", name); }
   measure(name: string, start?: string | MeasureOptions, end?: string) {
-    const options = typeof start === "object" ? start : {start, end, duration: undefined, detail: undefined};
-    const hasStart = options.start !== undefined;
-    const hasEnd = options.end !== undefined;
-    const length = options.duration === undefined ? undefined : duration(options.duration);
-    if ((typeof start === "object" && end !== undefined) || (length !== undefined && hasStart === hasEnd)) {
-      throw Object.assign(new TypeError("Invalid start, end and duration"), {code: "ERR_INVALID_ARG_VALUE"});
+    const options: MeasureOptions = typeof start === "object" && start !== null ? start : {};
+    const {start: from, end: to, duration: length} = options;
+    const timed = from !== undefined || to !== undefined;
+    if (timed && (end !== undefined || (from !== undefined && to !== undefined && length !== undefined))) {
+      throw Object.assign(new TypeError("Invalid start, end and duration"),
+        {code:"ERR_PERFORMANCE_MEASURE_INVALID_OPTIONS"});
     }
-    const from = options.start === undefined ? undefined : resolveMark(options.start);
-    const to = options.end === undefined ? undefined : resolveMark(options.end);
-    const finish = to ?? (length === undefined ? now() : (from ?? 0) + length);
-    const begin = from ?? (length === undefined ? 0 : finish - length);
-    return record(new PerformanceMeasure(createEntry,name, begin, finish, options.detail));
+    const endpoint = end !== undefined ? end : to;
+    const finish = endpoint !== undefined ? resolveMark(endpoint)
+      : from !== undefined && length !== undefined ? resolveMark(from) + resolveMark(length)
+      : now();
+    const origin = typeof start === "string" ? start : from;
+    const begin = origin !== undefined ? resolveMark(origin)
+      : timed && length !== undefined ? finish - resolveMark(length)
+      : 0;
+    return record(new PerformanceMeasure(createEntry,name,begin,finish,options.detail));
   }
   toJSON() {
     const {timeOrigin} = this;
