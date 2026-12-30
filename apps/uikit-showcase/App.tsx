@@ -325,8 +325,15 @@ export function UIKitShowcaseApp() {
                   <column flex={1} gap={8}>
                     <Tabs id="showcase-tabs" name="Example panels" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
                     <row gap={8}>
-                      <Select id="showcase-select" name="List selection" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
-                      <Combobox id="showcase-combobox" name="Combo selection" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
+                      {/* Name the groups so each trigger announces its current option. */}
+                      <column role="group" name="List selection">
+                        <Select id="showcase-select" value={selVal()} onValueChange={setSelVal}
+                          options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} />
+                      </column>
+                      <column role="group" name="Combo selection">
+                        <Combobox id="showcase-combobox" value={comboVal()} onValueChange={setComboVal}
+                          options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} />
+                      </column>
                     </row>
                     <Button id="showcase-command-trigger" onClick={() => setCommandOpen(true)}>Search commands</Button>
                     <Sheet id="showcase-command-panel" name="Search commands" anchorRef="showcase-command-trigger"
