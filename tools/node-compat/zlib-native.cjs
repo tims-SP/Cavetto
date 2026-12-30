@@ -9,7 +9,7 @@ function opts(o,highest=9){
  if(!Number.isInteger(level)||level<-1||level>highest||!Number.isSafeInteger(max)||max<1)throw Object.assign(RangeError('compression options out of range'),{code:'ERR_OUT_OF_RANGE'});
  return [level,Math.min(max,8*1024*1024)];
 }
-function supported(o){return !o||Object.keys(o).every(k=>k==='level'||k==='maxOutputLength')}
+function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 const buffer=v=>Buffer.from(v.buffer,v.byteOffset,v.byteLength);
 function bytes(d){const v=input(d);if(v.length>8*1024*1024)throw Object.assign(RangeError('codec input budget'),{code:'EFBIG'});return v}
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
