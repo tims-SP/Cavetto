@@ -42,6 +42,43 @@ fn control(node: u64, action: &str) -> Value {
 }
 
 #[test]
+fn text_clip_follows_the_owner_of_the_shaped_run() {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "span", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "text", "", "part"]),
+            json!(["insert", 2, 3, null]),
+            json!(["create", 4, "text", "", "separate"]),
+            json!(["insert", 1, 4, null]),
+            json!(["create", 5, "text", "", ""]),
+            json!(["insert", 1, 5, null]),
+        ])
+        .unwrap();
+    let targets = ClipTargets::default();
+    assert!(targets.supports(&scene, Some(2), "node-2"));
+    assert!(!targets.supports(&scene, Some(3), "node-3"));
+    assert!(targets.supports(&scene, Some(4), "node-4"));
+    assert!(!targets.supports(&scene, Some(5), "node-5"));
+
+    // A listener breaks the run and gives the fragment its own hit box.
+    scene
+        .apply_batch(&[json!(["event", 3, "click", true])])
+        .unwrap();
+    assert!(ClipTargets::default().supports(&scene, Some(3), "node-3"));
+    let held = scene.clone();
+    scene.apply_batch(&[json!(["text", 3, "other"])]).unwrap();
+    assert!(held.same_leaf_binding(&scene, 3));
+    scene
+        .apply_batch(&[json!(["event", 3, "click", false])])
+        .unwrap();
+    assert!(!held.same_leaf_binding(&scene, 3));
+    assert!(!ClipTargets::default().supports(&scene, Some(3), "node-3"));
+}
+
+#[test]
 fn image_clip_requires_the_unique_owner() {
     let mut scene = Scene::default();
     scene

@@ -5,7 +5,7 @@ use cavetto_scene_mutation::contract::{
     AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp, LayoutProps, LengthValue,
     NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe, Transform2DSpec, VisualProps,
 };
-use cavetto_scene_mutation::{ui_backend::TransformMatrix2d, SceneNode};
+use cavetto_scene_mutation::{ui_backend::TransformMatrix2d, Scene, SceneNode};
 use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
@@ -20,11 +20,9 @@ pub(super) fn supports_motion_clip(
     kind: NodeCategory,
     overflow: Option<OverflowProp>,
 ) -> bool {
-    // A label owns its keyed Rune element whether it shapes a single
-    // string or lays out children. Anonymous fragments can be folded.
-    node.kind == "element"
-        && overflow != Some(OverflowProp::Scroll)
-        && (matches!(
+    overflow != Some(OverflowProp::Scroll)
+        && (node.kind != "text" || !node.data.is_empty())
+        && matches!(
             kind,
             NodeCategory::Container
                 | NodeCategory::Row
@@ -32,7 +30,20 @@ pub(super) fn supports_motion_clip(
                 | NodeCategory::Button
                 | NodeCategory::CustomPaint
                 | NodeCategory::Image
-        ) || (kind == NodeCategory::Text && node.name.eq_ignore_ascii_case("label")))
+                | NodeCategory::Text
+        )
+}
+
+// Motion and layout must agree about anonymous fragments. A joined run
+// has a single Rune element, owned by its parent.
+pub(super) fn joined_text(scene: &Scene, node: &SceneNode, kind: NodeCategory) -> Option<String> {
+    match kind {
+        NodeCategory::Text
+        | NodeCategory::Button
+        | NodeCategory::Checkbox
+        | NodeCategory::Switch => scene.plain_text_children(node.id),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -210,13 +221,7 @@ fn element(
             .and_then(Value::as_str)
             .map(std::borrow::Cow::Borrowed)
     };
-    let run = match category {
-        NodeCategory::Text
-        | NodeCategory::Button
-        | NodeCategory::Checkbox
-        | NodeCategory::Switch => view.scene.plain_text_children(node.id),
-        _ => None,
-    };
+    let run = joined_text(&view.scene, node, category);
     let rendered_text = |value: String| {
         #[cfg(target_arch = "wasm32")]
         view.observe_text(&value);

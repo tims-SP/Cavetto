@@ -4,7 +4,7 @@
 use cavetto_motion::{ClockMode, MotionDomain, MotionPropertyChannel, MotionValue};
 use cavetto_scene_mutation::contract::{
     BoxShadowSpec, LayoutProps, LengthValue, LinearGradientSpec, LinearGradientStopSpec, MotionOp,
-    RgbaColor, Transform2DSpec, VisualProps,
+    NodeCategory, RgbaColor, Transform2DSpec, VisualProps,
 };
 use cavetto_scene_mutation::{MotionGap, Scene, SceneNode, SceneProducer};
 use std::collections::BTreeMap;
@@ -49,8 +49,20 @@ impl ClipTargets {
         if unique.get(element) != Some(&Some(id)) {
             return false;
         }
-        let kind =
-            cavetto_scene_mutation::contract::NodeCategory::from_node(&node.kind, &node.name);
+        if node.kind == "text"
+            && node.attrs.is_empty()
+            && node.listeners.is_empty()
+            && node
+                .parent
+                .and_then(|id| scene.node(id))
+                .is_some_and(|parent| {
+                    let kind = NodeCategory::from_node(&parent.kind, &parent.name);
+                    super::renderer::joined_text(scene, parent, kind).is_some()
+                })
+        {
+            return false;
+        }
+        let kind = NodeCategory::from_node(&node.kind, &node.name);
         let (layout, _, _, _) = scene.parse_node_layout(node, &mut Vec::new());
         super::renderer::supports_motion_clip(node, kind, layout.overflow)
     }

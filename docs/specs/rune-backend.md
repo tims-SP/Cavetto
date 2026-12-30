@@ -60,7 +60,7 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 [绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。通用 `ClipRect` 动画未启用。
 
-Rune 仅对当前场景中动画标识唯一的非滚动容器、行、列、按钮、画布（含 Chart）、独立图片和 `label` 元素[启用 `ClipRect`](../../crates/cavetto-rune-host-renderer/src/motion.rs)。`label` 可以为空、包含纯文本或对子元素单独布局。裁剪矩形应用于标签的整个绘制子树，子元素保持原有布局和点击归属。滚动节点和裸文本不支持该动画。子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。画布、独立图片和 `label` 自身的按下和释放分别按各自画面的局部矩形判定。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
+Rune 仅对当前场景中动画标识唯一的非滚动容器、行、列、按钮、画布（含 Chart）、独立图片和独立排版的文本[启用 `ClipRect`](../../crates/cavetto-rune-host-renderer/src/motion.rs)。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪，[合并到父元素的匿名片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs)没有独立的命中框，只随父元素裁剪。滚动节点不支持该动画。子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。画布、独立图片和独立文本自身的按下和释放分别按各自画面的局部矩形判定。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
 
 每块画布上限为 1024 条命令、累计 4096 个路径操作、65536 字节 UTF-8 文本。坐标绝对值最多为 65536。虚线数组按奇数长度补成两份后最多 64 项。路径替换会对每条路径分别计入操作数。格式错误或超过预算时整块画布显示 `Invalid or oversized paintCommands`，避免局部内容被误认为完整结果。
 

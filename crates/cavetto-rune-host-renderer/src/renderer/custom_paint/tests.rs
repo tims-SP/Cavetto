@@ -273,16 +273,18 @@ fn complex_label_clip_checks_child_pixels_both_press_points_and_cancel() {
 
 #[test]
 fn standalone_label_clip_checks_both_press_points_and_cancel() {
-    let (mut rt, clicks) = build_named("label", json!([]));
-    update_paint(
-        &mut rt,
-        &[
-            json!(["attr", 3, "label", "Standalone label"]),
-            json!(["attr", 3, "width", 160]),
-            json!(["attr", 3, "height", 40]),
-        ],
-    );
-    assert_element_clip(rt, clicks, false);
+    for name in ["label", "text", "span", "paragraph", "p"] {
+        let (mut rt, clicks) = build_named(name, json!([]));
+        update_paint(
+            &mut rt,
+            &[
+                json!(["attr", 3, "label", "Standalone label"]),
+                json!(["attr", 3, "width", 160]),
+                json!(["attr", 3, "height", 40]),
+            ],
+        );
+        assert_element_clip(rt, clicks, false);
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

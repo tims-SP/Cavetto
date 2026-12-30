@@ -454,12 +454,9 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
 
 fn clickable_leaf(scene: &Scene, id: u64) -> bool {
     scene.has_listener(id, "click")
-        && scene.node(id).is_some_and(|node| {
-            node.kind == "element"
-                && (category(node) == NodeCategory::Image
-                    || (category(node) == NodeCategory::Text
-                        && node.name.eq_ignore_ascii_case("label")))
-        })
+        && scene
+            .node(id)
+            .is_some_and(|node| matches!(category(node), NodeCategory::Image | NodeCategory::Text))
 }
 
 pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
