@@ -151,6 +151,8 @@ pub use launch_limits::LaunchLimits;
 
 #[derive(Default)]
 struct BuildMetadata {
+    // Zero until this build is bound to an active runtime generation.
+    generation: u64,
     declarations: Vec<String>,
     artifact: Option<cavetto_runtime::update::ArtifactManifest>,
     // Exact verified SDK bytes of this committed generation; never a path reread.
@@ -654,7 +656,7 @@ impl LiveBridge {
             return Err("An installed release can only change through a verified update".into());
         }
         let mut bundle = self.bundle_source.load_for_reload(supplied)?;
-        let metadata = bundle.take_metadata();
+        let mut metadata = bundle.take_metadata();
         let (next_gen, frame_before) = {
             let g = self.shared.0.lock();
             (g.generation + 1, g.frame_seq)
@@ -673,6 +675,7 @@ impl LiveBridge {
         // The worker can commit and subsequently fail to paint. The runtime
         // advances to that generation even when no frame was acknowledged.
         if self.shared.0.lock().generation == next_gen {
+            metadata.generation = next_gen;
             *self.metadata.lock() = metadata;
         }
         let rev = revision?;
@@ -1078,12 +1081,18 @@ impl HostDriver for LiveBridge {
 
     fn host_telemetry(&self) -> Value {
         let rss = current_process_rss_kib();
-        let project_watch = self.watch.as_ref().and_then(|watch| {
+        // The watch handle exists only for a control-server debug SDK project.
+        // Copy its committed identity before sampling the UI, without nesting locks.
+        let build = self.watch.as_ref().and_then(|_| {
             let metadata = self.metadata.lock();
-            watch.snapshot(metadata.artifact.as_ref().map(|build| build.code_revision.as_str()))
+            let artifact = metadata.artifact.as_ref().filter(|build| build.build_profile == "debug")?;
+            Some((metadata.generation, artifact.code_revision.clone()))
+        });
+        let project_watch = self.watch.as_ref().and_then(|watch| {
+            watch.snapshot(build.as_ref().map(|(_, revision)| revision.as_str()))
         });
         let g = self.shared.0.lock();
-        json!({
+        let mut telemetry = json!({
             "project_watch": project_watch,
             "first_frame_ms": g.first_frame_ms,
             "generation_frame": reload::timing(&g),
@@ -1105,7 +1114,14 @@ impl HostDriver for LiveBridge {
             "last_t0_to_t3_action_total_us": g.last_t0_to_t3_us,
             "process_rss_kib": rss,
             "t4_gpu_present_latency_ms": Value::Null
-        })
+        });
+        if cfg!(target_os = "linux") && self.watch.is_some() {
+            telemetry["generation"] = json!(g.generation);
+            telemetry["project_frame"] = build
+                .and_then(|(generation, revision)| reload::linux_project_frame(&g, generation, &revision))
+                .unwrap_or(Value::Null);
+        }
+        telemetry
     }
 
     fn run_matched_benchmark(&self, steps: usize) -> Result<Value, String> {
@@ -1714,7 +1730,7 @@ fn start_configured(
     let mut bundle = bundle_source.load_bundle()?;
     #[cfg(feature = "node-compat")]
     let node_artifacts = bundle.selected_node_artifacts(&profile, selection)?;
-    let metadata = bundle.take_metadata();
+    let mut metadata = bundle.take_metadata();
     let framework = match &bundle {
         RuntimeBundle::Foundation(_) => "foundation".to_owned(),
         RuntimeBundle::App(_) => framework,
@@ -1744,6 +1760,7 @@ fn start_configured(
         host_input_rx: Some(host_input_rx),
         ..Default::default()
     };
+    metadata.generation = init_state.generation;
     let shared = Arc::new((Mutex::new(init_state), Condvar::new()));
     // Wakes are level-triggered. Commands and Scene deltas are not coalesced.
     let (wake_tx, wake_rx) = async_channel::bounded(1);

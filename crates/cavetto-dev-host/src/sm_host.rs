@@ -49,6 +49,7 @@ impl BundleSource {
                     declarations: app.info.capabilities.clone(),
                     installed: None,
                     metadata: super::BuildMetadata {
+                        generation: 0,
                         artifact: Some(serde_json::from_str(&app.manifest).map_err(|e| e.to_string())?),
                         recording_source: Some(app.source.into_bytes()),
                         declarations: app.info.capabilities,
