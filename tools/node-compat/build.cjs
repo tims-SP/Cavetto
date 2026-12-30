@@ -260,6 +260,8 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     string_decoder: 'require("./string-decoder.ts")',
     diagnostics_channel: 'require("./diagnostics.ts")',
     querystring: 'require("./querystring.cjs")',
+    readline: 'require("./readline.ts")',
+    "readline/promises": 'require("./readline.ts").promises',
     "stream/web": 'require("./web-stream-install.cjs").web',
     "stream/consumers": 'require("./stream-consumers.ts")',
   };
