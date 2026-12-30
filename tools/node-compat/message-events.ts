@@ -8,7 +8,7 @@ function required(name:string):never {
   throw new TypeError(name+" constructor: 1 argument required, but 0 found.");
 }
 type Init = {bubbles?:boolean; cancelable?:boolean; composed?:boolean};
-type State = {target:unknown; current:unknown; cancelled:boolean; stopped:boolean};
+type State = {target:unknown; current:unknown; cancelled:boolean; stopped:boolean; passive:boolean};
 const states = new WeakMap<Event,State>();
 function eventState(target:Event):State {
   const state=states.get(target);
@@ -36,7 +36,7 @@ export class Event {
     this.#bubbles=!!opts?.bubbles;
     this.#cancelable=!!opts?.cancelable;
     this.#composed=!!opts?.composed;
-    states.set(this,{target:null,current:null,cancelled:false,stopped:false});
+    states.set(this,{target:null,current:null,cancelled:false,stopped:false,passive:false});
   }
   get target() { return eventState(this).target; }
   get currentTarget() { return eventState(this).current; }
@@ -44,11 +44,18 @@ export class Event {
   get eventPhase() { return eventState(this).current ? 2 : 0; }
   get defaultPrevented() { return eventState(this).cancelled; }
   composedPath() { const state=eventState(this); return state.current ? [state.current] : []; }
-  preventDefault() { const state=eventState(this); if (this.#cancelable) state.cancelled=true; }
+  preventDefault() {
+    const state=eventState(this);
+    if (this.#cancelable && !state.passive) state.cancelled=true;
+  }
   #stopped=false;
   get cancelBubble() { eventState(this); return this.#stopped; }
   set cancelBubble(value:boolean) { eventState(this); if(value) this.#stopped=true; }
   get returnValue() { return !eventState(this).cancelled; }
+  set returnValue(value:boolean) {
+    const state=eventState(this);
+    if (!value && this.#cancelable && !state.passive) state.cancelled=true;
+  }
   initEvent(type:string,bubbles=false,cancelable=false) {
     if (!arguments.length) {
       throw Object.assign(new TypeError('The "type" argument must be specified'),{code:"ERR_MISSING_ARGS"});
@@ -174,7 +181,7 @@ export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
   count(type:string):number;
   names():string[];
 };
-type Registration = {once:boolean;capture:boolean;resistant:boolean;node:boolean} & (
+type Registration = {once:boolean;capture:boolean;passive:boolean;resistant:boolean;node:boolean} & (
   {listener:Listener;owner?:undefined} | {listener:WeakRef<Listener>;owner:WeakRef<object>}
 );
 const keepAlive=new WeakMap<object,WeakMap<Registration,Listener>>();
@@ -268,27 +275,28 @@ export class EventTarget {
     this.#add(type,listener,opts,false);
   }
   #add(type:string,listener:Listener|null,opts:ResistantOptions|boolean,node:boolean) {
-    EventTarget.#checkListener(listener);
-    type=`${type}`;
-    if (!listener) return;
     if(typeof opts!=="boolean" && typeof opts!=="function") options(opts);
-    const capture=typeof opts==="boolean"?opts:!!opts?.capture;
     const once=typeof opts!=="boolean" && !!opts?.once;
-    const resistant = typeof opts !== "boolean" && !!opts?.[resistantOption];
+    const capture=typeof opts==="boolean"?opts:!!opts?.capture;
+    const passive=typeof opts!=="boolean" && !!opts?.passive;
     const signal=typeof opts!=="boolean" ? opts?.signal : undefined;
+    const resource=typeof opts==="boolean" ? undefined : (opts as { [weakHandler]?: object } | null | undefined)?.[weakHandler];
+    const resistant = typeof opts !== "boolean" && !!opts?.[resistantOption];
     if (signal!==undefined) {
       if (typeof signal!=="object" || signal===null || !("aborted" in signal)) {
         throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),{code:"ERR_INVALID_ARG_TYPE"});
       }
       if (signal.aborted) return;
-      onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal);
     }
+    EventTarget.#checkListener(listener);
+    if (!listener) return;
+    type=`${type}`;
+    if (signal) onAbort(new WeakRef(this),type,new WeakRef(listener),capture,signal);
     const list=this.#listeners.get(type)??new Set<Registration>();
     for(const r of list) if(live(r)===listener && r.capture===capture)return;
-    const resource=typeof opts==="boolean" ? undefined : (opts as { [weakHandler]?: object } | null | undefined)?.[weakHandler];
     const entry:Registration = resource
-      ? {listener:new WeakRef(listener),capture,once,resistant,node,owner:new WeakRef(resource)}
-      : {listener,capture,once,resistant,node};
+      ? {listener:new WeakRef(listener),capture,once,passive,resistant,node,owner:new WeakRef(resource)}
+      : {listener,capture,once,passive,resistant,node};
     if (resource) {
       let map=keepAlive.get(resource);
       if(!map) { map=new WeakMap(); keepAlive.set(resource,map); }
@@ -326,20 +334,24 @@ export class EventTarget {
     if (!state) throw Object.assign(new TypeError('The "event" argument must be an instance of Event. Received '+received(event)),{code:"ERR_INVALID_ARG_TYPE"});
     if (state.current) throw new DomError("Already dispatching","InvalidStateError");
     state.current=state.target=this;
-    const list=this.#listeners.get(event.type);
     try {
+      const type = event.type;
+      const list=this.#listeners.get(type);
       for(const r of [...list??[]]) {
         if (state.stopped && !r.resistant) continue;
         if (!list?.has(r)) continue;
         const callback=live(r);
         if(!callback)continue;
-        if (r.once) this.removeEventListener(event.type,callback,r.capture);
+        if (r.once) this.removeEventListener(type,callback,r.capture);
         const value = (r.node ? nodeValue : event) as MessageEvent;
+        state.passive = r.passive && !r.node;
         try {
           if (typeof callback === "function") observeResult(Reflect.apply(callback,this,[value]));
           else if (callback.handleEvent) observeResult(callback.handleEvent(value));
         } catch (error) {
           reportFailure(error);
+        } finally {
+          state.passive = false;
         }
       }
     } finally { state.current=null;state.stopped=false; }
