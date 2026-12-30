@@ -3083,10 +3083,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return result === JSON.stringify(previous) && result === JSON.stringify(committed);
   }
   async function persistMedia(key, previous, next,
-      failureStatus = "Could not save changes. Check available storage and try again.") {
+      failureStatus = "Could not save changes. Check available storage and try again.", bookGuard) {
     try {
       if (key === "books.json") {
-        await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key]);
+        await library.compareAndStore(key, mediaSnapshots.get(key), next, MEDIA_LIMITS[key], bookGuard);
         mediaSnapshots.set(key, structuredClone(next));
       } else if (key === indexes.images) {
         // Identical edits made later must not resurrect an earlier recovery.
@@ -3814,7 +3814,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return null;
   }
   let offeredBooks, recoveryError = "";
-  let excerptKeys = [];
+  let excerptKeys = [], excerptRemoval;
+  // A newly saved copy can have the same key at the same position. Keep
+  // confirmation local to one live projection of the private index.
+  function offerExcerptRemoval(payload) {
+    if (!payload.excerpts.length || epubImport || !mediaSnapshots.get(indexes.books) ||
+        shelfProjections.get(books)?.excerpts !== payload.excerpts) {
+      excerptRemoval = undefined;
+      return;
+    }
+    const snapshot = books, actor = vms[6];
+    if (excerptRemoval?.snapshot !== snapshot || excerptRemoval.actor !== actor) {
+      const saved = mediaSnapshots.get(indexes.books);
+      excerptRemoval = {snapshot, actor, epoch:crypto.randomUUID(),
+        current:() => !closed && !stopped(6) && booksVisible() && !epubImport && !unavailable.has(indexes.books) &&
+          books === snapshot && vms[6] === actor && mediaSnapshots.get(indexes.books) === saved};
+    }
+    return {epoch:excerptRemoval.epoch};
+  }
   const fitsBooks = state => vms[6].fitsMailbox({message:stateMessage(state)});
   function oversizedBookView(shelf) {
     // A presentation limit is not evidence of a damaged index. Keep the
@@ -3855,6 +3872,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         }));
         if (excerptKeys === previousKeys) excerptKeys = nextKeys;
         const state = {...payload, excerpts, status:bookNotice ?? payload.status, epubImportBusy:Boolean(epubImport),
+          excerptRemoval:offerExcerptRemoval(payload),
           canCollect:builtinAccess?.allowed("books_collect") === true,
           ...(builtinAccess ? {sharingSetup:{sharing:builtinAccess.allowed("books_collect") ? "allowed" : "review", status:"Review Books to Board in Apps. Only selected excerpts are shared."}} : {})};
         // Try one complete projection before sizing individual additions.
@@ -3898,6 +3916,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           delete state.recentImport;
           offers = undefined;
           if (!fitsBooks(state)) {
+            delete state.excerptRemoval;
+            excerptRemoval = undefined;
             state.excerpts = excerpts.map(({key, ...excerpt}) => excerpt);
             if (state.sharingSetup) delete state.sharingSetup.status;
             if (!fitsBooks(state)) return oversizedBookView(state.shelf);
@@ -3913,6 +3933,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (annotationWindow && fitsBooks({...state, current:{...current, annotationWindow}})) current.annotationWindow = annotationWindow;
         return state;
       }
+      excerptRemoval = undefined;
       // checkedBooks stores only structurally valid snapshots.
       const valid = shelfProjections.get(books);
       if (valid) return oversizedBookView(valid.shelf);
@@ -4733,7 +4754,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       // Only a successful compare-and-store advances the saved snapshot.
       // A conflict, re-import or an intervening publication still retires the cursor.
       if (scan && bookScan === scan && scan.actor === vms[6] && scan.snapshot === previous &&
-          ["books_page", "books_locate", "books_bookmark", "books_annotation", "books_excerpt", "books_export"].includes(action) &&
+          ["books_page", "books_locate", "books_bookmark", "books_annotation", "books_excerpt", "books_export", "books_remove_excerpt"].includes(action) &&
           mediaSnapshots.get(indexes.books) !== saved && books.current === scan.id &&
           books.shelf.find(item => item.id === scan.id) === scan.record) {
         scan.snapshot = books;
@@ -5030,8 +5051,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
 
-  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value}) {
+  async function applyBooks(previous, {action, path, id, delta, index, position, bookmarks, revision, expected, value, key, epoch}) {
     const actor = vms[6];
+    let removeGuard;
     const books = {...previous, shelf:[...previous.shelf], positions:{...previous.positions}, bookmarks:{...previous.bookmarks}, annotations:{...previous.annotations}, excerpts:[...previous.excerpts], receipt:null};
     if (action === "books_import") {
       const extension = typeof path === "string" ? path.split(".").pop().toLowerCase() : "";
@@ -5145,6 +5167,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           : {status:"failed", reason:"The destination could not be written."};
         books.status = books.receipt.status === "conflict" ? "Already exists. Existing file unchanged." : "Export failed";
       }
+    } else if (action === "books_remove_excerpt") {
+      const view = excerptRemoval, entry = previous.excerpts[index];
+      const changed = "Saved excerpts changed. Select the excerpt again.";
+      if (!view || !view.current() || view.snapshot !== previous || view.epoch !== epoch ||
+          !Number.isSafeInteger(index) || index < 0 || !entry) throw Error(changed);
+      const {title, chapter, passage, revision, text} = entry;
+      removeGuard = () => excerptRemoval === view && view.current();
+      if (key !== await bookDigest({title, chapter, passage, revision, text}) || !removeGuard()) throw Error(changed);
+      books.excerpts.splice(index, 1);
+      books.status = "Excerpt removed";
     } else if (action === "books_remove") {
       const idx = books.shelf.findIndex(book => book.id === id);
       if (idx < 0) throw Error("book unavailable");
@@ -5160,7 +5192,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (action === "books_export" && unchangedExportConflict(indexes.books, previous, books) &&
           JSON.stringify((await previousBooks())?.index) === JSON.stringify(books)) return previous;
       const checkpoint = await captureBookCopy();
-      const saved = await persistMedia(indexes.books, previous, books);
+      const saved = await persistMedia(indexes.books, previous, books, removeGuard
+        ? "Could not confirm removal. Reload Books and check available storage." : undefined, removeGuard);
       if (saved === books) {
         const guard = () => !closed && actor === vms[6] && !stopped(6) && !unavailable.has(indexes.books);
         await updateBookCopy(checkpoint, saved, guard);
@@ -5534,6 +5567,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         events[0].event_type !== "click" || events[0].public_id !== "book-restore")) {
       gesture = undefined;
     }
+    if (action?.action === "books_remove_excerpt" && (owner !== 6 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || events[0].public_id !== "book-excerpt-remove-confirm" || !gesture?.())) {
+      excerptRemoval = undefined;
+      bookNotice = "Choose Confirm removal directly in Books.";
+      return publish();
+    }
     if (action?.action === "books_collect" && (owner!==6 || events.length!==1 || events[0].phase!=="target" ||
         events[0].origin_node_id!=null || events[0].event_type!=="click" || events[0].public_id!=="book-collect")) {
       throw Error("Choose Add to board directly in Books.");
@@ -5583,7 +5623,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       active = 2;
       opened = NAMES[active];
     } else opened = action && await apply(owner, action, gesture);
-    if (epubImport && !booksVisible()) cancelEpubImport();
+    if (!booksVisible()) {
+      excerptRemoval = undefined;
+      if (epubImport) cancelEpubImport();
+    }
     const bookEdit = draft && echoesBookEdit(local[0], action) ? draft : undefined;
     const turn = await publish(skin, {bookEdit, boardFileFocus});
     if (workspace && opened && !failedProviders().includes(opened)) {
