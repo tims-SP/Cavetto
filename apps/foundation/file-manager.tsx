@@ -452,12 +452,12 @@ start<FileState>({ files: [] }, (state, request) => {
       if (!filePreview) return;
       const { file, text, image, closeId } = filePreview;
       if (image !== undefined && (!isImagePng(file) || !image.startsWith("data:image/png;base64,"))) return;
-      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text, image, closeId };
+      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { ...filePreview };
       const owner = JSON.stringify([filePreviewEpoch, fileDownload, fileSharing?.generation,
         fileSharing?.blocked, fileSharing?.selection]);
       return previous?.owner === owner && previous.file === file && previous.text === text &&
         previous.image === image && previous.closeId === closeId
-        ? previous : { file, text, image, closeId, owner };
+        ? previous : { ...filePreview, owner };
     });
     return (
       <>
