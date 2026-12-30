@@ -11,6 +11,37 @@ pub(crate) enum PngExport {
 }
 
 impl ImagesState {
+    // This read is independent of the original write. Only the two exact
+    // Images export naming schemes are eligible, even with a damaged index.
+    pub(crate) fn check_last_export(&mut self, core: &Core) {
+        let Some(receipt) = self.receipt.as_ref().filter(|r| r["status"] == "saved") else {
+            return;
+        };
+        let matches = || -> Option<bool> {
+            let hash = receipt["sha256"].as_str()?;
+            if hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            {
+                return None;
+            }
+            let file = receipt["file"].as_str()?;
+            let name = |id: &str| format!("Documents/images/image-{id}.png");
+            let valid = match receipt.get("copyOf") {
+                Some(id) => self.find(id.as_str()?).is_ok() && file == name(&hash[..16]),
+                None => self.items.iter().any(|item| file == name(&item.id)),
+            };
+            if !valid {
+                return None;
+            }
+            let size = receipt["bytes"].as_u64()?;
+            let bytes = core.read_home_file(file).ok()?;
+            Some(size > 0 && bytes.len() as u64 == size && digest(&bytes) == hash)
+        };
+        self.prior_export_unverified = matches() != Some(true);
+    }
+
     pub(crate) fn retire_copy_offer(&mut self) {
         if let Some(Value::Object(receipt)) = &mut self.receipt {
             receipt.remove("copyFor");
@@ -117,8 +148,14 @@ impl ImagesState {
         if !valid() {
             return Err(crate::provider_storage::DENIED.into());
         }
+        self.prior_export_unverified = false;
         self.status = status;
         self.receipt = receipt;
+        if copy {
+            if let Some(result) = self.receipt.as_mut().filter(|r| r["status"] == "saved") {
+                result["copyOf"] = json!(id);
+            }
+        }
         let saved = encode_state(business, "images.json", self).and_then(|bytes| {
             storage::write_private_checked(&path, &bytes, || {
                 if valid() {

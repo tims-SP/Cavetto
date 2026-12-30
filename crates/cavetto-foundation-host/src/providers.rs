@@ -433,6 +433,9 @@ pub struct ImagesState {
     /// Only the selected image crosses the Scene boundary. Never persist these bytes.
     #[serde(skip)]
     preview: Option<Arc<str>>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    prior_export_unverified: bool,
 }
 
 impl ImagesState {
@@ -784,6 +787,12 @@ impl ImagesState {
             })
             .collect();
         let mut payload = json!({"items":items, "available":available, "selected":self.selected, "status":self.status, "receipt":self.receipt});
+        #[cfg(target_os = "linux")]
+        if self.prior_export_unverified && payload["receipt"]["status"] == "saved" {
+            // Keep the historical result on disk and its original metadata.
+            payload["receipt"]["status"] = json!("unknown");
+            payload["receipt"]["reason"] = json!("prior_export_unverified");
+        }
         if cfg!(target_os = "linux") {
             payload["canOrganizeCollections"] = json!(true);
         }
@@ -2231,6 +2240,9 @@ mod tests {
         assert_eq!(receipt["status"], "saved");
         assert_eq!(receipt["file"], alternate);
         assert_eq!(receipt["sha256"], hash);
+        let mut reopened = ImagesState::load(&business)?;
+        reopened.check_last_export(&core);
+        assert_eq!(reopened.payload(core.home_root())["receipt"]["status"], "saved");
         let published = File::open(&path).unwrap();
         export(&mut images, PngExport::OfferCopy)?;
         export(&mut images, PngExport::Copy)?;
@@ -2238,9 +2250,25 @@ mod tests {
         assert_eq!(images.status, "Copy already saved.");
         assert_eq!(published.metadata().unwrap().ino(), fs::metadata(&path).unwrap().ino());
 
+        let moved = root.path().join("saved-elsewhere.png");
+        fs::rename(&path, &moved).unwrap();
+        let mut missing = ImagesState::load(&business)?;
+        missing.check_last_export(&core);
+        assert_eq!(missing.payload(core.home_root())["receipt"]["reason"], "prior_export_unverified");
+        assert_eq!(missing.receipt.as_ref(), Some(&receipt));
+        assert!(!path.exists());
+        fs::rename(moved, &path).unwrap();
+        missing.check_last_export(&core);
+        assert_eq!(missing.payload(core.home_root())["receipt"]["status"], "saved");
         let mut changed = second;
         changed[0] ^= 1;
         fs::write(&path, &changed).unwrap();
+        let index_before = fs::read(business.join("images.json")).unwrap();
+        let mut reopened = ImagesState::load(&business)?;
+        reopened.check_last_export(&core);
+        assert_eq!(reopened.payload(core.home_root())["receipt"]["status"], "unknown");
+        assert_eq!(reopened.receipt.as_ref(), Some(&receipt));
+        assert_eq!(fs::read(business.join("images.json")).unwrap(), index_before);
         export(&mut images, PngExport::OfferCopy)?;
         export(&mut images, PngExport::Copy)?;
         assert_eq!(images.receipt, Some(json!({"status":"conflict","file":alternate})));

@@ -65,6 +65,14 @@ impl MediaState {
                 return Err(super::provider_storage::DENIED.into());
             }
             self.images = images;
+            #[cfg(target_os = "linux")]
+            {
+                self.images.check_last_export(core);
+                if !lease.permits(owner) {
+                    self.defer_images();
+                    return Err(super::provider_storage::DENIED.into());
+                }
+            }
             self.images_deferred = false;
         }
         Ok(())

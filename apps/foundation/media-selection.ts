@@ -68,6 +68,7 @@ export function publicMediaReceipt(receipt?: Record<string, unknown> | null): Re
   }
   if (typeof receipt.copyFor === "string" && /^[0-9a-f]{16}$/.test(receipt.copyFor)) result.copyFor = receipt.copyFor;
   if (receipt.warning === "index_update_failed") result.warning = receipt.warning;
+  if (status === "unknown" && reason === "prior_export_unverified") result.reason = reason;
   if (typeof reason === "string" && [
     "source_unavailable", "write_failed", "image already imported", "book already imported",
     "The destination could not be written.",
@@ -84,6 +85,9 @@ export function receiptText(receipt?: Record<string, unknown> | null): string {
   if (status === "failed") return reason === "source_unavailable"
     ? "Restore the original image or remove the entry and import it again."
     : "Check folder access and available space.";
+  if (status === "unknown" && reason === "prior_export_unverified") {
+    return "The earlier export was saved. The current file has changed or is unavailable.";
+  }
   if (status === "unknown") return "Check Files before exporting again.";
   return "";
 }
