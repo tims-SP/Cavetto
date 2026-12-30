@@ -74,7 +74,7 @@ function browserDecoder(canvas, sink) {
   const lifetime = new AbortController();
   let url, callback, paintRequest, playRequest, presented = 0, framesBeforeSeek;
   let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
-  let mutedForSeek = false, endSeek, seekTarget;
+  let mutedForSeek = false, endSeek, seekTarget, retrySeekPaint;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -107,6 +107,7 @@ function browserDecoder(canvas, sink) {
     unobserve();
     awaitingSeek = true;
     seekTarget = Math.round(target * US);
+    retrySeekPaint = true;
     framesBeforeSeek = presented;
     // A playing element can resume its audio before the new canvas picture.
     if (presented && !video.paused && !video.muted) video.muted = mutedForSeek = true;
@@ -163,7 +164,16 @@ function browserDecoder(canvas, sink) {
             if (!endSeek && Number.isSafeInteger(timestamp) &&
                 (timestamp > Math.max(clock, seekTarget) ||
                  (duration > 0 && timestamp + duration <= Math.min(clock, seekTarget)))) {
-              schedulePaint();
+              // Allow one more compositor turn for a late picture. In a
+              // timeline gap, polling a paused element cannot produce a
+              // new frame. A running element still has its frame callback
+              // and the controller's seek deadline.
+              if (retrySeekPaint) {
+                retrySeekPaint = false;
+                schedulePaint();
+              } else if (video.paused) {
+                sink.failed("No playable video frame at this position.");
+              }
               return;
             }
           }

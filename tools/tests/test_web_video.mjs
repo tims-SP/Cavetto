@@ -1100,6 +1100,49 @@ for (const [from, target] of [[1, 8], [8, 1]]) {
   });
 }
 
+for (const paused of [true, false]) {
+  test("a gap at the seek target stops compositor polling, paused " + paused, async t => {
+    const h = setup(t, "browser");
+    await h.play();
+    h.video.currentTime = 3;
+    h.video.deliver(3);
+    if (paused) {
+      h.player.pause();
+      h.video.fire("pause");
+    }
+    h.player.take();
+    const previous = globalThis.VideoFrame;
+    let start = 7;
+    globalThis.VideoFrame = class {
+      timestamp = start * us;
+      duration = us;
+      close() {}
+    };
+    t.after(() => { if (previous) globalThis.VideoFrame = previous; else delete globalThis.VideoFrame; });
+    h.player.seek(8);
+    h.video.fire("seeked");
+    h.tick(.01);
+    h.tick(.02);
+    h.tick(.03);
+    const lastPaint = h.animation;
+    h.tick(.04);
+    assert.equal(h.animation, lastPaint);
+    assert.deepEqual(h.paints, [3]);
+    if (paused) {
+      const sample = h.player.take();
+      assert.equal(h.player.active, false);
+      assert.match(sample.status, /No playable video frame/);
+      assert.equal(sample.position, 3);
+    } else {
+      assert.equal(h.player.take(), null);
+      h.video.currentTime = start = 8.5;
+      h.video.deliver(start);
+      assert.equal(h.player.take().position, 8.5);
+      assert.equal(h.video.muted, false);
+    }
+  });
+}
+
 test("a picture ending before an audio-only tail cannot confirm a forward seek", async t => {
   const h = setup(t, "browser");
   await h.play();
