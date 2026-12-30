@@ -5,6 +5,26 @@ import {attachTerminal} from "./tty-output.ts";
 import {WriteStream} from "./tty.ts";
 import {Readable, Writable} from "node:stream";
 import {StringDecoder} from "node:string_decoder";
+
+// Poll the same stream objects used by fd_read / fd_write. A replacement
+// stream must not inherit the embedded input's EOF or an operator's handle.
+const sources = new WeakMap<object, "empty" | "logger" | 1 | 2>();
+export function standardReadiness(fd: number): "ready" | "pending" | "eof" | "error" {
+  if (fd === 0) {
+    const input = process.stdin;
+    if (input.errored) return "error";
+    if (input.readableLength > 0) return "ready";
+    // The embedded source returns EOF on its first read. Polling it must
+    // neither consume a byte nor trigger read(), resume() or a data event.
+    if (input.readableEnded || sources.get(input) === "empty") return "eof";
+    return input.destroyed ? "error" : "pending";
+  }
+  const output = fd === 1 ? process.stdout : process.stderr;
+  if (output.errored || output.destroyed || output.writableEnded) return "error";
+  if (!output.writable || output.writableNeedDrain) return "pending";
+  return sources.get(output) === "logger" ? "ready" : "pending";
+}
+
 export function stdio() {
   const piped = rpc("entry_piped");
   const terminal = !piped && rpc("entry_tty") === 2;
@@ -16,7 +36,7 @@ export function stdio() {
     }
   }
   if (terminal) attachTerminal(chunk => writeDescriptor(2,chunk));
-  function output(fd: number, write: (text: string) => void) {
+  function output(fd: 1 | 2, write: (text: string) => void) {
     const decoder = new StringDecoder();
     const stream = new Writable({
       write(chunk, _encoding, done) {
@@ -42,9 +62,13 @@ export function stdio() {
         done();
       },
     });
+    sources.set(stream,piped ? fd : "logger");
     return Object.assign(stream, {fd});
   }
   const stdin = Object.assign(new Readable({read() { this.push(null); }}), {fd:0});
-  return {stdin, stdout: output(1,console.log.bind(console)), stderr: terminal ? new WriteStream(2) : output(2,console.error.bind(console)),
+  sources.set(stdin,"empty");
+  const stderr = terminal ? new WriteStream(2) : output(2,console.error.bind(console));
+  if (terminal) sources.set(stderr,2);
+  return {stdin, stdout: output(1,console.log.bind(console)), stderr,
     openStdin: () => stdin.resume()};
 }

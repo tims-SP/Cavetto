@@ -2,13 +2,14 @@
 // Node 24 uvwasi uses the same preview1 subscription and event layout in
 // both import namespaces. Do not retain guest memory or host status across calls.
 import {rpc, taskSync} from "./bridge.cjs";
+import {standardReadiness} from "./stdio.ts";
 
-const BADF = 8, INVAL = 28, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
+const BADF = 8, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
 const CLOCK = 0, READ = 1, WRITE = 2, ABSTIME = 1;
 const POLL_FD_READWRITE = 1n << 27n;
 const SUBSCRIPTION_SIZE = 48, EVENT_SIZE = 32;
 type Rights = (fd: number) => {base: bigint} | undefined;
-type Event = {user: bigint; type: number; error: number};
+type Event = {user: bigint; type: number; error: number; hangup?: boolean};
 type Alarm = {start: bigint; delay: bigint; user: bigint; index: number};
 
 // uvwasi keeps the first subscription at the minimum delay. A clock's
@@ -44,6 +45,7 @@ export function pollOneoff(
   const alarms = new Map<number, Alarm>();
   const ready: Event[] = [];
   const modes = new Map<number, number>();
+  const streams = new Map<number, ReturnType<typeof standardReadiness>>();
   for (let i = 0, p = input; i < count; i++, p += SUBSCRIPTION_SIZE) {
     const user = view.getBigUint64(p, true);
     const type = view.getUint8(p + 8);
@@ -68,9 +70,17 @@ export function pollOneoff(
     if ((current.base & required) !== required) return NOTCAPABLE;
     const file = files.get(id);
     if (file === undefined) return NOTCAPABLE;
-    // No synchronous readiness source for standard streams. Keep checking
-    // the remaining subscriptions and publish only known descriptor events.
-    if (file < 3) continue;
+    if (file < 3) {
+      // Descriptor numbers move. Resolve the configured endpoint first,
+      // then take one non-consuming snapshot per stream for this call.
+      if ((file === 0) !== (type === READ)) return NOTCAPABLE;
+      const state = streams.get(file) ?? standardReadiness(file);
+      streams.set(file, state);
+      if (state !== "pending") {
+        ready.push({user, type, error: state === "error" ? IO : 0, hangup: state === "eof"});
+      }
+      continue;
+    }
     let mode = modes.get(file);
     if (mode === undefined) {
       // The Linux provider rechecks the grant, requires a regular file and
@@ -110,14 +120,14 @@ export function pollOneoff(
     ready.push({user: due.user, type: CLOCK, error: 0});
   }
   view.setUint32(result, ready.length, true);
-  for (const {user, type, error} of ready) {
+  for (const {user, type, error, hangup} of ready) {
     view.setBigUint64(output, user, true);
     view.setUint16(output + 8, error, true);
     view.setUint8(output + 10, type);
     if (type !== CLOCK) {
       // Like uvwasi, report readiness without a byte-count estimate.
       view.setBigUint64(output + 16, 0n, true);
-      view.setUint16(output + 24, 0, true);
+      view.setUint16(output + 24, hangup ? 1 : 0, true);
     }
     output += EVENT_SIZE;
   }
