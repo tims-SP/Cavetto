@@ -299,9 +299,9 @@ export class EventTarget {
   }
 }
 
-export function notifyPort(target:object,type:string,data:unknown,fn:((e:MessageEvent)=>void)|null) {
+export function notifyPort(target:object,type:string,data:unknown,fn:((e:MessageEvent)=>void)|null,ports:MessagePort[]=[]) {
   if (!fn) return;
-  const event=new MessageEvent(type,{data});
+  const event=new MessageEvent(type,{data,ports});
   const state=states.get(event)!;
   state.target=state.current=target;
   try { fn.call(target,event); }

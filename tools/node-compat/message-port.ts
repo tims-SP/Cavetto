@@ -12,6 +12,15 @@ type Connection = {
   receive?():Entry|undefined;
 };
 const connections = new WeakMap<MessagePort,Connection>();
+const dispatching = new WeakMap<MessagePort,{data:unknown;ports:MessagePort[]}>();
+export function emitTransferred(target:MessagePort,data:unknown,ports:MessagePort[]) {
+  dispatching.set(target,{data,ports});
+  try { target.emit("message",data); }
+  finally { dispatching.delete(target); }
+}
+const peers = new WeakMap<MessagePort,MessagePort>();
+const references = new WeakSet<MessagePort>();
+let schedulePort:(port:MessagePort)=>void;
 let referenced = 0;
 export function portsBusy() { return referenced > 0; }
 export function connectPort(connection:Connection) {
@@ -27,7 +36,7 @@ function finishClose(port: MessagePort) {
   if (closing.has(port) || !queues.has(port)) return;
   closing.add(port);
   pendingClose.delete(port);
-  port.unref();
+  if (references.delete(port)) referenced--;
   const finish = () => {
     queues.delete(port);
     closing.delete(port);
@@ -43,9 +52,8 @@ function finishIfDrained(port: MessagePort) {
 
 /** Local peers and the parent link share the same listener and reference state. */
 class Port extends EventEmitter {
-  #peer: MessagePort | undefined;
+  static { schedulePort = port => port.#schedule(); }
   #started = false;
-  #referenced = false;
   #scheduled = false;
   #handler: ((event:MessageEvent)=>void)|null=null;
   #errorHandler: ((event:MessageEvent)=>void)|null=null;
@@ -54,8 +62,8 @@ class Port extends EventEmitter {
     if (secret !== token) throw invalidPort();
     queues.set(this, []);
     if (peer) {
-      this.#peer = peer;
-      peer.#peer = this;
+      peers.set(this,peer);
+      peers.set(peer,this);
     }
     this.on("newListener", name => {
       if (name === "message") { this.ref(); this.start(); }
@@ -72,13 +80,13 @@ class Port extends EventEmitter {
     if (connection) return connection.postMessage(message,transferList);
     const list = transferList && "transfer" in transferList ? transferList.transfer : transferList;
     const transfer = Array.from(list as readonly unknown[] ?? []) as Transferable[];
-    const peer = this.#peer;
+    const peer = peers.get(this);
     if (!peer) return;
     const queue = queues.get(peer);
     if (!queue) return;
     if (queue.length >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
     const cloned = structuredClone(message,{transfer});
-    if (this.#peer !== peer || queues.get(peer) !== queue) return;
+    if (peers.get(this) !== peer || queues.get(peer) !== queue) return;
     queue.push({message: cloned});
     peer.#schedule();
   }
@@ -95,7 +103,11 @@ class Port extends EventEmitter {
       finally { this.#schedule(); }
     });
   }
-  #dispatch = (data: unknown) => notifyPort(this,"message",data,this.#handler);
+  #dispatch = (data: unknown) => {
+    const entry = dispatching.get(this);
+    const ports = entry && Object.is(entry.data,data) ? entry.ports : [];
+    notifyPort(this,"message",data,this.#handler,ports as unknown as globalThis.MessagePort[]);
+  };
   #dispatchError = (data: unknown) => notifyPort(this,"messageerror",data,this.#errorHandler);
   get onmessageerror() { return this.#errorHandler; }
   set onmessageerror(fn:((event:MessageEvent)=>void)|null) {
@@ -111,26 +123,21 @@ class Port extends EventEmitter {
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }
   ref() {
-    if (!this.#referenced && !closing.has(this) && queues.has(this)) {
-      this.#referenced = true;
+    if (!references.has(this) && !closing.has(this) && queues.has(this)) {
+      references.add(this);
       referenced++;
     }
   }
-  unref() {
-    if (this.#referenced) {
-      this.#referenced = false;
-      referenced--;
-    }
-  }
-  hasRef() { return this.#referenced; }
+  unref() { if (references.delete(this)) referenced--; }
+  hasRef() { return references.has(this); }
   close(callback?: () => void) {
     if (closing.has(this) || !queues.has(this)) return;
     if (callback) this.once("close", callback);
     connections.get(this)?.close();
     connections.delete(this);
-    const peer = this.#peer;
-    this.#peer = undefined;
-    if (peer) peer.#peer = undefined;
+    const peer = peers.get(this);
+    peers.delete(this);
+    if (peer) peers.delete(peer);
     finishClose(this);
     if (peer) {
       pendingClose.add(peer);
@@ -145,7 +152,7 @@ function invalidPort() {
 for (const key of ["onmessage","onmessageerror"]) {
   Object.defineProperty(Port.prototype,key,{enumerable:true});
 }
-type MessagePort=Port;
+export type MessagePort=Port;
 export const MessagePort=new Proxy(Port,{apply(){throw invalidPort();}});
 class Channel {
   readonly port1 = new MessagePort(token);
@@ -164,4 +171,34 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   const entry = connections.get(port)?.receive?.() ?? queues.get(port)?.shift();
   finishIfDrained(port);
   return entry;
+}
+
+
+// The originating endpoint is replaced only after its peer's transport
+// accepted the transfer. A paused queue must never disappear on handoff.
+export function transferablePeer(port: MessagePort) {
+  if (closing.has(port) || queues.get(port)?.length !== 0) return;
+  return peers.get(port);
+}
+export function movePort(port: MessagePort, peer: MessagePort, connection: Connection) {
+  peers.delete(port);
+  peers.delete(peer);
+  connections.set(peer,connection);
+  return () => finishClose(port);
+}
+
+export function enqueuePort(port:MessagePort,message:unknown) {
+  const queue = queues.get(port);
+  if (!queue || closing.has(port) || pendingClose.has(port)) return;
+  if (queue.length >= 16) {
+    port.emit("messageerror",Object.assign(new Error("Worker port inbox full"),{code:"ENOBUFS"}));
+    return;
+  }
+  queue.push({message});
+  schedulePort(port);
+}
+export function endPort(port:MessagePort) {
+  connections.delete(port);
+  pendingClose.add(port);
+  schedulePort(port);
 }

@@ -6,7 +6,8 @@ import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
-import {connectPort,MessageChannel,MessagePort,portsBusy} from "./message-port.ts";
+import {connectPort,emitTransferred,MessageChannel,MessagePort,portsBusy} from "./message-port.ts";
+import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
 import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
@@ -25,12 +26,12 @@ type CpuRequest = {kind: "cpu"; request: number};
 
 import {unpackWorkerData, type Payload} from "./worker-data.ts";
 export {markAsUncloneable,markAsUntransferable,isMarkedAsUntransferable} from "./clone-policy";
-type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
+type WorkerInput = {filename: string; variables: [string,string][]|null; id: number; name?: string; data: Payload; tickets?: Transfer["tickets"]; ports?:number[]; environment: [unknown, unknown][]; stdin?: boolean; resourceLimits?: {stackSizeMb?: number}};
 const host = globalThis as typeof globalThis & {
   __cavettoThreadInput: WorkerInput;
   __cavettoThreadReceive: (message: unknown) => void;
   __cavettoThreadMessageError: () => void;
-  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest)=>void;
+  __cavettoThreadService: (frame:Reply|NetReply|FileReply|Transfer|StdioFrame|CpuRequest|PortOffer|PortClosure)=>void;
   __cavettoThreadTake: () => string;
 };
 const input = host.__cavettoThreadInput;
@@ -54,8 +55,12 @@ process.argv=[process.execPath,input.filename];
 process.env=input.variables===null
   ? environment({},request=>post("env",JSON.stringify(request)))
   : environment(Object.fromEntries(input.variables));
-export const workerData = input.tickets
-  ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
+const links = new PortLinks(-1,
+  text => { transmit("service",text); return true; },
+  (packet,buffers) => { postPacket("post_port_clone",packet,buffers); return true; });
+export const workerData = input.ports && timers
+  ? links.accept({kind:"ports",ids:input.ports,data:input.data},control("buffers"),control("keys")).message
+  : input.tickets ? unpackTransfer({kind:"bindings",tickets:input.tickets,data:input.data},control("buffers"),control("keys"))
   : unpackWorkerData(input.data,control("buffers"),control("keys"));
 const env = new Map(input.environment);
 export function getEnvironmentData(key: unknown) { return env.get(key); }
@@ -75,6 +80,17 @@ function transmit(kind:"post"|"service",text:string) {
   ++count;
   size+=text.length;
 }
+function postPacket(kind:"post_clone"|"post_port_clone",snapshot:unknown,buffers:ArrayBuffer[]) {
+  if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
+  const bytes = post(kind,snapshot,262144 - size,...buffers);
+  if (bytes === -1) throw workerMessageError();
+  if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
+  count++;
+  size += bytes;
+}
+if (timers) Object.defineProperty(host,"__cavettoThreadReceivePort",{
+  value:(packet:unknown) => { if (!exiting) links.deliver(packet); },
+});
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
 process.exit=exit;
@@ -86,6 +102,14 @@ host.__cavettoThreadService = frame => {
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
   if (frame.kind === "bindings") return receivePort(frame);
+  if (frame.kind === "closePorts") return links.retire(frame.ids);
+  if (frame.kind === "ports") {
+    if (!timers || closed || exiting) return links.discard(frame.ids);
+    // Bind before queuing the parent message so following port packets
+    // have a destination even while parentPort has no listener.
+    const {message,ports} = links.accept(frame);
+    return receivePort({kind:"message",value:message,ports,ids:frame.ids});
+  }
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
     else if ("ack" in frame) {
@@ -113,20 +137,18 @@ export const parentPort = connectPort({
     if (closed) return;
     const {buffers,handles} = workerTransfers(transfer);
     if (closed) return;
-    if(handles.length) return sendBack(value,handles,frame=>transmit("service",encodeMessage(frame)));
+    if (handles.length) {
+      if (timers && links.send(value,handles,()=>!closed)) return;
+      return sendBack(value,handles,frame=>transmit("service",encodeMessage(frame)));
+    }
     // Loader registration is a synchronous, private JSON exchange.
     if (isInternalThread) return transmit("post",encodeMessage(value,buffers));
     if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     const snapshot = prepareWorkerMessage(value,262144 - size);
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;
-    if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     validateWorkerBuffers(buffers);
-    const bytes = post("post_clone",snapshot,262144 - size,...buffers);
-    if (bytes === -1) throw workerMessageError();
-    if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
-    count++;
-    size += bytes;
+    postPacket("post_clone",snapshot,buffers);
   },
   close() { closed = true; },
   receive() {
@@ -152,11 +174,14 @@ Object.defineProperty(process, "stderr", {value: stderrStream, configurable: tru
 // cannot stop that queue. Retain at most one inbox of already bounded frames,
 // leaving transfer tickets with the owner until an actual listener exists.
 const inboxLimit = 16;
-type Incoming = Transfer | {kind:"message"; value:unknown};
+type Incoming = Transfer | {kind:"message"; value:unknown; ports?:MessagePort[]; ids?:number[]};
 const waiting: Incoming[] = [];
 const retiring: Transfer["tickets"] = [];
 function drop(entry:Incoming) {
-  if (entry.kind !== "bindings") return;
+  if (entry.kind !== "bindings") {
+    if (entry.ids) links.discard(entry.ids);
+    return;
+  }
   if (!timers) return discardTransfer(entry);
   // A ticket needs one service frame. Never adopt it for a discarded
   // message, or rely on a JS finalizer to return a file or socket.
@@ -170,6 +195,7 @@ function unpack(entry:Incoming) {
   return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
 }
 function dispatch(entry:Incoming) {
+  if (entry.kind === "message" && entry.ports) return emitTransferred(parentPort,entry.value,entry.ports);
   parentPort.emit("message",unpack(entry));
 }
 function receivePort(entry:Incoming) {

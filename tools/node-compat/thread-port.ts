@@ -1,0 +1,130 @@
+// Spec: docs/specs/node-compat.md
+// One table per Worker link. Tickets name only the other endpoint of a
+// channel, never a descriptor or an address in a different worker's table.
+import {checkTransfer} from "./clone-policy.ts";
+import {DomError} from "./dom-exception.ts";
+import {connectPort,endPort,enqueuePort,MessagePort,movePort,transferablePeer} from "./message-port.ts";
+import {encodeMessage,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
+import {packWorkerData,unpackWorkerData,type Payload} from "./worker-data.ts";
+
+export type PortOffer = {kind:"ports";ids:number[];data:Payload};
+export type PortClosure = {kind:"closePorts";ids:number[]};
+type Envelope = [number,unknown];
+const capacity = 128;
+function invalid():never {
+  throw new DomError("Invalid, busy, or already transferred MessagePort","DataCloneError");
+}
+
+export class PortLinks {
+  readonly #links = new Map<number,MessagePort>();
+  #next = 1;
+  #closed = false;
+
+  constructor(
+    private readonly side:1|-1,
+    private readonly service:(text:string)=>boolean,
+    private readonly post:(packet:Envelope,buffers:ArrayBuffer[])=>boolean,
+  ) {}
+
+  #connection(id:number) {
+    return {
+      postMessage:(value:unknown,transfer:WorkerTransfer) => {
+        const {buffers,handles} = workerTransfers(transfer);
+        if (handles.length) invalid();
+        const snapshot = prepareWorkerMessage(value);
+        validateWorkerBuffers(buffers);
+        // A value getter can close the sending port. Never detach a buffer
+        // until the actual packet has been accepted for this live endpoint.
+        if (this.#links.has(id) && !this.post([id,snapshot],buffers)) this.retire([id]);
+      },
+      close:() => {
+        if (!this.#links.has(id)) return;
+        this.service(encodeMessage({kind:"closePorts",ids:[id]}));
+        this.#links.delete(id);
+      },
+    };
+  }
+
+  prepare(value:unknown, handles:readonly unknown[]) {
+    if (!handles.some(item => item instanceof MessagePort)) return;
+    const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
+    const moving = new Set(ports);
+    if (moving.size !== ports.length || this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+    const plans = ports.map(port => {
+      const peer = transferablePeer(port);
+      if (!peer || moving.has(peer)) invalid();
+      return {port,peer,id:this.side*this.#next++};
+    });
+    const validate = () => {
+      checkTransfer(ports);
+      let used = 0;
+      for (const id of this.#links.keys()) if (id*this.side > 0) used++;
+      if (this.#closed || used + ports.length > capacity) invalid();
+      for (const {port,peer} of plans) if (transferablePeer(port) !== peer) invalid();
+    };
+    validate();
+    const {data,buffers,ids} = packWorkerData(value,ports);
+    const frame:PortOffer = {kind:"ports",ids:plans.map(plan=>plan.id),data};
+    const commit = () => {
+      const finish = plans.map(({port,peer,id}) => {
+        this.#links.set(id,peer);
+        return movePort(port,peer,this.#connection(id));
+      });
+      // Close notifications may run scheduling hooks. Commit the whole set first.
+      for (const release of finish) release();
+    };
+    return {frame,data,buffers:buffers.slice(ports.length),ids,validate,commit};
+  }
+
+  send(value:unknown,handles:readonly unknown[],active?:()=>boolean) {
+    const offer = this.prepare(value,handles);
+    if (!offer) return false;
+    // Startup has a separate binary packet. The later ticket envelope must
+    // never turn binary data or key leases into JSON records.
+    if (offer.buffers.length || offer.ids.length) invalid();
+    const text = encodeMessage(offer.frame);
+    offer.validate();
+    if ((active && !active()) || !this.service(text)) invalid();
+    offer.commit();
+    return true;
+  }
+
+  accept(frame:PortOffer,buffers:unknown[]=[],keys:unknown[]=[]) {
+    const {ids} = frame;
+    if (this.#closed || !ids.length || ids.length > capacity || new Set(ids).size !== ids.length) invalid();
+    let received = 0;
+    for (const id of this.#links.keys()) if (id*this.side < 0) received++;
+    if (received + ids.length > capacity) invalid();
+    for (const id of ids) {
+      if (!Number.isSafeInteger(id) || id*this.side >= 0 || this.#links.has(id)) invalid();
+    }
+    const ports = ids.map(id=>connectPort(this.#connection(id)));
+    const message = unpackWorkerData(frame.data,[...ports,...buffers],keys);
+    ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
+    return {message,ports};
+  }
+
+  deliver(packet:unknown) {
+    if (!Array.isArray(packet) || packet.length !== 2 || !Number.isSafeInteger(packet[0])) invalid();
+    const port = this.#links.get(packet[0]);
+    if (port) enqueuePort(port,packet[1]);
+  }
+
+  discard(ids:number[]) {
+    this.service(encodeMessage({kind:"closePorts",ids}));
+    this.retire(ids);
+  }
+  retire(ids:number[]) {
+    for (const id of ids) {
+      const port = this.#links.get(id);
+      if (port) {
+        this.#links.delete(id);
+        endPort(port);
+      }
+    }
+  }
+  disconnect() {
+    this.#closed = true;
+    this.retire([...this.#links.keys()]);
+  }
+}

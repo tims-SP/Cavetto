@@ -32,6 +32,7 @@ import {workerEnvironment} from "./process-env.ts";
 import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
+import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 import {postWorkerMessage, rpc, startWorker, workerEvents} from "./bridge.cjs";
 import {
   encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
@@ -85,6 +86,10 @@ export class Worker extends EventEmitter {
   #id = nextThreadId++;
   #stopping = false;
   readonly #loader:boolean;
+  readonly #ports = new PortLinks(1,
+    text => !this.#loader && !this.#stopping && this.#id !== -1 && Boolean(rpc("worker_service",this.#id,text)),
+    (packet,buffers) => !this.#loader && !this.#stopping && this.#id !== -1 &&
+      Boolean(postWorkerMessage(this.#id,packet,buffers,true)));
   readonly #name: string;
   readonly #stdin: StdioWriter | null;
   readonly #stdout: StdioReader;
@@ -115,8 +120,9 @@ export class Worker extends EventEmitter {
     const value=options.workerData ?? null;
     const {handles,buffers:transfer} = workerTransfers(options.transferList ?? [],true);
     if (this.#loader && transfer.length) throw workerMessageError();
-    const startup=handles.length ? prepareBindings(value,handles) : undefined;
-    const {data, buffers, ids} = startup ?? packWorkerData(value);
+    const ports = this.#loader ? undefined : this.#ports.prepare(value,handles);
+    const startup = handles.length && !ports ? prepareBindings(value,handles) : undefined;
+    const {data, buffers, ids} = ports ?? startup ?? packWorkerData(value);
     const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
       filename,variables,
@@ -124,15 +130,24 @@ export class Worker extends EventEmitter {
       stdin: stdinEnabled,
       resourceLimits: this.#resourceLimits,
       ...(startup ? {tickets:startup.frame.tickets} : {}),
+      ...(ports ? {ports:ports.frame.ids} : {}),
     });
     startup?.validate();
+    ports?.validate();
     // Startup option getters may have detached or marked a listed buffer.
     validateWorkerBuffers(transfer,true);
     startWorker(this.#id, filename, input, ids, buffers, variables===null, transfer);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
+      if (kind === "port") return this.#ports.deliver(value);
       if (kind === "service") {
-        const frame=value as Request|Returned|CpuReply|StdioFrame;
+        const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure;
+        if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
+        if (frame.kind === "ports") {
+          const {message} = this.#ports.accept(frame);
+          if (!this.emit("message",message)) this.#ports.discard(frame.ids);
+          return;
+        }
         if (frame.kind === "cpu") {
           const pending = this.#cpuPending.get(frame.request);
           if (pending) {
@@ -160,6 +175,7 @@ export class Worker extends EventEmitter {
       if (kind === "exit") {
         this.removeAllListeners("message");
         this.removeAllListeners("messageerror");
+        this.#ports.disconnect();
         disconnect(this.#id);
         workerEvents.delete(this.#id);
         for (const pending of this.#cpuPending.values()) {
@@ -176,6 +192,7 @@ export class Worker extends EventEmitter {
       this.emit(kind, kind === "error" ? new Error(String(value)) : value);
       if (kind === "exit") this.removeAllListeners();
     },{referenced:true}));
+    ports?.commit();
     process.nextTick(() => process.emit("worker", this));
     if (workerThreadsChannel.hasSubscribers) {
       workerThreadsChannel.publish({worker: this});
@@ -209,7 +226,10 @@ export class Worker extends EventEmitter {
     if (this.#stopping || this.#id===-1) return;
     const {buffers,handles} = workerTransfers(transferList);
     if (this.#stopping || this.#id===-1) return;
-    if (handles.length) postBindings(this.#id,value,handles);
+    if (handles.length) {
+      if (!this.#loader && this.#ports.send(value,handles)) return;
+      postBindings(this.#id,value,handles);
+    }
     else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value,buffers));
     else {
       const message = prepareWorkerMessage(value);
