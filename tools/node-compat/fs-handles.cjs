@@ -512,7 +512,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const existing=o.fd;
    owner.options={autoClose:o.autoClose,flush:o.flush};
    owner.io=o.fs||fs;
-   owner.flags=o.flags||flags;
+   // O_RDONLY is zero. A WriteStream must never promote it to O_TRUNC.
+   owner.flags=o.flags===undefined?flags:o.flags;
    owner.mode=o.mode??0o666;
    owner.start=o.start;
    if(existing!=null){
