@@ -192,9 +192,17 @@ function nodeClock(wake, signal) {
       if (next) next.ready = false;
       arm();
     },
-    update(delay) {
-      next = delay === undefined ? undefined : {delay, start:performance.now(), ready:false};
-      arm();
+    suspend() {
+      const replaced = enabled && !signal.aborted && next !== undefined;
+      cancel();
+      next = undefined;
+      return replaced;
+    },
+    update(delay, replaced = false) {
+      const ready = replaced && delay === 0 && enabled && !signal.aborted;
+      next = delay === undefined ? undefined : {delay, start:performance.now(), ready};
+      if (ready) wake();
+      else arm();
     },
     take() {
       if (!enabled || signal.aborted || !next?.ready) return false;
@@ -315,9 +323,9 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, timerW
     const turnDeadline = Math.min(now + timeout, Number.isFinite(expiresAt) ? expiresAt : Infinity);
     if (now >= turnDeadline) return Promise.reject(new Error("Worker command expired in the queue"));
     const delay = Math.ceil(turnDeadline - now);
-    // Input supersedes a queued alarm. The reply reports the next delay
-    // even when the input cancelled the last timer or threw a dev error.
-    clock?.update(undefined);
+    // Preserve a displaced alarm's scheduling opportunity only if the
+    // reply still reports a due timer. A timer poll already consumed next.
+    const replacedAlarm = clock?.suspend();
     return new Promise((resolve, reject) => {
       // A provider can be retired while its Worker is still waiting on stdin.
       // Closing detaches the Worker, so no response will settle that turn.
@@ -373,7 +381,7 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, timerW
         if (Object.hasOwn(data, "timerDelayMs")) {
           if (!clock || !localBatches || !Number.isSafeInteger(data.timerDelayMs) ||
               data.timerDelayMs < 0) return invalidResponse();
-          clock.update(data.timerDelayMs);
+          clock.update(data.timerDelayMs, replacedAlarm);
         }
         worker.onmessage = afterTurn;
         clearTimeout(timer);
