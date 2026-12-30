@@ -476,6 +476,24 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
+  test("Deck distinguishes an app rejection or exit from a failed host write", async () => {
+    const page = await open();
+    const bundle = {manifest:JSON.stringify({artifact_id:"shell-deck:release"})};
+    const provider = await page.openProvider(bundle);
+    const failedTurn = assert.rejects(provider.dispatch({message:{type:"state", value:{}}}),
+      error => error.code === "APPLICATION_TURN_FAILED");
+    await page.vmWorker().onmessage({data:{dev_error:"invalid optional layout"}});
+    await failedTurn;
+    assert.equal(provider.signal.aborted, false);
+    page.vmWorker().onmessage({data:{error:"SpiderMonkey Worker exited unexpectedly"}});
+    assert.equal(provider.signal.reason.code, "APPLICATION_TURN_FAILED");
+    const oversized = await page.openProvider(bundle);
+    await assert.rejects(oversized.dispatch({message:{type:"state", value:"a".repeat(1 << 20)}}),
+      error => error.code !== "APPLICATION_TURN_FAILED" && /Input batch too large/.test(error.message));
+    assert.equal(oversized.signal.aborted, true);
+    page.fire("pagehide");
+  });
+
   test("closing a provider retires the pending turn and its timer immediately", async () => {
     const page = await open();
     const worker = await page.openProvider();
