@@ -604,3 +604,47 @@ assert.equal(busy.click("book-import", importButton), null);
 busy.message("state", offer);
 assert.deepEqual(busy.click("book-import"), { action: "books_import", path, candidateVersion });
 console.log("PASS Import follows the displayed path and current availability");
+
+// At capacity, removing an orphan must target the confirmed occurrence even
+// when its neighbour has identical contents. An old host offers no deletion.
+{
+  const changes: string[] = [];
+  const view = openBooks(raw => changes.push(raw));
+  const key = "a".repeat(64);
+  const entries = Array.from({length:500}, (_, index) => ({...first, key, index}));
+  const library = {shelf:[], current:null, excerpts:entries};
+  view.message("state", library);
+  assert(!changes.some(batch => batch.includes("book-excerpt-remove")));
+  const available = {...library, excerptRemoval:{epoch:"A", boardRequiresSource:true}};
+  view.message("state", available);
+  assert.equal(view.click("book-excerpt-remove"), null);
+  const end = "book-excerpt-remove-confirm-499";
+  const former = view.node(end);
+  assert(changes.some(batch => batch.includes("Board loses access")));
+  view.click("book-excerpt-prev");
+  assert.equal(view.click(end, former), null);
+  view.click("book-excerpt-next");
+  view.click("book-excerpt-remove");
+  const again = view.node(end);
+  assert.notEqual(again, former);
+  assert.equal(view.click(end, former), null);
+  assert.equal(view.click("book-excerpt-remove-cancel"), null);
+  assert.equal(view.click(end, again), null);
+
+  view.click("book-excerpt-remove");
+  const prior = view.node(end);
+  const restored = {...library, excerptRemoval:{epoch:"B"}};
+  view.queue(restored);
+  assert.equal(view.click(end, prior), null);
+  changes.length = 0;
+  view.click("book-excerpt-remove");
+  assert(changes.some(batch => batch.includes("Copies already shared with Board stay")));
+  assert(!changes.some(batch => batch.includes("Board loses access")));
+  const live = view.node(end);
+  view.queue({...restored, excerpts:entries.map(note => ({...note}))});
+  assert.deepEqual(view.click(end, live), {action:"books_remove_excerpt", index:499, key, epoch:"B"});
+  assert.equal(view.click(end, live), null);
+  view.message("state", {shelf:[b.shelf], current:b.current, excerpts:entries.slice(0, 499),
+    excerptRemoval:{epoch:"C"}});
+  assert.deepEqual(view.click("book-excerpt"), {action:"books_excerpt", revision:b.current.revision, position:0, index:499});
+}

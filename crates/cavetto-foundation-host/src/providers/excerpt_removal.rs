@@ -71,3 +71,77 @@ impl BooksState {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_one_slot_under_the_approved_index_and_keep_the_book_and_export() -> Result<(), String>
+    {
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::open(&root.path().join("system"))?;
+        let business = root.path().join("business");
+        fs::create_dir(&business).unwrap();
+        core.write_home_file("Imports/book.txt", b"Next quotation\n")?;
+        let mut books = BooksState::default();
+        books.import(&business, core.home_root(), "Imports/book.txt")?;
+        let record = books.shelf[0].clone();
+        let quote = json!({"title":"Earliest","chapter":"First","passage":1,"text":"One","revision":"c".repeat(64)});
+        books.excerpts = vec![quote.clone(); MAX_EXCERPTS];
+        books.save(&business)?;
+        let key = digest(&serde_json::to_vec(&quote).unwrap());
+        let export = b"Earlier quotation\n";
+        books.export_formatted(&core, &business, "books", export, |state| {
+            state.check_export_snapshot(&business, 0, &quote)
+        })?;
+        let file = books.receipt.as_ref().unwrap()["file"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let path = business.join(NAME);
+        let initial = fs::read(&path).unwrap();
+        let owner = ("books", 4);
+        let epoch = || BooksState::excerpt_epoch(&business, owner.0, owner.1);
+        let first = epoch()?;
+        let remove = |books: &mut BooksState, epoch: &str| {
+            books.remove_excerpt(&business, 0, &key, epoch, owner, || true)
+        };
+        assert!(books
+            .remove_excerpt(&business, 0, "wrong", &first, owner, || true)
+            .is_err());
+        assert!(books
+            .remove_excerpt(&business, 0, &key, &first, ("books", 5), || true)
+            .is_err());
+        let checks = std::cell::Cell::new(0);
+        assert!(books
+            .remove_excerpt(&business, 0, &key, &first, owner, || {
+                checks.set(checks.get() + 1);
+                checks.get() < 3
+            })
+            .is_err());
+        assert_eq!(fs::read(&path).unwrap(), initial);
+        storage::reject_next_replace(&path);
+        assert!(remove(&mut books, &first).is_err());
+        assert_eq!(fs::read(&path).unwrap(), initial);
+        assert_eq!(books.excerpts.len(), MAX_EXCERPTS);
+
+        storage::write_private(&path, &initial).unwrap();
+        assert!(remove(&mut books, &first).is_err());
+        let current = epoch()?;
+        remove(&mut books, &current)?;
+        assert!(remove(&mut books, &current).is_err());
+        let mut reopened = BooksState::load(&business)?;
+        assert_eq!(reopened.excerpts.len(), MAX_EXCERPTS - 1);
+        assert!(reopened.has_excerpt_snapshot(&key, &quote));
+        assert_eq!(reopened.current.as_deref(), Some(record.id.as_str()));
+        reopened.append_excerpt(&business, &record.context, 0, MAX_EXCERPTS - 1)?;
+        assert_eq!(BooksState::load(&business)?.excerpts.len(), MAX_EXCERPTS);
+        assert_eq!(core.read_home_file(&file)?, export);
+        assert_eq!(
+            core.read_home_file("Imports/book.txt")?,
+            b"Next quotation\n"
+        );
+        Ok(())
+    }
+}
