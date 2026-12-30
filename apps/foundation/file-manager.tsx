@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } f
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 import { FileReceiptDetails } from "./file-receipt-details.tsx";
-import { filesWebDAVPlan } from "./files-webdav.ts";
+import { filesWebDAVPlan, MAX_ARTICLE_BYTES } from "./files-webdav.ts";
 
 interface SaveReceipt {
   status?: string;
@@ -38,8 +38,14 @@ interface FileState {
   backend?: string;
   picker?: string;
   webdavAccess?: "allow" | "revoke";
-  remoteOffer?: { id: string; label: string };
+  remoteOffer?: { id: string; label: string; reviewRequired?: boolean };
+  remoteReview?: {
+    id: string; label: string; step: "update" | "allow" | "upload";
+    title?: string; name?: string; bytes?: number;
+  };
+  remoteNotice?: string;
   remoteCheck?: { id: string; label: string };
+  remoteCheckpoint?: { id: string; label: string };
   files: string[];
   listError?: string;
   filePreviewEpoch?: string;
@@ -65,6 +71,13 @@ function remoteDestination(offer: FileState["remoteOffer"]) {
   if (!label || label.includes(offer.id)) return;
   if (/[:@?#%=\\\p{C}]|\/\/|\b(?:bearer|password|token)\b/iu.test(label)) return;
   return { id: offer.id, label };
+}
+
+// A title or notice must not expose the request handle or a private URL.
+function publicRemoteText(frame: FileState, text: unknown): text is string {
+  return typeof text === "string" && !!text.trim() && !/[\\\p{C}]|\/\//u.test(text)
+    && ![frame.remoteReview, frame.remoteOffer, frame.remoteCheck, frame.remoteCheckpoint]
+      .some(target => target?.id && text.includes(target.id));
 }
 
 // Scene values are observable even when the UI only shows a generic error.
@@ -237,17 +250,25 @@ start<FileState>({ files: [] }, (state, request) => {
   };
   const check = createMemo(() => {
     const frame = state();
-    // Only the original status is authoritative. Unknown display fallbacks
-    // and upload offers cannot grant permission to read a remote object.
-    if (frame.picker || frame.importPending || saving() || frame.receipt?.status !== "unknown") return;
+    if (frame.picker || frame.importPending || saving() || frame.remoteReview || frame.remoteOffer) return;
+    // A native checkpoint belongs to a previous remote save. It can appear
+    // beside a local receipt, but that receipt never authorizes the GET.
+    if (frame.remoteCheckpoint) {
+      if (frame.remoteCheck) return;
+      const target = remoteDestination(frame.remoteCheckpoint);
+      if (target) return { frame, id: target.id, previous: target.label };
+      return;
+    }
+    // An in-session check requires the original unconfirmed receipt.
+    if (frame.receipt?.status !== "unknown") return;
     const grant = remoteDestination(frame.remoteCheck);
-    if (grant) return { frame, id: grant.id };
+    if (grant) return { frame, id: grant.id, previous: undefined };
   });
   // The title can repeat across Save As requests. Without a picker ID, keep
   // presses scoped to the host snapshot that presented these destinations.
   const picker = createMemo(() => {
     const frame = state();
-    if (!frame.picker) return;
+    if (!frame.picker || frame.remoteReview) return;
     return { title: frame.picker, frame };
   });
   type Scope = "All" | "Imports" | "Documents" | "Archive";
@@ -452,6 +473,57 @@ start<FileState>({ files: [] }, (state, request) => {
       </>
     );
   }
+  function RemoteReview() {
+    return <Show when={state().remoteReview} keyed>{review => {
+      const frame = state();
+      const target = remoteDestination(review);
+      const { step, title, name, bytes } = review;
+      if (!target || (step !== "update" && step !== "allow" && step !== "upload")) return null;
+      const { id, label } = target;
+      const complete = publicRemoteText(frame, title)
+        && typeof name === "string" && /^article-[a-f0-9]{16}\.txt$/.test(name) && !name.includes(id)
+        && typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes > 0 && bytes <= MAX_ARTICLE_BYTES;
+      const [settled, setSettled] = createSignal(false);
+      const unavailable = step === "upload" && !complete;
+      function finish(action: "remote_confirm" | "remote_dismiss") {
+        flush();
+        if (settled() || state() !== frame || state().remoteReview !== review ||
+            review.step !== step || review.id !== id || remoteDestination(review)?.label !== label) return;
+        if (step === "upload" && (review.title !== title || review.name !== name || !Object.is(review.bytes, bytes))) return;
+        if (action === "remote_confirm" && (unavailable || saving() || frame.importPending)) return;
+        setSettled(true);
+        request(action, { id });
+      }
+      return (
+        <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
+          <Heading level={3}>{"WebDAV · " + label}</Heading>
+          <Show when={step === "upload" && complete}>
+            <label width="full" color={theme().ink}>{"“" + title + "”"}</label>
+            <label width="full" color={theme().ink}>{"Public filename · " + name}</label>
+            <label width="full" color={theme().muted} fontSize={13}>{bytes + " bytes"}</label>
+          </Show>
+          <label width="full" color={theme().muted} fontSize={13}>
+            {step === "update"
+              ? "Update Files to use WebDAV. This does not connect to the folder. Review Board access again after the update."
+              : step === "allow"
+                ? "Allow access for this session. Files sends no login credentials and asks before each upload."
+                : unavailable
+                  ? "Upload details are unavailable. Cancel and choose the article again."
+                  : "Create this file and read it back to verify the contents. The filename comes from the content digest. Existing files stay unchanged."}
+          </label>
+          <row flexWrap={true} gap={6}>
+            <Action id="file-remote-confirm" primary disabled={settled() || unavailable || !!saving() || !!frame.importPending}
+              onClick={() => finish("remote_confirm")}>
+              {step === "update" ? "Update Files" : step === "allow" ? "Allow for this session" : "Upload and verify"}
+            </Action>
+            <Action id="file-remote-dismiss" quiet disabled={settled()} onClick={() => finish("remote_dismiss")}>
+              {step === "upload" ? "Cancel upload" : "Back"}
+            </Action>
+          </row>
+        </column>
+      );
+    }}</Show>;
+  }
   function PreviewActions() {
     return (
       <Show when={previewBinding().count > 0 && previewBinding()} keyed>{binding => (
@@ -515,19 +587,24 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
-      <Show when={state().webdavAccess} keyed>
+      <Show when={!state().remoteReview && state().webdavAccess} keyed>
         {access => (
           <Action id="file-webdav-access" onClick={() => {
             flush();
-            if (state().webdavAccess === access) request("webdav_access", { id: access });
+            if (!state().remoteReview && state().webdavAccess === access) request("webdav_access", { id: access });
           }}>
             {access === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
           </Action>
         )}
       </Show>
+      <RemoteReview />
+      <Show when={publicRemoteText(state(), state().remoteNotice) && state().remoteNotice} keyed>
+        {notice => <label id="file-remote-notice" role="status" width="full" color={theme().muted}>{notice}</label>}
+      </Show>
       <Show when={picker()} keyed>
         {current => {
           const offer = remoteDestination(current.frame.remoteOffer);
+          const reviewRequired = current.frame.remoteOffer?.reviewRequired === true;
           const [step, setStep] = createSignal<"choose" | "review" | "pending">("choose");
           let settled = false;
           function currentRequest() {
@@ -555,6 +632,7 @@ start<FileState>({ files: [] }, (state, request) => {
           function prompt() {
             if (step() === "pending") return "Waiting for Files…";
             if (!offer) return "WebDAV is unavailable for this save.";
+            if (step() === "review" && reviewRequired) return "Review the filename and size before uploading to WebDAV · " + offer.label;
             if (step() === "review") return "Upload a copy to WebDAV · " + offer.label + "?";
             return "Choose Cavetto Home or WebDAV.";
           }
@@ -584,7 +662,9 @@ start<FileState>({ files: [] }, (state, request) => {
                   <Action id="save-archive" onClick={() => finish("archive")}>Archive</Action>
                 </Show>
                 <Show when={step() === "review"}>
-                  <Action id="save-remote-confirm" primary onClick={() => finish("save_remote")}>Confirm upload</Action>
+                  <Action id="save-remote-confirm" primary onClick={() => finish("save_remote")}>
+                    {reviewRequired ? "Review upload details" : "Confirm upload"}
+                  </Action>
                 </Show>
                 <Show when={step() !== "pending"}>
                   <Action id="save-cancel" quiet onClick={() => finish("cancel")}>Cancel</Action>
@@ -625,19 +705,6 @@ start<FileState>({ files: [] }, (state, request) => {
               </Action>
             )}</Show>
           </row>
-          <Show when={check()} keyed>
-            {current => {
-              const [pending, setPending] = createSignal(false);
-              function verify() {
-                flush();
-                if (state() !== current.frame || pending()) return;
-                setPending(true);
-                setRemoteResult(true);
-                request("check_remote", { id: current.id });
-              }
-              return <Action id="file-check-remote" disabled={pending()} onClick={verify}>Check remote copy</Action>;
-            }}
-          </Show>
           <Show when={!saving() && !state().picker && recovery(receipt())}>
             <label id="file-recovery" width="full" fontSize={13} color={theme().muted}>{recovery(receipt())}</label>
           </Show>
@@ -665,6 +732,26 @@ start<FileState>({ files: [] }, (state, request) => {
             </column>
           )}</Show>
         </column>
+      </Show>
+      <Show when={check()} keyed>
+        {current => {
+          const [pending, setPending] = createSignal(false);
+          function verify() {
+            flush();
+            if (state() !== current.frame || pending()) return;
+            setPending(true);
+            setRemoteResult(true);
+            request("check_remote", { id: current.id });
+          }
+          return <>
+            <Show when={current.previous} keyed>{label => (
+              <label width="full" color={theme().muted}>
+                {"Previous WebDAV save · " + label + ". Read the remote copy to check its contents. Nothing will be uploaded."}
+              </label>
+            )}</Show>
+            <Action id="file-check-remote" disabled={pending()} onClick={verify}>Check remote copy</Action>
+          </>;
+        }}
       </Show>
       <row minWidth={0} gap={14} flexWrap={true} align="start">
         <column width={306} minWidth={0} flexGrow={2} flexShrink={1} gap={10}>
