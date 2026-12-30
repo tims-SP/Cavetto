@@ -13,35 +13,46 @@ type Options={parentURL?:string|URL,data?:unknown,transferList?:readonly unknown
 type Loaded={url:string,format:string,source:string|number[]|null};
 type Failure={name:string,message:string,code:string};
 type Reply={id:number,ok:true,result:Loaded}|{id:number,ok:false,error:Failure};
-type Pending={resolve:(result:Loaded)=>void,reject:(error:Error)=>void};
+type Pending={resolve:(result:Loaded)=>void,reject:(error:unknown)=>void};
 const pending=new Map<number,Pending>();
 const namespaces=new Map<string,object>();
 let loader:Worker|undefined;
+let starting=false;
 let sequence=0;
 
 function failure(error:Failure){
   const Kind=error.name==="TypeError"?TypeError:error.name==="RangeError"?RangeError:Error;
   return Object.assign(new Kind(error.message),{name:error.name,code:error.code});
 }
+function resetLoader(worker:Worker,error:unknown){
+  if(loader!==worker)return;
+  loader=undefined;
+  for(const task of pending.values())task.reject(error);
+  pending.clear();
+}
 function start():Worker{
   if(loader)return loader;
+  // Worker construction publishes diagnostics synchronously. Do not start
+  // overlapping loader generations from a subscriber in that publication.
+  if(starting)throw moduleError("ERR_WORKER_INIT_FAILED","Loader initialization is already in progress");
+  starting=true;
+  try {return createLoader();}
+  finally {starting=false;}
+}
+function createLoader():Worker{
   const {Worker}=require("./worker-threads.ts") as typeof import("./worker-threads.ts");
   const worker=new Worker("cavetto:module-hooks",{name:"InternalLoaderWorker"});
   worker.unref();
   worker.on("message",(reply:Reply)=>{
+    if(loader!==worker)return;
     const match=pending.get(reply.id);
     if(!match)return;
     pending.delete(reply.id);
-    if(!pending.size)worker.unref();
     if(reply.ok)match.resolve(reply.result);
     else match.reject(failure(reply.error));
+    if(!pending.size)worker.unref();
   });
-  const reset=(error:Error)=>{
-    if(loader!==worker)return;
-    loader=undefined;
-    for(const task of pending.values())task.reject(error);
-    pending.clear();
-  };
+  const reset=(error:Error)=>resetLoader(worker,error);
   worker.on("error",reset);
   worker.on("exit",()=>reset(moduleError("ERR_WORKER_INIT_FAILED","Loader exited")));
   loader=worker;
@@ -54,13 +65,20 @@ export function register(specifier:string|URL,parentURL:string|URL|Options|undef
     parentURL=options.parentURL;
   }
   const url=new URL(String(specifier),String(parentURL??"data:")).href;
+  const data=options?.data;
+  const transferList=options?.transferList;
   const worker=start();
   const id=++sequence;
-  const data=options?.data;
-  worker.postMessage({op:"register",id,url,...(data===undefined?{}:{data})},options?.transferList);
+  worker.postMessage({op:"register",id,url,...(data===undefined?{}:{data})},transferList);
   let reply:Reply;
   try {reply=rpc("worker_loader_wait",worker.threadId,id);}
-  catch(error){void worker.terminate();throw error;}
+  catch(error){
+    // A failed synchronous wait leaves deferred replies behind. Reject
+    // pending imports now, before another registration can reuse this worker.
+    resetLoader(worker,error);
+    try {void worker.terminate();}
+    finally {throw error;}
+  }
   if(!reply.ok)throw failure(reply.error);
 }
 
@@ -93,18 +111,21 @@ function namespace(record:Loaded,attributes:Record<string,string>){
 }
 
 async function loadModule(parentURL:string,specifier:string,options?:{with?:Record<string,string>}){
+  // An attribute getter can synchronously register hooks and retire the
+  // current worker. Select the worker only after reading all user options.
+  const attributes={...options?.with};
+  const available=mainURLs();
   const worker=start();
   const id=++sequence;
-  const attributes={...options?.with};
   const result=await new Promise<Loaded>((resolve,reject)=>{
     pending.set(id,{resolve,reject});
-    worker.ref();
     try {
-      worker.postMessage({op:"import",id,parentURL,specifier,attributes,available:mainURLs()});
+      worker.ref();
+      worker.postMessage({op:"import",id,parentURL,specifier,attributes,available});
     }catch(error){
       pending.delete(id);
-      if(!pending.size)worker.unref();
       reject(error);
+      if(loader===worker && !pending.size)worker.unref();
     }
   });
   return namespace(result,attributes);
