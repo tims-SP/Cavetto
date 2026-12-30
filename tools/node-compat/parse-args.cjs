@@ -53,16 +53,20 @@ function parseArgs(config = {}) {
     }
     throw error;
   }
+  if (result.tokens.length === 0) {
+    if (!tokens) delete result.tokens;
+    return result;
+  }
   const values = Object.create(null);
   for (const token of result.tokens) {
     if (token.kind !== "option") continue;
     let name = token.name;
+    if (name === "__proto__") continue;
     let value = token.value ?? true;
     if (token.value === undefined && name.startsWith("no-")) {
       name = token.name = name.slice(3);
       value = false;
     }
-    if (name === "__proto__") continue;
     const option = get(options, name);
     if (option != null && get(option, "multiple")) (values[name] ??= []).push(value);
     else values[name] = value;
