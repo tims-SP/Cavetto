@@ -2166,7 +2166,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (!removalReview || removalReview.id !== id || request.token !== removalReview.token || !gesture?.()) return;
     removalReview = undefined;
-    if (action === "cancel_shared_text_removal") return retireRemoval();
+    if (action === "cancel_shared_text_removal") return;
     try {
       const previous = JSON.parse(view.contents);
       const candidate = resources.prepareBoardRemoval(previous, id);
@@ -2176,8 +2176,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       await library.compareAndStore(BOARD_FILE_SNAPSHOTS, previous, candidate.next, BOARD_FILE_LIMIT, current);
       const saved = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
       if (current()) retireRemoval(JSON.stringify(saved) === JSON.stringify(candidate.next) ? "removed" : "changed");
-    } catch {
+    } catch (error) {
       if (!current()) return;
+      if (error?.cleanupIncomplete) return retireRemoval("failed");
       let status = "failed";
       try {
         const latest = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
@@ -3896,11 +3897,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       // Listing Board images and history, loading a companion, or opening
       // a shell can outlive the original Files delegation. Check the actual
       // projected rows and policy here, with no more I/O before dispatch.
-      const boardState = boardFileFocus && providerStates[mounted.indexOf(2)];
+      const boardState = providerStates[mounted.indexOf(2)];
       if (boardState?.fileSnapshotFocus && !await confirmSharedText(boardFileFocus, boardState.fileSnapshots)) {
         delete boardState.fileSnapshotFocus;
         // Fits the space reserved for the 36-character snapshot ID.
         boardState.fileSnapshotError = "Choose a saved item on Board.";
+      }
+      if (boardState?.fileSnapshotEpoch && (boardState.fileSnapshotEpoch !== removalView?.epoch ||
+          removalView.owner !== filesBoard || !liveFilesBoard() || filesOperation || filesShare ||
+          document.visibilityState !== "visible")) {
+        delete boardState.fileSnapshotEpoch;
+        delete boardState.fileSnapshotRemoval;
+        delete boardState.fileSnapshotRemovalStatus;
+        retireRemoval();
       }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
