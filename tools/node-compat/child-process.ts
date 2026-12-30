@@ -90,7 +90,7 @@ export class ChildProcess extends EventEmitter {
       if (this.#complete) return;
       this.#complete = true;
       if (launchPid !== undefined && launchId !== undefined) exited(launchPid, launchId);
-      unwatch?.();
+      try { unwatch?.(); } catch { /* Always finish the launch or exit sequence. */ }
       const stdout = Buffer.from(result.stdout ?? "", "base64");
       const stderr = Buffer.from(result.stderr ?? "", "base64");
       if (stdout.length) out?.push(stdout);
@@ -115,6 +115,25 @@ export class ChildProcess extends EventEmitter {
       queueMicrotask(() => this.emit("close", this.exitCode, this.signalCode));
     });
     if (signal?.aborted) { queueMicrotask(() => finish({error:"ABORT_ERR"})); return -require("./linux-constants.json").os.errno.ECANCELED; }
+    let ready = false;
+    let pendingAbort = false;
+    if (signal && !deniedPath) {
+      unwatch = resistAbort(signal, () => {
+        if (ready) abort();
+        else pendingAbort = true;
+      });
+      // An override can abort just before attaching the listener.
+      try {
+        if (signal.aborted) pendingAbort = true;
+      } catch (error) {
+        try { unwatch(); } catch { /* Preserve the getter failure. */ }
+        throw error;
+      }
+      if (pendingAbort) {
+        queueMicrotask(() => finish({error:"ABORT_ERR"}));
+        return -require("./linux-constants.json").os.errno.ECANCELED;
+      }
+    }
     try {
       // A path is never a command alias. Report denial via the usual
       // spawn error sequence without forwarding it to the host.
@@ -142,11 +161,8 @@ export class ChildProcess extends EventEmitter {
     if(spawnChannel.hasSubscribers) spawnChannel.end.publish({process:this});
     childEvents.set(this.#id, Object.assign(finish,{referenced:true}));
     queueMicrotask(() => this.emit("spawn"));
-    if (signal) {
-      // A synchronous diagnostics subscriber can abort during launch.
-      if (signal.aborted) queueMicrotask(abort);
-      else unwatch = resistAbort(signal, abort);
-    }
+    ready = true;
+    if (pendingAbort) queueMicrotask(abort);
     return 0;
   }
   #reference(active:boolean) {
