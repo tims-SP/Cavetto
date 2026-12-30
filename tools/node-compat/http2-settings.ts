@@ -3,6 +3,7 @@ import {Buffer} from "node:buffer";
 import {SessionPings, type PingEvent} from "./http2-ping.ts";
 import {received} from "./argument-errors.ts";
 
+export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 export const sensitiveHeaders = Symbol("nodejs.http2.sensitiveHeaders");
 const defaults = {
   headerTableSize: 4096, enablePush: true, initialWindowSize: 65535,

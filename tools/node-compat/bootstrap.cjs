@@ -170,6 +170,7 @@ if (__CAVETTO_WEB__) {
   require("./blob-storage.ts").installBlobClone();
   const local = {
     net: require("./net-address.ts"),
+    http2: require("./http2-settings.ts"),
     tls: {...require("./tls-identity.ts"), ...require("./alpn.ts")},
   };
   for (const [id, keys] of Object.entries(__CAVETTO_WEB_EXPORTS__)) {

@@ -15,6 +15,7 @@ function exportName(key){
 // The browser host has no socket provider. Keep these local interfaces explicit
 // so both CJS and named ESM imports expose only the implemented operations.
 const webExports={
+  http2:["constants","sensitiveHeaders","getDefaultSettings","getPackedSettings","getUnpackedSettings"],
   tls:["checkServerIdentity","convertALPNProtocols"],
   net:["isIP","isIPv4","isIPv6","BlockList","SocketAddress"],
 };
@@ -137,7 +138,7 @@ function makeBoot(web) {
     },
   };
 }
-const nativeOnly = new Set(["fs", "fs/promises", "http", "https", "http2",
+const nativeOnly = new Set(["fs", "fs/promises", "http", "https",
   "dns", "dns/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "wasi"]);
 const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));

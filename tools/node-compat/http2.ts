@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
-import {packSessionSettings, SessionControl, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
+import {constants, packSessionSettings, SessionControl, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
@@ -25,7 +25,7 @@ import {authority,expectsContinue,rawFields,wireOrder,validateFields,ordinaryPai
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null;pendingUpload?:boolean});
 type Options = SessionLimits & {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
-export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
+export {constants};
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
 
