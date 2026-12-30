@@ -6,6 +6,20 @@ const {createSocket} = require('./dgram.ts');
 const {isIP} = require('./net-address.ts');
 const {received} = require('./argument-errors.ts');
 const {randomBytes} = require('./crypto.cjs');
+const {AsyncResource} = require('./async-context.cjs');
+const wireQueries = new WeakSet();
+function queryCallback(promise, cb) {
+  if (!wireQueries.delete(promise)) {
+    promise.then(v=>cb(null,v),e=>cb(e));
+    return;
+  }
+  const resource = new AsyncResource('QUERYWRAP');
+  const invoke = (...args) => {
+    try { return resource.runInAsyncScope(cb,undefined,...args); }
+    finally { resource.emitDestroy(); }
+  };
+  promise.then(v=>invoke(null,v),e=>invoke(e));
+}
 const invalid = (name, expected, value) => Object.assign(new TypeError(
   'The "' + name + '" argument must be ' + expected + '. Received ' + received(value)),
   {code:'ERR_INVALID_ARG_TYPE'});
@@ -105,7 +119,7 @@ class BaseResolver {
       return Promise.reject(fail('EBADNAME'));
     }
     if (!this.#servers.length) return Promise.reject(fail('ENOTFOUND'));
-    return new Promise((resolve,reject)=>{
+    const promise = new Promise((resolve,reject)=>{
       let done=false, socket, timer, attempt=0;
       const cancel=()=>finish(fail('ECANCELLED'));
       const cleanup=()=>{
@@ -152,6 +166,8 @@ class BaseResolver {
       };
       send();
     });
+    wireQueries.add(promise);
+    return promise;
   }
 }
 function reverseName(address) {
@@ -177,7 +193,7 @@ module.exports=function install(dns) {
     const callback=function(name,options,cb){
       if(typeof options==='function'){cb=options;options=undefined}
       if(typeof cb!=='function')throw invalid('callback','of type function',cb);
-      query.call(this,name,options).then(v=>cb(null,v),e=>cb(e));
+      queryCallback(query.call(this,name,options),cb);
     };
     Resolver.prototype[method]=callback;
     PromiseResolver.prototype[method]=query;
@@ -193,7 +209,7 @@ module.exports=function install(dns) {
     if(typeof rrtype==='function'){cb=rrtype;rrtype=undefined}
     const type=recordType(rrtype);
     if(typeof cb!=='function')throw invalid('callback','of type function',cb);
-    this._query(name,type).then(v=>cb(null,v),e=>cb(e));
+    queryCallback(this._query(name,type),cb);
   }
   function resolvePromise(name,rrtype){return this._query(name,recordType(rrtype))}
   Resolver.prototype.resolve=resolve;
