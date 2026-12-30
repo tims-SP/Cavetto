@@ -99,8 +99,8 @@ class Output {
     return handler;
   }
   #print(sink:Sink,args:unknown[]){
-    const prefix=" ".repeat(this.#indent*this.#depth);
     const message=args.length===1 && typeof args[0]==="string"?args[0]:formatWithOptions(this.#inspect(sink),...args);
+    const prefix=" ".repeat(this.#indent*this.#depth);
     const text=prefix+message.replaceAll("\n","\n"+prefix)+"\n";
     if(this.#options.ignoreErrors===false) return void sink.write(text);
     try {
