@@ -94,7 +94,7 @@ export function siteFeed(lifetime, confirm, track) {
   const watch = new MutationObserver(() => {
     if (!current()) retirement.abort();
   });
-  watch.observe(document.head, {subtree:true, childList:true, attributes:true, attributeFilter:["name", "content"]});
+  watch.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:["name", "content"]});
   active.addEventListener("abort", () => watch.disconnect(), {once:true});
   /** @type {AbortSignal | undefined} */
   let approval;

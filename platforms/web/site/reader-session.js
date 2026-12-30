@@ -68,10 +68,14 @@ export function registerSiteFeed(site, host) {
     return op === transfer && !op.controller.signal.aborted && !unavailable && live();
   }
   async function recheck(op) {
-    if (!current(op) || !exact(await host.directory(), catalog) ||
-        !exact(await host.restore(MAX_SNAPSHOT), snapshot) || !current(op)) {
-      throw Error("Subscription changed");
-    }
+    if (!current(op)) throw Error("Subscription expired");
+    // Check the directory last. A changed catalog must retire this exact
+    // binding, even if an identical address is registered again.
+    op.reconcile = true;
+    if (!exact(await host.restore(MAX_SNAPSHOT), snapshot) ||
+        !exact(await host.directory(), catalog)) throw Error("Subscription changed");
+    op.reconcile = false;
+    if (!current(op)) throw Error("Subscription expired");
   }
   function schedule(op, promise) {
     op.outcome = null;
@@ -131,8 +135,13 @@ export function registerSiteFeed(site, host) {
     if (!current(op) || !validSnapshot(next, url) || next.revision !== (snapshot?.revision ?? 0) + 1 ||
         !exact(next.articles, articles) || !host.fits(project(next, success))) throw Error("Invalid Reader reply");
     const guard = () => current(op) && allowed;
+    // Storage may already have committed when the caller loses its grant
+    // or read-back fails. Reconcile locally, never repeat the GET on failure.
+    op.reconcile = true;
     await host.commit(snapshot, next, MAX_SNAPSHOT, guard, value => exact(value, catalog));
-    if (!guard() || !exact(await host.restore(MAX_SNAPSHOT), next) || !guard()) throw Error("Save unconfirmed");
+    if (!guard() || !exact(await host.restore(MAX_SNAPSHOT), next) ||
+        !exact(await host.directory(), catalog) || !guard()) throw Error("Save unconfirmed");
+    op.reconcile = false;
     snapshot = next;
     result = success;
   }
@@ -161,10 +170,17 @@ export function registerSiteFeed(site, host) {
         if (current(op)) allowed = true;
       } else {
         op.requestId = crypto.randomUUID();
+        // Do not start a transfer if its cancel control cannot be published.
+        if (!host.fits(project())) throw Error("Subscription view too large");
         schedule(op, read(op));
         return true;
       }
     } catch {
+      if (op.reconcile && op === transfer && !host.signal.aborted) {
+        retire();
+        await host.reload();
+        return true;
+      }
       if (op.requestId) result = {requestId:op.requestId, result:"failed"};
       else declined = true;
     }

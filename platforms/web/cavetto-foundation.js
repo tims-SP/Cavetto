@@ -2962,6 +2962,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       signal, wake,
       catalog:() => !closed && !opmlUnavailable && vms[1] === vm ? opmlSaved : undefined,
       directory:() => library.read(OPML_KEY, undefined, OPML_LIMIT),
+      async reload() {
+        opmlPreview = null;
+        await restoreOpml();
+        if (!opmlUnavailable) {
+          opmlStatus = "Rechecked saved subscriptions. Review access again before refreshing.";
+        }
+      },
       restore:limit => library.read(key, undefined, limit),
       commit:(prior, next, limit, guard, condition) => library.compareAndStoreAuthorized(
         key, prior, next, limit, guard, {key:OPML_KEY, limit:OPML_LIMIT, condition}),
@@ -3126,10 +3133,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
-    if (readerSite && !stopped(1) && (readerSiteRetired || await readerSite.poll())) {
+    // Several providers may complete under one coalesced Worker wake.
+    const readerChanged = readerSite && !stopped(1) && (readerSiteRetired || await readerSite.poll());
+    if (readerChanged) {
       readerSiteRetired = false;
       await updateReader();
-      return publish();
     }
     // Any early publish below also carries this update. A later completion
     // gets its own wake and is left for the next poll.
@@ -3163,7 +3171,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || readerChanged || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
