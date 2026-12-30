@@ -63,7 +63,8 @@ function encoded(path, options) {
 function openDirectory(path,entries,options){
  for(const entry of entries)if(entry.nameBytes)entry.name=Buffer.from(entry.nameBytes,'base64');
  return new Dir(path,entries,options,(parent,filename,type)=>{
-  const metadata=type===0?fs.lstatSync(require('path').join(parent,String(filename))):{
+  if(type===0)return getDirent(parent,filename,type,null,leaf=>encoded(leaf,options));
+  const metadata={
    file:type===1,directory:type===2,symlink:type===3,socket:type===5,
    mode:({4:0o010000,5:0o140000,6:0o020000,7:0o060000})[type],
   };
