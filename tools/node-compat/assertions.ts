@@ -188,7 +188,9 @@ export function installAssertions(strictEqual: Compare) {
         }
         return Reflect.apply(method,assert,args);
       } catch (error) {
-        if (error instanceof assert.AssertionError && error!==args[2]) {
+        if (error instanceof assert.AssertionError && error!==args[2] &&
+            !(key === "ok" && error === args[1]) &&
+            !(key === "fail" && args.length === 1 && error === args[0])) {
           const diff=settings?.diff ?? "simple";
           Object.assign(error,{diff});
           formatStringAssertion(error,diff);
