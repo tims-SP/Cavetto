@@ -57,10 +57,13 @@ function packageEntry(fs:FS, dir:string):string|undefined {
   }
   return moduleFile(fs,posix.join(dir,"index"));
 }
-function resolvePath(fs:FS, path:string):string|undefined {
-  const found=moduleFile(fs,path);
-  if(found)return found;
-  if(isDirectory(fs,path))return packageEntry(fs,path);
+function resolvePath(fs: FS, path: string, directoryOnly: boolean): string | undefined {
+  if (!directoryOnly) {
+    if (mainEntry(path)) return path;
+    const found = moduleFile(fs, path);
+    if (found) return found;
+  }
+  if (isDirectory(fs, path)) return packageEntry(fs, path);
 }
 // Both package maps terminate at an exact private JSON file. No extension
 // probing, main entry, native addon or second package search is permitted.
@@ -100,6 +103,9 @@ export function findModuleFile(
     const self = packageSelf(fs, parentFile, name.join("/"));
     if (self) return mappedFile(fs, self.manifest, self.map, subpath, conditions);
   }
+  // resolve() erases a trailing slash, "." or "..". Such requests must
+  // select the directory even when a sibling JSON file shares its name.
+  const directoryOnly = /(?:^|\/)\.{0,2}$/.test(id);
   const bases=posix.isAbsolute(id)?["/"]:roots;
   for(const base of bases){
     if (bare) {
@@ -113,8 +119,7 @@ export function findModuleFile(
       }
     }
     const path=posix.resolve(base,id);
-    if(mainEntry(path))return path;
-    const found=resolvePath(fs,path);
+    const found = resolvePath(fs, path, directoryOnly);
     if(found)return found;
   }
 }
