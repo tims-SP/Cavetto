@@ -178,8 +178,27 @@ export class REPLServer extends Interface {
         this.displayPrompt();
       }});
       this.defineCommand("load", {help:"Load JS from a file into the REPL session", action(path){
-        const contents = process.getBuiltinModule("fs").readFileSync(path,"utf8");
-        this.#evaluate(contents.replace(/\n$/, ""));
+        if (!path) {
+          this.output?.write('The "file" argument must be specified\n');
+        } else {
+          try {
+            const fs = process.getBuiltinModule("fs");
+            if (!fs.statSync(path).isFile()) {
+              this.output?.write("Failed to load: " + path + " is not a valid file\n");
+            } else {
+              // Read through the bounded app provider before switching mode.
+              // Feed the same line, history and evaluator path as typed edits.
+              const contents = fs.readFileSync(path,"utf8");
+              this.#editor(true);
+              try { this.write(contents); }
+              finally { this.#editor(false); }
+              if (!this.closed) this.write("\n");
+            }
+          } catch {
+            this.output?.write("Failed to load: " + path + "\n");
+          }
+        }
+        if (!this.closed) this.displayPrompt();
       }});
       this.on("history", () => {
         if (this.#historyPath) process.getBuiltinModule("fs").writeFileSync(this.#historyPath,this.history.join("\n"));
