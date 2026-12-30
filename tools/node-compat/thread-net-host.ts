@@ -7,11 +7,11 @@ import {Buffer} from "node:buffer";
 import type {Server,Socket} from "node:net";
 import {createServer} from "./net.cjs";
 import {BoundSocket,handoff,reserved,release} from "./net-bound.ts";
-import {nextId,rpc} from "./bridge.cjs";
+import {nextId} from "./bridge.cjs";
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
-import {encodeMessage,packWorkerStartup} from "./thread-message.ts";
+import {packWorkerStartup} from "./thread-message.ts";
 import {chunkLimit,type Transfer,type Returned,type NetRequest,type NetReply} from "./thread-net-protocol.ts";
 
 type Owner={
@@ -63,14 +63,6 @@ export function prepareBindings(value:unknown,list:readonly unknown[], environme
     });
   }
   return {frame,data,buffers:binary,ids,validate,commit};
-}
-
-export function postBindings(to:number,value:unknown,list:readonly unknown[]) {
-  const prepared=prepareBindings(value,list);
-  if(prepared.ids.length || prepared.buffers.length) throw new DomError("Unsupported transfer","DataCloneError");
-  const text=encodeMessage(prepared.frame);
-  prepared.validate();
-  if(rpc("worker_service",to,text)) prepared.commit(to);
 }
 
 export function restore(thread:number,frame:Returned) {

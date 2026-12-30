@@ -30,6 +30,7 @@ export class ThreadReplies {
     private readonly direct:ReadonlyMap<number,unknown>,
     private readonly rpc:(op:string,id:number,text:string)=>unknown,
     private readonly iterations?:Set<()=>void>,
+    private readonly fileSpace?:(to:number,incoming:number)=>{frames:number;size:number}|undefined,
   ) {}
 
   // Only the direct child which announced a route can use or retire it.
@@ -133,6 +134,21 @@ export class ThreadReplies {
     this.#backlog.delete(to);
   }
 
+  #checkRoom(target:number,frames:number,size:number,incoming?:number) {
+    const queue=this.#backlog.get(target);
+    const reserve=incoming===undefined ? undefined : this.fileSpace?.(target,incoming);
+    if ((queue?.items.length ?? 0)+frames+(reserve?.frames ?? 0)>256 ||
+        (queue?.size ?? 0)+size+(reserve?.size ?? 0)>1048576) {
+      throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});
+    }
+  }
+
+  // A later handoff can target a link already filled by other services.
+  // Reject before detaching the sender's handle if its replies cannot fit.
+  checkFileTransfer(to:number,count:number) {
+    if (count) this.#checkRoom(to,0,0,count);
+  }
+
   // The native inbox has 16 slots. Bound overflow per physical link even
   // when several descendant IDs share the same first hop.
   reply(to:number,frame:Response):boolean {
@@ -154,15 +170,14 @@ export class ThreadReplies {
     if (!queue) {
       const sent=this.#post(target,text);
       if (sent!==undefined) return sent;
+      this.#checkRoom(target,1,text.length,frame.kind==="file" ? undefined : 0);
       // Publish the oldest frame before timer initialization can reenter.
       queue={items:[text],size:text.length,wake:undefined};
       this.#backlog.set(target,queue);
       this.#arm(target,queue);
       return queue===this.#backlog.get(target);
     }
-    if (queue.items.length>=256 || queue.size+text.length>1048576) {
-      throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});
-    }
+    this.#checkRoom(target,1,text.length,frame.kind==="file" ? undefined : 0);
     queue.items.push(text);
     queue.size+=text.length;
     return true;

@@ -5,11 +5,31 @@ import {Buffer} from "node:buffer";
 import {probeFile} from "./file-transfer.ts";
 import {fileChunk,fileInflight,type FileMetadata,type FileReply,type FileRequest} from "./thread-file-protocol.ts";
 
-type FileOwner={held:Map<number,FileHandle>; active:number};
+type FileOwner={held:Map<number,FileHandle>; active:number; closing:number};
 const owners=new Map<number,FileOwner>();
 
+// A Worker can be waiting on one frame for each active file operation,
+// plus an independent close per ticket. Keep this space inside the same
+// physical inbox budget until the last ticket and closing operation retire.
+const envelope=160;
+export function fileReplySpace(thread:number, incoming:number) {
+  const owner=owners.get(thread);
+  const held=(owner?.held.size ?? 0)+incoming;
+  const closes=held+(owner?.closing ?? 0);
+  if (!closes) return;
+  const operations=held ? fileInflight : 0;
+  const frames=closes+operations;
+  return {frames,size:frames*envelope+operations*(fileChunk/3*4)};
+}
+
+function fileError(error:unknown) {
+  // Reserve only bounded error codes. Never echo a provider's message.
+  const code=(error as NodeJS.ErrnoException)?.code;
+  return typeof code==="string" && /^[A-Za-z0-9_]{1,64}$/.test(code) ? code : "EIO";
+}
+
 export function attachFile(thread:number,id:number,handle:FileHandle) {
-  const owner=owners.get(thread) ?? {held:new Map<number,FileHandle>(),active:0};
+  const owner=owners.get(thread) ?? {held:new Map<number,FileHandle>(),active:0,closing:0};
   owner.held.set(id,handle);
   owners.set(thread,owner);
 }
@@ -53,8 +73,9 @@ export class FileHub {
 
   async accept(thread:number,frame:FileRequest) {
     const owner=owners.get(thread);
+    const retiring=frame.op==="close" && frame.request===0;
     const send=(reply:Omit<FileReply,"kind"|"request">)=>{
-      if(owners.get(thread)!==owner) return;
+      if(retiring || owners.get(thread)!==owner) return;
       try {
         if(this.reply(thread,{kind:"file",request:frame.request,...reply})) return;
       } catch { /* Worker inbox closed while the native operation was pending. */ }
@@ -66,6 +87,7 @@ export class FileHub {
     owner.active++;
     try {
       if(frame.op==="close") {
+        if(!retiring) owner.closing++;
         owner.held.delete(frame.id);
         await handle.close();
         return send({});
@@ -100,8 +122,9 @@ export class FileHub {
       const {bytesRead}=await handle.read(buffer,0,length,position);
       send({data:buffer.subarray(0,bytesRead).toString("base64")});
     } catch(error) {
-      send({error:(error as NodeJS.ErrnoException).code || "EIO"});
+      send({error:fileError(error)});
     } finally {
+      if(frame.op==="close" && !retiring) owner.closing--;
       owner.active--;
     }
   }

@@ -7,15 +7,26 @@ import {LockHub} from "./web-locks.ts";
 import {iterations,rpc,workerEvents} from "./bridge.cjs";
 import {ThreadReplies,type DescendantRequest} from "./thread-replies.ts";
 
-import {FileHub} from "./thread-file-host.ts";
+import {FileHub,fileReplySpace} from "./thread-file-host.ts";
 import type {FileRequest,FileReply} from "./thread-file-protocol.ts";
 import type {StdioFrame} from "./worker-stdio.ts";
-import {SocketHub} from "./thread-net-host.ts";
+import {SocketHub,prepareBindings} from "./thread-net-host.ts";
+import {encodeMessage} from "./thread-message.ts";
+import {DomError} from "./dom-exception.ts";
 import type {NetRequest,NetReply} from "./thread-net-protocol.ts";
 
 const subscriptions=new Map<number,Map<number,string>>();
 const pending=new Map<string,{from:number;to:number;id:number}>();
-const replies=new ThreadReplies(workerEvents,rpc,iterations);
+const replies=new ThreadReplies(workerEvents,rpc,iterations,fileReplySpace);
+export function postBindings(to:number,value:unknown,list:readonly unknown[]) {
+  const prepared=prepareBindings(value,list);
+  if(prepared.ids.length || prepared.buffers.length) throw new DomError("Unsupported transfer","DataCloneError");
+  const text=encodeMessage(prepared.frame);
+  prepared.validate();
+  const count=prepared.frame.tickets.filter(ticket=>"file" in ticket).length;
+  replies.checkFileTransfer(to,count);
+  if(rpc("worker_service",to,text)) prepared.commit(to);
+}
 export function reply(to:number,frame:Reply|NetReply|FileReply|StdioFrame):boolean {
   if (to===0) { if(frame.kind==="net" || frame.kind==="stdio" || frame.kind==="file")return false; deliver(frame);return true; }
   return replies.reply(to,frame);
