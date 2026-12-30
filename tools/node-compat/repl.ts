@@ -60,6 +60,12 @@ function member(object: unknown, name: string): unknown {
   }
 }
 
+// Session source is independent of the bounded, deduplicated history
+// used by readline. The public lines array is reset with the local context.
+function sessionLines() {
+  return Object.assign([] as string[], {level: [] as {line: number; depth: number}[]});
+}
+
 export class REPLServer extends Interface {
   readonly _domain = new EventEmitter();
   readonly commands: Record<string, Command> = Object.create(null);
@@ -71,6 +77,7 @@ export class REPLServer extends Interface {
   readonly writer: typeof writer;
   context: Context;
   editorMode = false;
+  lines = sessionLines();
   #buffer = "";
   #submitted = false;
   #initialPrompt = this.getPrompt();
@@ -140,6 +147,7 @@ export class REPLServer extends Interface {
       if (empty && interrupted) return this.close();
       if (empty) this.output?.write("(To exit, press Ctrl+C again or Ctrl+D or type .exit)\n");
       interrupted = empty;
+      this.lines.level = [];
       this.clearBufferedCommand();
       this.displayPrompt();
     });
@@ -157,8 +165,16 @@ export class REPLServer extends Interface {
     this.once("close", () => this.emit("exit"));
     if (!__CAVETTO_WEB__) {
       this.defineCommand("save", {help:"Save all evaluated commands in this REPL session to a file", action(path){
-        const fs = process.getBuiltinModule("fs");
-        fs.writeFileSync(path, this.history.slice(1).reverse().join("\n") + "\n");
+        if (!path) {
+          this.output?.write('The "file" argument must be specified\n');
+        } else {
+          try {
+            process.getBuiltinModule("fs").writeFileSync(path, this.lines.join("\n"));
+            this.output?.write("Session saved to: " + path + "\n");
+          } catch {
+            this.output?.write("Failed to save: " + path + "\n");
+          }
+        }
         this.displayPrompt();
       }});
       this.defineCommand("load", {help:"Load JS from a file into the REPL session", action(path){
@@ -178,7 +194,11 @@ export class REPLServer extends Interface {
         if (this.history.length > this.historySize) this.history.pop();
         this.emit("history", this.history);
       }
-      if (this.editorMode) { this.#buffer += line + "\n"; return; }
+      if (this.editorMode) {
+        this.#buffer += line + "\n";
+        this.#remember(line);
+        return;
+      }
       const text = line.trim();
       if (!text.startsWith(".") || text.startsWith("..") || !Number.isNaN(Number.parseFloat(text))) {
         return this.#evaluate(line, submitted);
@@ -187,14 +207,24 @@ export class REPLServer extends Interface {
       const command = cmd && this.commands[cmd[1]!];
       if (command) command.action.call(this, cmd[2]!);
       else if (this.#buffer) return this.#evaluate(line, submitted);
-      else { this.output?.write("Invalid REPL keyword\n"); this.displayPrompt(); }
+      else {
+        this.output?.write("Invalid REPL keyword\n");
+        this.#remember(line);
+        this.displayPrompt();
+      }
     });
     this.displayPrompt();
+  }
+
+  #remember(line: string) {
+    if (!line) this.lines.level = [];
+    this.lines.push(line);
   }
 
   #evaluate(line: string, submitted = false) {
     const code = this.#buffer + line + "\n";
     const finish = (error: Error | null, ...values: unknown[]) => {
+      this.#remember(line);
       this.clearBufferedCommand();
       if (error instanceof Recoverable && !submitted) this.#buffer = code;
       else if (error) {
@@ -278,6 +308,7 @@ export class REPLServer extends Interface {
   }
   resetContext() {
     this.context = this.#prepareContext();
+    this.lines = sessionLines();
     this.emit("reset", this.context);
     return this.context;
   }
