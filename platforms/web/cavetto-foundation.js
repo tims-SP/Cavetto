@@ -36,26 +36,37 @@ const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]
 const bookMarkdown = path => /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
 const imagePng = path => /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
 
-// Reject a renamed file, oversized raster or trailing bytes before the browser
-// allocates a bitmap. Skip chunk bodies and let the decoder check the image.
+// Validate the chunk framing and CRCs before allocating a bitmap. A Files
+// export is a single still image. Reject animation and extra frames entirely.
 function checkFilesPng(bytes) {
   const invalid = () => { throw Error("Invalid PNG export"); };
-  if (bytes.byteLength < 45 || bytes.byteLength > FILE_PNG_LIMIT) invalid();
+  if (bytes.byteLength > FILE_PNG_LIMIT) throw new HomeFileTooLarge();
+  if (bytes.byteLength < 45) invalid();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
       view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) invalid(); // IHDR
   const width = view.getUint32(16), height = view.getUint32(20);
-  if (!width || !height || width > 16384 || height > 16384 || width * height > 32 * 1024 * 1024) invalid();
+  if (!width || !height) invalid();
+  if (width > 16384 || height > 16384 || width * height > 32 * 1024 * 1024) throw new HomeFileTooLarge();
+  const table = Uint32Array.from({length:256}, (_, value) => {
+    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+    return value;
+  });
   let payload = false;
-  for (let offset = 33; offset <= bytes.byteLength - 12;) {
+  for (let offset = 8; offset <= bytes.byteLength - 12;) {
     const length = view.getUint32(offset), tag = view.getUint32(offset + 4);
-    if (length > bytes.byteLength - offset - 12 || tag === 0x49484452 || tag === 0x6163544c) invalid(); // IHDR, acTL
+    if (length > bytes.byteLength - offset - 12 || (offset !== 8 && tag === 0x49484452)) invalid();
+    if (tag === 0x6163544c || tag === 0x6663544c || tag === 0x66644154) invalid(); // acTL, fcTL, fdAT
+    const end = offset + 8 + length;
+    let crc = 0xffffffff;
+    for (let i = offset + 4; i < end; i++) crc = (crc >>> 8) ^ table[(crc ^ bytes[i]) & 255];
+    if ((~crc >>> 0) !== view.getUint32(end)) invalid();
     if (tag === 0x49444154 && length) payload = true; // IDAT
     if (tag === 0x49454e44) { // IEND
-      if (!payload || length || offset + 12 !== bytes.byteLength || view.getUint32(offset + 8) !== 0xae426082) invalid();
+      if (!payload || length || end + 4 !== bytes.byteLength) invalid();
       return;
     }
-    offset += length + 12;
+    offset = end + 4;
   }
   invalid();
 }
@@ -1092,13 +1103,13 @@ export async function openLibrary(installation, authority) {
       await writePath(root, path, record, 1024, guard);
       return record;
     };
-    const withHomeSelection = async (relative, limit, signal, use, capture) => {
+    const withHomeSelection = async (relative, limit, signal, use, capture, inspectLegacy) => {
       const parts = relativeParts(relative);
       const find = async () => existing(await directoryPath(home, parts.slice(0, -1), false), parts.at(-1));
       const entry = await find();
       if (!entry) throw Error("Home file changed");
       const selected = await entry.getFile();
-      if (!selected.size || selected.size > limit) throw Error("Home file exceeds the size limit");
+      if (!selected.size || selected.size > limit) throw new HomeFileTooLarge();
       const saved = await homeRecord(relative);
       if (saved !== undefined && (!validHomeVersion(saved) || saved.bytes !== selected.size ||
           saved.modified !== selected.lastModified)) throw Error("Home file changed");
@@ -1118,7 +1129,7 @@ export async function openLibrary(installation, authority) {
         // browser snapshot cannot be substituted with a new File at this path.
         const bytes = new Uint8Array(await selected.arrayBuffer());
         if (bytes.byteLength !== selected.size || bytes.byteLength > limit) throw Error("Home file changed");
-        if (!saved && imagePng(relative)) checkFilesPng(bytes);
+        if (!saved) inspectLegacy?.(bytes);
         const sha256 = await digest(bytes);
         requireScopeGuard(guard);
         if (saved && saved.sha256 !== sha256) throw Error("Home file changed");
@@ -1853,11 +1864,11 @@ export async function openLibrary(installation, authority) {
       });
       if (!match) await transaction("state", "readwrite", table => table.add(value, key));
     },
-    async withHomeSelection(relative, limit, signal, use, capture) {
+    async withHomeSelection(relative, limit, signal, use, capture, inspectLegacy) {
       const key = relativeParts(relative).join("/");
       const saved = await this.homeVersion(key);
       if (saved) {
-        if (saved.bytes > limit) throw Error("Home file exceeds the size limit");
+        if (saved.bytes > limit) throw new HomeFileTooLarge();
         return use(saved.version, async guard => {
           const bytes = await this.readVersionedHome(key, saved, limit, guard);
           if (await digest(bytes) !== saved.sha256) throw Error("Home file changed");
@@ -1924,7 +1935,7 @@ export async function openLibrary(installation, authority) {
               request.onsuccess = () => {
                 const data = request.result;
                 if (!homeReadBuffer(key, data) || !data.byteLength || data.byteLength > limit) {
-                  const error = Error("Invalid file contents");
+                  const error = data?.byteLength > limit ? new HomeFileTooLarge() : Error("Invalid file contents");
                   reject(error);
                   fail(error);
                 } else resolve(new Uint8Array(data));
@@ -1932,7 +1943,7 @@ export async function openLibrary(installation, authority) {
               void done.catch(reject);
             });
           });
-          if (imagePng(key)) checkFilesPng(bytes);
+          inspectLegacy?.(bytes);
           const sha256 = await digest(bytes);
           await nextRequest(() => {
             check();
@@ -1944,7 +1955,7 @@ export async function openLibrary(installation, authority) {
           requireScopeGuard(guard);
           capture?.({version, sha256, bytes:bytes.byteLength});
           return bytes;
-        });
+        }, {sizeAfterRead:true});
       } finally {
         if (!completed) abort();
         active.removeEventListener("abort", abort);
@@ -1984,6 +1995,7 @@ export async function openLibrary(installation, authority) {
             file.onsuccess = () => {
               try {
                 requireScopeGuard(guard);
+                if (file.result?.byteLength > limit) throw new HomeFileTooLarge();
                 if (!homeReadBuffer(key, file.result) || file.result.byteLength !== selected.bytes) {
                   throw Error("Home file changed");
                 }
@@ -2763,7 +2775,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (!op || !op.version || op.frame !== filesFrame || op.candidateId !== candidateId ||
           op.requestId !== requestId || op.signal.aborted || closed || !filesVisible() || task || picker || importTask) return;
       return {subject, generation, candidateId, requestId, version:op.version,
-        name:op.file.split("/").at(-1), location:op.file, gesture:op.gesture};
+        name:op.file.split("/").at(-1), location:op.file, gesture:op.gesture, sizeAfterRead:op.sizeAfterRead};
     };
     filesRead = resources.bindHomeFileRead({subject, appName:"Files", generation, lifetime:actor.signal, current,
       read({subject:caller, generation:epoch, candidateId, requestId, version, maxBytes, signal}) {
@@ -2802,13 +2814,18 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       // one full-size PNG in flight and let newer selections supersede waiters.
       if (png && filesPngWork) await filesPngWork;
       if (!current()) return;
-      let pin;
-      const bytes = await library.withHomeSelection(file, op.limit, signal, (version, read) => {
+      let pin, checked;
+      const inspect = png ? bytes => {
+        checkFilesPng(bytes);
+        checked = bytes;
+      } : undefined;
+      const bytes = await library.withHomeSelection(file, op.limit, signal, (version, read, storage) => {
         if (!current()) throw Error("File selection expired");
+        op.sizeAfterRead = png && storage?.sizeAfterRead === true;
         op.version = version;
         op.read = read;
         return filesRead({candidateId, requestId:op.requestId, maxBytes:op.limit, signal});
-      }, selected => { pin = selected; });
+      }, selected => { pin = selected; }, inspect);
       if (!current()) return;
       if (binary) {
         // Original image slots use a source ID. Only Markdown always uses the
@@ -2819,12 +2836,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (!current()) return;
       }
       if (png) {
-        checkFilesPng(bytes);
+        if (checked !== bytes) checkFilesPng(bytes);
         const thumbnail = await renderImage(bytes, {rotation:0, brightness:0}, "preview");
         if (!current()) return;
         const image = await previewUri(thumbnail);
         if (!current()) return;
-        filesPreview = {file, image, text:""};
+        filesPreview = {file, image, text:"", closeId:op.cancelId};
       } else {
         const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
         filesPreview = {file, text};
@@ -2839,7 +2856,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const work = preview().catch(error => {
       if (filesOperation !== op || !filesVisible()) return;
-      filesPreviewStatus = error?.code === "DENIED" ? "File preview cancelled." : "Could not preview this file. Select it again.";
+      filesPreviewStatus = error?.code === "DENIED" ? "File preview cancelled." :
+        png && error instanceof HomeFileTooLarge
+          ? "PNG exceeds the preview limit. Choose up to 32 MiB, 16,384 pixels per side and 33,554,432 pixels total."
+          : "Could not preview this file. Select it again.";
     }).finally(() => {
       if (filesPngWork === work) filesPngWork = undefined;
       if (filesOperation !== op) return;
@@ -5628,12 +5648,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (action?.action === "preview_home_export" || action?.action === "close_home_preview") {
       const event = events[0];
       const preview = action.action === "preview_home_export";
-      const cancel = !preview && typeof action.id === "string";
-      const expected = preview ? `file-preview-${action.id}` : cancel ? `file-preview-cancel-${action.id}` : "file-preview-close";
+      const scoped = !preview && typeof action.id === "string";
+      const expected = preview ? `file-preview-${action.id}` : scoped ? `file-preview-close-${action.id}` : "file-preview-close";
       if (owner !== 3 || events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
           event.event_type !== "click" || event.public_id !== expected) throw Error("Choose a file directly in Files.");
       if (preview) startFilesPreview(action.id, gesture);
-      else if (cancel ? filesOperation?.cancelId === action.id : !filesOperation) clearFilesPreview();
+      // The pending Cancel button may still be painted when the result
+      // arrives. Keep the same close key until the selected PNG is retired.
+      else if (scoped ? action.id === (filesOperation?.cancelId ?? filesPreview?.closeId)
+                      : !filesOperation && !filesPreview?.closeId) clearFilesPreview();
       return publish(skin, {filesPreviewOnly:true});
     }
     const removalControl = action?.action === "review_shared_text_removal" ? "board-file-remove" :

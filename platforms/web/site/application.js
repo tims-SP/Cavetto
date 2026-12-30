@@ -172,7 +172,7 @@ export function homeFileReadGate(siteLifetime) {
         return selection;
       };
       checkActive();
-      const {name, location, version, gesture} = snapshot();
+      const {name, location, version, gesture, sizeAfterRead} = snapshot();
       if (typeof name !== "string" || !name || name.length > 255 ||
           /[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name)) throw stale();
       if (location !== undefined && (typeof location !== "string" || location.length > 512 ||
@@ -189,9 +189,13 @@ export function homeFileReadGate(siteLifetime) {
         const checkSelection = () => {
           checkActive();
           const next = snapshot();
-          if (next.version !== version || next.name !== name || next.location !== location || next.gesture !== gesture) throw stale();
+          if (next.version !== version || next.name !== name || next.location !== location ||
+              next.gesture !== gesture || next.sizeAfterRead !== sizeAfterRead) throw stale();
         };
-        const allowed = await confirmLocalFileAction(`Allow ${appName} to read this file?`, location ?? name, "Allow once", active).catch(error => {
+        const heading = sizeAfterRead
+          ? "Allow Files to read this older PNG? The browser may need to read the whole file before checking the 32 MiB preview limit."
+          : `Allow ${appName} to read this file?`;
+        const allowed = await confirmLocalFileAction(heading, location ?? name, "Allow once", active).catch(error => {
           checkActive();
           throw error;
         });

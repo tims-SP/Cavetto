@@ -55,7 +55,7 @@ interface FileState {
   fileMarkdownPreview?: boolean;
   filePngPreview?: boolean;
   filePreviewCancelId?: string;
-  filePreview?: { file: string; text: string; image?: string };
+  filePreview?: { file: string; text: string; image?: string; closeId?: string };
   fileDownload?: string;
   filePreviewStatus?: string;
   fileSharing?: {
@@ -450,18 +450,19 @@ start<FileState>({ files: [] }, (state, request) => {
     const selected = createMemo<Preview | undefined>(previous => {
       const { filePreview, filePreviewEpoch, fileDownload, fileSharing } = state();
       if (!filePreview) return;
-      const { file, text, image } = filePreview;
+      const { file, text, image, closeId } = filePreview;
       if (image !== undefined && (!isImagePng(file) || !image.startsWith("data:image/png;base64,"))) return;
-      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text, image };
+      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text, image, closeId };
       const owner = JSON.stringify([filePreviewEpoch, fileDownload, fileSharing?.generation,
         fileSharing?.blocked, fileSharing?.selection]);
-      return previous?.owner === owner && previous.file === file && previous.text === text && previous.image === image
-        ? previous : { file, text, image, owner };
+      return previous?.owner === owner && previous.file === file && previous.text === text &&
+        previous.image === image && previous.closeId === closeId
+        ? previous : { file, text, image, closeId, owner };
     });
     return (
       <>
         <Show when={state().filePreviewCancelId} keyed>{id => (
-          <Action id={`file-preview-cancel-${id}`} quiet onClick={() => {
+          <Action id={`file-preview-close-${id}`} quiet onClick={() => {
             flush();
             if (state().filePreviewCancelId === id) request("close_home_preview", {id});
           }}>Cancel PNG preview</Action>
@@ -515,8 +516,10 @@ start<FileState>({ files: [] }, (state, request) => {
                   if (currentPreview()) findFile({ exact: preview.file }, binding);
                 }}>Show this file</Action>
               )}</Show>
-              <Action id="file-preview-close" quiet onClick={() => {
-                if (currentPreview()) request("close_home_preview");
+              <Action id={preview.closeId ? `file-preview-close-${preview.closeId}` : "file-preview-close"} quiet onClick={() => {
+                if (!currentPreview()) return;
+                if (preview.closeId) request("close_home_preview", {id:preview.closeId});
+                else request("close_home_preview");
               }}>Close preview</Action>
             </row>
             <Show when={preview.image} keyed fallback={
