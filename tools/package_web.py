@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
         "home", "images", "books", "video")
 WEB = ROOT / "platforms/web"
-SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "reader-feed.js", "_headers", "app.webmanifest")
+SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "reader-feed.js", "reader-session.js", "_headers", "app.webmanifest")
 MODULES = ("board-item-intake", "builtin-access", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
            "video", "video-static", "video-worker")
 

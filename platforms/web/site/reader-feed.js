@@ -82,30 +82,45 @@ export function siteFeed(lifetime, confirm, track) {
   if (self !== top || !isSecureContext || location.protocol !== "https:" ||
       !AbortSignal.any || !AbortSignal.timeout || !crypto.randomUUID) return null;
   const url = location.origin + "/feed.xml";
+  const retirement = new AbortController();
+  const active = AbortSignal.any([lifetime, retirement.signal]);
   const setting = document.querySelector('meta[name="cavetto-reader-feed"]');
   function current() {
     const settings = document.querySelectorAll('meta[name="cavetto-reader-feed"]');
-    return !lifetime.aborted && settings.length === 1 && settings[0] === setting &&
+    return !active.aborted && settings.length === 1 && settings[0] === setting &&
       setting instanceof HTMLMetaElement && setting.content === "/feed.xml";
   }
   if (!current()) return null;
+  const watch = new MutationObserver(() => {
+    if (!current()) retirement.abort();
+  });
+  watch.observe(document.head, {subtree:true, childList:true, attributes:true, attributeFilter:["name", "content"]});
+  active.addEventListener("abort", () => watch.disconnect(), {once:true});
+  /** @type {AbortSignal | undefined} */
+  let approval;
   return Object.freeze({
-    url, current,
+    url, current, signal:active,
     /** @param {boolean} site @param {AbortSignal} signal */
     async ask(site, signal) {
+      approval = undefined;
       if (!current() || signal.aborted || document.visibilityState !== "visible") return false;
       const accepted = await track(confirm(
         site ? "Allow this subscription in this tab?" : "Refresh this subscription once?",
         url + (site ? " · Each refresh requires separate approval." :
           " · This requests a new copy without cookies and saves the articles in Reader."),
         site ? "Allow for this tab" : "Refresh once",
-        AbortSignal.any([lifetime, signal, AbortSignal.timeout(60_000)])));
-      return accepted === true && current() && !signal.aborted && document.visibilityState === "visible";
+        AbortSignal.any([active, signal, AbortSignal.timeout(60_000)])));
+      if (accepted !== true || !current() || signal.aborted || document.visibilityState !== "visible") return false;
+      if (!site) approval = signal;
+      return true;
     },
     /** @param {AbortSignal} signal */
     async read(signal) {
-      if (!current() || signal.aborted) throw Error("Subscription no longer available");
-      const text = await track(readSiteFeed(url, AbortSignal.any([lifetime, signal])));
+      if (signal !== approval || !current() || signal.aborted || document.visibilityState !== "visible") {
+        throw Error("Subscription no longer available");
+      }
+      approval = undefined;
+      const text = await track(readSiteFeed(url, AbortSignal.any([active, signal])));
       if (!current() || signal.aborted) throw Error("Subscription changed");
       return text;
     },

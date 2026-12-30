@@ -358,6 +358,7 @@ const STATE_PATHS = {
   "reader-titles.json": ["sandboxes", "feed-reader", "business", "reader-titles.json"],
   "reader-source.json": ["sandboxes", "feed-reader", "business", "reader-source.json"],
   "reader-subscriptions.json": ["sandboxes", "feed-reader", "business", "reader-subscriptions.json"],
+  "reader-site-feed.json": ["sandboxes", "feed-reader", "business", "reader-site-feed.json"],
   "last-save.json": ["sandboxes", "file-manager", "business", "last-save.json"],
   "home.json": ["sandboxes", "home", "business", "home.json"],
   "home.previous.json": ["sandboxes", "home", "business", "home.previous.json"],
@@ -1990,6 +1991,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let opmlSaved, opmlCatalog = {version:1,entries:[]};
   const OPML_KEY = "reader-subscriptions.json";
   const OPML_LIMIT = 256 * 1024;
+  let readerSite, readerSiteRetired = false;
   const canOpenFeed = feedSource === "welcome" && !boot.installation && localFiles &&
     resources.canSelectFeed;
   if (canOpenFeed) {
@@ -2371,6 +2373,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     importTask?.cancel();
     feedTask?.cancel();
     opmlTask?.cancel();
+    readerSite?.close();
     player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
@@ -2918,7 +2921,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
   let readerSaveBusy = false;
-  async function updateReader(openArticle) {
+  function readerValue(openArticle, registration) {
     const saveBusy = Boolean(task);
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
     if (openArticle) value.openArticle = openArticle;
@@ -2929,10 +2932,51 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         "Open a local Web Preview on this computer to choose files.";
       value.feed = {source:feedSource, revision:feedRevision, titleAnchor, canOpen:Boolean(canOpenFeed), saveBusy,
         pending:Boolean(feedTask || opmlTask || opmlBusy), status:feedStatus, notice,
-        opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus}};
+        opml:{available:canOpenOpml, catalog:opmlCatalog, preview:opmlPreview, unavailable:opmlUnavailable, status:opmlStatus},
+        ...registration};
+    }
+    return value;
+  }
+  async function updateReader(openArticle) {
+    if (readerSite) await readerSite.sync();
+    let value = readerValue(openArticle, readerSite?.project());
+    // A large local source or OPML preview has priority. Keep the private
+    // snapshot intact and offer it again when the entire state fits.
+    if (value.feed?.resourceRecords && !vms[1].fitsMailbox({message:stateMessage(value)})) {
+      value = readerValue(openArticle);
+      value.feed.status = "Saved subscriptions do not fit alongside this source. Choose a smaller local feed.";
     }
     await state(1, value);
-    readerSaveBusy = saveBusy;
+    readerSaveBusy = Boolean(task);
+  }
+  function bindReaderSite() {
+    const site = resources.siteFeed, vm = vms[1];
+    if (!site || !canOpenOpml || !resources.registerSiteFeed ||
+        !vm.fitsMailbox || !library.compareAndStoreAuthorized) return;
+    const key = "reader-site-feed.json";
+    const signal = AbortSignal.any([vm.signal, site.signal]);
+    site.signal.addEventListener("abort", () => {
+      if (!closed && !stopped(1)) { readerSiteRetired = true; wake(); }
+    }, {once:true});
+    readerSite = resources.registerSiteFeed(site, {
+      signal, wake,
+      catalog:() => !closed && !opmlUnavailable && vms[1] === vm ? opmlSaved : undefined,
+      directory:() => library.read(OPML_KEY, undefined, OPML_LIMIT),
+      restore:limit => library.read(key, undefined, limit),
+      commit:(prior, next, limit, guard, condition) => library.compareAndStoreAuthorized(
+        key, prior, next, limit, guard, {key:OPML_KEY, limit:OPML_LIMIT, condition}),
+      async parse(text, cancellation) {
+        const deadline = AbortSignal.any([cancellation, AbortSignal.timeout(6500)]);
+        const records = await checkedArticles(await resources.parseFeed(text, deadline));
+        return Array.from(records.values(), item => item.reader);
+      },
+      prepare(value) {
+        const request = {type:"prepare_resource", value};
+        if (signal.aborted || vms[1] !== vm || !vm.fitsMailbox({message:request})) return null;
+        return message(1, request);
+      },
+      fits:registration => vm.fitsMailbox({message:stateMessage(readerValue(undefined, registration))}),
+    });
   }
   async function readSelection(selection) {
     const {file, code} = await selection.result;
@@ -2975,7 +3019,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
   function selectFeed(gesture) {
-    if (task || feedTask || opmlTask || opmlBusy || !canOpenFeed) return;
+    if (task || feedTask || opmlTask || opmlBusy || readerSite?.busy || !canOpenFeed) return;
     const selection = localFiles.chooseLocalFile(gesture);
     feedTask = selection;
     feedStatus = "";
@@ -3038,7 +3082,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function applyOpml(request, gesture) {
-    if (!canOpenOpml || task || feedTask || opmlTask || opmlBusy) return;
+    if (!canOpenOpml || task || feedTask || opmlTask || opmlBusy || readerSite?.busy) return;
     if (request.action === "open_opml") return selectOpml(gesture);
     opmlBusy=true;
     try {
@@ -3082,6 +3126,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    if (readerSite && !stopped(1) && (readerSiteRetired || await readerSite.poll())) {
+      readerSiteRetired = false;
+      await updateReader();
+      return publish();
+    }
     // Any early publish below also carries this update. A later completion
     // gets its own wake and is left for the next poll.
     const sharingChanged = boardSharingChanged;
@@ -4798,6 +4847,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
+    if (owner === 1 && readerSite && (action?.action === "review_subscription_site" ||
+        action?.action === "review_subscription" || action?.action === "cancel_subscription_refresh")) {
+      if (!feedTask && !opmlTask && !opmlBusy && (!task || action.action === "cancel_subscription_refresh")) {
+        readerSite.handle(action, events, gesture);
+        await updateReader();
+      }
+      return publish();
+    }
     if (owner === 1 && events.length === 1 && events[0].event_type === "rangechange" &&
         (!action || action.action === "title_anchor")) {
       // A layout observation is not navigation. Keep the current input
@@ -5070,6 +5127,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       batch.some(op => op[0] === "attr" && op[2] === "data-books-draft-echo" && op[3] === "v1"))) {
       vms[6].bookDraftEcho = {frame:null};
     }
+    if (profile === "release" && !boot.installation && identities["feed-reader"]) bindReaderSite();
     bindBooksRead(identities.books, vms[6]);
     bindFilesRead(identities["file-manager"], vms[3]);
     if (profile === "release" && !boot.installation && identities["staging-board"]) {
@@ -5154,7 +5212,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       checkpoint:checkpointVideo,
       mediaFrame:() => { if (player.active) player.place(); },
       revokeMedia:() => { playbackChanged = true; player.revoke(); },
-      saving:() => Boolean(task || importTask || feedTask),
+      saving:() => Boolean(task || importTask || feedTask || readerSite?.busy),
       poll,
       storageUsage:() => library.stats(),
       storageCleanup:async (scope, app) => {
