@@ -1,5 +1,5 @@
 // Native acceleration is a provider change, not a second Node API. Web keeps
-// the same portable codec. Stateful streams still use browserify-zlib.
+// the same portable codec. DEFLATE streams still use browserify-zlib.
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
 const {numeric,dictionary,codecBytes,codecOutputLimit,validateCodecCallback,outputError}=require('./codec-options.ts');
 const out={...portable};
@@ -27,7 +27,7 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
 }
 
 // Keep Node callbacks and Transform finalization on the same native job path.
-const {Transform}=require('stream');
+const {Transform,finished,addAbortSignal}=require('stream');
 const abi=require('./linux-constants.json');
 out.constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
 for(const name of abi.zlibExports)Object.defineProperty(out,name,{value:out.constants[name]});
@@ -73,6 +73,19 @@ function submit(op,config,data,callback){
   const {args,dict}=config;
   taskAsync(op,args,payload(data,dict)).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
 }
+// A zero-length write participates in the same queue as ordinary data. This
+// preserves the order of writes, explicit flushes, corking and end().
+const flushMarkers=new WeakMap();
+function streamInteger(name,value,min,max,option=true){
+  numeric(name,value,min,max,option);
+  if(!Number.isInteger(value))throw coded(RangeError(name+' must be an integer'),'ERR_OUT_OF_RANGE');
+  return value;
+}
+function closeSlot(id){
+  try{taskSync('zlib.stream.close',[id])}catch{} // The authority may have already shut down.
+}
+const collected=typeof FinalizationRegistry==='function'?new FinalizationRegistry(closeSlot):null;
+
 for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zstdDecompress']) {
   const op='zlib.'+method;
   out[method+'Sync']=(data,options)=>{
@@ -84,25 +97,111 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
     validateCodecCallback(callback);
     submit(op,codecOptions(method,options??{}),data,callback);
   };
-  // Bounded transforms buffer through end(). They do not support mid-stream flush.
   class Codec extends Transform{
-    #config; #chunks=[]; #length=0;
-    constructor(options){super();this.#config=codecOptions(method,options??{})}
-    _transform(chunk,encoding,cb){
-      this.#length+=chunk.length;
-      if(this.#length+this.#config.args[2]>limit)return cb(coded(RangeError('codec input budget'),'EFBIG'));
-      if(chunk.length)this.#chunks.push(Buffer.from(chunk));
-      cb();
+    #config; #id; #pending; #resume; #ended=false;
+    #flushFlag; #finishFlag; #chunkSize; #remaining;
+    constructor(options){
+      const {flush=0,finishFlush=2,chunkSize=16384,highWaterMark,readableHighWaterMark,
+        writableHighWaterMark,signal,...codec}=options??{};
+      super({highWaterMark,readableHighWaterMark,writableHighWaterMark});
+      this.#flushFlag=streamInteger('flush',flush,0,2);
+      this.#finishFlag=streamInteger('finishFlush',finishFlush,0,2);
+      this.#chunkSize=streamInteger('chunkSize',chunkSize,64,Infinity);
+      this.#config=codecOptions(method,codec);
+      this.#remaining=limit-this.#config.args[2];
+      this.bytesWritten=0;
+      if(signal!==undefined)addAbortSignal(signal,this);
     }
-    _flush(cb){
-      const data=Buffer.concat(this.#chunks,this.#length);
-      this.#chunks=[];
-      try{submit(op,this.#config,data,cb)}catch(e){cb(e)}
+    flush(kind,callback){
+      if(typeof kind==='function'){callback=kind;kind=undefined}
+      if(callback!==undefined)validateCodecCallback(callback);
+      const flag=kind===undefined?1:streamInteger('kind',kind,0,2,false);
+      if(this.writableFinished){if(callback)process.nextTick(callback);return}
+      if(this.writableEnded){if(callback)this.once('end',callback);return}
+      const marker=Buffer.alloc(0);
+      flushMarkers.set(marker,flag);
+      this.write(marker,callback);
+    }
+    close(callback){
+      if(callback!==undefined){validateCodecCallback(callback);finished(this,callback)}
+      this.destroy();
+    }
+    _transform(chunk,encoding,callback){
+      this.#write(chunk,flushMarkers.get(chunk)??this.#flushFlag,false,callback);
+    }
+    _flush(callback){
+      if(this.#ended)return callback();
+      this.#write(Buffer.alloc(0),this.#finishFlag,true,callback);
+    }
+    #write(chunk,flag,final,callback){
+      if(this.#ended)return callback(coded(Error('write after finish'),'ERR_STREAM_WRITE_AFTER_END'));
+      const length=chunk.byteLength;
+      if(length>this.#remaining)return callback(coded(RangeError('codec input budget'),'EFBIG'));
+      const {args,dict}=this.#config;
+      if(this.#id===undefined){
+        try{
+          this.#id=taskSync('zlib.stream.open',[method,args[0],args[1]],dict);
+          collected?.register(this,this.#id,this);
+          this.#config.dict=undefined;
+        }catch(error){this.#release();return callback(codecError(error,args[1]))}
+      }
+      this.#pending=callback;
+      taskAsync('zlib.stream.write',[this.#id,flag],chunk).then(value=>{
+        if(this.#pending!==callback)return;
+        this.#remaining-=length;
+        this.bytesWritten+=length;
+        if(final||flag===2){
+          this.#ended=true;
+          this.#release(flag===2);
+        }
+        this.#publish(buffer(value),0);
+      },error=>{
+        if(this.#pending!==callback)return;
+        this.#pending=undefined;
+        this.#release();
+        callback(codecError(error,args[1]));
+      });
+    }
+    #publish(data,offset){
+      while(data.length-offset>this.#chunkSize){
+        const end=offset+this.#chunkSize;
+        const ready=this.push(data.subarray(offset,end));
+        if(!this.#pending)return; // A data listener may have closed the stream.
+        offset=end;
+        if(!ready){
+          this.#resume=()=>this.#publish(data,offset);
+          return;
+        }
+      }
+      const done=this.#pending;
+      this.#pending=undefined;
+      done(null,data.length>offset?data.subarray(offset):undefined);
+    }
+    _read(size){
+      const resume=this.#resume;
+      if(!resume)return super._read(size);
+      this.#resume=undefined;
+      resume();
+    }
+    #release(finished=false){
+      if(this.#id===undefined)return;
+      collected?.unregister(this);
+      if(!finished)closeSlot(this.#id);
+      this.#id=undefined;
+    }
+    _destroy(error,callback){
+      this.#release();
+      this.#resume=undefined;
+      const pending=this.#pending;
+      this.#pending=undefined;
+      if(pending)pending(error??coded(Error('codec stream destroyed'),'ERR_STREAM_DESTROYED'));
+      callback(error);
     }
   }
   const name=method[0].toUpperCase()+method.slice(1);
   Object.defineProperty(Codec,'name',{value:name});
-  out[name]=Codec;
+  out[name]=method.startsWith('brotli')
+    ?new Proxy(Codec,{apply:(ctor,_,args)=>Reflect.construct(ctor,args)}):Codec;
   out['create'+name]=options=>new Codec(options);
 }
 module.exports=out;
