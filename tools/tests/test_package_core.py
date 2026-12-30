@@ -136,6 +136,33 @@ class CoreStageTests(unittest.TestCase):
             stage_bundle(Path("dist"), staged, "shell", debug=False)
         self.assertEqual(untouched.read_bytes(), b"keep")
 
+    def test_stage_keeps_the_selected_manifest_across_a_concurrent_rebuild(self):
+        from tools.package_core import copy_required
+
+        def racing_copy(source, destination):
+            if source.name == "shell.js":
+                source.write_bytes(b"replacement")
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                manifest = source.with_suffix(".js.manifest.json")
+                data = json.loads(manifest.read_bytes())
+                manifest.write_text(json.dumps({**data, "artifact_digest": digest,
+                                               "code_revision": "rev-" + digest[:12]}))
+            copy_required(source, destination)
+
+        with patch("tools.package_core.copy_required", side_effect=racing_copy):
+            with self.assertRaisesRegex(ValueError, "Changed bundle manifest"):
+                stage_bundle(Path("dist"), Path("out"), "shell", debug=False)
+
+    def test_stage_does_not_overwrite_an_occupied_manifest_or_copy_a_partial_bundle(self):
+        target = Path("out")
+        target.mkdir()
+        manifest = target / "shell.js.manifest.json"
+        manifest.write_bytes(b"keep")
+        with self.assertRaisesRegex(ValueError, "Occupied bundle staging file"):
+            stage_bundle(Path("dist"), target, "shell", debug=False)
+        self.assertFalse((target / "shell.js").exists())
+        self.assertEqual(manifest.read_bytes(), b"keep")
+
     def test_core_stages_only_the_configured_debug_tools(self):
         for platform in ("linux", "macos", "windows", "web"):
             host = "cavetto-web-bridge" if platform == "web" else "cavetto-dev-host"

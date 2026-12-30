@@ -101,18 +101,24 @@ def stage_bundle(source: Path, dist: Path, app: str, *, debug: bool) -> None:
         raise ValueError(f"Redirected bundle staging directory: {dist}")
     dist.mkdir(parents=True, exist_ok=True)
     try:
-        files = [name, name + ".manifest.json"]
+        manifest = name + ".manifest.json"
+        selected = hashlib.sha256(_bundle_bytes(source / manifest, "bundle manifest")).hexdigest()
+        files = [name, manifest]
         if debug:
             files.append(name + ".map")
         for filename in files:
-            if (dist / filename).is_symlink():
+            destination = dist / filename
+            if destination.is_symlink():
                 raise ValueError(f"Redirected bundle staging file: {filename}")
+            if destination.exists():
+                raise ValueError(f"Occupied bundle staging file: {filename}")
+        for filename in files:
             copy_required(source / filename, dist)
     except OSError as error:
         raise ValueError(f"Cannot stage bundle assets for {name}: {error}") from error
 
     # The build can replace the script, sidecar and map between copies.
-    _, info = standalone_bundle(dist / name)
+    _, info = standalone_bundle(dist / name, manifest_digest=selected)
     framework = app.removeprefix("settings-")
     if (info.get("artifact_id") != f"{app}:{profile}" or info.get("build_profile") != profile
             or info.get("sourcemap_file") != (name + ".map" if debug else None)
