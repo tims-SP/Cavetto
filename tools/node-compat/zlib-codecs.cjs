@@ -159,15 +159,18 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
               engine.once('error',()=>{});
               throw initialError;
             }
-            if(input.length>engine.#remaining)throw coded(RangeError('codec input budget'),'EFBIG');
+            let returned=false;
             try{
+              if(input.length>engine.#remaining)throw coded(RangeError('codec input budget'),'EFBIG');
               const result=engine.#stream.finishSync(input,engine.#finishFlag);
               engine.bytesWritten=engine.#stream.bytesWritten;
               engine.#ended=true;
               const bytes=buffer(result);
-              return info?{buffer:bytes,engine}:bytes;
+              if(!info)return bytes;
+              returned=true;
+              return {buffer:bytes,engine};
             }catch(error){throw codecError(error,engine.#max)}
-            finally{if(!info)engine.close()}
+            finally{if(!returned)engine.close()}
           }
           const {args,dict}=config;
           try{return buffer(fast.runSync(op,args,dict,data))}catch(e){throw codecError(e,args[1])}
