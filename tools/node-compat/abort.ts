@@ -10,6 +10,10 @@ export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: bo
 type Handler = EventListenerOrEventListenerObject;
 type Registrations = Map<Handler, Map<boolean, EventListener>>;
 const registrations = new WeakMap<EventTarget, Registrations>();
+type Attempt = {entries: Registrations; listener: EventListener; invoke?: EventListener};
+// Registration is synchronous. An override may copy the options, recursively
+// register another callback, or replace the slot before throwing.
+let registering: Attempt | undefined;
 function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
@@ -131,6 +135,10 @@ function trackAbortListeners(signal: EventTarget) {
       group.set(capture, invoke);
       entries.set(fn, group);
       ordered.set(invoke, fn);
+      if (registering && registering.entries === entries &&
+          registering.listener === fn && !capture) {
+        registering.invoke ??= invoke;
+      }
       checkTargetLimit(signal, type, count(), "[AbortSignal]");
     }},
     removeEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
@@ -146,17 +154,21 @@ function trackAbortListeners(signal: EventTarget) {
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
   const opts = {__proto__: null, once: true, capture: false, [resistantOption]: true};
   const registered = registrations.get(signal);
-  const existed = registered?.get(listener)?.has(false);
+  const previous = registering;
+  const attempt: Attempt | undefined = registered && !registered.get(listener)?.has(false)
+    ? {entries: registered, listener} : undefined;
+  registering = attempt;
   const remove = () => signal.removeEventListener("abort", listener, opts);
   try {
     signal.addEventListener("abort", listener, opts);
   } catch (error) {
-    // An override can call the real registration and then throw. Do not
-    // remove a pre-existing or unrelated registration on failure.
-    if (!existed && registered?.get(listener)?.has(false)) {
+    // Roll back only the invocation created by this registration attempt.
+    if (attempt?.invoke && registered?.get(listener)?.get(false) === attempt.invoke) {
       try { remove(); } catch { /* Preserve the registration error. */ }
     }
     throw error;
+  } finally {
+    registering = previous;
   }
   return remove;
 }
