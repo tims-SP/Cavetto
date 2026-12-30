@@ -273,7 +273,7 @@ function symlinkArgs(target,path,type) {
  return [name(path),dest,type];
 }
 function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
-const {validateRmdirOptions}=require('./fs-rmdir.cjs');
+const {validateRmOptions,validateRmdirOptions}=require('./fs-rmdir.cjs');
 let warnedRmdirRecursive = false;
 function warnRmdirRecursive() {
   if (warnedRmdirRecursive) return;
@@ -284,6 +284,15 @@ function warnRmdirRecursive() {
     'DeprecationWarning',
     'DEP0147'
   );
+}
+
+function rmSync(path, options) {
+  const {recursive,force} = validateRmOptions(options);
+  s('rm', path, recursive, force);
+}
+
+async function remove(path, {recursive,force}) {
+  await a('rm', path, recursive, force);
 }
 
 function rmdirSync(path, options) {
@@ -332,7 +341,7 @@ const fs={
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
- rmSync(p,o){s('rm',p,o?.recursive===true,o?.force===true)},
+ rmSync,
  copyFileSync(p,q,mode){return copySync(...copyArgs(p,q,mode))},
  mkdtempSync(prefix,o){
   prefix=tempPrefix(prefix,o);
@@ -373,7 +382,7 @@ const promises={
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
- async rm(p,o){await a('rm',p,o?.recursive===true,o?.force===true)},
+ async rm(p,o){return remove(name(p),validateRmOptions(o))},
  async copyFile(p,q,mode){return copyAsync(...copyArgs(p,q,mode))},
  async mkdtemp(prefix,o){
   prefix=tempPrefix(prefix,o);
@@ -404,6 +413,11 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
    else name(args[0]);
   }
+  if(k==='rm'){
+    const path=name(args[0]);
+    const options=validateRmOptions(args[1]);
+    return wrap(()=>remove(path,options),cb,true);
+  }
   if(k==='truncate'){
    const len=typeof cb==='function'?args[1]:cb;
    lengthOption(len);
@@ -415,7 +429,7 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
     const params=copyArgs(...args);
     return wrap(()=>copyAsync(...params),cb,true);
   }
-  if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','rm','truncate','unlink','rmdir','rename','access'].includes(k))};
+  if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
 for(const op of ['chown','lchown'])fs[op]=(path,uid,gid,cb)=>{
