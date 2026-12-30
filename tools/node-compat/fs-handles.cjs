@@ -279,8 +279,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
    close(){
-     if(this.#closePromise)return this.#closePromise;
      if(this.#fd<0)return Promise.resolve();
+     if(this.#closePromise)return this.#closePromise;
      collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
@@ -600,7 +600,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    try{await owner.opening}catch{return}
    if(owner.fd==null)return;
    try{
-     if(o.flush)await invoke(owner.io,'fsync',owner.fd);
+     if(o.flush){
+       if(owner.handle)await owner.handle.sync();
+       else await invoke(owner.io,'fsync',owner.fd);
+     }
    }finally{
      try{
        if(owner.handle)await owner.handle.close();
