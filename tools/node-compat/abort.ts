@@ -100,6 +100,12 @@ export function resistAbort(signal: AbortSignal, listener: EventListener): () =>
 type Dependent = {controller: AbortController; detach: () => void};
 const dependents = new WeakMap<object, Set<Dependent>>();
 const compositeSources = new WeakMap<object, Set<globalThis.AbortSignal>>();
+const compositeAborted = new WeakMap<object, () => boolean>();
+const baseAborted = Object.getOwnPropertyDescriptor(BaseSignal.prototype, "aborted")!.get!;
+
+export function signalAborted(signal: globalThis.AbortSignal): boolean {
+  return baseAborted.call(signal) || compositeAborted.get(signal)?.() === true;
+}
 
 // Retain the same signal identity as readable-stream and other bundled packages.
 export class AbortController extends BaseController {
@@ -201,7 +207,9 @@ export const AbortSignal = Object.assign(BaseSignal, {
     // The package changes its internal flag when the event is dispatched.
     // Expose the already locked state during the earlier source callbacks.
     const result = controller.signal as unknown as globalThis.AbortSignal;
-    Object.defineProperty(result, "aborted", {get: () => result.reason !== undefined});
+    const isAborted = () => result.reason !== undefined;
+    compositeAborted.set(result, isAborted);
+    Object.defineProperty(result, "aborted", {get: isAborted});
     compositeSources.set(result, roots);
     const remove: (() => void)[] = [];
     const detach = () => {

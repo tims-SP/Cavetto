@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {AbortController,AbortSignal,resistantOption,type ResistantOptions} from "./abort.ts";
+import {AbortController,AbortSignal,resistantOption,signalAborted,type ResistantOptions} from "./abort.ts";
 import {projectHosts} from "./clone-projection.ts";
 import {DomError} from "./dom-exception.ts";
 
@@ -9,7 +9,7 @@ const setForEach = Set.prototype.forEach, setHas = Set.prototype.has;
 const setAdd = Set.prototype.add, setClear = Set.prototype.clear;
 const descriptor = Object.getOwnPropertyDescriptor, define = Object.defineProperty;
 const hasOwn = Object.hasOwn, ownKeys = Object.keys, remove = Reflect.deleteProperty;
-const aborted = descriptor(AbortSignal.prototype,"aborted")!.get!;
+const aborted = function(this:globalThis.AbortSignal) {return signalAborted(this);};
 const defer = globalThis.setImmediate;
 const transferable = new WeakSet<object>();
 let active = false;
