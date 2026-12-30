@@ -597,6 +597,8 @@ impl Authority {
                 "fs.symlink" => links::symlink(dir, &p, args),
                 "fs.readlink" => links::readlink(dir, &p),
                 #[cfg(target_os = "linux")]
+                "fs.copyLink" => links::copy_link(dir, &p, args, || self.allowed(scope)),
+                #[cfg(target_os = "linux")]
                 "fs.chown" | "fs.lchown" => links::chown(dir, &p, op == "fs.chown", args),
                 "fs.realpath" => {
                     // cap-std returns a path relative to the directory capability.

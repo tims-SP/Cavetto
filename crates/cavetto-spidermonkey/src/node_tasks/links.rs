@@ -1,6 +1,11 @@
 //! Spec: docs/specs/node-compat.md
 //! Links live inside the application directory. In particular, an absolute
 //! JS path must never become an absolute symlink on the host filesystem.
+#[cfg(target_os = "linux")]
+mod copy;
+#[cfg(target_os = "linux")]
+pub(super) use copy::copy_link;
+
 use super::{empty, ioerr, virtual_path, Dir, TaskResult};
 use serde_json::{json, Value};
 use std::path::{Component, Path};
@@ -78,7 +83,11 @@ pub(super) fn readlink(dir: &Dir, path: &Path) -> TaskResult {
     // read_link refuses absolute host targets, including preexisting ones.
     let path = dir.read_link(path).map_err(ioerr)?;
     let text = path.to_str().ok_or("EINVAL: non-UTF8 link")?;
-    let target = if let Some(rest) = text.strip_prefix(ESC) {
+    empty(json!(decode_target(text)))
+}
+
+fn decode_target(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(ESC) {
         rest.to_string()
     } else if let Some(rest) = text
         .strip_prefix(ABS)
@@ -87,8 +96,7 @@ pub(super) fn readlink(dir: &Dir, path: &Path) -> TaskResult {
         format!("/{rest}")
     } else {
         text.to_string()
-    };
-    empty(json!(target))
+    }
 }
 
 #[cfg(target_os = "linux")]
