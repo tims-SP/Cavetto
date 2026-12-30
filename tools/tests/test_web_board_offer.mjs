@@ -52,7 +52,10 @@ await builtinAccess.initialize();
   }, () => ({trusted:true, scope:"activity", actors, identities}));
   await access.initialize();
   const activity = {nonce:crypto.randomUUID(), generation:state.rules.save.generation};
-  assert.equal(await builtinAccess.reviewSaveAllowed(activity.generation), false,
+  const board = identities["staging-board"].digest, files = identities["file-manager"].digest;
+  assert.equal(await access.reviewSaveAllowed(activity.generation, last, files), false);
+  assert.equal(await access.reviewSaveAllowed(activity.generation, board, last), false);
+  assert.equal(await builtinAccess.reviewSaveAllowed(activity.generation, board, files), false,
     "a freshly created generation zero is not a policy read from the prior page");
   const file = "Documents/article-" + first.slice(0, 16) + ".txt";
   const result = {status:"saved", file, sha256:first, bytes:12};
@@ -72,9 +75,9 @@ await builtinAccess.initialize();
   const to = source.indexOf("function startSave(", from);
   assert.ok(from >= 0 && to > from);
   vm.runInContext(source.slice(from, to), host);
-  host.activityReminder().remember(activity);
+  host.activityReminder().remember({...activity, board, files});
   const marker = structuredClone(history.state);
-  assert.deepEqual(marker, {cavettoUnread:{entry:"first-page", ...activity}});
+  assert.deepEqual(marker, {cavettoUnread:{entry:"first-page", ...activity, board, files}});
   host.navigation.currentEntry.key = "another-page";
   assert.equal(host.activityReminder().pending, undefined);
   host.navigation.currentEntry.key = "first-page";

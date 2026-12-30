@@ -282,14 +282,15 @@ export class BuiltinAccess {
   }
   // An Activity reminder is a read-only comparison. Never acquire a new
   // Files delegation or change the active policy on a failed lookup.
-  async reviewSaveAllowed(generation) {
+  async reviewSaveAllowed(generation, board, files) {
     if (generation !== this.restoredSaveGeneration || !Number.isSafeInteger(generation)) return false;
     try {
       const binding=this.binding("save"), session=this.session, epoch=this.epochs.save;
       const current=() => session === this.session && epoch === this.epochs.save &&
         this.allowed("save") && this.doc.rules.save.generation === generation &&
         this.matchesBinding("save",binding);
-      if (!binding || !current()) return false;
+      if (!binding || binding.pair.caller.digest !== board || binding.pair.provider.digest !== files ||
+          !current()) return false;
       const stored=readBuiltinAccess(await this.store.read());
       const denied=readBuiltinDenials(await this.store.readDenials());
       return !denied.includes("save") && same(stored.rules.save,this.doc.rules.save) && current();

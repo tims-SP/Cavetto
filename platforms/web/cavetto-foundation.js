@@ -533,7 +533,8 @@ function activityReminder() {
     remember(tag) {
       try {
         if (tag && history.state === null && navigation.currentEntry?.key === entry) {
-          history.replaceState({cavettoUnread:{entry, nonce:tag.nonce, generation:tag.generation}}, "");
+          const {nonce, generation, board, files} = tag;
+          history.replaceState({cavettoUnread:{entry, nonce, generation, board, files}}, "");
         }
       } catch { /* No reminder when the browser declines a state change. */ }
     },
@@ -694,7 +695,11 @@ function startSave(library, folder, record, id, wake, remote, transfer, authorit
           } catch { /* The optional reminder must not prevent saving the receipt. */ }
         }
         await library.store(LAST_SAVE, journal);
-        if (journal.activity && authority.scopeGuard()) confirmedLocal.set(result, journal.activity);
+        if (journal.activity && authority.scopeGuard()) {
+          // Keep public release identities on this page, never a grant or a lease.
+          const {caller, provider} = recoveryScope.lease.rule.grant;
+          confirmedLocal.set(result, {...journal.activity, board:caller.digest, files:provider.digest});
+        }
         if (transfer) remote.restore(journal);
         // The backend entered read-back and the final unknown was journaled.
         // An intent alone cannot distinguish a conflict from a published copy.
@@ -4501,7 +4506,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const same = value => value?.nonce === marker.nonce && value?.generation === marker.generation;
     if (!marker || !tag || !same(tag) || !same(confirmedLocal.get(original)) ||
         row?.phase !== "saved" || !builtinAccess || activityWatch.selected || stopped(3) ||
-        !await builtinAccess.reviewSaveAllowed(tag.generation)) return false;
+        !await builtinAccess.reviewSaveAllowed(tag.generation, marker.board, marker.files)) return false;
     return !closed && !task && !picker && receipt === original && row === lastTask &&
       reminder.pending === marker && marker.entry === globalThis.navigation?.currentEntry?.key;
   }
