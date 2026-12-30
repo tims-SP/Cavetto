@@ -410,18 +410,25 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
 
 #[test]
 fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
-    for name in [
+    let ordinary = [
         "panel", "row", "column", "button", "checkbox", "switch", "list", "divider", "spacer",
-    ] {
+    ];
+    let scrolling = ["button", "checkbox", "switch"];
+    for (name, scroll) in ordinary
+        .into_iter()
+        .map(|name| (name, false))
+        .chain(scrolling.into_iter().map(|name| (name, true)))
+    {
         let (mut rt, clicks) = build_named(name, json!([]));
-        update_paint(
-            &mut rt,
-            &[
-                json!(["attr", 3, "width", 160]),
-                json!(["attr", 3, "height", 40]),
-                json!(["attr", 3, "background", "#ff0000"]),
-            ],
-        );
+        let mut attrs = vec![
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+            json!(["attr", 3, "background", "#ff0000"]),
+        ];
+        if scroll {
+            attrs.push(json!(["attr", 3, "overflow", "scroll"]));
+        }
+        update_paint(&mut rt, &attrs);
         assert_element_clip(rt, clicks, true);
     }
 }

@@ -470,17 +470,17 @@ fn project_clip_over_width(
     supported: bool,
     rebind: bool,
 ) -> (Scene, MotionDomain, Stream, Instant) {
-    let mut scene = owners(if supported { "panel" } else { "button" });
+    let mut scene = owners(if supported { "panel" } else { "virtual_list" });
     let mut domain = domain();
     let mut stream = Stream::default();
     let epoch = Instant::now();
     scene.apply_batch(&[submit(2, "grow", "width")]).unwrap();
     stream.sample(&mut domain, &scene, epoch, true);
     if !supported {
-        // A scrollable button rejects its own clip before the handoff.
+        // An over-limit list has no paintable viewport before the handoff.
         scene
             .apply_batch(&[
-                json!(["attr", 2, "overflow", "scroll"]),
+                json!(["attr", 2, "itemCount", 1_000_001]),
                 submit(2, "grow", "clip_rect"),
             ])
             .unwrap();
@@ -508,7 +508,7 @@ fn project_clip_over_width(
         json!(["attr", 3, "id", "hero"]),
     ]);
     if !supported {
-        handoff.push(json!(["attr", 3, "overflow", "scroll"]));
+        handoff.push(json!(["attr", 3, "itemCount", 1_000_001]));
     }
     scene.apply_batch(&handoff).unwrap();
     // Scene projects the declaration before Rune decides admission.
