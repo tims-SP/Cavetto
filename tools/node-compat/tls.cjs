@@ -13,6 +13,17 @@ const clientIdentityChecks=new WeakMap();
 // During a pending dial Node exposes the offered ticket. Keep only a bounded
 // index of public ticket values. Only the host can decide to resume a session.
 const sessionTickets=new Map();
+// An upgrade uses the existing transport. Leave a live BoundSocket with
+// its owner, but let Socket validate other handles as usual. Read each
+// option on its original receiver only when Socket asks for it.
+function upgradeOptions(options){
+ return new Proxy(Object.create(null),{
+  get(_,key){
+   const value=options[key];
+   return key==='handle'&&value instanceof bound.BoundSocket&&bound.reserved(value)?undefined:value;
+  }
+ });
+}
 class TLSSocket extends Socket{
  #session=null;
  #ticket;
@@ -22,7 +33,7 @@ class TLSSocket extends Socket{
  constructor(socket,settings){
   const wrap=socket instanceof Socket && settings?.isServer===true;
   const options=wrap ? settings : socket??settings??{};
-  super(options);
+  super(wrap?upgradeOptions(options):options);
   try{
    this.encrypted=true;
    this._trace=options.enableTrace===true;
@@ -88,6 +99,8 @@ class TLSSocket extends Socket{
     throw Object.assign(new Error("Use a fresh TLS socket"), {code: "ENOTSUP"});
   }
   const {options, callback} = connectOptions(args);
+  if(options.socket&&bound.reserved(this))
+   bound.invalidValue("Cannot upgrade another socket with a bound TLS socket");
   const ca = options.ca ?? this.#ca;
   const rejectUnauthorized = options.rejectUnauthorized ?? this.#rejectUnauthorized;
   this.#dialed = true;
@@ -413,7 +426,7 @@ function connectOptions(args) {
 }
 function connect(...args) {
  const {options, callback} = connectOptions(args);
- const socket = new TLSSocket(options);
+ const socket = new TLSSocket(options.socket ? upgradeOptions(options) : options);
  try{
   if (callback) socket.once("secureConnect", callback);
   return dial(socket, options);
