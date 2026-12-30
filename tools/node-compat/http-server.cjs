@@ -431,6 +431,25 @@ module.exports=function install(http){
     if(!this.emit('clientError',err,socket))socket.destroy();
    };
    const rejectRequest=err=>{parseFailure=err;throw err};
+   // Chunk extension lines and trailers are retained outside the decoded
+   // body. Limit the parser's window before it can append a split line.
+   const consumeLine=parser.consumeLine;
+   let trailerBytes=0;
+   parser.consumeLine=function(){
+    const trailer=this.state==='BODY_CHUNKTRAILERS';
+    if(!trailer&&this.state!=='BODY_CHUNKHEAD'&&this.state!=='BODY_CHUNKEMPTYLINE')
+     return consumeLine.call(this);
+    const start=this.offset,end=this.end;
+    const remaining=16384-(trailer?trailerBytes:this.line.length);
+    this.end=Math.min(end,start+remaining);
+    try{
+     const line=consumeLine.call(this);
+     if(trailer)trailerBytes+=this.offset-start;
+     if(line===undefined&&this.offset<end)
+      rejectRequest(fail('HPE_HEADER_OVERFLOW','max header size exceeded'));
+     return line;
+    }finally{this.end=end}
+   };
    parser[HTTPParser.kOnHeadersComplete]=info=>{
     if(req)rejectRequest(fail('ENOTSUP','Expected one HTTP request'));
     if(headerBytes+parser.offset>16384)rejectRequest(fail('HPE_HEADER_OVERFLOW','max header size exceeded'));
@@ -445,7 +464,9 @@ module.exports=function install(http){
     const missingHost=req.httpVersion==='1.1'&&this.options.requireHostHeader!==false&&!req.headers.host;
     req.upgrade=!!info.upgrade&&!missingHost;
     if(req.upgrade){
-     req.upgrade=req.method==='CONNECT'||!!this.shouldUpgradeCallback(req);
+     req.upgrade=req.method==='CONNECT'||req.rawHeaders.some((name,i)=>
+      i%2===0&&name.toLowerCase()==='connection'&&/(?:^|,)[ \t]*upgrade[ \t]*(?:,|$)/i.test(req.rawHeaders[i+1]));
+     if(req.upgrade&&req.method!=='CONNECT')req.upgrade=!!this.shouldUpgradeCallback(req);
      if(req.upgrade){
       handoff=req.method==='CONNECT'?'connect':'upgrade';
       return 2;
