@@ -608,6 +608,20 @@ fn apply(
     };
     scope.remaining()?;
     let result = APPLYING.set(&scope, || {
+        // With journal_mode=OFF SQLite accepts SAVEPOINT but has no journal
+        // to replay if a later table or callback fails. Check the actual
+        // mode, even if defensive mode was re-enabled after disabling it.
+        // This read shares the apply deadline and normal authorizer.
+        let mode: String = owner
+            .db
+            .query_row("PRAGMA main.journal_mode", [], |row| row.get(0))?;
+        scope.remaining()?;
+        if mode.eq_ignore_ascii_case("off") {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some("applyChangeset requires rollback journaling".into()),
+            ));
+        }
         owner.db.apply_strm(&mut input, filter, move |kind, _| {
             if !has_handler {
                 return SQLITE_CHANGESET_ABORT;
