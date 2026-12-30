@@ -127,8 +127,9 @@ await builtinAccess.initialize();
   const root = row("workspace-activity", 0);
   root.bounds = {...root.bounds, x:0, width:800, height:600};
   const snap = {ok:true, generation:1, sceneRevision:29, frameSeq:10, editPending:false, gcp:{root}};
+  window.visualViewport = {offsetLeft:0, offsetTop:0, width:800, height:600};
   Object.assign(host, {
-    document:{visibilityState:"visible", hasFocus:() => true, elementFromPoint:() => canvas},
+    document:{visibilityState:"visible", hasFocus:() => true, elementFromPoint:() => canvas, querySelector:() => null},
     innerWidth:800, innerHeight:600, importChanged:false, snapshot:null, tag:{...activity, board, files},
     requestAnimationFrame:fn => frames.push(fn), cavetto_web_snapshot:() => JSON.stringify(snap),
   });
@@ -177,6 +178,11 @@ await builtinAccess.initialize();
   frames.shift()();
   assert.deepEqual(history.state, marker);
   root.children[1].bounds.y = 100;
+  window.visualViewport.width = 170;
+  submit(packet);
+  frames.shift()();
+  assert.deepEqual(history.state, marker, "zoom hides the row edge but not its center");
+  window.visualViewport.width = 800;
   submit(packet);
   assert.equal(frames.length, 1);
   frames.shift()();
@@ -191,7 +197,11 @@ await builtinAccess.initialize();
   assert.deepEqual(history.state, marker, "a late draw after leaving cannot acknowledge the notice");
   assert.deepEqual(structuredClone(host.activityReminder().pending), marker.cavettoUnread);
   await host.apply(0, {action:"workspace", section:"activity"});
+  submit(await returnToUpdate());
   journal.activity = {...activity, nonce:crypto.randomUUID()};
+  await host.checkLocalCopy();
+  frames.shift()();
+  assert.deepEqual(history.state, marker, "a late draw cannot acknowledge a replaced publication");
   submit(await returnToUpdate());
   assert.equal(frames.length, 0, "matching bytes from a different publication cannot confirm the original notice");
   assert.deepEqual(history.state, marker);

@@ -428,7 +428,11 @@ function workspaceResources(lifetime, pending) {
 // Rune's painted bounds are already intersected with ancestor clips. Require
 // both controls strictly inside the scrollport so a clipped edge doesn't count.
 function visibleTogether(root, canvas, viewport, targets) {
-  if (!canvas?.isConnected || !document.hasFocus()) return false;
+  // Pinch zoom can hide an edge even when the center is still on the
+  // canvas. Keep the reminder if a native site overlay may cover the row.
+  const visual = window.visualViewport;
+  if (!visual || !canvas?.isConnected || !document.hasFocus() ||
+      document.querySelector("#startup:not([hidden]), #notice:not([hidden]), dialog[open]")) return false;
   const box = canvas.getBoundingClientRect();
   if (box.left !== 0 || box.top !== 0 || box.width !== innerWidth || box.height !== innerHeight) return false;
   const found = new Map(), boxes = [];
@@ -451,6 +455,8 @@ function visibleTogether(root, canvas, viewport, targets) {
     const {x, y, width, height} = bounds;
     return width > 0 && height > 0 && x > view.x && y > view.y &&
       x + width < view.x + view.width && y + height < view.y + view.height &&
+      x >= visual.offsetLeft && x + width <= visual.offsetLeft + visual.width &&
+      y >= visual.offsetTop && y + height <= visual.offsetTop + visual.height &&
       document.elementFromPoint(x + width / 2, y + height / 2) === canvas;
   });
 }
