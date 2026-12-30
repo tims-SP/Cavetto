@@ -208,6 +208,15 @@ function onAbort(target:WeakRef<EventTarget>, type:string, callback:WeakRef<List
   abortHooks.register(target.deref()!, held, handler);
   abortHooks.register(callback.deref()!, held, handler);
 }
+// EventTarget reports listener failures after dispatch, including errors
+// thrown while reading or invoking a user-supplied thenable.
+function reportFailure(error:unknown) {
+  process.nextTick(() => { throw error; });
+}
+function observeResult(value:unknown) {
+  const then = (value as {then?:unknown}|null|undefined)?.then;
+  if (typeof then === "function") Reflect.apply(then,value,[undefined,reportFailure]);
+}
 export class EventTarget {
   constructor() { setTargetLimit(this); }
   static {
@@ -326,8 +335,12 @@ export class EventTarget {
         if(!callback)continue;
         if (r.once) this.removeEventListener(event.type,callback,r.capture);
         const value = (r.node ? nodeValue : event) as MessageEvent;
-        if(typeof callback==="function") callback.call(this,value);
-        else callback.handleEvent(value);
+        try {
+          if (typeof callback === "function") observeResult(Reflect.apply(callback,this,[value]));
+          else if (callback.handleEvent) observeResult(callback.handleEvent(value));
+        } catch (error) {
+          reportFailure(error);
+        }
       }
     } finally { state.current=null;state.stopped=false; }
     return !state.cancelled;
