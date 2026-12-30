@@ -33,6 +33,8 @@ type Http2Stream = Duplex & FileMethods & {
   session:ServerSession;
   respond(headers:Input|SentFields, options?:ResponseOptions):void;
   endAfterHeaders:boolean;
+  readonly headRequest:boolean;
+  readonly aborted:boolean;
   sentHeaders?:SentFields;
   sentInfoHeaders?:Fields[];
   readonly sentTrailers?:Fields;
@@ -329,6 +331,8 @@ export class Http2ServerResponse extends Stream {
   #closed=false;
   #sendDate=true;
   #ending=false;
+  #headRequest=false;
+  #close:()=>void;
   #stream:Http2Stream;
   get finished() { return this.#ending; }
   get stream() { return this.#stream; }
@@ -356,14 +360,19 @@ export class Http2ServerResponse extends Stream {
     stream.on("wantTrailers",sendTrailers);
     // The writable half can finish while the request is still arriving.
     // Keep the socket and proxy events until the HTTP/2 stream closes.
-    stream.once("close",()=>{
+    // HEAD can close its writable half before response.end() runs.
+    // Match the request recorded by end() and notify exactly once.
+    this.#close=()=>{
+      if(this.#closed || this.#headRequest!==stream.headRequest) return;
       this.#closed=true;
+      stream.off("close",this.#close);
       stream.off("timeout",timeout);
       stream.off("drain",drain);
       stream.off("wantTrailers",sendTrailers);
-      if(stream.writableFinished) this.emit("finish");
+      this.emit("finish");
       this.emit("close");
-    });
+    };
+    stream.once("close",this.#close);
   }
   get writableEnded() { return this.finished; }
   get writableFinished() { return this.stream.writableFinished; }
@@ -526,20 +535,22 @@ export class Http2ServerResponse extends Stream {
   end(chunk?:Uint8Array|string|Done, encoding?:BufferEncoding|Done, cb?:Done) {
     if(typeof chunk==="function") {cb=chunk;chunk=undefined;}
     if(typeof encoding==="function") {cb=encoding;encoding=undefined;}
-    if(this.#closed || this.#ending || this.destroyed) {
+    if((this.#closed || this.#ending) && this.#headRequest===this.stream.headRequest) {
       if(typeof cb==="function") process.nextTick(cb);
       return this;
     }
     // An empty end() can finish in the initial header block. A final
     // payload still needs a writable stream after the headers are sent.
     if(chunk!=null) this.write(chunk,encoding);
+    this.#headRequest=this.stream.headRequest;
     this.#ending=true;
     if(typeof cb==="function") {
       if(this.stream.writableEnded) this.once("finish",cb);
       else this.stream.once("finish",cb);
     }
     this.flushHeaders();
-    if(!this.stream.writableEnded) this.stream.end();
+    if(this.#closed || this.destroyed) this.#close();
+    else if(!this.stream.writableEnded) this.stream.end();
     return this;
   }
   destroy(error?:Error) {
@@ -573,6 +584,12 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
   let drainingUpload=false;
+  let aborted=false;
+  function abortOpenWrite() {
+    if(aborted || stream.writableEnded) return;
+    aborted=true;
+    stream.emit("aborted");
+  }
   let waitForTrailers=false;
   let sentTrailers:Fields|undefined;
   let finishTrailers:(()=>void)|undefined;
@@ -608,8 +625,8 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       clearIdleTimeout(stream);
       releaseTrailers();
       stream.rstCode ??= err ? 2 : 0;
+      abortOpenWrite();
       if(!output.writableFinished && !output.writableEnded && (!stream.writableEnded || waitForTrailers)) {
-        stream.emit("aborted");
         // Pass the reset reason to the native stream before discarding its slot.
         Object.assign(output,{_http2Reset:stream.rstCode ?? (err?2:0)});
         // A write acknowledged by the compatibility stream must reach h2
@@ -686,7 +703,11 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
         ._pushResponse(output,meta,values,cb);
     } catch(err) { process.nextTick(cb,err); }
   };
-  Object.defineProperty(stream,"headersSent",{get:()=>output.headersSent});
+  Object.defineProperties(stream,{
+    headersSent:{get:()=>output.headersSent},
+    headRequest:{get:()=>meta.method==="HEAD"},
+    aborted:{get:()=>aborted},
+  });
   stream.priority=priority;
   function checkOpen() {
     if(stream.destroyed || stream.closed || stream.closedByUser)
@@ -780,6 +801,8 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.closedByUser=true;
     clearIdleTimeout(stream);
     stream.rstCode=code;
+    abortOpenWrite();
+    if(stream.destroyed) return;
     if(!stream.headersSent || code!==0) {
       stream.destroy();
       return;
