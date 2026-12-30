@@ -11,7 +11,7 @@ import {
 import {transferItems,type WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
-type Entry = {message: unknown; ports?:MessagePort[]};
+type Entry = {message: unknown; ports?:MessagePort[]; discard?:()=>void};
 let isPort:(item:unknown)=>item is MessagePort;
 type Connection = {
   postMessage(value:unknown,transfer:WorkerTransfer):void;
@@ -222,6 +222,8 @@ class Port extends EventTarget {
 
 const closePort = Port.prototype.close;
 function discardPorts(entry:Entry) {
+  // A link can release all tickets in one bounded control frame.
+  if (Object.hasOwn(entry,"discard")) return entry.discard!();
   if (!Object.hasOwn(entry,"ports") || !entry.ports) return;
   for (const port of entry.ports) closePort.call(port);
 }
@@ -326,14 +328,15 @@ export function preparePort(port: MessagePort, limit: number) {
 }
 
 export function queuedMessages(port:MessagePort) { return queues.get(port)?.length ?? 0; }
-export function enqueuePort(port:MessagePort,message:unknown,full:boolean) {
-  const queue = queues.get(port);
-  if (!queue || closing.has(port) || pendingClose.has(port)) return;
+export function enqueuePort(port:MessagePort|undefined,entry:Entry,full:boolean) {
+  const queue = port && queues.get(port);
+  if (!port || !queue || closing.has(port) || pendingClose.has(port)) return discardPorts(entry);
   if (full || queue.length >= portInboxLimit) {
+    discardPorts(entry);
     port.emit("messageerror",Object.assign(new Error("Worker port inbox full"),{code:"ENOBUFS"}));
     return;
   }
-  queue.push({message});
+  queue.push(entry);
   schedulePort(port);
 }
 // An offer that was never delivered has no reader to drain its queue.

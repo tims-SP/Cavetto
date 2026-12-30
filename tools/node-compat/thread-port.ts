@@ -19,7 +19,9 @@ export type PortClosure = {kind:"closePorts";ids:number[]};
 // can take one synchronously without exposing an envelope as ordinary data.
 // This exact integer is accepted by port_id but never issued to an endpoint.
 const offerRoute = Number.MAX_SAFE_INTEGER;
-type Envelope = [number,unknown] | [number,number[],WorkerGraph];
+// A port-to-port transfer prepends its existing route to the offer. User
+// data always remains the second item of an ordinary two-item envelope.
+type Envelope = [number,unknown] | [number,number[],WorkerGraph] | [number,number,number[],WorkerGraph];
 export function parentRoute(packet:Envelope) {
   return packet.length === 3 ? offerRoute : packet[0];
 }
@@ -45,7 +47,10 @@ export class PortLinks {
     return {
       postMessage:(value:unknown,transfer:WorkerTransfer) => {
         const {buffers,handles} = workerTransfers(transfer);
-        if (handles.length) invalid();
+        if (handles.length) {
+          if (!this.send(value,handles,buffers,id)) invalid();
+          return;
+        }
         const snapshot = prepareWorkerMessage(value);
         validateWorkerBuffers(buffers);
         // A value getter can close the sending port. Never detach a buffer
@@ -55,9 +60,7 @@ export class PortLinks {
       receive:() => {
         if (!this.#links.has(id)) return;
         const packet = this.receive(id);
-        if (packet === undefined) return;
-        if (!Array.isArray(packet) || packet.length !== 2 || packet[0] !== id) invalid();
-        return {message:packet[1]};
+        if (packet !== undefined) return this.#entry(id,packet);
       },
       close:() => {
         if (!this.#links.has(id)) return;
@@ -133,7 +136,7 @@ export class PortLinks {
     return {frame,data,buffers:buffers.slice(plan.ports.length),ids,validate:plan.validate,commit:tickets.commit};
   }
 
-  send(value:unknown,handles:readonly unknown[],buffers:ArrayBuffer[],active?:()=>boolean) {
+  send(value:unknown,handles:readonly unknown[],buffers:ArrayBuffer[],recipient?:number|(()=>boolean)) {
     // Only a fresh Worker has a known empty inbox. Runtime offers cannot
     // assume how much space is left in the receiver's paused queues.
     const plan = this.#plan(handles,0);
@@ -141,7 +144,11 @@ export class PortLinks {
     const graph = packPortMessage(value,plan.ports);
     validateWorkerBuffers(buffers);
     const {ids,commit} = plan.issue();
-    if ((active && !active()) || !this.post([ids[0]!,ids,graph],buffers)) invalid();
+    // A getter in the graph may close this endpoint. Check the live route
+    // again before admission can detach any of the caller's buffers.
+    const open = typeof recipient === "number" ? this.#links.has(recipient) : !recipient || recipient();
+    const packet:Envelope = typeof recipient === "number" ? [recipient,ids[0]!,ids,graph] : [ids[0]!,ids,graph];
+    if (!open || !this.post(packet,buffers)) invalid();
     commit();
     return true;
   }
@@ -180,7 +187,7 @@ export class PortLinks {
         for (const [index,queue] of portQueues.entries()) {
           if (!Array.isArray(queue) || queue.length > remaining) invalid();
           remaining -= queue.length;
-          for (const value of queue) enqueuePort(ports[index]!,value,false);
+          for (const value of queue) enqueuePort(ports[index]!,{message:value},false);
         }
         // The startup snapshot may live for the entire lifetime of the realm.
         portQueues.length = 0;
@@ -189,11 +196,19 @@ export class PortLinks {
     return message;
   }
 
-  #offer(packet:unknown) {
-    if (!Array.isArray(packet) || packet.length !== 3) invalid();
-    const [first,ids,graph] = packet;
-    if (!Array.isArray(ids) || ids[0] !== first) invalid();
-    return this.#bind(ids,ports => restoreWorkerGraph(graph,ports));
+  #offer(packet:unknown,target?:number) {
+    const start = target === undefined ? 0 : 1;
+    if (!Array.isArray(packet) || packet.length !== start + 3) invalid();
+    const ids = packet[start+1];
+    if (!Array.isArray(ids) || ids[0] !== packet[start] || (target !== undefined && ids.includes(target))) invalid();
+    return this.#bind(ids,ports => restoreWorkerGraph(packet[start+2],ports));
+  }
+
+  #entry(id:number,packet:unknown) {
+    if (!Array.isArray(packet) || packet[0] !== id || id === 0 || Math.abs(id) >= offerRoute) invalid();
+    if (packet.length === 2) return {message:packet[1]};
+    const {ids,message,ports} = this.#offer(packet,id);
+    return {message,ports,discard:()=>this.discard(ids,ports)};
   }
 
   receiveOffer() {
@@ -205,10 +220,11 @@ export class PortLinks {
   deliver(packet:unknown) {
     if (!Array.isArray(packet) || !Number.isSafeInteger(packet[0])) invalid();
     if (packet.length === 3) return this.#offer(packet);
-    if (packet.length !== 2) invalid();
+    // Look up the destination before binding any newly received ports.
+    // A closed destination still owes the sender a release for the offer.
     const port = this.#links.get(packet[0]);
-    if (!port) return;
-    enqueuePort(port,packet[1],this.#available() <= 0);
+    const entry = this.#entry(packet[0],packet);
+    enqueuePort(port,entry,this.#available() <= 0);
   }
 
   discard(ids:number[],ports?:MessagePort[]) {
