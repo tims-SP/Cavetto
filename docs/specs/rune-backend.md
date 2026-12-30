@@ -60,19 +60,25 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 [Chart](../../packages/ui-kit/solid/data_content.tsx::Chart) 与 `custom_paint`、`custom-paint`、`canvas`、`chart` 共用 [PaintCommand](../../crates/cavetto-scene-mutation/src/contract.rs::PaintCommand)。默认宽度占满父容器，高度 160 逻辑像素。显式尺寸优先。Chart 将 `width`、`height` 转发给同一个画布节点，不按尺寸重排柱状图元。所有图元坐标相对于画布左上角，超出部分由宿主裁剪，点击归属于画布节点；Chart 的 `onClick` 接收该节点每次派发的一次点击。缺省或空数据不生成柱，非有限、零和负值不生成柱，保留其数据槽位。有效正值的柱高至少为 1 逻辑像素，数据点标签保留原值。`node --test tools/tests/test_uik_chart.mjs` 验证正式 Solid 挂载、尺寸属性和生产事件派发；该实现级专项不验证真实布局、裁剪像素或物理命中。
 
-[绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。通用 `ClipRect` 动画未启用。
+[绘制适配](../../crates/cavetto-rune-host-renderer/src/renderer/custom_paint.rs) 按声明顺序绘制圆角矩形、直线、单行文字及路径，文字可被后续图元遮挡。路径支持直线、二次与三次贝塞尔曲线、闭合、非零和奇偶填充，以及端帽、连接、斜接限制和虚线。仅描边时默认线宽为 2，填充时须显式传入正线宽才叠加描边。画布文字换行符按空格处理，字号限于 8 至 512 逻辑像素。`PathProgress` 使用 Motion 采样后的同拓扑路径替换路径段。其他图元与描边样式不变。
 
-Rune 对当前场景中动画标识唯一的非滚动容器、行、列、按钮、画布（含 Chart）、独立图片和独立排版的文本[启用 `ClipRect`](../../crates/cavetto-rune-host-renderer/src/motion.rs)。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪，[合并到父元素的匿名片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs)没有独立的命中框，只随父元素裁剪。
+每块画布上限为 1024 条命令、累计 4096 个路径操作、65536 字节 UTF-8 文本。坐标绝对值最多为 65536。虚线数组按奇数长度补成两份后最多 64 项。路径替换会对每条路径分别计入操作数。格式错误或超过预算时整块画布显示 `Invalid or oversized paintCommands`，避免局部内容被误认为完整结果。
+
+### Linux 和 Web 的 `ClipRect` 裁剪
+
+[Motion](../../crates/cavetto-rune-host-renderer/src/motion.rs) 按当前场景中唯一的动画标识绑定目标。每次发布场景时重新检查归属和布局，目标改名、标识重复或布局不再支持裁剪时，撤销对应轨道。
+
+非滚动容器、行、列、按钮、画布（含 Chart）、独立图片和独立排版的文本可直接裁剪。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪。[合并到父元素的匿名内联片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs::joined_text)没有独立的命中框，只随父元素裁剪。
 
 `scroll` 和 `overflow="scroll"` 容器、行、列支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。未指定高度时，滚动内容、内边距和间距共同决定视口固有高度，再应用外框的尺寸约束。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。
 
-当布局无需编辑器内容就能确定宽高时，`input` 和 `textarea` 支持[原生编辑器裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。固定像素尺寸可直接使用。沿父级布局能确定对应轴的尺寸时，可使用 `full` 或百分比。正向 `flex` 或 `flexGrow` 可分配非换行父容器的主轴空间，交叉轴仍需声明尺寸。外框保留原布局内边距，Rune 按外框键在同一次提交内重测相对尺寸。遮罩同时限制绘制和指针命中，内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。
+[`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)要求布局能独立于编辑器内容确定宽高。固定像素尺寸可直接使用。Rune 通过 `memo::layout_size` 读取带键外框的尺寸，在同一次提交内重测相对尺寸。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](../../crates/cavetto-rune-host-renderer/src/renderer.rs::project)不投影编辑器。
 
-需要内容撑开的尺寸和没有确定基准的百分比不接受该动画。纵向弹性布局中，单行输入框若已声明高度且伸缩时仍依赖文本的最小高度，可显式设置 `minHeight` 来确定下限。滚动内容不提供纵向尺寸基准。虚拟行与弹出层中的编辑器只使用固定像素裁剪，实时共享过渡不投影编辑器。
+- `full`、百分比和相对的最小或最大尺寸要求父级在对应轴上有确定基准。滚动内容不提供纵向基准。任一轴仍需内容撑开或缺少基准时，拒绝该动画。
+- 非换行容器的主轴尺寸已知时，正值 `flex` 或 `flexGrow` 可分配剩余空间，交叉轴仍需声明尺寸。纵向伸缩的单行输入框若已声明高度且自动最小高度仍依赖文本，须给出可确定的 `minHeight`。使用 `flex` 简写且省略 `minHeight` 时，[布局适配](../../crates/cavetto-rune-host-renderer/src/renderer.rs::place)将其下限设为零。
+- [虚拟行](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)由独立的纵向容器承载，[弹层](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs)在根节点的独立滚动面板中布局。[尺寸判定](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::measured_editor)跨过这两处边界时将宽高视为未知。直接挂在列表或弹层下的编辑器只支持固定像素裁剪。嵌套容器能独立确定所需轴时，内部编辑器可使用百分比、`full` 或伸缩尺寸。例如，宽 240、高 48 逻辑像素的内层容器可承载宽 `50%`、高 `full` 的输入框。
 
 子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。可点击容器、按钮、切换控件、画布、独立图片和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
-
-每块画布上限为 1024 条命令、累计 4096 个路径操作、65536 字节 UTF-8 文本。坐标绝对值最多为 65536。虚线数组按奇数长度补成两份后最多 64 项。路径替换会对每条路径分别计入操作数。格式错误或超过预算时整块画布显示 `Invalid or oversized paintCommands`，避免局部内容被误认为完整结果。
 
 ## 帧和测量
 
