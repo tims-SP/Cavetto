@@ -152,6 +152,8 @@ pub struct Presentation {
 impl crate::Core {
     /// Resolve a saved layout against the current installation before the
     /// host starts its shell worker. A hint cannot select a new installation.
+    /// A startup quarantine suppresses only the visual preference. Launch,
+    /// repair and installation checks continue to reject the blocked entry.
     /// The caller still decides which shell it trusts and probes its surface.
     ///
     /// # Errors
@@ -160,7 +162,9 @@ impl crate::Core {
         if self.presentation.preferred().map(|(app, _)| app) != Some(shell) {
             return Ok(None);
         }
-        let installation = self.enabled_installation(shell).map_err(|e| e.to_string())?;
+        let installation = self
+            .enabled_installation(shell, self.presentation.shell().is_none())
+            .map_err(|e| e.to_string())?;
         Ok(installation.and_then(|id| self.presentation.skin_for(shell, &id)))
     }
 

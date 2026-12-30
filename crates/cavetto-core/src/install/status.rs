@@ -113,18 +113,28 @@ impl InstallStore {
 }
 
 impl Core {
-    fn installation_record(&self, app: &str) -> io::Result<Option<Record>> {
+    fn installation_path(&self, app: &str) -> io::Result<std::path::PathBuf> {
         validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
-        self.store
-            .record_at(&self.store.inventory_root()?.join(digest(app.as_bytes())))
+        Ok(self.store.inventory_root()?.join(digest(app.as_bytes())))
     }
 
     // Resolve only the identity. Artifact checks belong to activation, where
     // a failed trial can still be rolled back. Record::read rejects an
     // installation ID without an active release and vice versa.
-    pub(crate) fn enabled_installation(&self, app: &str) -> io::Result<Option<String>> {
+    pub(crate) fn enabled_installation(
+        &self,
+        app: &str,
+        omit_quarantined: bool,
+    ) -> io::Result<Option<String>> {
+        let path = self.installation_path(app)?;
+        // Only a directory already isolated by recover_one is ineligible for
+        // a startup preference. A new read failure must still be reported.
+        if omit_quarantined && self.store.blocked.contains_key(&path) {
+            return Ok(None);
+        }
         Ok(self
-            .installation_record(app)?
+            .store
+            .record_at(&path)?
             .filter(|record| !record.disabled)
             .and_then(|record| record.installation))
     }
@@ -135,7 +145,10 @@ impl Core {
     /// # Errors
     /// Invalid identifiers and unreadable or inconsistent records fail closed.
     pub fn install_status(&self, app: &str) -> io::Result<Option<InstallStatus>> {
-        Ok(self.installation_record(app)?.map(InstallStatus::from))
+        Ok(self
+            .store
+            .record_at(&self.installation_path(app)?)?
+            .map(InstallStatus::from))
     }
 
     /// Pin one selection while a trusted host displays a confirmation prompt.

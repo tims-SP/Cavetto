@@ -1273,6 +1273,60 @@ fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() 
 }
 
 #[test]
+fn startup_quarantine_skips_only_the_optional_layout_hint() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::from([("shell-deck".into(), test_skin_bundle("shell-deck", true))]),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let switch = json!({"action":"switch_skin","skin":"deck"});
+    send(&mut app, &mut runtime, SHELL, switch.clone())?;
+    let record = |role: &str| {
+        root.join("installs")
+            .join(sha256_hex(role.as_bytes()))
+            .join("record.json")
+    };
+    let deck = record("shell-deck");
+    assert!(deck.is_file());
+    fs::write(&deck, b"{").unwrap();
+    // Not yet quarantined. A failed read cannot retire the live shell.
+    let live = app.shell();
+    assert!(app.core.installed_skin("shell-deck").is_err());
+    assert!(app
+        .reload_with(&mut runtime, sources(), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(app.shell(), live);
+    app.close(&mut runtime);
+
+    let mut fallback = Workspace::start(&mut runtime, sources(), root.clone())?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    assert!(fallback.core.install_status("shell-deck").is_err());
+    assert!(!fallback.core.recovery_issues().is_empty());
+    assert!(send(&mut fallback, &mut runtime, SHELL, switch).is_err());
+    send(
+        &mut fallback,
+        &mut runtime,
+        SHELL,
+        json!({"action":"files"}),
+    )?;
+    assert_eq!(fallback.active, FILES);
+    fallback.close(&mut runtime);
+    assert_eq!(fs::read(&deck).unwrap(), b"{");
+
+    let required = record("shell");
+    fs::write(&required, b"{").unwrap();
+    assert!(Workspace::start(&mut runtime, sources(), root).is_err());
+    assert_eq!(fs::read(required).unwrap(), b"{");
+    Ok(())
+}
+
+#[test]
 fn saved_split_layout_belongs_to_the_installation_that_created_it() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
