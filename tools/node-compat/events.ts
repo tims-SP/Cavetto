@@ -155,14 +155,16 @@ function privateQueue<T>(
   let failure: unknown;
   let paused = false;
   const done: Result = {done: true, value: undefined};
-  function finish(error?: unknown) {
+  function finish(...reason: [] | [unknown]) {
     if (closed) return;
     closed = true;
+    paused = false;
     for (const remove of off) remove();
-    if (error !== undefined) {
+    if (reason.length) {
+      // A pending next() rejects even when the error payload is undefined.
       const next = waiters.shift();
-      if (next) next.reject(error);
-      else failure = error;
+      if (next) next.reject(reason[0]);
+      else failure = reason[0];
     }
     for (const waiter of waiters.splice(0)) waiter.resolve(done);
   }
@@ -177,9 +179,14 @@ function privateQueue<T>(
       }
     }
   }));
-  if (name !== "error" && isEmitter(target)) off.push(listen(target, "error", finish));
-  if (signal) off.push(resistAbort(signal, () => finish(abortError(signal))));
+  if (name !== "error" && isEmitter(target)) off.push(listen(target, "error", error => finish(error)));
   for (const event of close) off.push(listen(target, event, () => finish()));
+  if (signal && !closed) {
+    // newListener can abort during registration. addAbortListener also
+    // delivers that cancellation if the signal has already transitioned.
+    const subscription = addAbortListener(signal, () => finish(abortError(signal)));
+    off.push(() => subscription[Symbol.dispose]());
+  }
   const iterator: AsyncIterableIterator<T> = {
     [Symbol.asyncIterator]() { return this; },
     async next(): Promise<Result> {
