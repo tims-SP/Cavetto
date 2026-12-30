@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {ReadableStream, type ReadableByteStreamController, type ReadableStreamDefaultController} from "web-streams-polyfill";
+import {ReadableStream, type QueuingStrategy, type ReadableByteStreamController, type ReadableStreamDefaultController} from "web-streams-polyfill";
 import {Readable, type Writable} from "node:stream";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
@@ -41,7 +41,7 @@ function toBytes(chunk: unknown): Uint8Array {
 
 export function toReadable(
   stream: Readable,
-  options?: {strategy?: {highWaterMark?: number}; type?: "bytes" | undefined},
+  options?: {strategy?: QueuingStrategy<unknown>; type?: "bytes" | undefined},
 ) {
   if (!(stream instanceof Readable)) invalidStreamArgument("streamReadable", stream, "an stream.Readable");
   if (options !== undefined && (!options || typeof options !== "object" || Array.isArray(options))) {
