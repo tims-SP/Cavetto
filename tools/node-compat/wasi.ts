@@ -273,6 +273,7 @@ export class WASI {
     function socketError(fd:number) {
       return rights(fd) ? NOTCAPABLE : BADF;
     }
+    const exit = this.#exit;
     function transfer(view: DataView, write: boolean, fd:number, ptr:number, n:number, result:number, position?:number) {
       const file = files.get(fd);
       if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
@@ -283,8 +284,20 @@ export class WASI {
       for (const bytes of vectors) {
         let count;
         if (position !== undefined) {
-          count = write ? fs.writeSync(file, bytes, 0, bytes.byteLength, position + total)
-            : fs.readSync(file, bytes, 0, bytes.byteLength, position + total);
+          if (total > Number.MAX_SAFE_INTEGER - position) {
+            if (!total) return OVERFLOW;
+            break;
+          }
+          const offset = position + total;
+          try {
+            count = write ? fs.writeSync(file, bytes, 0, bytes.byteLength, offset)
+              : fs.readSync(file, bytes, 0, bytes.byteLength, offset);
+          } catch (error) {
+            if (!total || error === exit) throw error;
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (!code || !Object.hasOwn(errno,code)) throw error;
+            break;
+          }
         } else if (write && (file === 1 || file === 2)) {
           const output = file === 1 ? process.stdout : process.stderr;
           if (output.destroyed || output.errored || output.writableEnded) {
