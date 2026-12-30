@@ -312,8 +312,9 @@ class ClientRequest extends OutgoingMessage {
    const onAbort=()=>this.destroy(require('./events.ts').abortError(signal));
    if(signal.aborted)onAbort();
    else{
-    signal.addEventListener('abort',onAbort,{once:true});
-    this.once('close',()=>signal.removeEventListener('abort',onAbort));
+    const detach=require('./abort.ts').resistAbort(signal,onAbort);
+    this.once('close',detach);
+    if(signal.aborted)onAbort();
    }
   }
   this.on(require('events').errorMonitor,error=>{
