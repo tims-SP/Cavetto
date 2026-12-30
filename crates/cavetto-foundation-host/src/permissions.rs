@@ -482,6 +482,10 @@ fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Resul
 }
 
 fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
+    test_skin_bundle_with_state(artifact, include_aux, "")
+}
+
+fn test_skin_bundle_with_state(artifact: &str, include_aux: bool, state: &str) -> Bundle {
     let aux = if include_aux {
         r#"["create", 4, "element", "column", ""], ["attr", 4, "id", "aux-surface"], ["insert", 1, 4, null],"#
     } else {
@@ -501,7 +505,10 @@ fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => {{ request = event.value; }};
         globalThis.__cavettoReceive = message => {{
-            if (message.type === "state") return "null";
+            if (message.type === "state") {{
+                {state}
+                return "null";
+            }}
             if (message.type !== "drain") throw Error("bad message");
             const value = request;
             request = null;
@@ -1263,6 +1270,73 @@ fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() 
     assert_eq!(fallback.active, BOARD);
     fallback.close(&mut runtime);
     Ok(())
+}
+
+fn check_deck_first_state_failure(state: &str) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = |deck| {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        bundles[SHELL] = provider_script("shell", &["standard-shell"], None, None, "");
+        Sources {
+            default_feed: true,
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        }
+        .with_skin("shell-deck", deck)
+    };
+    let broken = || sources(test_skin_bundle_with_state("shell-deck", true, state));
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        sources(test_skin_bundle("shell-deck", true)),
+        root.clone(),
+    )?;
+    send(&mut app, &mut runtime, SHELL, json!({"action":"switch_skin","skin":"deck"}))?;
+    assert_eq!(app.skin(), Skin::deck());
+    let live = app.shell();
+    let revision = app.scene().revision();
+    let reader = app.apps[&READER].target;
+    let board = app.apps[&BOARD].target;
+    let mut staged = false;
+    let result = app.reload_with(&mut runtime, broken(), |_, _| {
+        staged = true;
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(!staged);
+    assert_eq!(app.shell(), live);
+    assert_eq!(app.skin(), Skin::deck());
+    assert_eq!(app.scene().revision(), revision);
+    assert_eq!(app.apps[&READER].target, reader);
+    assert_eq!(app.apps[&BOARD].target, board);
+    assert!(runtime.scene(live)?.find_by_public_id("aux-surface").is_some());
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(app.active, FILES);
+    app.close(&mut runtime);
+
+    let mut fallback = Workspace::start(&mut runtime, broken(), root)?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    assert!(runtime.scene(fallback.shell())?.find_by_public_id("standard-shell").is_some());
+    assert!(runtime.scene(live).is_err());
+    send(&mut fallback, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(fallback.active, BOARD);
+    fallback.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn selected_deck_loses_aux_on_first_state() -> Result<(), String> {
+    check_deck_first_state_failure(
+        r#"cavettoEmit(JSON.stringify([["attr", 4, "id", "lost-aux"]]));"#,
+    )
+}
+
+#[test]
+fn selected_deck_throws_on_first_state() -> Result<(), String> {
+    check_deck_first_state_failure(r#"throw Error("deck first state failed");"#)
 }
 
 #[test]

@@ -258,7 +258,8 @@ impl Staged {
             )?;
             candidate.initial = match candidate.prime_shell(runtime) {
                 Ok(initial) => initial,
-                Err(_) if candidate.shell == "shell-deck" => {
+                Err(_) if candidate.shell == "shell-deck"
+                    && core.presentation_state().shell().is_none() => {
                     // Boot can render both slots before the first state
                     // removes one or terminates the optional worker. Retry
                     // only the shell, before any providers are committed.
@@ -330,7 +331,11 @@ impl Staged {
                     }
                     runtime.close(target)?;
                 }
-                // A bad optional skin cannot prevent startup with the standard shell.
+                // On reload keep the live shell rather than replacing the
+                // running workspace with a different layout.
+                if core.presentation_state().shell().is_some() {
+                    return Err("optional deck is unavailable".into());
+                }
                 self.skin = Skin::columns();
             }
         }
