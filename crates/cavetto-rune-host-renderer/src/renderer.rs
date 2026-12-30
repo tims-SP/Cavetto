@@ -17,7 +17,7 @@ mod rounded_clip;
 mod transform_tests;
 use rounded_clip::ClipPlacement;
 pub(super) use rounded_clip::{check_rounded_clips, clip_placement, if_inside_rounded_clips};
-pub(super) use rounded_clip::{inside_rect, PanelClip};
+pub(super) use rounded_clip::{inside_mask, PanelClip};
 
 // Motion and layout must agree about anonymous fragments. A joined run
 // has a single Rune element, owned by its parent.
@@ -560,7 +560,8 @@ fn element(
                     || measure_panel(view, node, font, depth, &layout),
                 )
             });
-            return Some(input::overlay(view, node, el, &spec, clip));
+            let corners = rounded_clip::mask_corners(&visual, clips_bounds);
+            return Some(input::overlay(view, node, el, &spec, clip, corners));
         }
     }
     if matches!(

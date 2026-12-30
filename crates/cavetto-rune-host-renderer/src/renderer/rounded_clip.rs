@@ -474,7 +474,26 @@ fn motion_clip(placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> Opti
     }
 }
 
-pub(crate) fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
+pub(super) fn mask_corners(visual: &super::VisualProps, clips_bounds: bool) -> [f32; 4] {
+    if clips_bounds {
+        visual
+            .corner_radii
+            .unwrap_or([visual.radius.unwrap_or_default(); 4])
+    } else {
+        [0.; 4]
+    }
+}
+
+pub(crate) fn inside_mask(
+    local: [f32; 2],
+    size: [f32; 2],
+    corners: [f32; 4],
+    rect: Option<[f32; 4]>,
+) -> bool {
+    contains(local, size, corners) && rect.is_none_or(|bounds| inside_rect(local, bounds))
+}
+
+fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
     (left..left + w).contains(&x) && (top..top + h).contains(&y)
 }
 
@@ -515,13 +534,7 @@ fn clip_masks(
         // Recheck the current bounds even when all radii are zero.
         let clips_bounds =
             layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true);
-        let corners = if clips_bounds {
-            visual
-                .corner_radii
-                .unwrap_or([visual.radius.unwrap_or_default(); 4])
-        } else {
-            [0.; 4]
-        };
+        let corners = mask_corners(&visual, clips_bounds);
         let mut rect = motion_clip(placement, visual.clip_rect);
         if rect.is_none() && !clips_bounds {
             return None;
@@ -669,11 +682,7 @@ pub(crate) fn check_rounded_clips(
                 hits.iter()
                     .find(|hit| hit.key() == Some(key.as_str()))
                     .zip(size.get())
-                    .is_some_and(|(hit, size)| {
-                        let local = hit.local();
-                        contains(local, size, *corners)
-                            && rect.is_none_or(|bounds| inside_rect(local, bounds))
-                    })
+                    .is_some_and(|(hit, size)| inside_mask(hit.local(), size, *corners, *rect))
             });
         if matched.is_none() || !inside {
             tx.live_only();

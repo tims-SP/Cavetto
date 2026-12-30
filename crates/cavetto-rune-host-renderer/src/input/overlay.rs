@@ -20,12 +20,13 @@ pub(crate) fn overlay(
     el: El,
     spec: &OverlaySpec,
     clip: Option<crate::renderer::PanelClip>,
+    corners: [f32; 4],
 ) -> El {
     let anchor =
         view.scene
             .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref());
     let rect = clip.as_ref().and_then(|clip| clip.rect);
-    let panel = behavior(view, node, el, spec, anchor, rect);
+    let panel = behavior(view, node, el, spec, anchor, rect, corners);
     let (mut panel, translation) = if spec.scope == OverlayIntent::Drawer
         && spec.open
         && spec.modal
@@ -333,6 +334,7 @@ fn behavior(
     spec: &OverlaySpec,
     anchor: Option<u64>,
     clip: Option<[f32; 4]>,
+    corners: [f32; 4],
 ) -> El {
     // A fading popover can outlive its last visible frame. Retire its Tab
     // stops and Escape handler together, but keep a modal's background trap.
@@ -410,9 +412,11 @@ fn behavior(
             if let Some(record) = &click {
                 record(view, button, p, tx);
             }
-            if (0.0..p.w).contains(&p.x)
-                && (0.0..p.h).contains(&p.y)
-                && clip.is_none_or(|bounds| crate::renderer::inside_rect([p.x, p.y], bounds))
+            // A portal starts a new clip stack. Rune supplies this panel's
+            // inverse-transformed point and layout size on the press frame.
+            if p.x < p.w
+                && p.y < p.h
+                && crate::renderer::inside_mask([p.x, p.y], [p.w, p.h], corners, clip)
             {
                 return;
             }
