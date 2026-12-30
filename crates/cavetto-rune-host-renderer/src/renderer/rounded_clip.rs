@@ -60,12 +60,29 @@ pub(crate) fn clip_placement(
     }
     if kind == NodeCategory::OverlayScope {
         let spec = overlay?;
-        // An anchored menu's modal and anchor must stay on the same Rune
-        // element for the trigger to remain visible to assistive technology.
-        if spec.scope == OverlayIntent::Menu
-            && (spec.anchor_ref.is_some() || spec.anchor_node_id.is_some())
-        {
-            return None;
+        if PanelClip::anchored_menu(spec) {
+            // Rune resolves both layers against the trigger in window space.
+            // A separate transform on the menu would be reset by the inner
+            // anchor. Preserve its original placement instead of misclipping.
+            let owner = input::owner(scene, node.id);
+            let local = if std::ptr::eq(owner, scene) {
+                node.id
+            } else {
+                node.id & u64::from(u32::MAX)
+            };
+            if scene
+                .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref())
+                .is_none()
+                || ["transform2d", "transform_2d", "transform"]
+                    .iter()
+                    .any(|attr| node.attrs.contains_key(*attr))
+                || owner.motion_tracks().values().any(|(id, track)| {
+                    *id == Some(local)
+                        && track.channel == cavetto_motion::MotionPropertyChannel::Transform2D
+                })
+            {
+                return None;
+            }
         }
         // The root layer, not the zero-size portal placeholder, supplies
         // the containing block. A fitted panel can shrink from this size.
@@ -297,6 +314,20 @@ pub(crate) struct PanelClip {
 }
 
 impl PanelClip {
+    pub(crate) fn anchored_menu(spec: &OverlaySpec) -> bool {
+        spec.scope == OverlayIntent::Menu
+            && (spec.anchor_ref.is_some() || spec.anchor_node_id.is_some())
+    }
+
+    // An unmasked menu keeps its original fit and intrinsic content sizing.
+    // Keep the two ancestor slots so an active keyboard menu stays mounted.
+    pub(crate) fn resting_menu(panel: El, generation: u64, id: u64) -> El {
+        rune::col()
+            .key(viewport_key(generation, id))
+            .contents()
+            .child(rune::col().contents().child(panel))
+    }
+
     pub(super) fn new(
         frame: El,
         key: String,

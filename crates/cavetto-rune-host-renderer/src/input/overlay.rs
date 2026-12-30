@@ -48,7 +48,16 @@ pub(crate) fn overlay(
             .radius(8.);
     }
     panel = panel.scroll(ScrollSpec::default());
+    let anchor_key = anchor.map(|id| node_key(view.generation, id));
+    let menu = spec.scope == OverlayIntent::Menu && anchor_key.is_some();
+    let resting_menu = menu && clip.is_none();
     if let Some(clip) = clip {
+        if let (OverlayIntent::Menu, Some(trigger)) = (spec.scope, anchor_key.as_deref()) {
+            // The modal must keep the trigger as its own Rune anchor so
+            // assistive clients can still read the inert opener. Fit both
+            // the clip frame and its full-size child to that same trigger.
+            panel = fitted_panel(panel, trigger, spec.scope);
+        }
         panel = clip.wrap(panel);
     }
     // Translate the entire visible window. Drag capture and predictive
@@ -56,7 +65,12 @@ pub(crate) fn overlay(
     if let Some(offset) = translation {
         panel = panel.live_offset(offset.smooth(rune::Spring::SMOOTH));
     }
-    let layer = position(panel, spec, anchor.map(|id| node_key(view.generation, id)));
+    let layer = position(panel, spec, anchor_key);
+    let layer = if resting_menu {
+        crate::renderer::PanelClip::resting_menu(layer, view.generation, node.id)
+    } else {
+        layer
+    };
 
     // Keep the logical owner under the invoking component, with no flex footprint.
     // The keyed, interactive panel itself paints and receives input at the root.
@@ -221,18 +235,22 @@ fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> (El
     (panel, translation)
 }
 
+fn fitted_panel(panel: El, anchor: &str, scope: OverlayIntent) -> El {
+    let side = if scope == OverlayIntent::Tooltip {
+        Side::Top
+    } else {
+        Side::Bottom
+    };
+    panel.anchored_fit(anchor, side, Align::Start, 4.).min_h(0.)
+}
+
 fn position(panel: El, spec: &OverlaySpec, anchor: Option<String>) -> El {
     if let Some(anchor) = anchor {
         if matches!(
             spec.scope,
             OverlayIntent::Menu | OverlayIntent::Tooltip | OverlayIntent::Popover
         ) {
-            let side = if spec.scope == OverlayIntent::Tooltip {
-                Side::Top
-            } else {
-                Side::Bottom
-            };
-            return panel.anchored_fit(anchor, side, Align::Start, 4.).min_h(0.);
+            return fitted_panel(panel, &anchor, spec.scope);
         }
     }
     let layer = col().absolute(0., 0.).w_full().h_full();

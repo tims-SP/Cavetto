@@ -391,14 +391,17 @@ fn element(
         placement == Some(ClipPlacement::IntrinsicEditor) && visual.clip_rect.is_some();
     let viewport = placement == Some(ClipPlacement::Viewport);
     let intrinsic_panel = placement == Some(ClipPlacement::IntrinsicPanel);
-    let frame = if viewport
+    let resting_menu = visual.clip_rect.is_none()
+        && category == NodeCategory::OverlayScope
+        && overlay.as_ref().is_some_and(PanelClip::anchored_menu);
+    let needs_frame = viewport
         || intrinsic_panel
         || matches!(
             placement,
             Some(ClipPlacement::Editor | ClipPlacement::Panel)
         )
-        || needs_measure
-    {
+        || needs_measure;
+    let frame = if needs_frame && !resting_menu {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
         let frame = col().items_stretch().min_w(0.);
