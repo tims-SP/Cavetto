@@ -116,10 +116,11 @@ export class Data {
   }
   record(v:bigint, n=1n) {
     if (v>this.highest) { this.exceeds+=n; return; }
-    const index=this.index(v);
+    const first=this.count===0n;
+    this.put(this.index(v),n);
     if (this.alpha>0) {
       const error=v>this.threshold && this.threshold>0n ? 1 : 0;
-      if (!this.count) { this.average=Number(v); this.rate=error; }
+      if (first) { this.average=Number(v); this.rate=error; }
       else {
         const delta=Number(v)-this.average;
         this.average+=this.alpha*delta;
@@ -127,7 +128,6 @@ export class Data {
         this.rate+=this.alpha*(error-this.rate);
       }
     }
-    this.put(index,n);
     if (this.min>v) this.min=v;
     if (this.max<v) this.max=v;
   }
@@ -167,7 +167,7 @@ export class Data {
   }
   quantile(p:number) {
     if (this.count===0n) return 0n;
-    const rank=BigInt(Math.max(1,Math.round(Number(this.count)*(p/100))));
+    const rank=p===100 ? this.count : BigInt(Math.max(1,Math.round(Number(this.count)*(p/100))));
     const bucket=this.buckets().find(b=>b.end>=rank)??this.buckets().at(-1)!;
     return bucket.low+bucket.width-1n;
   }
