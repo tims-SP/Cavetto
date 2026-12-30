@@ -63,6 +63,7 @@ export class Socket extends EventEmitter {
   readonly #recvSize:number | undefined;
   readonly #sendSize:number | undefined;
   #connected = false;
+  #connectCallback: Callback | undefined;
   #closed = false;
   #referenced = true;
   #pending = new Map<number, {callback?: Callback, size: number}>();
@@ -112,7 +113,8 @@ export class Socket extends EventEmitter {
     if (typeof address === "function") { callback = address; address = undefined; }
     if (typeof options === "function") { callback = options; options = 0; }
     const port = typeof options === "object" ? options.port ?? 0 : options;
-    const host = (typeof options === "object" ? options.address : address) ?? this.#wildcard();
+    const requested = typeof options === "object" ? options.address : address;
+    const host = requested === "" || requested == null ? this.#wildcard() : requested;
     this.#bind(host,portNumber(port,0),false);
     if (callback) this.once("listening", callback);
     return this;
@@ -121,9 +123,10 @@ export class Socket extends EventEmitter {
     this.#active();
     if (this.#id !== undefined) throw fail("ERR_SOCKET_ALREADY_BOUND","socket already bound");
     if (!options || typeof options !== "object" || Array.isArray(options)) argument("options","object",options);
-    const {address=this.#wildcard(),port=0} = options;
+    const port = portNumber(options.port ?? 0,0);
+    const address = options.address || this.#wildcard();
     numericAddress(address);
-    this.#bind(address,portNumber(port,0),true);
+    this.#bind(address,port,true);
     return this.address();
   }
   #bind(host:string,port:number,sync:boolean) {
@@ -178,15 +181,27 @@ export class Socket extends EventEmitter {
     return true;
   }
   connect(port: number, address: string | Callback = this.#loopback(), callback?: Callback) {
+    port = portNumber(port,1);
     if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     if (typeof address === "function") { callback = address; address = this.#loopback(); }
     this.#active();
+    if (callback && typeof callback !== "function") argument("listener","function",callback);
     if (this.#blocked(address,callback)) return;
     this.#checkPeer(port, address);
     this.#destination = {...this.#peer!, address, port};
     this.#connected = true;
-    if (callback) this.once("connect", callback);
-    this.#notifyConnect(this.#destination);
+    const destination = this.#destination;
+    if (typeof callback === "function") {
+      const listener = callback;
+      const wrapped: Callback = (...args: Parameters<Callback>) => {
+        if (this.#connectCallback !== wrapped) return;
+        this.#connectCallback = undefined;
+        listener.apply(this,args);
+      };
+      this.#connectCallback = wrapped;
+      this.once("connect",wrapped);
+    }
+    this.#notifyConnect(destination);
   }
   #notifyConnect(destination:Endpoint) {
     process.nextTick(()=>{
@@ -212,8 +227,11 @@ export class Socket extends EventEmitter {
   }
   disconnect() {
     this.remoteAddress();
+    const wrapped = this.#connectCallback;
+    this.#connectCallback = undefined;
     this.#destination = undefined;
     this.#connected = false;
+    if (wrapped) this.removeListener("connect",wrapped);
   }
   address() {
     this.#active();
@@ -322,21 +340,34 @@ export class Socket extends EventEmitter {
 
   send(message: Message | Message[], ...args: (number | string | Callback)[]) {
     this.#active();
-    const callback = typeof args.at(-1) === "function" ? args.pop() as Callback : undefined;
+    const connectedSlice = this.#connected && typeof args[1] === "number";
+    let callback: Callback | undefined;
+    if (this.#connected) {
+      const candidate = connectedSlice ? args[2] : args[0];
+      if (typeof candidate === "function") callback = candidate;
+      else if (connectedSlice && typeof args[4] === "function") callback = args[4];
+    } else if (typeof args.at(-1) === "function") {
+      callback = args.pop() as Callback;
+    }
     let data: Buffer;
     if (Array.isArray(message)) {
       const views = message.map(bytes);
       if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
       data = Buffer.concat(views);
     } else data = bytes(message);
-    if (args.length >= (this.#connected ? 2 : 3)) {
+    if (this.#connected ? connectedSlice : args.length >= 3) {
       const offset = Number(args.shift()), length = Number(args.shift());
       if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0 ||
           offset + length > data.length) throw fail("ERR_OUT_OF_RANGE", "invalid datagram range");
       data = data.subarray(offset, offset + length);
     }
     if (data.length > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-    if (this.#connected && args.length) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
+    if (this.#connected) {
+      const port = connectedSlice ? args[0] : args[2];
+      const address = connectedSlice ? args[1] : args[3];
+      if ((port && !(connectedSlice && typeof port === "function")) || address)
+        throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
+    }
     const address = this.#connected ? this.#destination!.address : String(args[1] ?? this.#loopback());
     if (this.#blocked(address,callback)) return;
     this.#checkPeer(this.#connected ? this.#destination!.port : Number(args[0]),address);
