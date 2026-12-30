@@ -104,49 +104,74 @@ function pipeline(...args) {
 
 // The provider treats end() as completion even while _write or _final still
 // owns a callback. Keep this narrow wait on the writable side event-driven.
-function waitForFinish(target, signal, errors, closing, done) {
+function waitForFinish(target, signal, errors, closing, writeDone, done) {
   const watchAborted = !closing && typeof target.aborted === "boolean";
-  let removeAbort, early, installing = true;
-  function stopWaiting() {
-    if (watchAborted) target.removeListener("aborted", close);
-    target.removeListener("finish", finish);
-    target.removeListener("close", close);
-    removeAbort?.();
+  let removeAbort, early, installing = true, detached = false;
+  function releaseSignal() {
+    const remove = removeAbort;
+    removeAbort = undefined;
+    remove?.();
   }
   function cleanup() {
-    const waiting = done;
+    if (detached) return;
+    detached = true;
     done = undefined;
-    try { if (waiting) stopWaiting(); }
-    finally {
-      if (errors) target.removeListener("error", onError);
-      errors = false;
+    // A throwing removal hook must not strand the other subscriptions.
+    let failure;
+    function remove(event, listener) {
+      try { target.removeListener(event, listener); }
+      catch (error) { failure ??= {error}; }
     }
+    if (watchAborted) remove("aborted", close);
+    remove("finish", finish);
+    remove("end", end);
+    if (errors) remove("error", onError);
+    remove("close", close);
+    try { releaseSignal(); }
+    catch (error) { failure ??= {error}; }
+    if (failure) throw failure.error;
   }
   function settle(error, cancelled = false) {
     if (!done) return;
     // A foreign signal or a newListener hook can fire during registration.
     if (installing) { early ??= {error, cancelled}; return; }
     const notify = done;
-    // Keep accepting late errors until the caller opts into cleanup.
+    done = undefined;
+    // Normal completion leaves the stream listeners in place until cleanup.
     try {
       if (cancelled) cleanup();
-      else { done = undefined; stopWaiting(); }
+      else releaseSignal();
     } catch (failure) { error ??= failure; }
     Reflect.apply(notify, target, error ? [error] : []);
   }
   const onError = error => settle(error);
-  const finish = () => settle();
-  const close = () => settle(streamError(target, !state.isWritableFinished(target, false)));
+  const finish = () => {
+    if (!done) return;
+    writeDone = true;
+    if (target.destroyed) closing = false;
+    if (!closing || target.readable) settle();
+  };
+  const end = () => {
+    if (!done) return;
+    if (target.destroyed) closing = false;
+    // Only finish can advance the writable snapshot taken at registration.
+    if (!closing && writeDone) settle();
+  };
+  const close = () => {
+    if (done) settle(streamError(target, !writeDone && !state.isWritableFinished(target, false)));
+  };
   const abort = () => {
+    if (!done || early) return;
     let reason;
     try { reason = signal.reason; } catch (error) { return settle(error || abortError(error), true); }
     settle(abortError(reason), true);
   };
   try {
     if (watchAborted) target.on("aborted", close);
+    target.on("end", end);
     target.on("finish", finish);
-    target.on("close", close);
     if (errors) target.on("error", onError);
+    target.on("close", close);
     if (signal) {
       removeAbort = watchAbort(signal, abort);
       if (!early && signal.aborted) abort();
@@ -190,7 +215,9 @@ function observeNode(target, options, done) {
     (readDone || state.isReadable(target) === false);
   const complete = closed || (failed ? !closing : (ending && !pending) || ended);
   if (!complete && !signal?.aborted) {
-    if (pending && !failed && writable) return waitForFinish(target, signal, options?.error !== false, closing, done);
+    if (pending && !failed && writable) {
+      return waitForFinish(target, signal, options?.error !== false, closing, writeDone, done);
+    }
     return callbackFinished(target, {signal, readable, writable, error: options?.error}, done);
   }
   // Snapshot the result now. A synchronous event before the next tick must
@@ -330,14 +357,18 @@ function installWebMethods() {
     if (cleanup && typeof cleanup !== "boolean") invalidStreamArgument("cleanup", cleanup, "of type boolean");
     return new Promise((resolve, reject) => {
       if (webTarget) return observe(target, options, error => error ? reject(error) : resolve());
-      let detach, completed = false;
-      detach = observeNode(target, options, error => {
-        completed = true;
-        if (cleanup) detach?.();
+      let detach, early;
+      function complete(error) {
+        if (cleanup) {
+          if (!detach) { early ??= {error}; return; }
+          try { detach(); }
+          catch (failure) { return reject(error || failure); }
+        }
         if (error) reject(error);
         else resolve();
-      });
-      if (cleanup && completed) detach();
+      }
+      detach = observeNode(target, options, complete);
+      if (early) complete(early.error);
     });
   });
 }
