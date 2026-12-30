@@ -425,6 +425,74 @@ function workspaceResources(lifetime, pending) {
   };
 }
 
+// Rune's painted bounds are already intersected with ancestor clips. Require
+// both controls strictly inside the scrollport so a clipped edge doesn't count.
+function visibleTogether(root, canvas, viewport, ids) {
+  if (!canvas?.isConnected || !document.hasFocus()) return false;
+  const box = canvas.getBoundingClientRect();
+  if (box.left !== 0 || box.top !== 0 || box.width !== innerWidth || box.height !== innerHeight) return false;
+  const found = new Map();
+  function visit(node, inside) {
+    if (!node?.states?.visible) return true;
+    if (node.id === viewport || ids.includes(node.id)) {
+      if (found.has(node.id) || (!inside && node.id !== viewport) ||
+          node.bounds?.coordinateSpace !== "window-logical") return false;
+      found.set(node.id, node.bounds);
+    }
+    return (node.children ?? []).every(child => visit(child, inside || node.id === viewport));
+  }
+  if (!visit(root, false) || found.size !== ids.length + 1) return false;
+  const view = found.get(viewport);
+  return ids.every(id => {
+    const {x, y, width, height} = found.get(id);
+    return width > 0 && height > 0 && x > view.x && y > view.y &&
+      x + width < view.x + view.width && y + height < view.y + view.height &&
+      document.elementFromPoint(x + width / 2, y + height / 2) === canvas;
+  });
+}
+
+// The coordinator emits the original packet by reference. Bind the optional
+// acknowledgement to its actual commit, not the application's turn number.
+function paintReceipt(signal, generation, canvas) {
+  let current;
+  const retire = () => { current = undefined; };
+  window.addEventListener("visibilitychange", retire, {signal});
+  return {
+    whenPainted(packet, viewport, ids, confirm) {
+      if (!signal.aborted && document.visibilityState === "visible") current = {packet, viewport, ids, confirm};
+    },
+    committed(packet, raw) {
+      const item = current;
+      retire();
+      if (!item || item.packet !== packet) return;
+      try {
+        const result = JSON.parse(raw);
+        if (result.ok === true && Number.isSafeInteger(result.sceneRevision) && result.sceneRevision > 0) {
+          current = {...item, packet:undefined, revision:result.sceneRevision};
+        }
+      } catch { /* An unread notification can survive a missing receipt. */ }
+    },
+    drawn(seq, revision, visible) {
+      const item = current;
+      if (!item?.revision) return;
+      if (!visible || revision !== item.revision || document.visibilityState !== "visible") return retire();
+      if (item.frame !== undefined) return;
+      item.frame = seq;
+      requestAnimationFrame(() => {
+        if (signal.aborted || current !== item) return;
+        retire();
+        try {
+          if (document.visibilityState !== "visible") return;
+          const snap = JSON.parse(cavetto_web_snapshot(true));
+          if (snap.ok && snap.generation === generation && snap.sceneRevision === revision &&
+              snap.frameSeq === seq && snap.editPending === false &&
+              visibleTogether(snap.gcp?.root, canvas(), item.viewport, item.ids)) item.confirm();
+        } catch { /* Optional presentation evidence cannot interrupt input. */ }
+      });
+    },
+  };
+}
+
 /**
  * The only application input is Rune's live, revision-bound DOM event.
  * @param {(message:string) => void} warn
@@ -467,6 +535,8 @@ export async function launch(warn, fail, page, retain) {
     const pending = new Map();
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
+    const generation = 1;
+    const paint = paintReceipt(signal, generation, canvas);
     const resourceTasks = new Set();
     const cleanupFailures = [];
     let runtime;
@@ -512,6 +582,7 @@ export async function launch(warn, fail, page, retain) {
     window.__cavettoWebHostOnFrame = (_seq, revision, visible) => {
       if (signal.aborted) return;
       if (visible) painted = Number(revision);
+      paint.drawn(Number(_seq), Number(revision), visible);
       queueMicrotask(() => {
         if (signal.aborted) return;
         try { runtime.mediaFrame(); }
@@ -568,7 +639,7 @@ export async function launch(warn, fail, page, retain) {
       });
     });
     try {
-      cavetto_web_start(innerWidth, innerHeight, 1n);
+      cavetto_web_start(innerWidth, innerHeight, BigInt(generation));
       if (signal.aborted) return stop();
       const supported = Array.isArray(frame().mediaSlots);
       if (signal.aborted) return stop();
@@ -589,6 +660,7 @@ export async function launch(warn, fail, page, retain) {
           },
         },
         {...workspaceResources(signal, resourceTasks),
+          whenPainted:paint.whenPainted,
           bindHomeFileRead:homeFileReadGate(signal),
           confirmFilesDownload:filesDownloadConfirmation(signal),
           createImageShareAdapter, confirmBoardItemShare,
@@ -600,7 +672,10 @@ export async function launch(warn, fail, page, retain) {
     runtime.onmessage = ({data}) => {
       if (signal.aborted) return stop();
       if (data.type === "emit") {
-        try { cavetto_web_commit_batch(JSON.stringify(data.batchJson)); }
+        try {
+          const result = cavetto_web_commit_batch(JSON.stringify(data.batchJson));
+          paint.committed(data.batchJson, result);
+        }
         catch { return stop(); }
       } else if (data.type === "ready") {
         if (data.proof?.instances !== 8 || !Number.isSafeInteger(data.proof.revision) ||

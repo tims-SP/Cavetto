@@ -568,6 +568,14 @@ function activityReminder() {
   return {
     discard,
     get pending() { return pending; },
+    owns(tag) {
+      try {
+        const state = history.state, marker = state?.cavettoUnread;
+        return !pending && !!tag && marker?.entry === entry && Object.keys(state).length === 1 &&
+          navigation.currentEntry?.key === entry && marker.nonce === tag.nonce &&
+          marker.generation === tag.generation && marker.board === tag.board && marker.files === tag.files;
+      } catch { return false; }
+    },
     remember(tag) {
       try {
         if (tag && history.state === null && navigation.currentEntry?.key === entry) {
@@ -3870,6 +3878,25 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     activityWatch = {selected:id, updated:activityWatch.review === id, error:false};
     return true;
   }
+  function confirmActivityPaint(packet, projected) {
+    const shown = projected.activityWatch;
+    if (shown.review || shown.error || !shown.selected ||
+        lastTask?.id !== shown.selected || lastTask.phase !== "saved" || task ||
+        !reminder || typeof resources.whenPainted !== "function") return;
+    const tag = confirmedLocal.get(receipt);
+    if (!reminder.owns(tag)) return;
+    // The status can be visible while the selected row is on another page.
+    // Request one frame check only when the row itself enters the Shell.
+    const row = "activity-follow-" + shown.selected;
+    if (!packet.surfaces[0].some(batch => batch.some(op =>
+      op[0] === "attr" && op[2] === "id" && op[3] === row))) return;
+    const watch = activityWatch;
+    resources.whenPainted(packet, "workspace-activity", ["activity-watch-update", row], () => {
+      if (!closed && section === "activity" && revision === projected.revision &&
+          watch === activityWatch && watch.updated && !watch.error && !stopped(3) &&
+          confirmedLocal.get(receipt) === tag && reminder.owns(tag)) reminder.discard();
+    });
+  }
   function projection(mounted, shell, shellManifest, shellVm) {
     const access=builtinAccess?.projection(shellVm);
     if (access) {
@@ -4576,6 +4603,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       frameProof = {revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
       if (draftEcho) draftEcho.frame = nextBookFrame;
+      if (shellState.workspace?.activityWatch?.updated) confirmActivityPaint(packet, shellState.workspace);
       return {...frameProof, batches:[packet]};
     } catch (error) {
       candidate?.close();
@@ -4592,7 +4620,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (section === "apps" && next !== "apps") builtinAccess?.cancel();
     // A completion observed while away must survive until the next visit.
     if (section === "activity" && next !== section) {
-      if (activityWatch.updated || activityWatch.review) reminder?.discard();
+      if (activityWatch.review) reminder?.discard();
       delete activityWatch.review;
       activityWatch.updated = false;
       activityWatch.error = false;
