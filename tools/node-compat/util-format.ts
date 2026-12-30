@@ -662,15 +662,26 @@ function stringValue(value:unknown, options:InspectOptions) {
 
 // Detect the host's own cycle diagnostic. Exceptions from a user toJSON
 // method (including TypeError) must otherwise escape unchanged.
-const cycleMessage = (() => {
-  const cycle: unknown[] = [];
-  cycle.push(cycle);
-  try { JSON.stringify(cycle); } catch(e) { if(e instanceof TypeError) return e.message.split("\n")[0]; }
-})();
+const jsonStringify = JSON.stringify;
+const reflectApply = Reflect.apply;
+const stringSplit: (this: unknown, separator: string, limit?: number) => string[] = String.prototype.split;
+function firstErrorLine(error:unknown) {
+  return reflectApply(stringSplit,(error as {message:unknown}).message,["\n",1])[0];
+}
+let cycleMessage: string | undefined;
 function json(value:unknown) {
-  try {return String(JSON.stringify(value));}
+  try {return jsonStringify(value) ?? "undefined";}
   catch (e) {
-    if(e instanceof TypeError && e.message.split("\n")[0]===cycleMessage) return "[Circular]";
+    if (!cycleMessage) {
+      try {
+        const a: {a?:unknown} = {};
+        a.a = a;
+        jsonStringify(a);
+      } catch (circularError) {
+        cycleMessage = firstErrorLine(circularError);
+      }
+    }
+    if ((e as {name:unknown}).name==="TypeError" && firstErrorLine(e)===cycleMessage) return "[Circular]";
     throw e;
   }
 }
