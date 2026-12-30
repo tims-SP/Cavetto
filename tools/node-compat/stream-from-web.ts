@@ -1,9 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {Readable} from "node:stream";
-import type {ReadableOptions} from "node:stream";
+import {Readable, Writable} from "node:stream";
+import type {ReadableOptions, WritableOptions} from "node:stream";
 import {inspect} from "node:util";
-import {ReadableStream} from "web-streams-polyfill";
+import {ReadableStream, WritableStream} from "web-streams-polyfill";
 import {invalidStreamArgument} from "./web-readable.ts";
 
 type Complete = (error?: Error | null) => void;
@@ -83,6 +83,77 @@ export function fromReadable(stream: ReadableStream<unknown>, options: ReadableO
   } catch (error) {
     // A rejected constructor must not consume the caller's stream.
     source.release();
+    throw error;
+  }
+}
+
+// Writes are acknowledged only after the Web sink settles them. A corked
+// batch can be submitted together because the writer preserves chunk order.
+function writePort(stream: WritableStream<unknown>) {
+  const writer = stream.getWriter();
+  let closed = false;
+  function complete(node: Writable, work: Promise<void>, done: Complete) {
+    void work.then(() => done(), error => done(asError(error))).catch(error => {
+      process.nextTick(() => node.destroy(asError(error)));
+    });
+  }
+  return {
+    write(this: Writable, chunk: unknown, _encoding: BufferEncoding, done: Complete) {
+      complete(this, writer.write(chunk), done);
+    },
+    writev(this: Writable, chunks: readonly {chunk: unknown}[], done: Complete) {
+      const writes = chunks.map(({chunk}) => writer.write(chunk));
+      const batch = Promise.allSettled(writes).then(results => {
+        for (const result of results) {
+          if (result.status === "rejected") throw asError(result.reason);
+        }
+      });
+      complete(this, batch, done);
+    },
+    final(this: Writable, done: Complete) {
+      if (closed) return done();
+      complete(this, writer.close(), done);
+    },
+    observe(node: Writable) {
+      void writer.closed.then(() => {
+        closed = true;
+        if (!node.writableEnded && !node.destroyed) {
+          node.destroy(Object.assign(new Error("Premature close"), {code: "ERR_STREAM_PREMATURE_CLOSE"}));
+        }
+      }, error => {
+        closed = true;
+        node.destroy(asError(error));
+      });
+    },
+    shutdown(error: Error | null, work: Promise<void>[], abort: boolean) {
+      if (!closed) work.push(abort ? writer.abort(error) : writer.close());
+    },
+    release() { writer.releaseLock(); },
+  };
+}
+
+export function fromWritable(stream: WritableStream<unknown>, options: WritableOptions = {}): Writable {
+  if (!(stream instanceof WritableStream)) invalidStreamArgument("writableStream", stream, "an instance of WritableStream");
+  checkObject(options, "options");
+  const {highWaterMark, decodeStrings = true, objectMode = false, signal} = options;
+  checkMode(objectMode, "options.objectMode");
+  checkMode(decodeStrings, "options.decodeStrings");
+
+  const sink = writePort(stream);
+  try {
+    const node = new Writable({
+      highWaterMark, decodeStrings, objectMode, signal,
+      write: sink.write, writev: sink.writev, final: sink.final,
+      destroy(error, done) {
+        const work: Promise<void>[] = [];
+        sink.shutdown(error, work, error !== null);
+        finishDestroy(work, error, done);
+      },
+    });
+    sink.observe(node);
+    return node;
+  } catch (error) {
+    sink.release();
     throw error;
   }
 }

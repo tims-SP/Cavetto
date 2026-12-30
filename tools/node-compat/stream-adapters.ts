@@ -4,8 +4,7 @@ import {abortError, toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
-import {fromReadable} from "./stream-from-web.ts";
-import type {WritableOptions} from "node:stream";
+import {fromReadable, fromWritable} from "./stream-from-web.ts";
 
 function asError(reason: unknown) {
   return reason instanceof Error ? reason : new Error(String(reason));
@@ -84,26 +83,6 @@ function toWritable(stream: Writable) {
       stream.destroy(asError(reason));
     },
   }, strategy);
-}
-
-function fromWritable(stream: WritableStream, options?: WritableOptions) {
-  const writer = stream.getWriter();
-  return new Writable({
-    ...options,
-    write(chunk, _encoding, callback) {
-      void writer.write(chunk).then(() => callback(), error => callback(asError(error)));
-    },
-    final(callback) {
-      void writer.close().then(() => callback(), error => callback(asError(error)));
-    },
-    destroy(error, callback) {
-      const complete = (reason: Error | null) => {
-        writer.releaseLock();
-        callback(reason);
-      };
-      void writer.abort(error).then(() => complete(error), reason => complete(asError(reason)));
-    },
-  });
 }
 
 // Node reserves common event keys when creating each stream. Keep numeric
