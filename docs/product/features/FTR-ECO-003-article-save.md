@@ -85,6 +85,18 @@ A verified save requires a byte-for-byte read-back. A conflict keeps the existin
 
 Run `tools/e2e/run-web-remote-article.py --site site --out evidence` with an opted-in build for isolated loopback checks. The test uses synthetic feed data and a temporary in-memory collection.
 
+## WebDAV request plans in Files
+
+The [Files provider](../../../apps/foundation/file-manager.tsx) answers `files_webdav_protocol` with `{"version":1}`. The `value` for `files_webdav` must contain exactly `sha256` (64 lowercase hexadecimal digits), `bytes` (an integer from 1 through 262144) and `purpose`. An invalid request returns `null`. A host must obtain and check the plans for an upload and its read-back before it starts the transfer. The [shared policy](../../../apps/foundation/files-webdav.ts) derives the single leaf name `article-<first 16 digest digits>.txt` and a 30,000 ms deadline per request.
+
+| Purpose | Request | Required evidence |
+| --- | --- | --- |
+| `create` | PUT with `If-None-Match: *` and `Content-Type: text/plain;charset=UTF-8` | 201 permits read-back. 409 and 412 indicate a conflict. |
+| `readback` | GET of the created file | 200 and an exact byte-for-byte match permit a saved receipt. |
+| `verify` | GET with fresh approval | 200, matching length and matching SHA-256 permit a recovered receipt. |
+
+A plan grants no access. The trusted host owns the destination and permission lifetime and validates each operation before issuing it. An interrupted upload with an uncertain result must never trigger an automatic PUT. The [Web packager](../../../tools/package_web.py) includes this same policy in the [browser adapter](../../../platforms/web/site/article-webdav.js) before computing the offline manifest. The [tab-specific grant](../../../platforms/web/site/files-webdav.js) remains separate from saved journal data.
+
 ## Platform storage and animation
 
 Native Hosts export under the app's private library. Browser Hosts use origin-private files (OPFS) and Web Locks where both are present. On browsers without these APIs the local library uses an IndexedDB object store with unique file keys, transactional inserts and independent read-back. Files labels the backend. An IndexedDB entry is a library object, not an OS-visible download. State belongs to the current browser origin and profile. Quota, private browsing and site-data removal can limit retention. Do not silently fall back to volatile storage after a write error.
