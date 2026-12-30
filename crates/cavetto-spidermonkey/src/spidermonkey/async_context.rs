@@ -556,9 +556,48 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
             }
         }
         a.record(&cx)?;
-        // SAFETY: Only check whether the live engine queue is empty. No GC
-        // or retained pointer is possible in this query.
-        while unsafe { js::HasRegularMicroTasks(cx.raw_cx_no_gc()) } {
+        // Snapshot the cleanup batch once, after the initial microtasks.
+        // Each registry job gets its own microtask checkpoint, including
+        // the last one. A GC during a callback cannot extend this batch.
+        let mut cleanups_left = None;
+        loop {
+            // SAFETY: Only check whether the live engine queue is empty.
+            // No GC or retained pointer is possible in this query.
+            if !unsafe { js::HasRegularMicroTasks(cx.raw_cx_no_gc()) } {
+                let left = cleanups_left.get_or_insert_with(|| a.cleanup.borrow().len());
+                if *left == 0 {
+                    break;
+                }
+                *left -= 1;
+                let (f, g) = a
+                    .cleanup
+                    .borrow_mut()
+                    .pop_front()
+                    .ok_or("cleanup queue underflow")?;
+                rooted!(&in(&mut cx) let function=f.get());
+                rooted!(&in(&mut cx) let global=g.get());
+                if global.get().is_null() {
+                    return Err("cleanup realm unavailable".into());
+                }
+                let mut realm = AutoRealm::new_from_handle(&mut cx, global.handle());
+                let (global, cx) = realm.global_and_reborrow();
+                rooted!(&in(cx) let mut result=mozjs::jsval::UndefinedValue());
+                let args = js::HandleValueArray {
+                    length_: 0,
+                    elements_: ptr::null(),
+                };
+                // SAFETY: The registry supplied a function and global, both
+                // rooted on the owner stack in that realm. A zero-length array
+                // has no elements to access. The result slot is rooted too.
+                if !unsafe {
+                    api::JS_CallFunction(cx, global, function.handle(), &args, result.handle_mut())
+                } {
+                    return Err(exception(cx));
+                }
+                a.record(cx)?;
+                a.current.replace(a.empty.borrow().clone());
+                continue;
+            }
             #[cfg(not(target_os = "wasi"))]
             if state
                 .interrupt
@@ -614,38 +653,6 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
             // SAFETY: The current realm is the job's execution global, the
             // job is rooted and no RefCell borrow crosses the JS call.
             if !unsafe { api::RunJSMicroTask(cx, job.handle()) } {
-                return Err(exception(cx));
-            }
-            a.record(cx)?;
-            a.current.replace(a.empty.borrow().clone());
-        }
-        // FinalizationRegistry callbacks are separate cleanup jobs. The
-        // engine does not run them automatically in an embedding.
-        let count = a.cleanup.borrow().len();
-        for _ in 0..count {
-            let (f, g) = a
-                .cleanup
-                .borrow_mut()
-                .pop_front()
-                .ok_or("cleanup queue underflow")?;
-            rooted!(&in(&mut cx) let function=f.get());
-            rooted!(&in(&mut cx) let global=g.get());
-            if global.get().is_null() {
-                return Err("cleanup realm unavailable".into());
-            }
-            let mut realm = AutoRealm::new_from_handle(&mut cx, global.handle());
-            let (global, cx) = realm.global_and_reborrow();
-            rooted!(&in(cx) let mut result=mozjs::jsval::UndefinedValue());
-            let args = js::HandleValueArray {
-                length_: 0,
-                elements_: ptr::null(),
-            };
-            // SAFETY: The registry supplied a function and global, both
-            // rooted on the owner stack in that realm. A zero-length array
-            // has no elements to access. The result slot is rooted too.
-            if !unsafe {
-                api::JS_CallFunction(cx, global, function.handle(), &args, result.handle_mut())
-            } {
                 return Err(exception(cx));
             }
             a.record(cx)?;
