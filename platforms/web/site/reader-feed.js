@@ -91,8 +91,10 @@ export function siteFeed(lifetime, confirm, track) {
       setting instanceof HTMLMetaElement && setting.content === "/feed.xml";
   }
   if (!current()) return null;
-  const watch = new MutationObserver(() => {
-    if (!current()) retirement.abort();
+  const watch = new MutationObserver(changes => {
+    // Removal and reinsertion in a single turn still retire this setting.
+    if (!current() || changes.some(change => change.target === setting ||
+        Array.from(change.removedNodes).some(node => node.contains(setting)))) retirement.abort();
   });
   watch.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:["name", "content"]});
   active.addEventListener("abort", () => watch.disconnect(), {once:true});

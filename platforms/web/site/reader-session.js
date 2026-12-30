@@ -151,7 +151,12 @@ export function registerSiteFeed(site, host) {
     if (!op?.outcome) return false;
     const outcome = op.outcome;
     if (!current(op)) {
-      if (!live()) retire();
+      // A hidden page can cancel between a failed preflight and this turn.
+      // Do not keep the stale grant just because the cancellation won.
+      if (op.reconcile && !host.signal.aborted) {
+        retire();
+        await host.reload();
+      } else if (!live()) retire();
       else {
         if (op.requestId) result = {requestId:op.requestId, result:"cancelled"};
         else declined = true;
