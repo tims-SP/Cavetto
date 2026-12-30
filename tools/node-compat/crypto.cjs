@@ -468,7 +468,12 @@ function cipher(op,a,k,v){
  try{return keyOp(info.id,op,name.toLowerCase()+'.'+op,aesAead?[tagLength/8]:name==='AES-CTR'?[a.length]:[],bytes(v),undefined,bytes(name==='AES-CTR'?a.counter:a.iv),(chacha||aesAead)&&a.additionalData!==undefined?bytes(a.additionalData):undefined).then(ab,e=>{throw dom('OperationError',e.message)})}
  catch(e){throw dom('OperationError',e.message)}
 }
-const webcrypto={subtle,CryptoKey,getRandomValues(v){if(!ArrayBuffer.isView(v)||v instanceof DataView||v instanceof Float32Array||v instanceof Float64Array||v.byteLength>65536)throw dom('QuotaExceededError','Integer TypedArray up to 65536 bytes required');return randomFillSync(v)},randomUUID};
+const webcrypto={subtle,CryptoKey,getRandomValues(v){
+ const name=isView(v)?typedName(v):undefined;
+ if(name===undefined||name==='Float16Array'||name==='Float32Array'||name==='Float64Array')throw dom('TypeMismatchError','The data argument must be an integer-type TypedArray');
+ if(typedLength(v)>65536)throw dom('QuotaExceededError','The requested length exceeds 65,536 bytes');
+ return randomFillSync(v)
+},randomUUID};
 const ciphers=require("./crypto-cipher.cjs")({sync,bytes,buffer,invalid,error,secretInfo:k=>secrets.get(k)});
 const {macFactory,getMacs}=require("./crypto-mac.ts");
 const createMac=macFactory({sync,bytes,secret:key=>secrets.get(key),digest:normalized});
