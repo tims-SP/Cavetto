@@ -114,6 +114,13 @@ impl PrivateSnapshot {
         Ok(current)
     }
 
+    pub(crate) fn check_at(&self, path: &Path) -> io::Result<()> {
+        if self.path != path {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.check()
+    }
+
     pub(crate) fn check(&self) -> io::Result<()> {
         let mut current = Vec::new();
         self.open_current()?

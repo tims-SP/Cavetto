@@ -15,16 +15,23 @@ struct Preview {
 #[derive(Default)]
 pub(super) struct Opml {
     catalog: Directory,
-    saved: Option<Vec<u8>>,
+    saved: Option<storage::PrivateSnapshot>,
     preview: Option<Preview>,
     unavailable: bool,
     status: String,
     selection: u64,
 }
 impl Opml {
+    fn check_saved(&self, path: &Path) -> std::io::Result<()> {
+        match &self.saved {
+            Some(saved) => saved.check_at(path),
+            None if storage::read_index(path, LIMIT)?.is_none() => Ok(()),
+            None => Err(std::io::ErrorKind::AlreadyExists.into()),
+        }
+    }
+
     pub(super) fn current(&self, dir: &Path) -> bool {
-        !self.unavailable && storage::read_index(&dir.join(FILE), LIMIT)
-            .is_ok_and(|bytes| bytes == self.saved)
+        !self.unavailable && self.check_saved(&dir.join(FILE)).is_ok()
     }
 
     pub(super) fn addresses(&mut self, dir: &Path) -> Option<Vec<String>> {
@@ -39,17 +46,17 @@ impl Opml {
 
     pub(super) fn restore(&mut self, dir: &Path) {
         self.preview = None;
-        let restored = storage::read_index(&dir.join(FILE), LIMIT)
+        let restored = storage::PrivateSnapshot::read(&dir.join(FILE), LIMIT)
             .map_err(|_| ())
-            .and_then(|bytes| {
-                let catalog = bytes
+            .and_then(|saved| {
+                let catalog = saved
                     .as_ref()
-                    .map(|bytes| serde_json::from_slice::<Directory>(bytes))
+                    .map(|snapshot| serde_json::from_slice::<Directory>(snapshot.bytes()))
                     .transpose()
                     .map_err(|_| ())?
                     .unwrap_or_default();
                 catalog.cache().map_err(|_| ())?;
-                Ok((bytes, catalog))
+                Ok((saved, catalog))
             });
         match restored {
             Ok((saved, catalog)) => {
@@ -107,44 +114,63 @@ impl Opml {
         {
             return Err("Subscriptions do not match the selected file. Preview it again.".into());
         }
-        let current = storage::read_index(&dir.join(FILE), LIMIT).map_err(|_| {
-            self.unavailable = true;
-            STORAGE
-        })?;
-        if current != self.saved {
-            self.unavailable = true;
-            self.preview = None;
-            return Err("Subscriptions changed. Reopen Cavetto before importing.".into());
+        self.persist(dir, catalog, || true)?;
+        self.status =
+            "Subscriptions saved. No feeds were fetched. The current article is unchanged.".into();
+        Ok(())
+    }
+
+    fn persist(
+        &mut self,
+        dir: &Path,
+        catalog: Directory,
+        live: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        if self.unavailable || !live() {
+            return Err(STORAGE.into());
         }
         let bytes = serde_json::to_vec(&catalog).map_err(|_| STORAGE)?;
         if bytes.len() as u64 > LIMIT {
             return Err(STORAGE.into());
         }
         let path = dir.join(FILE);
-        storage::write_private_checked(&path, &bytes, || {
-            if storage::read_index(&path, LIMIT)? != self.saved {
-                return Err(std::io::ErrorKind::InvalidData.into());
-            }
-            Ok(())
-        }).map_err(|_| {
+        let committed = (|| -> std::io::Result<storage::PrivateSnapshot> {
+            #[cfg(target_os = "linux")]
+            let directory = storage::lock_private_directory(dir, true)?;
+            self.check_saved(&path)?;
+            let file = storage::write_private_checked_file(&path, &bytes, || {
+                #[cfg(target_os = "linux")]
+                storage::verify_private_directory(dir, &directory)?;
+                self.check_saved(&path)?;
+                if !live() {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                Ok(())
+            })?;
+            let saved = storage::PrivateSnapshot::published(&path, file, bytes)?;
+            #[cfg(target_os = "linux")]
+            storage::verify_private_directory(dir, &directory)?;
+            Ok(saved)
+        })();
+        let saved = committed.map_err(|error| {
             self.unavailable = true;
-            STORAGE
+            self.preview = None;
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                "Subscriptions changed. Reopen Cavetto and review the directory."
+            } else {
+                "Could not save subscriptions. Reopen the directory before retrying."
+            }
         })?;
-        self.saved = Some(bytes);
+        self.saved = Some(saved);
         self.catalog = catalog;
         self.preview = None;
-        self.status =
-            "Subscriptions saved. No feeds were fetched; the current article is unchanged.".into();
         Ok(())
     }
     pub(super) fn export(&mut self, dir: &Path, core: &Core, name: &str) -> Result<(), String> {
         if self.unavailable {
             return Err("Subscriptions are unavailable.".into());
         }
-        if storage::read_index(&dir.join(FILE), LIMIT)
-            .map_err(|_| "Could not check saved subscriptions")?
-            != self.saved
-        {
+        if self.check_saved(&dir.join(FILE)).is_err() {
             self.unavailable = true;
             return Err("Subscriptions changed. Preview again to recheck the directory.".into());
         }
