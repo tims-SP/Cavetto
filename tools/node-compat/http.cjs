@@ -527,6 +527,7 @@ class ClientRequest extends OutgoingMessage {
   cb(pending?null:e);
   if(!pending)process.nextTick(()=>this.#emitClose());
  }
+ #applicationDuplex;
  async #open(){
    const requestScope=context.snapshot();
    if(this.destroyed)return;
@@ -626,6 +627,7 @@ class ClientRequest extends OutgoingMessage {
      return;
    }
    this.socket=socket;
+   if(assignedConnection&&!pooled&&!proxy&&!snapshot&&!(socket instanceof net.Socket)&&socket instanceof require('stream').Duplex)this.#applicationDuplex=socket;
    // The native bridge restores the socket scope for reads, writes and
    // close events. A newly assigned request can belong to another ALS run.
    if(pooled&&socket instanceof net.Socket)socket._scope=requestScope;
@@ -713,7 +715,8 @@ class ClientRequest extends OutgoingMessage {
      }
    }
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
-   let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
+   let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false,upgrading=false;
+   let requestWritten=false,settleUpgrade;
    const responseTimeout=()=>{if(socket._httpMessage===this)res.emit('timeout')};
    const fail=e=>{
      if(socket._httpMessage!==this||this.#errorEmitted)return;
@@ -731,8 +734,21 @@ class ClientRequest extends OutgoingMessage {
    };
    parser[HTTPParser.kOnHeadersComplete]=info=>{
       if(done)throw error('HPE_INVALID_CONSTANT','unexpected response after completion');
-      if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
-      if(info.statusCode>=100&&info.statusCode<200){
+      if(info.upgrade||info.statusCode===101){
+        // Only application-supplied Duplex transports can leave this parser.
+        // A substring match by the provider is not a Connection token.
+        let connectionUpgrade=false,protocol=false;
+        for(let i=0;i<info.headers.length;i+=2){
+          const k=info.headers[i].toLowerCase(),v=info.headers[i+1];
+          if(k==='connection'&&/(?:^|,)[ \t]*upgrade[ \t]*(?:,|$)/i.test(v))connectionUpgrade=true;
+          if(k==='upgrade'&&v.trim())protocol=true;
+        }
+        if(!requestWritten||!info.upgrade||info.statusCode!==101||!connectionUpgrade||!protocol||
+           method==='CONNECT'||this.#applicationDuplex!==socket)
+          throw error('ENOTSUP','protocol upgrade not installed');
+        upgrading=true;
+      }
+      if(!upgrading&&info.statusCode>=100&&info.statusCode<200){
         interim=true;
         this.#fetchTiming?.interim(parser.offset < parser.end);
         if(info.statusCode===100)this.emit('continue');
@@ -754,6 +770,10 @@ class ClientRequest extends OutgoingMessage {
       this.#responded=true;
       this.#earlyResponse=this.#chunked?!this.#tailSent:this.#sentBytes!==(this.#expectLength===undefined?this.length:Number(this.#expectLength));
       res.req=this;
+      if(upgrading){
+        res.upgrade=true;
+        return 2;
+      }
       socket.on('timeout',responseTimeout);
       this.#fetchTiming?.headersReceived(info.statusCode);
       const release=()=>{
@@ -798,6 +818,7 @@ class ClientRequest extends OutgoingMessage {
    parser[HTTPParser.kOnBody]=(chunk,offset,length)=>{if(!res||done)return;bodyBytes+=length;if(bodyBytes>MAX_BODY)throw error('EFBIG','response body limit');if(!res.push(chunk.subarray(offset,offset+length)))socket.pause()};
    parser[HTTPParser.kOnMessageComplete]=()=>{
      if(interim){interim=false;return}
+     if(upgrading)return;
      if(done||!res)return;
      done=true;
      res.complete=true;
@@ -810,7 +831,30 @@ class ClientRequest extends OutgoingMessage {
        if(!res&&!done&&chunk.length)this.#fetchTiming?.receiveHeaders();
        const r=parser.execute(chunk);
        if(r instanceof Error)throw r;
-     }catch(e){if(done)socket.destroy();else fail(e)}
+       if(!upgrading||this.destroyed||socket._httpMessage!==this)return;
+       const head=chunk.subarray(r);
+       settleUpgrade?.();
+       settleUpgrade=undefined;
+       done=true;
+       res.complete=true;
+       if(!this.listenerCount('upgrade')){
+         socket.destroy();
+         return;
+       }
+       cleanup();
+       this.#socketClosePending=false;
+       this.#applicationDuplex=undefined;
+       this.upgradeOrConnect=true;
+       socket._httpMessage=null;
+       socket.readableFlowing=null;
+       try{
+         socket.emit('agentRemove');
+         this.emit('upgrade',res,socket,head);
+       }finally{
+         this.destroyed=true;
+         this.#emitClose();
+       }
+     }catch(e){if(upgrading&&socket._httpMessage!==this)throw e;if(done)socket.destroy();else fail(e)}
    };
    const onEnd=()=>{
      if(!parser||socket._httpMessage!==this)return;
@@ -891,6 +935,10 @@ class ClientRequest extends OutgoingMessage {
      this.#fetchTiming?.sent();
      this.headersSent=true;
      try{
+       // A Duplex may reply synchronously inside its first write. Before
+       // this point the ready promise still belongs to the connect path.
+       settleUpgrade=resolve;
+       requestWritten=true;
        if(this.#framed){
          const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');
          const tail=Buffer.from('\r\n'+this.#tail(),'latin1');
