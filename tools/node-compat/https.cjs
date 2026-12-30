@@ -30,8 +30,9 @@ const Agent=require('./crypto-options.ts').callable(class Agent extends http.Age
   return o[isolated]?name+':check:'+o[isolated]:name;
  }
  _free(socket,options){
-  if(options[isolated])return socket.destroy();
-  return super._free(socket,options);
+  // A queued check owns its replacement connection, but that connection
+  // may never enter the idle pool after its single request.
+  return super._free(socket,options,!options[isolated]);
  }
  createConnection(options,cb){
   const target={...options,host:options._resolvedHost||options.host};

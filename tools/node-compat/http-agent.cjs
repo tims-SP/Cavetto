@@ -261,7 +261,7 @@ class Agent extends EventEmitter {
       done(err);
     }
   }
-  _free(socket,options){
+  _free(socket,options,allowIdle=true){
     const name=this.getName(options);
     // Default roots or mutable credential buffers may have changed since
     // dispatch. Retire the socket under its original bookkeeping key.
@@ -277,7 +277,7 @@ class Agent extends EventEmitter {
       waiting.onSocket(socket);
       return;
     }
-    if(!this.keepAlive||(this.totalSocketCount>=this.maxTotalSockets&&this.#readyKey()!==undefined)||
+    if(!allowIdle||!this.keepAlive||(this.totalSocketCount>=this.maxTotalSockets&&this.#readyKey()!==undefined)||
        (this.sockets[name]?.length||0)+(this.freeSockets[name]?.length||0)+1>this.maxSockets||
        (this.freeSockets[name]?.length||0)>=this.maxFreeSockets||
        this.totalSocketCount>this.maxTotalSockets||!this.keepSocketAlive(socket))return socket.destroy();
