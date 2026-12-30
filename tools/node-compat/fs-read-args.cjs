@@ -3,7 +3,9 @@
 // validation independent of the application-only task and descriptor tables.
 const {Buffer}=require('buffer');
 const {validateOffsetLengthRead}=require('./fs-range.cjs');
-const {MAX,fail,rangeError,view}=require('./fs-write-args.cjs');
+const {MAX,fail,rangeError}=require('./fs-write-args.cjs');
+const {typedBytes,dataBytes}=require('./byte-view.ts');
+const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag).get;
 
 function readPosition(value){
  if(value==null||value===-1||value===-1n)return null;
@@ -14,10 +16,15 @@ function readPosition(value){
  return Number(value);
 }
 function readArgs(buffer,offset,length,position){
- if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){const o=buffer;buffer=o.buffer===undefined?Buffer.alloc(16384):o.buffer===null?o:o.buffer;offset=o.offset;length=o.length;position=o.position}
- else if(offset&&typeof offset==='object'){const o=offset;offset=o.offset;length=o.length;position=o.position}
+ if(buffer&&typeof buffer==='object'&&!ArrayBuffer.isView(buffer)){
+  ({buffer=Buffer.alloc(16384),offset,length,position}=buffer);
+ }else if(offset&&typeof offset==='object'){
+  ({offset,length,position}=offset);
+ }
  if(!ArrayBuffer.isView(buffer))throw fail('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(buffer));
- const bytes=view(buffer);
+ // Keep the original object for the result, but bound the destination
+ // by its internal byte range even if a subclass shadows the public getters.
+ const bytes=typedArrayTag.call(buffer)===undefined?dataBytes(buffer):typedBytes(buffer);
  offset??=0;
  if(typeof offset!=='number')throw fail('The "offset" argument must be of type number. Received '+require('./argument-errors.ts').received(offset));
  if(!Number.isInteger(offset))throw rangeError('offset','It must be an integer.',offset);
