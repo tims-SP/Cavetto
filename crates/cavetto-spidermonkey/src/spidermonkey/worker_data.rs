@@ -134,6 +134,7 @@ pub(crate) enum Outgoing {
 }
 
 pub(crate) struct Init {
+    pub timer_origin: Option<std::time::Instant>,
     #[cfg(feature = "node-compat")]
     pub stack_size: Option<usize>,
     #[cfg(target_os = "linux")]
@@ -148,6 +149,7 @@ pub(crate) struct Init {
 }
 
 pub(super) struct Child {
+    pub(super) timer_origin: Option<std::time::Instant>,
     #[cfg(target_os = "linux")]
     wait: Arc<crate::node_io::CommandWait>,
     #[cfg(target_os = "linux")]
@@ -167,6 +169,7 @@ impl Child {
         let mut table = CryptoTable::new(metrics.clone());
         let descriptors = table.adopt_worker_keys(init.keys)?;
         Ok(Self {
+            timer_origin: init.timer_origin,
             #[cfg(target_os = "linux")]
             entry: init.entry,
             #[cfg(target_os = "linux")]
@@ -181,6 +184,21 @@ impl Child {
             wake: init.wake,
         })
     }
+}
+
+pub(super) unsafe extern "C" fn clock(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
+    fn read(state: &State, _: &mut JSContext, args: &CallArgs) -> Result<(), String> {
+        let start = state
+            .child
+            .as_ref()
+            .and_then(|child| child.timer_origin)
+            .ok_or("worker timer clock unavailable")?;
+        args.rval()
+            .set(mozjs::jsval::DoubleValue(start.elapsed().as_secs_f64() * 1000.0));
+        Ok(())
+    }
+    // SAFETY: JSAPI supplies a live native frame on the worker's owner thread.
+    unsafe { callback(cx, argc, vp, read) }
 }
 
 pub(super) unsafe extern "C" fn control(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {

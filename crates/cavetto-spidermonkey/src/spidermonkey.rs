@@ -791,12 +791,13 @@ pub(super) fn run(
         node.borrow_mut().finish_bootstrap();
     }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
-    if state.child.is_some() {
+    if let Some(child) = &state.child {
         // SAFETY: Only the child JS owner may block. The parent stays live
         // and the normal per-turn watchdog interrupts outstanding waits.
         unsafe { api::JS_SetFutexCanWait(cx) };
         for (name, f, n) in [
             (c"__cavettoThreadControl", worker_data::control as unsafe extern "C" fn(*mut RawJSContext, u32, *mut Value) -> bool, 2),
+            (c"__cavettoThreadClock", worker_data::clock, 0),
             (c"__cavettoNodeTask", node_task, 2),
             (c"__cavettoNodeCrypto", node_crypto, 5),
             (c"__cavettoNodeExit", node_exit, 1),
@@ -805,6 +806,10 @@ pub(super) fn run(
             (c"__cavettoCallSites", call_sites::capture, 1),
             (c"structuredClone", structured_clone, 1),
         ] {
+            // Internal loader workers retain their synchronous protocol.
+            if name == c"__cavettoThreadClock" && child.timer_origin.is_none() {
+                continue;
+            }
             // SAFETY: Global and context are live on this worker's owner thread.
             if unsafe { api::JS_DefineFunction(cx, global, name.as_ptr(), Some(f), n, 0) }.is_null() {
                 return Err(exception(cx));

@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 // Preserve ordering with normal messages without interpreting user data as
@@ -221,7 +221,9 @@ impl Threads {
                 let wake = self.wake.clone();
                 let (tx, incoming) = mpsc::sync_channel(16);
                 let (outgoing, rx) = mpsc::sync_channel(128);
+                let loader = path == "cavetto:module-hooks";
                 let init = Init {
+                    timer_origin: (cfg!(target_os = "linux") && !loader).then(Instant::now),
                     #[cfg(feature = "node-compat")]
                     stack_size,
                     #[cfg(target_os = "linux")]
@@ -261,7 +263,7 @@ impl Threads {
                 self.children.insert(
                     id,
                     Child {
-                        loader: path == "cavetto:module-hooks",
+                        loader,
                         deferred: VecDeque::new(),
                         reference: TaskReference::new(&self.metrics),
                         tx: Some(tx),
