@@ -101,3 +101,44 @@ impl Index {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Index;
+    use crate::storage;
+    use std::io;
+
+    #[test]
+    fn removal_is_bound_to_the_open_file_and_current_approval() -> io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let a = "00000000-0000-4000-8000-000000000001";
+        let b = "00000000-0000-4000-8000-000000000002";
+        let data = b"same bytes";
+        for id in [b, a] {
+            let image = Index::image(root, id, true)?;
+            assert!(image.bytes().is_none());
+            image.commit(data.to_vec(), || true)?;
+        }
+        assert_eq!(Index::list_images(root)?, [a, b]);
+        let opened = Index::image(root, a, false)?.displayed()?;
+        let sibling = Index::image(root, b, true)?;
+        assert!(sibling.remove_image(&opened, || true).is_err());
+        drop(sibling);
+
+        let current = Index::image(root, a, true)?;
+        assert!(current.remove_image(&opened, || false).is_err());
+        drop(current);
+        storage::write_private(&root.join(format!("board-image-{a}.png")), data)?;
+        let replacement = Index::image(root, a, true)?;
+        assert!(replacement.remove_image(&opened, || true).is_err());
+        drop(replacement);
+        assert_eq!(Index::list_images(root)?, [a, b]);
+
+        let fresh = Index::image(root, a, false)?.displayed()?;
+        Index::image(root, a, true)?.remove_image(&fresh, || true)?;
+        assert_eq!(Index::list_images(root)?, [b]);
+        assert_eq!(Index::image(root, b, false)?.bytes(), Some(data.as_slice()));
+        Ok(())
+    }
+}
