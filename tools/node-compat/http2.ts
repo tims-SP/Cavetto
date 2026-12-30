@@ -47,13 +47,14 @@ class ClientStream extends Duplex {
   #writes: {chunk:Buffer|string,encoding:string}[] = [];
   #size = 0;
   #aborted=false;
+  readonly #publishClose:()=>void;
   #trailers: ((pairs:Pair[])=>void)|undefined;
   deferred=false;
   rstCode=0;
   constructor(readonly session:ClientSession,readonly headers:SentFields,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) {
     super({decodeStrings:false});
     this.id=id;
-    trackStream(this,"client");
+    this.#publishClose=trackStream(this,"client",()=>resetCodes.has(this));
   }
   priority() { priority(); }
   get sentHeaders() { return this.pushed ? undefined : this.headers; }
@@ -70,10 +71,11 @@ class ClientStream extends Duplex {
     if(callback) this.once("close",callback);
     resetCodes.set(this,code);
     this.rstCode=code;
-    if(!this.writableEnded) {
+    clearIdleTimeout(this);
+    if(!this.destroyed && !this.writableEnded) {
       this.#aborted=true;
       this.emit("aborted");
-      this.end();
+      if(!this.destroyed) this.end();
     }
     if(code===constants.NGHTTP2_NO_ERROR || code===constants.NGHTTP2_CANCEL) {
       this.destroy();
@@ -82,6 +84,7 @@ class ClientStream extends Duplex {
       this.destroy(Object.assign(new Error("Stream closed with error code "+(name ? "NGHTTP2_"+name : code)),
         {code:"ERR_HTTP2_STREAM_ERROR"}));
     }
+    this.#publishClose();
   }
   override _destroy(err:Error|null,done:(error:Error|null)=>void) {
     clearIdleTimeout(this);
