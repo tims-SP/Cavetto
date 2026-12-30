@@ -11,20 +11,27 @@ export type Pair = [string,string,boolean];
 // sentHeaders keeps caller spelling and groups repeated raw names. Only
 // the wire representation is lowercased. Keep symbol keys out of JSON.
 export function snapshot(input:Input):Fields {
+  return collectFields(input);
+}
+
+function collectFields(input:Input,values?:Fields):Fields {
   const fields:Fields=Object.create(null);
   if(!Array.isArray(input)) return Object.assign(fields,input);
   const order:string[]=[];
   for(let i=0;i+1<input.length;i+=2) {
     const key=input[i], value=input[i+1]!;
     if(typeof key!=="string") throw Object.assign(TypeError("Expected a header name"),{code:"ERR_INVALID_ARG_TYPE"});
-    order.push(key.toLowerCase());
+    const lower=key.toLowerCase();
+    order.push(lower);
+    if(values && lower.startsWith(":")) values[lower]=value;
     const before=fields[key];
     if(before===undefined) fields[key]=value;
     else if(Array.isArray(before)) before.push(String(value));
     else fields[key]=[String(before),String(value)];
   }
   sequence.set(fields,order);
-  if(input[sensitiveHeaders]) fields[sensitiveHeaders]=input[sensitiveHeaders];
+  const sensitive=input[sensitiveHeaders];
+  if(sensitive) fields[sensitiveHeaders]=sensitive;
   return fields;
 }
 
@@ -69,12 +76,26 @@ export function rawFields(raw:string[],order?:string[]) {
 }
 
 export function requestFields(input:Input,origin:URL) {
-  const fields=snapshot(input);
-  fields[":method"] ??= "GET";
-  if(fields[":method"]!=="CONNECT") {
-    if(fields.host===undefined) fields[":authority"] ??= authority(origin);
-    fields[":scheme"] ??= origin.protocol.slice(0,-1);
-    fields[":path"] ??= "/";
+  const raw:Fields|undefined=Array.isArray(input) ? Object.create(null) : undefined;
+  const fields=collectFields(input,raw);
+  const values=raw ?? fields;
+  if(values[":method"]===undefined) fields[":method"]="GET";
+  if(values[":method"]!=="CONNECT" || values[":protocol"]!==undefined) {
+    if(values[":authority"]===undefined && (raw ? (input as {host?:unknown}).host : fields.host)===undefined) {
+      fields[":authority"]=authority(origin);
+    }
+    if(values[":scheme"]===undefined) fields[":scheme"]=origin.protocol.slice(0,-1);
+    if(values[":path"]===undefined) fields[":path"]="/";
+  } else {
+    if(values[":authority"]===undefined) {
+      throw Object.assign(TypeError("The :authority header is required for CONNECT requests"),{code:"ERR_HTTP2_CONNECT_AUTHORITY"});
+    }
+    if(values[":scheme"]!==undefined) {
+      throw Object.assign(TypeError("The :scheme header is forbidden for CONNECT requests"),{code:"ERR_HTTP2_CONNECT_SCHEME"});
+    }
+    if(values[":path"]!==undefined) {
+      throw Object.assign(TypeError("The :path header is forbidden for CONNECT requests"),{code:"ERR_HTTP2_CONNECT_PATH"});
+    }
   }
   return fields;
 }
@@ -93,7 +114,7 @@ export function receivedFields(fields:Fields, sensitive:string[]=[]) {
 }
 
 const single=new Set([
-  ":authority",":method",":path",":scheme",":status","access-control-allow-credentials",
+  ":authority",":method",":path",":scheme",":status",":protocol","access-control-allow-credentials",
   "access-control-max-age","access-control-request-method","age","authorization",
   "content-encoding","content-language","content-length","content-location",
   "content-md5","content-range","content-type","date","dnt","etag","expires",
