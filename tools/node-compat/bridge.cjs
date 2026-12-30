@@ -117,10 +117,7 @@ function* dispatchBatch(standalone){
  if(kind==='http_done'){
   const res=responses.get(id);responses.delete(id);
   if(res)res._complete(value);
-  else{
-   const socket=sockets.get(id);
-   if(socket?._rejected&&!socket._upgraded&&!socket.destroyed)socket.destroy();
-  }
+  else sockets.get(id)?._httpDone?.();
   continue
  }
  if(kind==='listener_closed'){const server=servers.get(id);servers.delete(id);server?._closed();continue}

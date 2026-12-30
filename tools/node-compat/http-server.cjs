@@ -139,6 +139,13 @@ module.exports=function install(http){
     else throw fail('EINVAL','unsupported upgrade response')
    }catch(e){if(!this._upgraded)b.rpc('http_abort',this._id);cb(e)}
   }
+  _httpDone(){
+   if(this._upgraded||this.destroyed)return;
+   // A refused, expired or abandoned request has no native socket to close.
+   if(b.sockets.get(this._id)===this)b.sockets.delete(this._id);
+   this._id=null;
+   this.destroy();
+  }
   _final(cb){if(this._rejected&&!this._upgraded)return cb();super._final(cb)}
   _destroy(e,cb){
    if(!this._upgraded&&this._id!==null){
