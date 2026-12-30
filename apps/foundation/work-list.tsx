@@ -104,15 +104,19 @@ export function WorkList<T>(props: ListProps<T>) {
   function bindPick(index: number, key: string) {
     let mounted = true;
     onCleanup(() => { mounted = false; });
-    return () => {
-      // An earlier input in the batch can retire this button or filter its row out.
-      flush();
-      if (!mounted || props.beforePick?.() === false) return;
-      const item = props.items[index];
-      if (item === undefined || !rows().includes(index) || pickKey(index) !== key) return;
-      setPage(undefined);
-      props.onPick(item, index);
-    };
+    return createMemo(() => {
+      const owner = selection();
+      return () => {
+        // A queued selection change can leave this same row mounted.
+        flush();
+        if (!mounted || selection() !== owner || props.beforePick?.() === false) return;
+        const item = props.items[index];
+        if (!mounted || selection() !== owner || item === undefined
+          || !rows().includes(index) || pickKey(index) !== key) return;
+        setPage(undefined);
+        props.onPick(item, index);
+      };
+    });
   }
   function Rows() {
     return (
@@ -127,7 +131,7 @@ export function WorkList<T>(props: ListProps<T>) {
           }>
             {key => {
               const choose = bindPick(index, key);
-              return <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={choose}>
+              return <Action id={props.id + "-pick-" + index} fullWidth quiet onClick={choose()}>
                 {label(index)}
               </Action>;
             }}
