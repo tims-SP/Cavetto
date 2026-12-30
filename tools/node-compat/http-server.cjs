@@ -162,7 +162,7 @@ module.exports=function install(http){
    let expect;
    for(let i=0;i<req.rawHeaders.length;i+=2){
     if(req.rawHeaders[i].toLowerCase()!=='expect')continue;
-    last=req.rawHeaders[i+1];
+    const last=req.rawHeaders[i+1];
     expect=expect===undefined?last:expect+', '+last;
    }
    if(expect!==undefined){
