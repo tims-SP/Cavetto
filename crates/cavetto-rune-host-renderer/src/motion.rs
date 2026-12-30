@@ -49,6 +49,34 @@ impl ClipTargets {
         if unique.get(element) != Some(&Some(id)) {
             return false;
         }
+        // Reject a track before it can displace a live contributor if the
+        // renderer cannot build this subtree, regardless of target sizing.
+        let mut ancestor = node;
+        let mut depth = 0;
+        while let Some(parent) = ancestor.parent {
+            let Some(parent) = scene.node(parent) else {
+                return false;
+            };
+            depth += 1;
+            if depth > 128 {
+                return false;
+            }
+            match NodeCategory::from_node(&parent.kind, &parent.name) {
+                NodeCategory::VirtualList if !super::virtual_list::has_viewport(parent) => {
+                    return false;
+                }
+                NodeCategory::Image
+                | NodeCategory::CustomPaint
+                | NodeCategory::Input
+                | NodeCategory::Textarea
+                | NodeCategory::Comment => return false,
+                _ => {}
+            }
+            ancestor = parent;
+        }
+        if scene.root_id() != Some(ancestor.id) {
+            return false;
+        }
         if node.kind == "text"
             && node.attrs.is_empty()
             && node.listeners.is_empty()

@@ -144,11 +144,13 @@ fn editor_clip_survives_switches_between_intrinsic_and_assigned_axes() {
             .apply_batch(&[json!(["attr", 4, "itemCount", 1_000_001])])
             .unwrap();
         assert!(!accepted(&scene));
+        // Fixed geometry must not bypass the same missing row viewport.
         scene
-            .apply_batch(&[
-                json!(["attr", 4, "itemCount", 1]),
-                json!(["attr", 2, "width", 160]),
-            ])
+            .apply_batch(&[json!(["attr", 2, "width", 160])])
+            .unwrap();
+        assert!(!accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 4, "itemCount", 1])])
             .unwrap();
         assert!(accepted(&scene));
     }
