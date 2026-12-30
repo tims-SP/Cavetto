@@ -282,8 +282,19 @@ pub(super) fn editor(
     frame.child(window.child(field.absolute(-left, -top).w(width).h(height)))
 }
 
-pub(super) fn apply(mut el: El, placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> El {
+pub(super) fn apply(
+    mut el: El,
+    placement: Option<ClipPlacement>,
+    rect: Option<[f32; 4]>,
+    clips_bounds: bool,
+) -> El {
     if let Some([x, y, w, h]) = motion_clip(placement, rect) {
+        // Rune paints clip_path with a mask the size of this box. Overflow
+        // beyond it can escape that layer, whereas elements_at never returns
+        // this owner outside its bounds. Preserve any stricter static clip.
+        if !clips_bounds {
+            el = el.clip_rounded(0.);
+        }
         let mut path = rune::Path::new();
         if w > 0. && h > 0. {
             path = path

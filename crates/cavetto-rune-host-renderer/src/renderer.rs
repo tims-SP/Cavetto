@@ -422,7 +422,8 @@ fn element(
             });
         }
     }
-    if layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true) {
+    let clips_bounds = layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true);
+    if clips_bounds {
         el = if let Some(corners) = visual.corner_radii {
             el.clip_corners(corners)
         } else {
@@ -451,7 +452,12 @@ fn element(
     if let Some(frame) = frame {
         el = frame.child(el);
     }
-    Some(rounded_clip::apply(el, placement, visual.clip_rect))
+    Some(rounded_clip::apply(
+        el,
+        placement,
+        visual.clip_rect,
+        clips_bounds && !viewport,
+    ))
 }
 
 fn place(mut el: El, l: &LayoutProps) -> El {

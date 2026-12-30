@@ -254,6 +254,48 @@ fn update_paint(rt: &mut Runtime<RuneView>, batch: &[Value]) {
 }
 
 #[test]
+fn a_wide_mask_cannot_leave_unclickable_overflow_outside_its_owner() {
+    let (mut rt, clicks) = build_named("panel", json!([]));
+    update_paint(
+        &mut rt,
+        &[
+            json!(["event", 3, "click", false]),
+            json!(["attr", 3, "width", 40]),
+            json!(["attr", 3, "height", 40]),
+            json!(["create", 4, "element", "button", ""]),
+            json!(["attr", 4, "width", 120]),
+            json!(["attr", 4, "height", 40]),
+            json!(["attr", 4, "background", "#ff0000"]),
+            json!(["event", 4, "click", true]),
+            json!(["insert", 3, 4, null]),
+        ],
+    );
+    let outside = [80., 12.];
+    assert_eq!(rgb(&pixels(&mut rt), 80, 12), [255, 0, 0]);
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[4]);
+    let rect = |w: u32| json!({"kind":"clip_rect","x":0,"y":0,"width":w,"height":40});
+    update_paint(
+        &mut rt,
+        &[json!(["motion",3,{"op":"submit_track","track":{
+            "track_id":"wide-clip","identity":{"scene_id":"main","element_id":"painting"},
+            "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+            "from":rect(120),"to":rect(100)
+        }}])],
+    );
+    let frame = pixels(&mut rt);
+    assert_eq!(rgb(&frame, 80, 12), [255; 3]);
+    assert_eq!(rgb(&frame, 24, 12), [255, 0, 0]);
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[]);
+    assert_paint_press(&mut rt, &clicks, [24., 12.], [24., 12.], &[4]);
+    update_paint(
+        &mut rt,
+        &[json!(["motion",3,{"op":"control_track","track_id":"wide-clip","action":"cancel"}])],
+    );
+    assert_eq!(rgb(&pixels(&mut rt), 80, 12), [255, 0, 0]);
+    assert_paint_press(&mut rt, &clicks, outside, outside, &[4]);
+}
+
+#[test]
 fn complex_label_clip_checks_child_pixels_both_press_points_and_cancel() {
     let (mut rt, clicks) = build_named("label", json!([]));
     update_paint(
