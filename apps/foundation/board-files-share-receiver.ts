@@ -71,6 +71,7 @@ interface BoardFilesDocument {
 export type BoardFilesResult =
   | { status: "ready"; rows: readonly FilesTextSnapshot[] }
   | { status: "received"; ordinal: number; next: BoardFilesDocument }
+  | { status: "removed"; next: BoardFilesDocument }
   | { status: "invalid" | "duplicate" | "full" | "too-large" };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -94,16 +95,31 @@ function storedRows(previous: unknown): readonly FilesTextSnapshot[] | undefined
 }
 
 /**
- * Plan the next private Board document. The host must bind the appended
- * text to the approved file and commit against the same previous document
- * and permission generation before publishing the receipt.
+ * Plan a private Board document. The host binds an append to the approved
+ * file, or a removal to one reviewed copy. Commit against the same document
+ * and permission generation before publishing either result.
  */
 export function boardFileText(request: unknown): BoardFilesResult {
-  if (!record(request) || Object.keys(request).some(key => key !== "previous" && key !== "append")) {
+  if (!record(request) || Object.keys(request).some(key =>
+      key !== "previous" && key !== "append" && key !== "remove")) {
     return { status: "invalid" };
   }
   const rows = Object.hasOwn(request, "previous") ? storedRows(request.previous) : [];
   if (!rows) return { status: "invalid" };
+  if (Object.hasOwn(request, "remove")) {
+    if (!Object.hasOwn(request, "previous") || Object.hasOwn(request, "append")) {
+      return { status: "invalid" };
+    }
+    const { remove } = request;
+    if (!record(remove) || Object.keys(remove).length !== 1 ||
+        !Object.hasOwn(remove, "snapshotId")) return { status: "invalid" };
+    const { snapshotId } = remove;
+    if (typeof snapshotId !== "string" || !validId(snapshotId)) return { status: "invalid" };
+    // A repeated ID cannot identify which physical copy was reviewed.
+    const snapshots = rows.filter(row => row.snapshotId !== snapshotId);
+    if (rows.length - snapshots.length !== 1) return { status: "invalid" };
+    return { status: "removed", next: { version: 1, snapshots } };
+  }
   if (!Object.hasOwn(request, "append")) return { status: "ready", rows };
   const { append } = request;
   if (!record(append) || Object.keys(append).length !== 2 ||
