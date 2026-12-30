@@ -90,7 +90,7 @@ export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void
 // map keys, non-enumerable causes and the reasons of transferred signals.
 export function cloneWithHosts<T>(
   clone:typeof structuredClone, value:T, signals:Set<Signal>, copies:Map<object,object>,
-  used?:Set<object>,
+  used:Set<object> = new Set(),
 ):T {
   const {sources,reasons,nativeErrors} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
   prepared.delete(signals);
@@ -109,10 +109,13 @@ export function cloneWithHosts<T>(
   const replacements = new Map<object,object>();
   for (let i=0; i<hosts.length; i++) mapSet.call(replacements,packet.hosts[i]!,targets[i]!);
   const controllers:AbortController[] = [];
+  const records = new Map<object,{value:unknown}>();
   for (let i=0; i<sources.length; i++) {
     const controller = transferableAbortController();
     controllers.push(controller);
-    mapSet.call(replacements,packet.sources[i]!,controller.signal);
+    const shell = packet.sources[i]!;
+    mapSet.call(replacements,shell,controller.signal);
+    if (packet.reasons[i]) mapSet.call(records,shell,packet.reasons[i]!);
   }
 
   const seen = new Set<object>();
@@ -121,7 +124,13 @@ export function cloneWithHosts<T>(
     if (!item || typeof item !== "object") return item;
     const copy:unknown = mapGet.call(replacements,item);
     if (copy !== undefined) {
-      if (used) setAdd.call(used,copy);
+      // Follow host-only edges only when reached from the message.
+      // An unused transfer-list signal must not retain a listener or a
+      // port reachable solely through its reason.
+      if (!setHas.call(used,copy)) {
+        setAdd.call(used,copy);
+        pending.push(item);
+      }
       return copy;
     }
     if (!setHas.call(seen,item) && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer)) {
@@ -137,20 +146,20 @@ export function cloneWithHosts<T>(
     return replace(value);
   }
   const root = replace(packet.value);
-  for (let i=0; i<targets.length; i++) {
-    const target = targets[i]!;
-    if (!(target instanceof Error)) continue;
-    const cause = descriptor(packet.hosts[i]!,"cause");
-    if (cause && hasOwn(cause,"value") && (!missing || cause.value !== missing)) {
-      define(target,"cause",{value:replace(cause.value),writable:true,configurable:true});
-    }
-  }
-  for (let i=0; i<packet.reasons.length; i++) {
-    const record = packet.reasons[i];
-    if (record) record.value = replace(record.value);
-  }
   while (pending.length) {
     const obj = pending.pop()!;
+    const host = mapGet.call(replacements,obj);
+    if (host !== undefined) {
+      const record = mapGet.call(records,obj);
+      if (record) record.value = replace(record.value);
+      if (host instanceof Error) {
+        const cause = descriptor(obj,"cause");
+        if (cause && hasOwn(cause,"value") && (!missing || cause.value !== missing)) {
+          define(host,"cause",{value:replace(cause.value),writable:true,configurable:true});
+        }
+      }
+      continue;
+    }
     if (obj instanceof Map) {
       const entries:{key:unknown; value:unknown}[] = [];
       mapForEach.call(obj,(v:unknown,k:unknown)=>entries.push({key:replaceEntry(k),value:replaceEntry(v)}));
@@ -187,6 +196,7 @@ export function cloneWithHosts<T>(
   // Serialization can fail. Subscribe only once the complete graph exists.
   for (let i=0; i<controllers.length; i++) {
     const controller = controllers[i]!;
+    if (!setHas.call(used,controller.signal)) continue;
     const record = packet.reasons[i];
     if (record) controller.abort(record.value);
     else follow(sources[i]!,new WeakRef(controller));
