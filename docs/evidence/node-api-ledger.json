@@ -807,7 +807,8 @@
         "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围。加入组播组仅限回环接口，IPv6 指定来源的组播成员操作返回 ENOTSUP。",
         "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。",
         "Linux 的异步 bind 完成后才发布连接状态，已连接的收发仍检查授权对端。",
-        "Linux 在读取绑定选项后复核套接字的存活与绑定状态，终止时解除取消监听。"
+        "Linux 在读取绑定选项后复核套接字的存活与绑定状态，终止时解除取消监听。",
+        "同步连接成功后排队的 connect 事件在 disconnect 后仍可通知。新连接的回调不会被上一次的事件消耗。关闭套接字后停止投递。"
       ],
       "source_refs": [
         "tools/node-compat/dgram.ts",
@@ -1070,7 +1071,8 @@
         "文件监听、目录迭代与按路径延迟读取使用创建时固定的虚拟路径。读写队列先登记执行位再复核中止状态，已交给宿主的任务仍可能完成。openAsBlob 在读取前后检查原文件身份、长度和纳秒修改时间。",
         "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。",
         "Linux 的 rm 和 rmdir 在约定的可重试错误上按次数和延迟重试。目录批次中的后续条目转换失败时保留已入队的条目。",
-        "文件和目录请求的回调返回值不会接续内部 Promise。回调直接抛错时交给运行时的未捕获异常处理。读写失败按接口回传 0 和原始缓冲区或向量。"
+        "文件和目录请求的回调返回值不会接续内部 Promise。回调直接抛错时交给运行时的未捕获异常处理。读写失败按接口回传 0 和原始缓冲区或向量。",
+        "Linux 文件路径可使用 Uint8Array 的指定字节范围。需要延后执行的写入在等待前按原预算保存内容。临时目录和路径结果的选项在请求时固定。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1107,7 +1109,8 @@
         "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs",
         "tools/node-compat/event-abort-listener.ts",
         "tools/node-compat/fs-rmdir.cjs",
-        "tools/node-compat/request-completion.ts"
+        "tools/node-compat/request-completion.ts",
+        "tools/node-compat/buffer-read.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1181,7 +1184,8 @@
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
         "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
         "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。",
-        "Linux 的 rm 和 rmdir 在约定的可重试错误上按次数和延迟重试。目录批次中的后续条目转换失败时保留已入队的条目。"
+        "Linux 的 rm 和 rmdir 在约定的可重试错误上按次数和延迟重试。目录批次中的后续条目转换失败时保留已入队的条目。",
+        "Linux 文件路径可使用 Uint8Array 的指定字节范围。需要延后执行的写入在等待前按原预算保存内容。临时目录和路径结果的选项在请求时固定。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1213,7 +1217,8 @@
         "tools/node-compat/fs-stream-write.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs",
         "tools/node-compat/event-abort-listener.ts",
-        "tools/node-compat/fs-rmdir.cjs"
+        "tools/node-compat/fs-rmdir.cjs",
+        "tools/node-compat/buffer-read.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1279,7 +1284,8 @@
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
         "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
         "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
-        "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。"
+        "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
+        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1375,7 +1381,8 @@
         "直连会话须先收到对端的 ENABLE_CONNECT_PROTOCOL 设置才能发送带 :protocol 的扩展 CONNECT，响应半关闭后仍可结束上传。空闲超时通知不延长原生请求的 15 秒时限。客户端可显式重置已打开的请求流，提前关闭收到的推送流时，宿主停止读取对应的推送，保留父请求和其他推送。接收端不能指定发给对端的推送重置码。",
         "Linux 在宿主上限内应用每个会话的 PING 和 SETTINGS 额度。文件和描述符发送均拒绝 HEAD 正文。respondWithFD 的 statCheck 可修改范围，描述符仍由调用方持有。",
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
-        "Linux 兼容请求在首次读取时接入数据流。响应结束写入和流关闭分开发送事件。初始请求头和尾字段事件提供已知的帧标志和原始字段对，不推断填充和优先级位。"
+        "Linux 兼容请求在首次读取时接入数据流。响应结束写入和流关闭分开发送事件。初始请求头和尾字段事件提供已知的帧标志和原始字段对，不推断填充和优先级位。",
+        "原始流正常关闭时允许已提交的响应继续发送。若在排队的 end 之后提前重置，则按底层响应是否结束决定是否中断。兼容层响应的 finish 通知和底层写完状态分别维护。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1455,7 +1462,8 @@
         "原生 HTTP/1.1 连接按 maxRequestsPerSocket 限制请求数，达到上限时默认发出 Connection 关闭头。仍交付给应用的超限请求触发 dropRequest 并返回 503。底层已关闭的连接不保证交付后续流水线请求。",
         "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
         "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
-        "带自定义身份回调的排队请求使用独立连接，完成后不进入空闲池。"
+        "带自定义身份回调的排队请求使用独立连接，完成后不进入空闲池。",
+        "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1770,7 +1778,8 @@
         "仅运行已打包的进程内测试。mock.timers 和 t.mock.timers 支持手动推进时间和复位，可选择模拟 Date、回调计时器、scheduler.wait 及 AbortSignal.timeout。未支持文件发现、多进程、模块替换及完整生命周期。快照限应用文件中的字面量和文本比对，未支持命令行更新。",
         "排除依赖 V8 精确覆盖率和 Inspector 的采集流程",
         "已打包的测试可继承标签和钩子，声明断言计划、超时以及带匹配条件的预期失败。清理钩子可读取执行结果。未提供独立 Node 测试进程。",
-        "根级 before 钩子在同一执行批中共享结果。waitFor 中止或清理失败时仍结束等待并回收已安装的监听和计时器。"
+        "根级 before 钩子在同一执行批中共享结果。waitFor 中止或清理失败时仍结束等待并回收已安装的监听和计时器。",
+        "等待子测试时，失败项释放并发槽位。父测试在清理完成后统计直接失败的子测试。取消、钩子和断言计划共用一次性的取消监听。"
       ],
       "source_refs": [
         "tools/node-compat/test-runner.ts",
@@ -1780,7 +1789,8 @@
         "tools/node-compat/mock-clock.ts",
         "tools/node-compat/mock-date.ts",
         "tools/node-compat/mock-timers.ts",
-        "tools/node-compat/test-output.ts"
+        "tools/node-compat/test-output.ts",
+        "tools/node-compat/event-abort-listener.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2091,7 +2101,8 @@
         "tools/node-compat/local-timers.ts",
         "tools/node-compat/thread-timers.ts",
         "tools/node-compat/web-timers.ts",
-        "crates/cavetto-spidermonkey/src/spidermonkey/web_timers.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey/web_timers.rs",
+        "tools/node-compat/argument-errors.ts"
       ],
       "evidence": [
         "tools/node-compat/rejection-interop.mts",
@@ -2323,7 +2334,8 @@
       "restrictions": [
         "两端都依赖应用自定义求值回调。非全局 context 是普通对象，不提供 vm.Context 隔离、内建求值或 Inspector。",
         "仅 Linux 的 isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。",
-        "Linux 在应用文件区内支持 .load、.save 与历史文件。命令源码和编辑历史分开保存。历史写入使用同一文件句柄，合并等待的快照，结束前排空写入。"
+        "Linux 在应用文件区内支持 .load、.save 与历史文件。命令源码和编辑历史分开保存。历史写入使用同一文件句柄，合并等待的快照，结束前排空写入。",
+        "Web 的 setupHistory 可用空路径保留内存历史。非空文件路径按异步回调报告 ENOTSUP。"
       ],
       "source_refs": [
         "tools/node-compat/repl.ts",
@@ -2543,7 +2555,7 @@
       "reference_export_count": 35,
       "platform_limits": [],
       "restrictions": [
-        "util 的旧别名，未模拟 Node 弃用警告",
+        "sys 是 util 的旧别名。Linux 主域与 Web 首次访问时通过 process.emitWarning 发送 DEP0025 弃用提醒。",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
         "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。",
         "Linux 普通 Worker 的信号转移限同一实例的结构化克隆与本地消息通道。不能跨工作线程传递。稍后出现的不可克隆原因会在发送端报错，接收端不会收到替代原因。"
@@ -2651,7 +2663,8 @@
         "Web Preview 仅在启用 Node 的专用 Worker 中提供。每轮最多派发 64 个到期回调，浏览器调度和页面节流会影响延迟。ref 和 unref 不控制页面生命周期。"
       ],
       "restrictions": [
-        "基于同一受限定时器，跟随宿主生命周期"
+        "基于同一受限定时器，跟随宿主生命周期",
+        "异步间隔迭代的等待和取消使用启动时保存的 Promise 构造器与拒绝方法。普通 Worker 在加载用户代码前保存引用。"
       ],
       "source_refs": [
         "tools/node-compat/timer-promises.cjs",
