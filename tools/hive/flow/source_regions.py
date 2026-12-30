@@ -4,7 +4,7 @@ from collections import defaultdict
 from agents import Invalid
 from graph import Halt
 from proposals import SOURCE_BYTES
-from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATION, RUNE, SCENE, WEB
+from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATION, RUNE, SCENE, SITE_APP, WEB
 
 
 # Each exact line starts a region. A later occurrence of the same name gives
@@ -35,6 +35,15 @@ REGIONS = {
     'profile.linux': ('tools/linux_desktop.py', (
         ('verify', None),
         ('package', 'def copy(source, target, mode=0o644):'),
+    )),
+    'profile.launch': (SITE_APP, (
+        ('page', None),
+        ('resources', 'const LOCAL_DOCUMENT_LIMIT = 32 << 20;'),
+        ('page', "// Rune's painted bounds are already intersected with ancestor clips. Require"),
+    )),
+    'storage.grants': (BUILTIN_ACCESS, (
+        ('connections', None),
+        ('editing', '// Editing has an independent, opt-in lease. Its generation is committed in'),
     )),
     'board.workspace': ('apps/foundation/staging-board.tsx', (
         ('shared', None),
@@ -73,6 +82,10 @@ GOALS = {
     'workspace.desktop.scan': '目录扫描、迟到结果和子进程关闭重开只更新当前可见工作空间，保留扫描失败退避',
     'workspace.desktop.resource': '资源复核、确认、取消和轮询绑定当前挂载目标与请求，禁止跨代交付或复用许可',
     'profile.linux.package': '构建、暂存和组装可移植包与 Debian 包时只发布本次核验的发行文件，隔离开发套件',
+    'profile.launch.page': '核对 Web 内置包装配、首帧和页面交接，失败或关闭时停止宿主并收回输入句柄',
+    'profile.launch.resources': '页面切换或读取失败时取消并回收资源任务，保留用户确认、权限和有效期检查',
+    'storage.grants.connections': '内置连接只授权给当前应用版本，端点停用或换版时保留撤销与重试能力',
+    'storage.grants.editing': '收藏编辑仅凭独立授权打开和保存，撤权、选择变更或迟到的编辑结果不能影响新副本',
     'profile.linux.verify': '核对构建来源、嵌入资源、媒体链接、ELF 和归档回执，拒绝不一致产物并保留初始失败',
     'board.workspace.shared': '打开、选择和再次确认移除共享副本时，只让当前身份和最新文档生效',
     'board.workspace.article': '反复切换收藏文章和摘录后，搜索、片段定位和晚到操作只属于当前选择',
@@ -103,6 +116,13 @@ REFERENCES = {
     'profile.linux.package': (('tools/linux_desktop.py', 'def build('),
                               ('tools/linux_desktop.py', 'def verify_binary('),
                               ('tools/linux_desktop.py', 'def deb_documents(')),
+    'profile.launch.page': ((SITE_APP, 'function workspaceResources('),),
+    'profile.launch.resources': ((SITE_APP, 'async function bundle('), (SITE_APP, 'async function asset('),
+                                 (SITE_APP, 'async function closeWorkspace('), (SITE_APP, 'function stop(')),
+    'storage.grants.connections': ((FOUNDATION, 'function builtinAccessStore('),
+                                   (FOUNDATION, 'if (profile === "release" && !boot.installation && [')),
+    'storage.grants.editing': ((FOUNDATION, 'if (builtinAccess && resources.boardArticleEdit === true) {'),
+                               (FOUNDATION, 'function editingSource(')),
     'board.workspace.shared': ((FOUNDATION, 'function handleRemoval('), (FOUNDATION, 'function removalProjection('),
                                (APP + 'board-files-share-receiver.ts', 'function boardFileText(')),
     'board.workspace.article': ((BOARD, 'function beforeBoardAction('), (BOARD, 'function writePending(')),
