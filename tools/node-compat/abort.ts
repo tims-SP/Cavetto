@@ -150,7 +150,7 @@ function trackAbortListeners(signal: EventTarget) {
 }
 
 export function resistAbort(signal: AbortSignal, listener: EventListener): () => void {
-  const opts: ResistantOptions = {once: true, signal: undefined, [resistantOption]: true};
+  const opts = {__proto__: null, once: true, [resistantOption]: true};
   signal.addEventListener("abort", listener, opts);
   return () => signal.removeEventListener("abort", listener, opts);
 }
