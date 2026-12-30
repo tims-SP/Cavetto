@@ -393,7 +393,7 @@ const fs={
   return listing(path.parent,namedSync('readdir',path.base,opts.recursive),opts);
  },
  opendirSync(p,o){
-  const root=directoryPath(p),opts=dirOptions(o);
+  const root=directoryPath(p),opts=dirOptions(directoryOptions(o,true));
   return openDirectory(root,namedSync('readdir',root.base,opts.recursive),opts);
  },
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
@@ -446,10 +446,10 @@ const promises={
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
  async readdir(p,o){
-  const opts=readdirOptions({...directoryOptions(o)},true);
+  const opts=readdirOptions(directoryOptions(o,true),true);
   return readDirectory(directoryPath(p),opts,true);
  },
- async opendir(p,o){return openDirectoryAsync(directoryPath(p),o)},
+ async opendir(p,o){return openDirectoryAsync(directoryPath(p),directoryOptions(o,true))},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){return remove(name(p),validateRmOptions(o))},
@@ -475,7 +475,7 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    if(k==='rmdir')args[1]=validateRmdirOptions(args[1]);
    if(k==='opendir'){
      const root=directoryPath(args[0]);
-     const options={...directoryOptions(args[1])};
+     const options=directoryOptions(args[1],true);
      return wrap(()=>openDirectoryAsync(root,options),cb);
    }
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);

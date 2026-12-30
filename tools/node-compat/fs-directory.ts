@@ -37,31 +37,32 @@ export function assertFileSignal(signal: unknown) {
   }
 }
 
-export function directoryOptions(input: Input): Options {
-  const options = fileOptions(input);
-  assertEncoding(options);
+export function directoryOptions(input: Input, copy = false) {
+  const source = fileOptions(input);
+  const options = copy ? {...source} : source;
+  const encoding = options.encoding;
+  assertEncoding({encoding});
   assertFileSignal(options.signal);
-  return options;
+  return {encoding, options};
 }
 
-export function readdirOptions(options: Options, promise = false) {
+export function readdirOptions({encoding, options}: ReturnType<typeof directoryOptions>, promise = false) {
   const {recursive} = options;
   // fs.readdir and readdirSync validate this flag. The promise interface
   // copies its options and uses the flag's truth value.
   if (!promise && recursive != null && typeof recursive !== "boolean") {
     throw invalidType("options.recursive", "boolean", recursive);
   }
-  return {encoding: options.encoding, withFileTypes: !!options.withFileTypes, recursive: !!recursive};
+  return {encoding, withFileTypes: !!options.withFileTypes, recursive: !!recursive};
 }
 
-export function dirOptions(input: Input = {}) {
-  const options = directoryOptions(input);
+export function dirOptions({encoding, options}: ReturnType<typeof directoryOptions>) {
   const {bufferSize = 32} = options;
   if (typeof bufferSize !== "number") throw invalidType("options.bufferSize","number",bufferSize);
   if (!Number.isInteger(bufferSize) || bufferSize < 1 || bufferSize > 0xffff_ffff) {
     throw Object.assign(new RangeError("Invalid options.bufferSize"), {code:"ERR_OUT_OF_RANGE"});
   }
-  return {...options, recursive: !!options.recursive, withFileTypes:true};
+  return {encoding, bufferSize, recursive: !!options.recursive, withFileTypes:true};
 }
 
 type RawEntry = {name: string; prefix: string; nameBytes?: string; prefixBytes?: string};
