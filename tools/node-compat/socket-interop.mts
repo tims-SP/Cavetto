@@ -26,6 +26,9 @@ const script = String.raw`{
     {CI:"1",TF_BUILD:"1",AGENT_NAME:"runner"},{TEAMCITY_VERSION:"9.1.1"},
     {TEAMCITY_VERSION:"9.0.1"},{NO_COLOR:"",TERM:"xterm-256color"}].map(
       env=>[stream.getColorDepth(env),stream.hasColors(env),stream.hasColors(256,env)]);
+  const invalidEnv = (() => {
+    try { return stream.hasColors(16, null); } catch (error) { return error.name; }
+  })();
   const writes = [];
   const output = {columns:80,rows:24,write(data) {writes.push(data);return true;}};
   stream.cursorTo.call(output,2,4);
@@ -33,7 +36,7 @@ const script = String.raw`{
   stream.clearLine.call(output,-1);
   stream.clearScreenDown.call(output);
   const terminal = [tty.isatty(-1),Object.getPrototypeOf(tty.ReadStream)===net.Socket,
-    Object.getPrototypeOf(tty.WriteStream)===net.Socket,stream.isTTY,stream.getWindowSize.call(output),writes,colors];
+    Object.getPrototypeOf(tty.WriteStream)===net.Socket,stream.isTTY,stream.getWindowSize.call(output),writes,colors,invalidEnv];
 
   const props = ["localAddress","localFamily","localPort","remoteAddress","remoteFamily","remotePort",
     "pending","bytesRead","bytesWritten","bufferSize","readyState"];

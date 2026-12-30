@@ -84,7 +84,7 @@ export class WriteStream extends Writable {
       throw Object.assign(new TypeError('The "count" argument must be of type number'),{code:"ERR_INVALID_ARG_TYPE"});
     if (!Number.isInteger(count) || count < 2 || count > Number.MAX_SAFE_INTEGER)
       throw Object.assign(new RangeError('The value of "count" is out of range'),{code:"ERR_OUT_OF_RANGE"});
-    return count <= 2 ** colorDepth(env ?? process.env);
+    return count <= 2 ** colorDepth(env === undefined ? process.env : env);
   }
   cursorTo(this:NodeJS.WritableStream,x:number,y?:number|Callback,cb?:Callback) { return cursor.cursorTo(this,x,y,cb); }
   moveCursor(this:NodeJS.WritableStream,x:number,y:number,cb?:Callback) { return cursor.moveCursor(this,x,y,cb); }
