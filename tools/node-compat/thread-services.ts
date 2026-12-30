@@ -28,16 +28,18 @@ export function connect(id:number,route:typeof send) {
   Object.defineProperty(globalThis,"navigator",{value:{locks},configurable:true});
 }
 export function busy() { return activeLocks() || activeBroadcasts() || waiting.size>0; }
-export function deliver(frame:Reply) {
+export function deliver(frame:Reply,acceptMessages=true) {
   switch(frame.kind) {
-    case "data": return enqueueBroadcast(frame.id,frame.value);
+    case "data": return acceptMessages ? enqueueBroadcast(frame.id,frame.value) : undefined;
     case "result": return waiting.get(frame.id)?.(frame.status);
     case "message": {
       let status:Status="FAILED";
-      try {
-        const value=frame.text===""?undefined:JSON.parse(frame.text);
-        if (Reflect.apply(process.emit,process,["workerMessage",value,frame.from])) status="OK";
-      } catch { status="ERRORED"; }
+      if (acceptMessages) {
+        try {
+          const value=frame.text===""?undefined:JSON.parse(frame.text);
+          if (Reflect.apply(process.emit,process,["workerMessage",value,frame.from])) status="OK";
+        } catch { status="ERRORED"; }
+      }
       send({kind:"receipt",id:frame.id,to:frame.from,status});
       return;
     }

@@ -54,6 +54,8 @@ export function setEnvironmentData(key: unknown, value?: unknown) {
 }
 let count = 0;
 let closed = false;
+let checkingExit = false;
+let exiting = false;
 let size = 0;
 function transmit(kind:"post"|"service",text:string) {
   if (count >= 128 || size + text.length > 262144) throw new Error("Worker outbox full");
@@ -72,7 +74,7 @@ host.__cavettoThreadService = frame => {
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
   if (frame.kind === "bindings") {
-    if (closed) discardTransfer(frame);
+    if (closed || exiting) discardTransfer(frame);
     else parentPort.emit("message", unpackTransfer(frame));
     return;
   }
@@ -84,7 +86,8 @@ host.__cavettoThreadService = frame => {
     }
     return;
   }
-  deliver(frame);
+  // Service replies can still release resources while final stdio drains.
+  deliver(frame, !exiting);
 };
 function deliverCpu(frame: CpuRequest) {
   let reply: CpuReply;
@@ -128,10 +131,8 @@ if (!input.stdin) stdinStream.finish();
 Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
-host.__cavettoThreadReceive = message => { if (!closed) parentPort.emit("message", message); };
-host.__cavettoThreadMessageError = () => { if (!closed) parentPort.emit("messageerror", workerMessageError()); };
-let checkingExit = false;
-let exiting = false;
+host.__cavettoThreadReceive = message => { if (!closed && !exiting) parentPort.emit("message", message); };
+host.__cavettoThreadMessageError = () => { if (!closed && !exiting) parentPort.emit("messageerror", workerMessageError()); };
 if (timers) {
   let firing = false;
   Object.defineProperty(host, "__cavettoThreadTimer", {value() {
