@@ -378,12 +378,24 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 const file = state().recentImport;
                 return file && state().subtitle_files?.includes(file) ? file : undefined;
               });
-              // A newer manual choice or a restored track retires a held suggestion.
-              const latestTarget = createMemo(() => {
-                const file = latest(), candidate = path();
-                return file && file !== candidate
-                  ? { file, candidate, chosen: target.path(), loaded: loaded() } : undefined;
-              });
+              // The same file may still be listed after it stops being the
+              // neighbor or suggestion. Ignore ticks that keep both ends.
+              function option(resolve: () => string | undefined) {
+                const proposed = createMemo(resolve);
+                return createMemo(() => {
+                  const file = proposed(), candidate = path();
+                  return file && file !== candidate
+                    ? { file, candidate, chosen: target.path(), loaded: loaded() } : undefined;
+                });
+              }
+              const latestTarget = option(latest);
+              const previousTarget = option(() => neighbor(-1));
+              const nextTarget = option(() => neighbor(1));
+              const loneTarget = option(() => !latest() && captions.count() === 1 && !path()
+                ? captions.item() : undefined);
+              function choose(binding: typeof latestTarget, choice: NonNullable<ReturnType<typeof latestTarget>>) {
+                if (active() && binding() === choice) target.choose(choice.file);
+              }
               // Replacing a restored track needs a new press, even for the same path.
               const loadTarget = createMemo(() => {
                 const file = path();
@@ -397,6 +409,7 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                 if (active() && state().subtitle_files?.includes(file)) target.choose(file);
               }
               function neighbor(delta: -1 | 1) {
+                if (captions.count() < 2) return;
                 return path() ? captions.neighbor(delta)
                   : state().subtitle_files?.at(delta === 1 ? 0 : -1);
               }
@@ -430,14 +443,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                       </label>
                       <Show when={latestTarget()} keyed>{choice => (
                         <Button id="video-subtitle-use-latest" size="sm" variant="outline" theme={theme().name}
-                          name="Use latest subtitle from Files" label="Use latest" onClick={() => {
-                            if (latestTarget() === choice) pick(choice.file);
-                          }} />
+                          name="Use latest subtitle from Files" label="Use latest"
+                          onClick={() => choose(latestTarget, choice)} />
                       )}</Show>
                     </row>
                   )}</Show>
-                  <Show when={!latest() && captions.count() === 1 && !candidateFile() && captions.item()} keyed>
-                    {file => <Action id="caption-pick-0" quiet onClick={() => pick(file)}>{file}</Action>}
+                  <Show when={loneTarget()} keyed>
+                    {choice => <Action id="caption-pick-0" quiet onClick={() => choose(loneTarget, choice)}>{choice.file}</Action>}
                   </Show>
                   <Show when={captions.count() > 1}>
                     <WorkList id="caption" items={state().subtitle_files ?? []} selected={candidateFile()}
@@ -446,15 +458,13 @@ start<VideoState>({ playlist: [], available: [], current: null, position: 0, pla
                   </Show>
                   <Show when={captions.count() > 0 || state().subtitle_loaded}>
                     <row flexWrap={true} gap={8}>
-                      <Show when={captions.count() > 1}>
-                        <Show when={neighbor(-1)} keyed>
-                          {file => <Button id="video-caption-prev" size="sm" variant="outline" theme={theme().name}
-                            name="Previous subtitle" label="Previous subtitle" onClick={() => pick(file)} />}
-                        </Show>
-                        <Show when={neighbor(1)} keyed>
-                          {file => <Button id="video-caption-next" size="sm" variant="outline" theme={theme().name}
-                            name="Next subtitle" label="Next subtitle" onClick={() => pick(file)} />}
-                        </Show>
+                      <Show when={previousTarget()} keyed>
+                        {choice => <Button id="video-caption-prev" size="sm" variant="outline" theme={theme().name}
+                          name="Previous subtitle" label="Previous subtitle" onClick={() => choose(previousTarget, choice)} />}
+                      </Show>
+                      <Show when={nextTarget()} keyed>
+                        {choice => <Button id="video-caption-next" size="sm" variant="outline" theme={theme().name}
+                          name="Next subtitle" label="Next subtitle" onClick={() => choose(nextTarget, choice)} />}
                       </Show>
                       <Show when={loadTarget()} keyed>
                         {choice => (

@@ -319,6 +319,31 @@ const beforeRefresh = captions.node("video-subtitle");
 captions.queue(a.id, { subtitle_files: ["a.srt"] });
 captions.click("video-subtitle", null, beforeRefresh);
 captions.click("video-subtitle", load("a.srt"));
+// A delayed press must not pin a path that is still listed but no
+// longer the displayed neighbor or the latest import from Files.
+for (const [control, expected] of [
+  ["video-caption-next", "c.vtt"],
+  ["video-caption-prev", "b.vtt"],
+  ["video-subtitle-use-latest", "c.vtt"],
+] as const) {
+  const list = open();
+  list.show(a.id, { subtitle_files: ["a.srt", "b.vtt", "c.vtt"], recentImport: "b.vtt" });
+  const former = list.node(control);
+  const changed = { subtitle_files: ["a.srt", "c.vtt", "b.vtt"], recentImport: "c.vtt" };
+  list.queue(a.id, changed);
+  list.click(control, null, former);
+  list.click("video-subtitle", load("a.srt"));
+  const current = list.node(control);
+  list.queue(a.id, { ...changed, position: 8 });
+  list.click(control, null, current);
+  list.click("video-subtitle", load(expected));
+}
+const lone = open();
+lone.show(a.id, { ...loaded, subtitle_files: ["b.vtt"] });
+const lonePress = lone.node("caption-pick-0");
+lone.queue(a.id, loaded);
+lone.click("caption-pick-0", null, lonePress);
+lone.click("video-subtitle");
 console.log("VIDEO_SUBTITLE_REFRESH_OK");
 
 // A filename or playlist row can change owners while keeping its public index.
