@@ -167,7 +167,10 @@ import {received} from "./argument-errors.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {postWorkerMessage, rpc, startWorker, workerEvents} from "./bridge.cjs";
-import {encodeMessage, prepareWorkerMessage, workerMessageError} from "./thread-message.ts";
+import {
+  encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
+  workerTransfers, type WorkerTransfer,
+} from "./thread-message.ts";
 
 interface Options { env?: unknown; name?: string; workerData?: unknown; eval?: boolean; transferList?: readonly unknown[]; stdin?: boolean; stdout?: boolean; stderr?: boolean; resourceLimits?: unknown }
 
@@ -244,8 +247,9 @@ export class Worker extends EventEmitter {
     if (options.stdout !== true) this.#forward(this.#stdout, process.stdout);
     if (options.stderr !== true) this.#forward(this.#stderr, process.stderr);
     const value=options.workerData ?? null;
-    const list=options.transferList;
-    const startup=list?.length ? prepareBindings(value,list) : undefined;
+    const {handles,buffers:transfer} = workerTransfers(options.transferList ?? [],true);
+    if (this.#loader && transfer.length) throw workerMessageError();
+    const startup=handles.length ? prepareBindings(value,handles) : undefined;
     const {data, buffers, ids} = startup ?? packWorkerData(value);
     const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
@@ -256,7 +260,9 @@ export class Worker extends EventEmitter {
       ...(startup ? {tickets:startup.frame.tickets} : {}),
     });
     startup?.validate();
-    startWorker(this.#id, filename, input, ids, buffers, variables===null);
+    // Startup option getters may have detached or marked a listed buffer.
+    validateWorkerBuffers(transfer,true);
+    startWorker(this.#id, filename, input, ids, buffers, variables===null, transfer);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
       if (kind === "service") {
@@ -333,13 +339,16 @@ export class Worker extends EventEmitter {
   get stdin() { return this.#stdin; }
   get stdout() { return this.#stdout; }
   get stderr() { return this.#stderr; }
-  postMessage(value: unknown, transferList: readonly unknown[] = []) {
+  postMessage(value: unknown, transferList: WorkerTransfer = []) {
     if (this.#stopping || this.#id===-1) return;
-    if (transferList.length) postBindings(this.#id,value,transferList);
-    else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value));
+    const {buffers,handles} = workerTransfers(transferList);
+    if (this.#stopping || this.#id===-1) return;
+    if (handles.length) postBindings(this.#id,value,handles);
+    else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value,buffers));
     else {
       const message = prepareWorkerMessage(value);
-      if (!this.#stopping && this.#id !== -1) postWorkerMessage(this.#id, message);
+      validateWorkerBuffers(buffers);
+      if (!this.#stopping && this.#id !== -1) postWorkerMessage(this.#id,message,buffers);
     }
   }
   /**

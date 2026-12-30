@@ -53,6 +53,42 @@ function unsupported():never {
   throw new DomError("Unsupported or oversized worker message","DataCloneError");
 }
 
+export type WorkerTransfer = readonly unknown[] | {transfer?: Iterable<unknown>};
+const NativeBuffer = ArrayBuffer;
+const Bytes = Uint8Array;
+
+// Keep the file/socket ticket protocol separate from the ordinary clone
+// channel. Startup already has both a ticket table and a binary packet.
+export function workerTransfers(input:WorkerTransfer, startup=false) {
+  const buffers:ArrayBuffer[] = [], handles:unknown[] = [];
+  const list = Array.isArray(input) ? input : (input as {transfer?:Iterable<unknown>})?.transfer;
+  if (startup && !Array.isArray(input)) unsupported();
+  if (list == null) return {buffers,handles};
+  const seen = new nativeSet<unknown>();
+  for (const item of list) {
+    if (seen.size >= 128 || seen.has(item)) unsupported();
+    seen.add(item);
+    if (item instanceof NativeBuffer) buffers.push(item);
+    else handles.push(item);
+  }
+  if (!startup && handles.length && buffers.length) unsupported();
+  validateWorkerBuffers(buffers,startup);
+  return {buffers,handles};
+}
+
+export function validateWorkerBuffers(buffers:readonly ArrayBuffer[], startup=false) {
+  if (!buffers.length) return;
+  checkTransfer(buffers);
+  let budget = startup ? 262_144 : 65_536;
+  for (const buffer of buffers) {
+    try {
+      budget -= (maxBufferSize ?? bufferSize).call(buffer);
+      new Bytes(buffer,0,0);
+    } catch { unsupported(); }
+    if (budget < 0) unsupported();
+  }
+}
+
 export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown {
   const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);

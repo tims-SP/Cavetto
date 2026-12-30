@@ -15,7 +15,10 @@ import {netBusy,receiveNet,unpackTransfer,discardTransfer,setupNet,sendBack} fro
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
 import type {NetReply,Transfer} from "./thread-net-protocol.ts";
-import {encodeMessage,prepareWorkerMessage,workerMessageError} from "./thread-message.ts";
+import {
+  encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
+  workerTransfers, type WorkerTransfer,
+} from "./thread-message.ts";
 import {StdioReader, StdioWriter, type StdioFrame} from "./worker-stdio.ts";
 type CpuRequest = {kind: "cpu"; request: number};
 
@@ -118,17 +121,20 @@ class ParentPort extends EventEmitter {
     this.#errorHandler=typeof fn==="function" ? fn : null;
     if (this.#errorHandler) this.on("messageerror",this.#dispatchError);
   }
-  postMessage(value: unknown, transfer: readonly unknown[] = []) {
+  postMessage(value: unknown, transfer: WorkerTransfer = []) {
     if (closed) return;
-    if(transfer.length) return sendBack(value,transfer,frame=>transmit("service",encodeMessage(frame)));
+    const {buffers,handles} = workerTransfers(transfer);
+    if (closed) return;
+    if(handles.length) return sendBack(value,handles,frame=>transmit("service",encodeMessage(frame)));
     // Loader registration is a synchronous, private JSON exchange.
-    if (isInternalThread) return transmit("post",encodeMessage(value));
+    if (isInternalThread) return transmit("post",encodeMessage(value,buffers));
     if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
     const snapshot = prepareWorkerMessage(value,262144 - size);
     // An enumerable getter may itself have sent messages or closed the port.
     if (closed) return;
     if (count >= outboxLimit || size >= 262144) throw new Error("Worker outbox full");
-    const bytes = post("post_clone",snapshot,262144 - size);
+    validateWorkerBuffers(buffers);
+    const bytes = post("post_clone",snapshot,262144 - size,...buffers);
     if (bytes === -1) throw workerMessageError();
     if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
     count++;
