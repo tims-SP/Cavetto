@@ -1,6 +1,6 @@
 # 第 186 轮 Linux 与 Web 交接
 
-[接续到第 193 轮](#第-193-轮-linux-与-web-交接) · [第 192 轮](#第-192-轮-linux-与-web-交接) · [第 191 轮](#第-187-至-191-轮-linux-与-web-接续) · [Hive 调度与复核](#继续使用原蜂群) · [版本与首败](#版本首败与门禁)
+[接续到第 194 轮](#第-194-轮-linux-与-web-交接) · [第 193 轮](#第-193-轮-linux-与-web-交接) · [第 192 轮](#第-192-轮-linux-与-web-交接) · [第 191 轮](#第-187-至-191-轮-linux-与-web-接续) · [Hive 调度与复核](#继续使用原蜂群) · [版本与首败](#版本首败与门禁)
 
 [接手步骤](../README.md) · [第 185 轮](../2026-12-29/README.md#第-185-轮-linux-与-web-接续开发) · [产品任务](../../../../../docs/product/catalog.json#/delivery/tasks) · [产品决策](../../../../../docs/product/catalog.json#/delivery/decisions) · [分工与复核](../../checklist/README.md)
 
@@ -273,3 +273,27 @@ export CAVETTO_HIVE_PROVIDER=codex
 - **架构**。从基线执行 `check --all`，表中五版各有 1 条 GOV。Rune 升级涉及架构图和 `tools/rune_web_assets.py`，整段同时含产品改动，未更改门禁。前三版各有 74 条提示，`4a77d94c` 和 `aaa62f62` 各 75 条，新增 `motion/clip_tests.rs` 的 `REVIEW-ASSERT`。沿 `561a2050 → 1b03b350 → 0a8355c8` 和 `6e2b154f → 9ce21281 → aaa62f62` 逐段检查，均无硬错误，两次锁定各 5 条提示，两次后端版本同步均为 0 条。
 - **Web 自动 CI**。`c166ea3f` 修正第 63 项开发异常后的迟到回包。`d2cde893` 的作业 `163236507620` 显示 `ok 63`，整轮随后被新推送中断。
 - **Linux 自动 CI**。`0a8355c8` 的作业 `163264604681` 通过 260 项、失败 3 项。`611865da` 修复仅设 `maxHeight` 时滚动视口高度塌陷。`9f4f96d1` 补齐同批替换共享端点时遗漏的冲突诊断。`c6311224` 和 `4a77d94c` 分别保留显式重申宽度动画身份和仅改名时的归属断言。尚无复跑通过结论。
+
+## 第 194 轮 Linux 与 Web 交接
+
+[PR #192](https://github.com/tims-SP/Cavetto/pull/192) 沿用 `iterate/20261224-resume`。本轮从 `4b784fc76c8e49cb32eb8cb072d16374a3475851` 续到产品提交 [`d48e1a0e39a2030bd0121d8b08cfe7dafd151433`](https://github.com/tims-SP/Cavetto/commit/d48e1a0e39a2030bd0121d8b08cfe7dafd151433)，共 355 个提交、244 次快进推送，均回读远端分支。这条交接单独提交。接续时先核对 PR 头和最新产品计划。
+
+### 原清单与实现范围
+
+按[产品目录](../../../../../docs/product/catalog.json#/delivery/tasks)中原 48 个主题的口径，6 项交付汇总、仅待验证的 `M5-OWNERSHIP` 和两项决策单列。39 个功能主题里，37 项沿用上轮源码排查结果。`M1-PAINT` 当时列出的缺口已有对应实现，`M3-NODE` 仍为部分覆盖。未改正式状态，`M1-CI` 的历史验收失败仍保留。是否采用 Rune Motion 和统一服务端方案继续待决。
+
+- **[Rune 后端](../../../../../docs/specs/rune-backend.md)**。依赖和身份对齐上游 `df5f7f734fbabf99317b7f2aa89dce05981a22e4`（`d71e99a2`、`8ca15fbd`）。`32cf5d12` 以实际分配尺寸裁剪编辑框，测量不重复绑定真实编辑器。`46b02fbd` 让祖先遮罩也约束编辑器命中。`09084f6b` 让锚定菜单同时使用独立变换和裁剪。CPU 软件仿射不可用时保留裁剪与可表示的直角旋转，其他分量降级并计数。
+- **[Node 运行时](../../../../../docs/specs/node-compat.md)**。Linux 的普通 Worker 双向消息保留数据图关系，等待监听器时暂存消息。JSON 模块解析支持包内条件导出、自引用和导入映射。HTTP/2 支持受限扩展 CONNECT、单流取消、空闲超时与停止读取推送。SQLite 在同一变更集应用中执行筛选和冲突回调。WASI 新增标准流就绪与目录内链接、重命名，保留描述符和授权限制。
+- **Web Preview**。启用 Node 后按截止时间唤醒，只有已发布的 Shell 和挂载中的提供方接收定时回调。`a1e21a36` 关闭仍在切换的 Shell，`3c0c66fe` 和 `d48e1a0e` 处理重载及发布失败。应用内结构化克隆支持嵌套宿主值和显式转移的中止信号，动态 getter 独有值与带对象引用的原生错误图仍有限制。
+- **[兼容台账](../../../../../docs/specs/node-api-ledger.md)**。Node.js v24.24.0 的 72 个内置模块中 54 个部分实现，18 个在范围外。Web 允许导入 37 个名称，含别名。Web 的标准压缩流与 `node:zlib` 共享每个 Worker 的两个 Brotli 槽位，每条流累计输入、输出各限 8 MiB，编码质量至多为 4。不接受非空字典，Web 不提供 Zstd。导出名称和回执数量不能换算成行为完成率。
+
+### 调度、构建与待审项
+
+本轮原 Hive Codex CLI 分 31 批收齐 629 份作业回执。632 次调用包括实施类 351 次、复核类 281 次，内含两次超时和一次格式错误的重派。实测调用峰值 58，已结束。三名实施代理分工作树整合，主控按相关路径小步推送。下轮继续按[蜂群接手步骤](../README.md)从最新提交重建任务，保留只实施和集中构建的节奏。
+
+以下结果均对应 `d48e1a0e`。按用户范围未启动本地应用、运行实测或执行最终验收，未合并。
+
+- **集中构建**。Rust 锁定依赖离线编译检查覆盖 Linux 桌面库与入口、Node 宿主、Core、Foundation、Feeds、Renderer、Scene、Gateway、Rune Web 及两种 Node WASI 配置。两套 TypeScript 检查、9 个应用脚本、3 个 Web 模块、两套引导包、普通 Worker 与加载器构建通过。产品目录与 Node 台账检查通过。
+- **链接**。`bundled-desktop,node-compat` 的 Linux 入口、`static-web` 的 Rune 宿主和 `node-compat-web,devtools` 的 Worker 均生成开发构建产物。WASI 保留 `generated` 和 `weight` 两项未使用警告。
+- **自动 CI 首败**。[`86b329e9` 的作业](https://github.com/tims-SP/Cavetto/actions/runs/52778967243/job/163362733786)在 Reader 的 OPML 源码片段中找不到 `timed`。`e4037ade` 和 `272f4843` 分别补上 Reader、Board 对调度和批次收集的依赖。保留原断言，未以取消的作业或静态编译证明完整 CI 通过。
+- **架构增量**。用各段基线的 `check --all` 对照提交。整段 `4b784fc7..d48e1a0e` 有 1 条 GOV 和 166 条待审提示。Rune 升级涉及架构图、Web 资产版本和产品后端。按 `4b784fc7..29cf7a60`、`29cf7a60..d71e99a2`、`d71e99a2..d48e1a0e` 划分，硬错误均为 0，提示分别为 148、5、53 条。保留整段结果，合入前仍须按实际基线独立复核。
