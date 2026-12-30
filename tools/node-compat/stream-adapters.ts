@@ -47,7 +47,6 @@ function toWritable(stream: Writable) {
   }
   return new WritableStream<unknown>({
     start(controller) {
-      stream.on("drain", onDrain);
       const cleanup = finished(stream, {readable: false}, error => {
         cleanup();
         stream.off("drain", onDrain);
@@ -66,7 +65,13 @@ function toWritable(stream: Writable) {
     write(chunk) {
       const value = !objectMode && types.isAnyArrayBuffer(chunk) ? new Uint8Array(chunk) : chunk;
       if (stream.write(value) || !stream.writableNeedDrain) return;
-      return new Promise<void>((resolve, reject) => { drain = {resolve, reject}; });
+      // A legacy sink can emit error synchronously in write(), then finish
+      // that write asynchronously. Register after it returns so finished()
+      // cannot remove the listener before this backpressure wait exists.
+      return new Promise<void>((resolve, reject) => {
+        drain = {resolve, reject};
+        stream.once("drain", onDrain);
+      });
     },
     close() {
       if (stream.writableEnded) return;

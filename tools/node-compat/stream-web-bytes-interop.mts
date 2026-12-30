@@ -186,6 +186,18 @@ async function run(){
     state.lateError=await closed;
     sink.destroy();
   }
+  {
+    const failure=new Error("synchronous sink error");
+    const sink=new Writable({highWaterMark:1,write(_c,_enc,done){
+      this.emit("error",failure);
+      setImmediate(done);
+    }});
+    const writer=Writable.toWeb(sink).getWriter();
+    const closed=writer.closed.catch(err=>err===failure);
+    const written=writer.write(new Uint8Array([1])).then(()=>"drained",err=>err===failure);
+    state.syncError=await Promise.all([written,closed]);
+    sink.destroy();
+  }
   state.closedWriters=[];
   for(const mode of ["destroyed","ended","disabled"]){
     const stream = mode === "disabled"
