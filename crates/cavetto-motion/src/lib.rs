@@ -620,6 +620,30 @@ mod tests {
     }
 
     #[test]
+    fn horizontal_scroll_filters_vertical_velocity() {
+        let mut scrolls = ScrollCoordinator::default();
+        scrolls.register(ScrollState::new("row", ScrollAxis::Horizontal, [100.0; 2], [500.0; 2]));
+        scrolls.apply_drag("row", [-20.0, -10.0], [-800.0, -400.0]);
+        assert_eq!(scrolls.scrolls["row"].velocity, [-800.0, 0.0]);
+        scrolls.release("row", [-800.0, -400.0]);
+        let row = &scrolls.scrolls["row"];
+        assert_eq!(row.velocity, [800.0, 0.0]);
+        assert_eq!(row.deceleration_start_vel, [800.0, 0.0]);
+    }
+
+    #[test]
+    fn both_axes_preserve_drag_and_release_velocity() {
+        let mut scrolls = ScrollCoordinator::default();
+        scrolls.register(ScrollState::new("pane", ScrollAxis::Both, [100.0; 2], [500.0; 2]));
+        scrolls.apply_drag("pane", [-20.0, -10.0], [-800.0, -400.0]);
+        assert_eq!(scrolls.scrolls["pane"].velocity, [-800.0, -400.0]);
+        scrolls.release("pane", [-800.0, -400.0]);
+        let pane = &scrolls.scrolls["pane"];
+        assert_eq!(pane.velocity, [800.0, 400.0]);
+        assert_eq!(pane.deceleration_start_vel, [800.0, 400.0]);
+    }
+
+    #[test]
     fn compositor_transform2d_and_blur_capabilities_and_tracks() {
         let host_cap = RendererCapabilities {
             renderer_id: "test-adapter".into(),

@@ -134,6 +134,45 @@ mod tests {
     }
 
     #[test]
+    fn diagonal_drag_keeps_vertical_scroll_on_axis_after_release() {
+        let mut domain = MotionDomain::default();
+        replay_trajectory(
+            &mut domain,
+            &json!([
+                {"kind":"scroll_register","viewportWidth":400,"contentWidth":1600,"contentHeight":4000},
+                {"kind":"pointer_down","x":300,"y":400},
+                {"kind":"pointer_move","x":260,"y":320,"dtMs":20}
+            ]),
+        )
+        .unwrap();
+        let raw = domain.pointer_arbitrator.velocity;
+        assert!(raw[0] < 0.0 && raw[1] < 0.0);
+        let scroll = &domain.scroll_coordinator.scrolls["main-scroll"];
+        assert!(scroll.max_offset()[0] > 0.0);
+        assert_eq!(scroll.offset, [0.0, 80.0]);
+        assert_eq!(scroll.velocity, [0.0, raw[1]]);
+
+        replay_trajectory(&mut domain, &json!([{"kind":"pointer_up","dtMs":16}])).unwrap();
+        assert!(!domain.pointer_arbitrator.pointer_down);
+        assert_eq!(domain.pointer_arbitrator.velocity, raw);
+        let scroll = &domain.scroll_coordinator.scrolls["main-scroll"];
+        assert_eq!(scroll.offset, [0.0, 80.0]);
+        assert_eq!(scroll.velocity, [0.0, -raw[1]]);
+        assert_eq!(scroll.deceleration_start_vel, scroll.velocity);
+
+        let mut previous_y = scroll.offset[1];
+        for _ in 0..8 {
+            replay_trajectory(&mut domain, &json!([{"kind":"step_ms","dtMs":16}])).unwrap();
+            let scroll = &domain.scroll_coordinator.scrolls["main-scroll"];
+            assert_eq!(scroll.offset[0], 0.0);
+            assert_eq!(scroll.velocity[0], 0.0);
+            assert!(scroll.offset[1] > previous_y);
+            assert!(scroll.velocity[1] > 0.0);
+            previous_y = scroll.offset[1];
+        }
+    }
+
+    #[test]
     fn invalid_final_step_keeps_the_original_domain() {
         let mut domain = MotionDomain::default();
         let start = domain.clock.now_us;
