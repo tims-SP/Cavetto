@@ -139,8 +139,15 @@ function parseOptions(input,options,protocol){
 }
 const {validationFlags,checkField}=require('./http-validation.ts');
 const {kOutHeaders}=require('./http-symbols.ts');
-function checkOutgoingField(flags,name,value){
-  checkField(flags,name,value===undefined||typeof value==='symbol'?value:String(value));
+function checkOutgoingFields(message,name,value,snapshot=false){
+  // Only the top-level undefined is invalid. Sparse slots and undefined
+  // elements are allowed, but each field still needs its own validation.
+  if(value===undefined)validateHeaderValue(name,value);
+  let fields=value;
+  if(!Array.isArray(value))fields=[value];
+  else if(snapshot)fields=Array.prototype.slice.call(value);
+  for(const field of fields)checkField(message._validation,name,typeof field==='symbol'?field:String(field));
+  return fields;
 }
 class OutgoingMessage extends Writable {
  get [kOutHeaders](){
@@ -179,8 +186,7 @@ class OutgoingMessage extends Writable {
    validateHeaderName(name);
    // Take a snapshot before mutating an existing array, including when
    // the caller appends the result of getHeader() back to itself.
-   const values=Array.isArray(value)?Array.prototype.slice.call(value):[value];
-   for(const field of values)checkOutgoingField(this._validation,name,field);
+   const values=checkOutgoingFields(this,name,value,true);
    const entry=this.headers.get(name.toLowerCase());
    if(!entry)return this.setHeader(name,value);
    if(!Array.isArray(entry.value))entry.value=[entry.value];
@@ -226,7 +232,13 @@ class OutgoingMessage extends Writable {
    if(this._implicitHeader===OutgoingMessage.prototype._implicitHeader&&!this.headersSent)this._implicitHeader();
    return super.write(chunk,enc,cb);
  }
- setHeader(k,v){if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');validateHeaderName(k);for(const x of Array.isArray(v)?v:[v])checkOutgoingField(this._validation,k,x);this.headers.set(k.toLowerCase(),{name:k,value:v});return this}
+ setHeader(name,value){
+   if(this.headersSent||this._header)throw error('ERR_HTTP_HEADERS_SENT','Cannot set headers after they are sent to the client');
+   validateHeaderName(name);
+   checkOutgoingFields(this,name,value);
+   this.headers.set(name.toLowerCase(),{name,value});
+   return this;
+ }
  getHeader(k){return this.headers.get(String(k).toLowerCase())?.value}
  getHeaders(){return Object.assign(Object.create(null),Object.fromEntries([...this.headers].map(([k,v])=>[k,v.value])))}
  getHeaderNames(){return Object.keys(Object.fromEntries(this.headers))}
