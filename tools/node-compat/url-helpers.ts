@@ -74,7 +74,7 @@ export function pathToFileURL(input: string, options?: PathOptions | null): URL 
 
 function filePath(input: string | URL, windows: boolean, bytes: boolean) {
   const url = typeof input === "string" ? new URL(input) : input;
-  if (!url || typeof url !== "object" || !("href" in url) || !("protocol" in url) || "auth" in url) throw invalid("ERR_INVALID_ARG_TYPE", "Expected URL");
+  if (!url || typeof url !== "object" || !("href" in url) || !("protocol" in url) || "auth" in url) throw invalid("ERR_INVALID_ARG_TYPE", `The "path" argument must be of type string or an instance of URL. Received ${received(input)}`);
   if (url.protocol !== "file:") throw invalid("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
   if (!windows && url.hostname !== "") throw invalid("ERR_INVALID_FILE_URL_HOST", "File URL host must be localhost or empty");
   if (typeof url.pathname !== "string") throw new TypeError("Expected a URL pathname");
