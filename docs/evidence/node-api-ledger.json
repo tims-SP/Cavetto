@@ -597,7 +597,8 @@
       "restrictions": [
         "仅允许固定入口、完整参数和独立进程组。沿用 4 个进程槽与 5 秒上限。JSON 数据包上限 64 KiB，管道由 IPC 复用。",
         "监听需独立授权。单个回环监听器可用于父子互连，尚不支持通用句柄传递和多个工作进程共享端口调度。",
-        "断连请求只有在 IPC 接纳后才进入等待集合。批次部分失败后可重试未交付项，完成回调等待已投递的断连确认。"
+        "断连请求只有在 IPC 接纳后才进入等待集合。批次部分失败后可重试未交付项，完成回调等待已投递的断连确认。",
+        "Linux 工作进程在 listen 回调后、随后追加的 listening 监听器前通知主进程。提前关闭或断连时不通知。Unix、预绑定、独占和 reusePort 监听不发通知。"
       ],
       "source_refs": [
         "tools/node-compat/cluster.ts",
@@ -1287,7 +1288,8 @@
         "HTTP/1 默认公布 5 秒保活时间，内部另留 1 秒缓冲。空闲计时由主传输刷新完成后启动，传输出现新活动时重新判断。首个请求、未读完的头或正文以及正在处理的响应另受宿主原有时限约束。",
         "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
         "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。",
-        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。"
+        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。",
+        "Linux 服务端可接管 TCP 或 Unix BoundSocket，保留 HTTP 校验选项，不接受外部文件描述符。监听地址的返回规则与 net.Server 一致。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1322,7 +1324,9 @@
         "crates/cavetto-dev-host/src/sm_host.rs",
         "tools/node-compat/fetch-timing.ts",
         "tools/node-compat/bridge.cjs",
-        "tools/node-compat/local-builtin.cjs"
+        "tools/node-compat/local-builtin.cjs",
+        "tools/node-compat/net-bound.ts",
+        "crates/cavetto-spidermonkey/src/node_server/bound.rs"
       ],
       "evidence": [
         "tools/node-compat/http-accept-interop.mts",
@@ -1385,7 +1389,8 @@
         "Linux 的共享服务端按监听代次处理取消、引用状态和关闭。getConnections 统计传输连接，排空中的连接仍计入，同一 HTTP/2 连接的多个流只计一次。",
         "Linux 兼容请求在首次读取时接入数据流。响应结束写入和流关闭分开发送事件。初始请求头和尾字段事件提供已知的帧标志和原始字段对，不推断填充和优先级位。",
         "原始流正常关闭时允许已提交的响应继续发送。若在排队的 end 之后提前重置，则按底层响应是否结束决定是否中断。兼容层响应的 finish 通知和底层写完状态分别维护。",
-        "Linux 明文服务的异步释放走基础关闭回调。加密服务在无活动句柄时直接完成。会话关闭仍由现有宿主管理。"
+        "Linux 明文服务的异步释放走基础关闭回调。加密服务在无活动句柄时直接完成。会话关闭仍由现有宿主管理。",
+        "Linux 明文和加密服务可接管 TCP BoundSocket，保留 SETTINGS。开始关闭即不再返回 TCP 地址。不支持 Unix 监听或外部文件描述符。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1419,7 +1424,9 @@
         "tools/node-compat/http2-timeout.ts",
         "tools/node-compat/build.cjs",
         "tools/node-compat/http-options.ts",
-        "tools/node-compat/local-builtin.cjs"
+        "tools/node-compat/local-builtin.cjs",
+        "tools/node-compat/net-bound.ts",
+        "crates/cavetto-spidermonkey/src/node_server/bound.rs"
       ],
       "evidence": [
         "tools/node-compat/http2-diagnostics-interop.mts",
@@ -1467,7 +1474,8 @@
         "Linux 的 HTTP/1 服务端在同一传输上复用连接对象。完成的响应解除套接字关联。接管升级流后，原始 HTTP 对象停止转发超时和关闭操作。",
         "带自定义身份回调的排队请求使用独立连接，完成后不进入空闲池。",
         "Linux 的 HTTP/1 连接定时器到期时读取实际传输的最近读写时间。连接已关闭或授权失效后不再续排。ClientRequest 的写入水位在取得套接字前生效，也用于新建和复用空闲连接。",
-        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。"
+        "Linux 服务异步释放沿用 close 的回调和监听代次。在没有活动监听器时，默认关闭操作返回 ERR_SERVER_NOT_RUNNING。",
+        "Linux 服务端可接管 TCP 或 Unix BoundSocket，保留 HTTP 校验选项，不接受外部文件描述符。监听地址的返回规则与 net.Server 一致。"
       ],
       "source_refs": [
         "tools/node-compat/https.cjs",
@@ -1490,7 +1498,9 @@
         "crates/cavetto-capability-gateway/src/app_gateway.rs",
         "crates/cavetto-capability-gateway/src/network.rs",
         "tools/node-compat/http-options.ts",
-        "crates/cavetto-spidermonkey/src/node_server/chunked.rs"
+        "crates/cavetto-spidermonkey/src/node_server/chunked.rs",
+        "tools/node-compat/net-bound.ts",
+        "crates/cavetto-spidermonkey/src/node_server/bound.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1648,7 +1658,9 @@
         "TCP 选项由宿主通过 socket2 设置，系统可能清除流量类别的低两位。unref 不释放连接配额。BoundSocket 的通配地址映射到已授权回环地址，端口 0 授权可复用本代预留端口。",
         "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。",
         "Linux 支持 onread 固定缓冲区或缓冲区生成器。暂停时保留一个原生帧的未读部分，恢复后先交付余量。TCP 保活支持探测间隔和次数。服务器按监听代次等待连接关闭，支持 Symbol.asyncDispose。",
-        "Linux 上显式释放 BoundSocket 只回收尚未被接管的预留句柄。已移交或关闭的包装不重复释放。"
+        "Linux 上显式释放 BoundSocket 只回收尚未被接管的预留句柄。已移交或关闭的包装不重复释放。",
+        "Linux 的 listen(bound) 和 listen({handle: bound}) 接管已授权的 BoundSocket。未指定 BoundSocket 时，fd 和 _handle 监听选项会触发 ENOTSUP。",
+        "TCP 监听地址每次返回副本，开始关闭即返回 null。Unix 监听关闭后保留最近一次成功监听的路径，改用 TCP 后清除。Node 可能仍返回更早的路径。"
       ],
       "source_refs": [
         "tools/node-compat/net.cjs",
@@ -2738,7 +2750,8 @@
         "Server 票据共享仅限同一应用代的原生 TCP 监听器。48 字节用于选择 rustls 管理的票据提供方，不支持跨进程导入或导出底层票据密钥。动态身份切换禁用复用。",
         "原生 TCP 客户端的 getSession 与 setSession 使用同一应用代内的会话句柄，只在授权目标、主机名、协议和信任策略一致时复用。不支持 Node 序列化会话互换、服务端会话导出、Unix 或升级连接的会话传递。",
         "getTLSTicket 限本代原生 TCP 客户端已接收并由 rustls 接受的票据。JS 的会话与票据对应表最多 128 项。未接入其他宿主或库导出的会话。",
-        "Linux 客户端可在已有 TCP 连接上协商 ALPN。先等原 TCP 写入确认，再交接连接。升级不接受自定义 CA，仍使用宿主信任配置。"
+        "Linux 客户端可在已有 TCP 连接上协商 ALPN。先等原 TCP 写入确认，再交接连接。升级不接受自定义 CA，仍使用宿主信任配置。",
+        "Linux 的 TLS 服务只向正在监听的 TCP 端点同步 SNI 上下文、默认身份和票据配置。关闭后更新的配置留到下次监听。"
       ],
       "source_refs": [
         "tools/node-compat/tls.cjs",
@@ -3182,7 +3195,8 @@
         "普通 Worker 消息可传 RegExp 及装箱的字符串、数字、布尔值和大整数，保留重复引用。符号对象与跨线程直方图不在支持范围。",
         "Linux 普通 Worker、parentPort 和转交端口可在有界消息中保留内建 Error 的类型、栈文本、数据属性 cause、AggregateError.errors 及循环引用。消息总额 64 KiB 包含内部封装。不传引擎栈对象、自定义错误原型或带访问器的这些字段。",
         "随启动端口一并搬运的排队消息可以含上述错误对象，仍共用原有启动预算。workerData 和环境数据本身不开放错误对象。内部加载器和服务消息维持原有协议。",
-        "Linux 的 Worker 异步释放等待 terminate 完成。锁状态超出剩余回复容量时，按原顺序尝试返回同一请求的简短错误。若连错误也放不下，仍报告 ENOBUFS。"
+        "Linux 的 Worker 异步释放等待 terminate 完成。锁状态超出剩余回复容量时，按原顺序尝试返回同一请求的简短错误。若连错误也放不下，仍报告 ENOBUFS。",
+        "Linux 普通 Worker 只能用显式移交的 BoundSocket 监听，可直传或放入 handle 选项。已接入的套接字销毁时清除本地地址。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
