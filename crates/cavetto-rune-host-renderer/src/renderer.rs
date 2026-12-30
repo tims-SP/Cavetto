@@ -302,9 +302,12 @@ fn element(
         el = el.grow(1.);
     }
     el = layout_children(el, &layout);
-    let frame = if placement == Some(ClipPlacement::Viewport) {
-        // Rune's clip_path adds a mask child. Keep it outside the scrolled
-        // content while the original keyed element owns input and anchoring.
+    let frame = if matches!(
+        placement,
+        Some(ClipPlacement::Viewport | ClipPlacement::Editor)
+    ) {
+        // Keep the clip outside the original keyed element. Its scroll,
+        // input and focus owners must survive starting and cancelling a mask.
         let mut frame = col().items_stretch().min_w(0.).min_h(0.);
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
@@ -316,14 +319,16 @@ fn element(
         if let Some(transform) = visual.transform_2d.take() {
             frame = subtree_transform(view, frame, transform);
         }
-        // A row parent's flex only fixes the horizontal axis. Keep the
-        // scroller in flow so that its content, gap and padding can size
-        // an auto-height frame before min/max constraints take effect.
-        el = el.grow(1.).shrink().min_w(0.).min_h(0.);
-        if category == NodeCategory::VirtualList
-            || matches!(layout.height, Some(LengthValue::Px(_)))
-        {
-            el = el.flex_basis(0.);
+        if placement == Some(ClipPlacement::Viewport) {
+            // A row parent's flex only fixes the horizontal axis. Keep the
+            // scroller in flow so that its content, gap and padding can size
+            // an auto-height frame before min/max constraints take effect.
+            el = el.grow(1.).shrink().min_w(0.).min_h(0.);
+            if category == NodeCategory::VirtualList
+                || matches!(layout.height, Some(LengthValue::Px(_)))
+            {
+                el = el.flex_basis(0.);
+            }
         }
         Some(frame)
     } else {
@@ -389,6 +394,9 @@ fn element(
         }
     }
     if let Some(frame) = frame {
+        if placement == Some(ClipPlacement::Editor) {
+            return Some(rounded_clip::editor(frame, el, &layout, visual.clip_rect));
+        }
         el = frame.child(el);
     }
     Some(rounded_clip::apply(el, placement, visual.clip_rect))

@@ -1,6 +1,7 @@
 //! Keep clipping and command hit tests in the same element or viewport space.
 use super::{
-    activate, input, node_key, El, LayoutProps, NodeCategory, OverflowProp, RuneView, SceneNode, Tx,
+    activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp, RuneView,
+    SceneNode, Tx,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -35,6 +36,7 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
 pub(crate) enum ClipPlacement {
     Element,
     Viewport,
+    Editor,
 }
 
 // Decide from the declared layout, before sampling. Starting or cancelling
@@ -44,6 +46,9 @@ pub(crate) fn clip_placement(
     kind: NodeCategory,
     layout: &LayoutProps,
 ) -> Option<ClipPlacement> {
+    if node.is_text_field() {
+        return editor_size(layout).map(|_| ClipPlacement::Editor);
+    }
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
     }
@@ -69,6 +74,53 @@ pub(crate) fn clip_placement(
                 | NodeCategory::Text
         ))
     .then_some(ClipPlacement::Element)
+}
+
+// The editor must retain its actual size inside an independently sized
+// clip. Relative constraints and flexible dimensions require parent layout.
+fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
+    if layout.flex.is_some()
+        || layout.flex_grow.unwrap_or_default() != 0.
+        || layout.flex_shrink.unwrap_or_default() != 0.
+    {
+        return None;
+    }
+    let px = |length, default| match length {
+        Some(LengthValue::Px(n)) if n.is_finite() => Some(n.max(0.)),
+        Some(LengthValue::Auto) | None => default,
+        _ => None,
+    };
+    let extent = |value, min, max| {
+        let size = px(value, None)?;
+        let limit = px(max, Some(f32::INFINITY))?;
+        Some(size.min(limit).max(px(min, Some(0.))?))
+    };
+    Some([
+        extent(layout.width, layout.min_width, layout.max_width)?,
+        extent(layout.height, layout.min_height, layout.max_height)?,
+    ])
+}
+
+// Rune's clip_path affects paint only. A plain ancestor with clip_rounded
+// also clips native editor hits. Moving the child back by the same amount
+// preserves the document origin, caret, IME and textarea scroll coordinates.
+pub(super) fn editor(frame: El, field: El, layout: &LayoutProps, rect: Option<[f32; 4]>) -> El {
+    let [width, height] = editor_size(layout).unwrap_or([0.; 2]);
+    let clip = motion_clip(Some(ClipPlacement::Editor), rect);
+    let [x, y, w, h] = clip.unwrap_or([0., 0., width, height]);
+    let left = x.clamp(0., width);
+    let top = y.clamp(0., height);
+    let right = (x + w).clamp(left, width);
+    let bottom = (y + h).clamp(top, height);
+    let mut window = rune::col()
+        .absolute(left, top)
+        .w(right - left)
+        .h(bottom - top);
+    if clip.is_some() {
+        // Even an empty rectangle leaves keyboard ownership intact.
+        window = window.clip_rounded(0.);
+    }
+    frame.child(window.child(field.absolute(-left, -top).w(width).h(height)))
 }
 
 pub(super) fn apply(mut el: El, placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> El {

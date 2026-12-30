@@ -3,6 +3,7 @@
 
 mod anchored_press;
 mod busy;
+mod clipped_fields;
 mod context;
 mod drawer_back;
 mod menu;
