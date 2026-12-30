@@ -96,7 +96,7 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
   }
 }
 
-function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Generator<Maybe<Dirent[]>,(string | Dirent)[],Dirent[]> {
+function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Generator<Maybe<Dirent[]> | {match: string | Dirent},void,Dirent[]> {
   const compile=(expr: string)=>{
     if (typeof expr!=="string") throw invalid("pattern must be a string or an array of strings");
     return new Minimatch(expr.replace(/^\.\//,""),{platform:"linux",nonegate:true,nocomment:true});
@@ -104,7 +104,6 @@ function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Genera
   const include=(Array.isArray(patterns)?patterns:[patterns]).map(compile);
   const exclude=Array.isArray(opt.exclude)?opt.exclude.map(compile):[];
   const todo=[""];
-  const matches: (Dirent|string)[]=[];
   while (todo.length) {
     const prefix=todo.pop()!;
     const list=yield io.list(path.join(cwd,prefix));
@@ -115,19 +114,18 @@ function *glob(io: IO,patterns: string | string[],cwd: string,opt: Glob): Genera
       if (typeof opt.exclude==="function" && opt.exclude(file)) continue;
       if (exclude.some(rule=>rule.match(relative)||rule.match(absolute))) continue;
       let descend=false;
-      let found=false;
+      let match: string | Dirent | undefined;
       for (const rule of include) {
         const candidate=rule.pattern.startsWith("/")?absolute:relative;
-        if (!found && rule.match(candidate)) {
-          matches.push(opt.withFileTypes?entry:candidate);
-          found=true;
+        if (match===undefined && rule.match(candidate)) {
+          match=opt.withFileTypes?entry:candidate;
         }
         if (entry.isDirectory() && rule.match(candidate,true)) descend=true;
       }
       if (descend && !entry.isSymbolicLink()) todo.push(relative);
+      if (match!==undefined) yield {match};
     }
   }
-  return matches;
 }
 
 export function tree(fs: typeof import("node:fs"),promises: typeof import("node:fs/promises"),name: (p: unknown)=>string) {
@@ -169,18 +167,29 @@ export function tree(fs: typeof import("node:fs"),promises: typeof import("node:
   }
   function globSync(pattern: string|string[],opt: Glob={}) {
     const work=glob(sync,pattern,name(opt.cwd??process.cwd()),opt);
+    const matches: (Dirent|string)[]=[];
     let step=work.next();
     while(!step.done) {
       if (step.value instanceof Promise) throw invalid("Expected synchronous readdir");
-      step=work.next(step.value);
+      if (Array.isArray(step.value)) step=work.next(step.value);
+      else {
+        matches.push(step.value.match);
+        step=work.next();
+      }
     }
-    return step.value;
+    return matches;
   }
   async function *iterate(pattern: string|string[],opt: Glob={}) {
     const work=glob(asyncIO,pattern,name(opt.cwd??process.cwd()),opt);
     let step=work.next();
-    while(!step.done) step=work.next(await step.value);
-    yield* step.value;
+    while(!step.done) {
+      const value=await step.value;
+      if (Array.isArray(value)) step=work.next(value);
+      else {
+        yield value.match;
+        step=work.next();
+      }
+    }
   }
   return {cp,cpSync,normalizeCopy,cpValidated,glob:iterate,globSync};
 }
