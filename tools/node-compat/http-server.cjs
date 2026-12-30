@@ -400,6 +400,7 @@ module.exports=function install(http){
    // Hyper enforces the hard I/O deadlines. Track application-level
    // inactivity on live, parsed requests until the transport closes.
    try{
+    if(this._unref)b.rpc('server_ref',a.id,false);
     this[checkingInterval]=setInterval(()=>{
      const now=performance.now();
      for(const socket of this._connections){
@@ -422,6 +423,8 @@ module.exports=function install(http){
    this.timeout=ms;
    return this
   }
+  ref(){this._unref=false;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,true);return this}
+  unref(){this._unref=true;if(this._id!==null&&b.servers.get(this._id)===this)b.rpc('server_ref',this._id,false);return this}
   address(){return this._address}
   closeAllConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,false)}
   closeIdleConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,true)}
