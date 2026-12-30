@@ -330,6 +330,17 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
       let match: string | Dirent | undefined;
       let directory=entry.isDirectory();
       let pendingLink=followSymlinks && entry.isSymbolicLink();
+      if (directory && ignore.some(rule => rule.match(absolute + "/"))) {
+        // An excluded subtree never starts a trailing ** or directory-only
+        // match. A separate direct pattern can still select its directory.
+        const parts = candidate.split("/");
+        const direct = rules.some(rule => rule.set.some(pattern => {
+          const last = pattern.at(-1);
+          return last !== GLOBSTAR && last !== "" && rule.matchOne(parts, pattern, false);
+        }));
+        if (direct) yield {match: withFileTypes ? entry : candidate};
+        continue;
+      }
       for (const rule of rules) {
         if (match===undefined) {
           if (rule.match(candidate)) match=withFileTypes?entry:candidate;
