@@ -15,7 +15,15 @@ const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
-const wrap=(start,cb,unpack)=>{mustCallback(cb);finishRequest(start(),v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
+const wrap=(start,cb)=>{mustCallback(cb);finishRequest(start(),v=>cb(null,v),e=>cb(e))};
+function completeIO(request,cb,buffer,count){
+ finishRequest(request,result=>cb(null,result[count],buffer),error=>cb(error,0,buffer));
+}
+function vectorCallback(position,cb){
+ cb||=position;
+ if(typeof cb!=='function')throw fail('The "cb" argument must be of type function. Received '+require('./argument-errors.ts').received(cb));
+ return cb;
+}
 const wrapVoid=(start,cb)=>{mustCallback(cb);finishRequest(start(),()=>cb(null),e=>cb(e))};
 function badFd(error,op){
  const syscall=({stat:'fstat',utimes:'futime',chmod:'fchmod',chown:'fchown',
@@ -101,17 +109,29 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
+ function vectorPosition(position){return pos(typeof position==='number'?position:null)}
  function readvS(fd,buffers,position){
   const {views,length}=readvBuf(buffers);
-  return scatter(sync('read',fd,[length,pos(typeof position==='number'?position:null)]),views);
+  return scatter(sync('read',fd,[length,vectorPosition(position)]),views);
  }
- function readvA(fd,buffers,position,vector){
+ async function readvA(fd,buffers,position,vector){
   const {views,length}=vector??readvBuf(buffers);
-  return call('read',fd,[length,pos(typeof position==='number'?position:null)]).then(data=>({bytesRead:scatter(data,views),buffers}));
+  const data=await call('read',fd,[length,vectorPosition(position)]);
+  return {bytesRead:scatter(data,views),buffers};
  }
- function writevBytes(buffers){const {views,length}=readvBuf(buffers);return Buffer.concat(views,length)}
- function writevS(fd,buffers,position){return sync('write',fd,[pos(position)],writevBytes(buffers))}
- async function writevA(fd,buffers,position){return {bytesWritten:await call('write',fd,[pos(position)],writevBytes(buffers)),buffers}}
+ function writevS(fd,buffers,position){
+  const {views,length}=readvBuf(buffers);
+  if(!views.length)return 0;
+  return sync('write',fd,[vectorPosition(position)],Buffer.concat(views,length));
+ }
+ async function writevA(fd,buffers,position,vector){
+  const {views,length}=vector??readvBuf(buffers);
+  // Only an empty vector is a no-op. A nonempty list of zero-length
+  // views still passes through the descriptor's normal grant checks.
+  if(!views.length)return {bytesWritten:0,buffers};
+  const bytesWritten=await call('write',fd,[vectorPosition(position)],Buffer.concat(views,length));
+  return {bytesWritten,buffers};
+ }
  function readFailure(e){throw e.code==='EISDIR'?decorate(e,'read'):e}
  function readSyncBytes(fd){
    try{return sync('readFile',fd)}catch(e){return readFailure(e)}
@@ -338,30 +358,39 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    read(fd,buffer,offset,length,position,cb){
      // Node supports positional form, (fd, buffer, options, cb),
      // (fd, options, cb) and (fd, cb).
-     id(fd);
+     descriptor(fd);
      if(typeof buffer==='function'){cb=buffer;buffer=Buffer.alloc(16384)}
      else if(typeof offset==='function'){cb=offset;offset=undefined;buffer??=Buffer.alloc(16384)}
      else if(typeof length==='function'){cb=length;length=undefined}
      else if(arguments.length===5&&typeof position==='function'){cb=position;position=undefined}
-     wrap(()=>readA(fd,readArgs(buffer,offset,length,position)),cb,r=>[r.bytesRead,r.buffer]);
+     mustCallback(cb);
+     const request=readArgs(buffer,offset,length,position);
+     completeIO(readA(fd,request),cb,request.buffer,'bytesRead');
    },
    writeSync(fd,data,offset,length,position){return writeS(fd,writeArgs(data,offset,length,position))},
    write(fd,data,offset,length,position,cb){
-     id(fd);
+     descriptor(fd);
      if(typeof offset==='function'){cb=offset;offset=undefined}
      else if(typeof length==='function'){cb=length;length=undefined}
      else if(typeof position==='function'){cb=position;position=undefined}
-     wrap(()=>writeA(fd,writeArgs(data,offset,length,position)),cb,r=>[r.bytesWritten,r.buffer]);
+     mustCallback(cb);
+     const request=writeArgs(data,offset,length,position);
+     completeIO(writeA(fd,request),cb,request.buffer,'bytesWritten');
    },
    readvSync:readvS,writevSync:writevS,
    readv(fd,buffers,p,cb){
      descriptor(fd);
      const vector=readvBuf(buffers);
-     cb=cb||p;
-     if(typeof cb!=='function')throw fail('The "cb" argument must be of type function. Received '+require('./argument-errors.ts').received(cb));
-     finishRequest(readvA(fd,buffers,p,vector),r=>cb(null,r.bytesRead,buffers),e=>cb(e,0,buffers));
+     cb=vectorCallback(p,cb);
+     completeIO(readvA(fd,buffers,p,vector),cb,buffers,'bytesRead');
    },
-   writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}const bytes=writevBytes(buffers);wrap(()=>call('write',fd,[pos(p)],bytes),cb,n=>[n,buffers])},
+   writev(fd,buffers,p,cb){
+     descriptor(fd);
+     const vector=readvBuf(buffers);
+     cb=vectorCallback(p,cb);
+     if(!vector.views.length){process.nextTick(cb,null,0,buffers);return}
+     completeIO(writevA(fd,buffers,p,vector),cb,buffers,'bytesWritten');
+   },
    fchownSync(fd,uid,gid){sync('chown',descriptor(fd),ownership(uid,gid))},
    fchown(fd,uid,gid,cb){
      descriptor(fd);const ids=ownership(uid,gid);
