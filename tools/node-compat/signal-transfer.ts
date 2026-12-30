@@ -27,14 +27,20 @@ const watches = typeof FinalizationRegistry === "function" ?
   new FinalizationRegistry<Watch>(({signal,listener})=>signal.deref()?.removeEventListener("abort",listener)) : undefined;
 
 function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) {
+  let done = false;
   function listener() {
+    // dispatchEvent("abort") does not change the controller's state. Keep
+    // listening until a real abort, even after a synthetic notification.
+    if (done || !source.aborted) return;
+    done = true;
+    source.removeEventListener("abort",listener);
     watches?.unregister(target);
     const receiver = target.deref();
     if (!receiver) return;
     const reason = structuredClone(source.reason);
     setImmediate(()=>receiver.abort(reason));
   }
-  const options: ResistantOptions = {once:true,[resistantOption]:true};
+  const options: ResistantOptions = {[resistantOption]:true};
   source.addEventListener("abort",listener,options);
   watches?.register(target.deref()!,{signal:new WeakRef(source),listener},target);
 }
