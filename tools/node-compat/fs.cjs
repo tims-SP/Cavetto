@@ -25,6 +25,9 @@ function name(p,label='path'){
     return record;
   }
   p=rawPath(p,label);
+  // Empty Linux names must reach the provider unchanged. Prefixing cwd
+  // would turn rm('') or rename('') into a request for the directory.
+  if(p===''&&process.platform==='linux')return p;
   const cwd=process.cwd();
   return cwd==='/'||p.startsWith('/')?p:cwd+'/'+p;
 }

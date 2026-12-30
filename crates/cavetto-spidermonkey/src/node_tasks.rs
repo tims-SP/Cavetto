@@ -130,6 +130,9 @@ impl PathSuffix {
 // components, then use the same capability-relative filesystem as strings.
 pub(super) fn file_path(value: &Value) -> Result<(PathBuf, PathSuffix), String> {
     if let Some(path) = value.as_str() {
+        if cfg!(target_os = "linux") && path.is_empty() {
+            return Err("ENOENT: empty file path".into());
+        }
         return Ok((virtual_path(path)?, PathSuffix::from_bytes(path.as_bytes())));
     }
     #[cfg(unix)]
@@ -137,6 +140,9 @@ pub(super) fn file_path(value: &Value) -> Result<(PathBuf, PathSuffix), String> 
         use base64::{engine::general_purpose::STANDARD, Engine};
         use std::os::unix::ffi::OsStrExt;
         let bytes = STANDARD.decode(encoded).map_err(|_| "EINVAL: file path")?;
+        if cfg!(target_os = "linux") && bytes.is_empty() {
+            return Err("ENOENT: empty file path".into());
+        }
         if bytes.iter().any(|b| matches!(*b, b'\\' | b':' | 0)) {
             return Err("EACCES: invalid virtual path".into());
         }
@@ -604,6 +610,13 @@ impl Authority {
             };
             #[cfg(not(target_os = "linux"))]
             let target_dir = dir;
+            if cfg!(target_os = "linux")
+                && op == "fs.rm"
+                && args[2].as_bool() == Some(true)
+                && args[0].as_str() == Some("")
+            {
+                return empty(Value::Null);
+            }
             let (p, suffix) = file_path(&args[0])?;
             match op {
                 "fs.read" | "fs.write" | "fs.truncate" if suffix != PathSuffix::None => {

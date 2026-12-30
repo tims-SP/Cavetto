@@ -123,6 +123,7 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
       continue;
     }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
+    if (process.platform==="linux" && (file==="" || target==="")) throw failure("ENOENT","");
     if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
     // Filters receive the caller's paths. Traversal beneath a followed
     // directory uses its verified virtual location, even for long link chains.
