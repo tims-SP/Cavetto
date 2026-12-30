@@ -206,21 +206,15 @@ export class Dir<T extends DirentLike> {
   #append(path:Path,result:readonly (string|Uint8Array|number)[],prefix?:string) {
     if(!this.#entries) throw closed();
     const entries=this.#entries;
-    const start=entries.length;
-    try {
-      for(let i=0;i<result.length;i+=2) {
-        const name=result[i],kind=result[i+1];
-        if(name===undefined||typeof name==="number"||typeof kind!=="number") throw new TypeError("Invalid directory record");
-        const entry=this.#makeEntry(path,name,kind,prefix);
-        if(this.#recursive&&prefix!==undefined&&entry.isDirectory()) {
-          const key=rawKey(name);
-          this.#subdirectories.set(entry,prefix?prefix+"/"+key:key);
-        }
-        entries.push(entry);
+    for(let i=0;i<result.length;i+=2) {
+      const name=result[i],kind=result[i+1];
+      if(name===undefined||typeof name==="number"||typeof kind!=="number") throw new TypeError("Invalid directory record");
+      const entry=this.#makeEntry(path,name,kind,prefix);
+      if(this.#recursive&&prefix!==undefined&&entry.isDirectory()) {
+        const key=rawKey(name);
+        this.#subdirectories.set(entry,prefix?prefix+"/"+key:key);
       }
-    } catch(error) {
-      entries.length=start;
-      throw error;
+      entries.push(entry);
     }
   }
   readSyncRecursive(dirent:T) {
