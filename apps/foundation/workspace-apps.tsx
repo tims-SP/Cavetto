@@ -144,6 +144,15 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
             const release = createMemo(app, {
               equals: (before, current) => before === current || !!(before && current && sameRelease(before, current)),
             });
+            // An input or catalog update may precede this queued click by
+            // one tick. Recheck the rendered slot without remounting it.
+            let live = true;
+            onCleanup(() => { live = false; });
+            function currentRow(owner: Installed) {
+              flush();
+              return live && props.state.workspace?.section === "apps" &&
+                matching().includes(index) && release() === owner;
+            }
             const expanded = () => {
               const current = app();
               const selected = details()?.app;
@@ -158,6 +167,9 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
             });
             const canLaunch = () => !changed() && !props.state.workspace?.catalogLoading && !app()?.running
               && app()?.enabled && !!app()?.publisher && !!app()?.digest;
+            const canInspect = () => !focused() || (changes() && app()?.publisher && app()?.digest);
+            const canFocus = () => !focused() && props.state.workspace?.managerAvailable &&
+              app()?.publisher && app()?.digest;
             const row = (owner: Installed) => (
               <column minWidth={0} gap={8}>
                 <row gap={8} align="center" flexWrap={true}>
@@ -165,9 +177,11 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     <Heading level={3}>{app()?.label}</Heading>
                     <label color={theme().muted} fontSize={13}>{app()?.id + " · v" + app()?.version}</label>
                   </column>
-                  <Show when={!focused() || (changes() && app()?.publisher && app()?.digest)}>
-                    <Action id={"apps-info-" + index} compact onClick={() =>
-                      expanded() ? setDetails(undefined) : setDetails({ app: owner, focused: !!focused() })}>
+                  <Show when={canInspect()}>
+                    <Action id={"apps-info-" + index} compact onClick={() => {
+                      if (!currentRow(owner) || !canInspect()) return;
+                      setDetails(expanded() ? undefined : { app: owner, focused: !!focused() });
+                    }}>
                       {changed() ? "Review changes" : expanded() ? "Close" : "Details"}
                     </Action>
                   </Show>
@@ -179,8 +193,9 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
                     </label>
                   }>
-                    <Action id={"apps-launch-" + index} compact primary onClick={() =>
-                      props.request("launch_installed", { id: owner.id })}>Open</Action>
+                    <Action id={"apps-launch-" + index} compact primary onClick={() => {
+                      if (currentRow(owner) && canLaunch()) props.request("launch_installed", { id: owner.id });
+                    }}>Open</Action>
                   </Show>
                 </row>
                 <Show when={changes()}>{summary => (
@@ -191,10 +206,11 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                 <Show when={expanded()}>
                   <column id={"apps-details-" + index} minWidth={0} gap={8} padding={12} radius={10}
                     background={theme().group}>
-                    <Show when={!focused() && props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
+                    <Show when={canFocus()}>
                       <row>
-                        <Action id={"apps-focus-" + index} compact onClick={() =>
-                          setDetails({ app: owner, focused: true })}>Focus on this app</Action>
+                        <Action id={"apps-focus-" + index} compact onClick={() => {
+                          if (currentRow(owner) && expanded() && canFocus()) setDetails({ app: owner, focused: true });
+                        }}>Focus on this app</Action>
                       </row>
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>
