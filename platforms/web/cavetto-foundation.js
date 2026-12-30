@@ -3969,9 +3969,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   async function restoreDeck(packet, mounted, value, delivered) {
     const deck = vms[0];
-    const reason = deck.signal?.reason;
-    if (deck.signal?.aborted && reason && reason.name !== "AbortError" &&
-        reason.code !== "APPLICATION_TURN_FAILED") throw reason;
+    const checkDeckFailure = () => {
+      const reason = deck.signal?.reason;
+      if (deck.signal?.aborted && reason && reason.name !== "AbortError" &&
+          reason.code !== "APPLICATION_TURN_FAILED") throw reason;
+    };
+    checkDeckFailure();
     if (delivered && !deck.signal?.aborted) {
       try {
         // The actual Rune composer knows whether both slots survived the
@@ -3992,6 +3995,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // Both shells support two slots. Keep the user's layout and the exact
     // batches already produced by each provider. This is still preparation,
     // so the active workspace and persistent preference have not changed.
+    checkDeckFailure();
     deck.close();
     const standard = await open(bundle);
     vms[0] = standard;
