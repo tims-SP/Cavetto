@@ -216,6 +216,26 @@ for (const kind of ["image-item", "history-text"] as const) {
   const start = {action:"review_board_item_removal", ...ref, epoch:"open"};
   await board.load(ready);
   await board.click("board-item-remove", start);
+  await board.load(approval);
+  const beforeFailure = board.node("board-item-remove-confirm")[0];
+  const preview = kind === "image-item" ? "board-shared-image" : "board-shared-history-text";
+  const displayed = board.node(preview)[0];
+  await board.load({...ready, boardListErrors:{[kind]:"failed"}});
+  assert.equal(board.node(preview)[0], displayed);
+  assert.ok(board.visible("board-shared-item-error"));
+  assert.equal(board.visible("board-item-remove"), false);
+  await board.click("board-item-remove-confirm", null, beforeFailure);
+  await board.load({...ready, boardItemRemovalStatus:"failed"});
+  assert.equal(board.node(preview)[0], displayed);
+  assert.ok(board.visible("board-item-remove"));
+  for (const status of ["denied", "missing", "changed"]) {
+    await board.load({...approval, boardItemRemovalStatus:status});
+    assert.equal(board.visible(preview), false);
+    assert.equal(board.visible("board-item-remove-confirm"), false);
+    assert.ok(board.visible("board-item-remove-status"));
+  }
+  await board.load(ready);
+  await board.click("board-item-remove", start);
   await board.load({...approval, boardItemRemoval:{id, token:"once",
     kind:kind === "image-item" ? "history-text" : "image-item"}});
   assert.equal(board.visible("board-item-remove-confirm"), false);

@@ -407,12 +407,61 @@ for (const app of ["reader", "board"]) {
     await invoke("confirm", {token});
     await invoke("confirm", {token:selected.token}, false);
     assert.equal(writes, before);
+    assert.equal((await host.boardItemProjection({})).boardItemRemovalStatus, "gesture");
+
+    const store = host.library.boardItems;
+    const {list, remove} = store;
+    await invoke("review", {epoch});
+    const held = selected.token;
+    store.list = async key => {
+      if (key === kind) throw Error("read interrupted");
+      return list(key);
+    };
+    const interrupted = await host.boardItemProjection({});
+    assert.equal(interrupted.boardListErrors[kind], "failed");
+    assert.equal(interrupted.boardSnapshot, selected.value);
+    assert.equal(interrupted.boardItemRemovalStatus, undefined);
+    assert.equal(interrupted.boardItemRemoval, undefined);
+    await invoke("confirm", {token:held});
+    await invoke("review", {epoch});
+    assert.equal(selected.token, undefined);
+    store.list = list;
+    await host.boardItemProjection({});
+    await invoke("confirm", {token:held});
+    assert.equal(writes, before);
+
+    await invoke("review", {epoch});
+    store.remove = async () => { throw Error("write interrupted"); };
+    await invoke("confirm", {token:selected.token});
+    const failed = await host.boardItemProjection({});
+    assert.equal(failed.boardItemRemovalStatus, "failed");
+    assert.equal(failed.boardSnapshot, selected.value);
+    assert.equal(failed.boardItemRemoval, undefined);
+    store.remove = remove;
     await invoke("review", {epoch});
     await invoke("confirm", {token:selected.token});
     assert.equal(writes, before + 1);
     assert.equal(host.openBoardSnapshot, undefined);
     assert.equal((await host.boardItemProjection({})).boardItemRemovalStatus, "removed");
     if (kind === "image-item") assert.deepEqual(records.get("history-text"), [id]);
+    for (const status of ["missing", "changed", "denied"]) {
+      const current = host.openBoardSnapshot = {...selected, epoch:crypto.randomUUID()};
+      store.remove = async () => {
+        if (status === "denied") throw Object.assign(Error(), {name:"NotAllowedError"});
+        return status;
+      };
+      await invoke("review", {epoch:current.epoch});
+      await invoke("confirm", {token:current.token});
+      assert.equal(host.openBoardSnapshot, undefined);
+      assert.equal((await host.boardItemProjection({})).boardItemRemovalStatus, status);
+    }
+    store.remove = remove;
+    host.openBoardSnapshot = {...selected, epoch:crypto.randomUUID()};
+    const missing = await host.boardItemProjection({});
+    assert.equal(missing.boardItemReadError, "missing");
+    assert.equal(missing.boardSnapshot, undefined);
+    assert.equal(writes, before + 1);
+    host.boardItemError = undefined;
   }
 }
 
