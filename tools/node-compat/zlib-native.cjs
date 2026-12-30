@@ -35,17 +35,45 @@ const coded=(error,code)=>Object.assign(error,{code});
 const limit=8*1024*1024;
 const codecKeys=new Set(['maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
 const maxFlush=method=>method.startsWith('brotli')?3:2;
-function zstdSettings(params,encode){
-  const settings=Object.create(null);
-  let level;
+function* codecParameters(params,maximum,codec,code){
   for(const key of Object.keys(params)){
     const n=Number(key);
-    if(String(n)!==key||!Number.isInteger(n)||n<0||n>(encode?2000:1000))
-      throw coded(RangeError(key+' is not a valid zstd parameter'),'ERR_ZSTD_INVALID_PARAM');
+    if(String(n)!==key||!Number.isInteger(n)||n<0||n>maximum)
+      throw coded(RangeError(key+' is not a valid '+codec+' parameter'),code);
     const raw=params[key];
     if(typeof raw!=='number'&&typeof raw!=='boolean')
       throw coded(TypeError('options.params[key] must be a number'),'ERR_INVALID_ARG_TYPE');
-    const v=Number(raw);
+    yield [n,Number(raw)];
+  }
+}
+function brotliSettings(params,encode){
+  const settings=Object.create(null);
+  let level;
+  for(const [n,v] of codecParameters(params,8,'Brotli','ERR_BROTLI_INVALID_PARAM')){
+    if(encode&&n===1){level=v;continue}
+    if(!encode){
+      if(n<=1&&v===0)continue;
+      throw coded(Error('unsupported Brotli decoder parameter'),'ENOTSUP');
+    }
+    let valid;
+    if(n===0)valid=v>=0&&v<=2;
+    else if(n===2)valid=v>=10&&v<=24;
+    else if(n===3)valid=v===0||v>=16&&v<=24;
+    else if(n===4)valid=v===0||v===1;
+    else if(n===5)valid=v>=0&&v<=0xffffffff;
+    else if(n===6&&v===0)continue;
+    else throw coded(Error('unsupported Brotli parameter'),'ENOTSUP');
+    if(!valid||!Number.isInteger(v))throw coded(Error('Setting parameter failed'),'ERR_ZLIB_INITIALIZATION_FAILED');
+    if(((n===2||n===3)&&v>20)||(n===5&&v>limit))
+      throw coded(Error('Brotli parameter exceeds codec budget'),'ENOTSUP');
+    settings[n]=v;
+  }
+  return {level,settings};
+}
+function zstdSettings(params,encode){
+  const settings=Object.create(null);
+  let level;
+  for(const [n,v] of codecParameters(params,encode?2000:1000,'zstd','ERR_ZSTD_INVALID_PARAM')){
     if(encode&&n===100){level=v;continue}
     const window=n===(encode?101:100);
     let valid;
@@ -57,22 +85,20 @@ function zstdSettings(params,encode){
     else throw coded(Error('unsupported zstd parameter'),'ENOTSUP');
     if(!valid||!Number.isInteger(v))throw coded(Error('Setting parameter failed'),'ERR_ZLIB_INITIALIZATION_FAILED');
     if(window&&v>23)throw coded(Error('zstd window exceeds codec budget'),'ENOTSUP');
-    settings[key]=v;
+    settings[n]=v;
   }
   return {level,settings};
 }
 function codecOptions(method, options={}) {
   const zstd=method.startsWith('zstd'), encode=method.endsWith('Compress');
   const params=options.params??{};
-  const param=encode?(zstd?100:1):undefined;
   const {flush=0,finishFlush=2,chunkSize=16384,pledgedSrcSize:pledge}=options;
   streamInteger('flush',flush,0,maxFlush(method));
   streamInteger('finishFlush',finishFlush,0,maxFlush(method));
   streamInteger('chunkSize',chunkSize,64,Infinity);
   if(zstd&&pledge!==undefined)streamInteger('pledgedSrcSize',pledge,0,Number.MAX_SAFE_INTEGER);
-  const tuning=zstd?zstdSettings(params,encode):{level:encode?params[param]:-1};
-  if(Object.keys(options).some(k=>!codecKeys.has(k)&&(!zstd||k!=='pledgedSrcSize'))||
-      (!zstd&&Object.keys(params).some(k=>param===undefined||k!==String(param)))){
+  const tuning=zstd?zstdSettings(params,encode):brotliSettings(params,encode);
+  if(Object.keys(options).some(k=>!codecKeys.has(k)&&(!zstd||k!=='pledgedSrcSize'))){
     throw coded(Error('unsupported codec option'),'ENOTSUP');
   }
   const dict=dictionary(options.dictionary);

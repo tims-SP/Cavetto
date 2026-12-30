@@ -1,6 +1,6 @@
 //! Keep the encoder/decoder alive across writes. In particular, dropping an
 //! unfinished encoder must not implicitly compress the remaining input.
-use super::{Budget, Flush, BLOCK, DECODE, ENCODE, TRUNCATED};
+use super::{Budget, Flush, BLOCK, DECODE, ENCODE, INVALID, MAX_BINARY, TRUNCATED};
 use brotli::enc::{
     encode::{
         BrotliEncoderDestroyInstance, BrotliEncoderOperation as Op,
@@ -23,6 +23,7 @@ impl Drop for Encoder {
 enum State {
     Pending {
         quality: Option<u32>,
+        params: Vec<(Param, u32)>,
         dictionary: Vec<u8>,
     },
     Encode(Box<Encoder>),
@@ -38,14 +39,40 @@ pub(super) struct Brotli {
 }
 
 impl Brotli {
-    pub(super) fn new(quality: Option<u32>, dictionary: Vec<u8>) -> Self {
-        Self {
+    pub(super) fn new(
+        quality: Option<u32>,
+        dictionary: Vec<u8>,
+        settings: &serde_json::Value,
+    ) -> Result<Self, &'static str> {
+        let mut params = Vec::new();
+        if !settings.is_null() {
+            for (key, value) in settings.as_object().ok_or(INVALID)? {
+                if quality.is_none() {
+                    return Err(INVALID);
+                }
+                let n = value
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or(INVALID)?;
+                let param = match (key.as_str(), n) {
+                    ("0", 0..=2) => Param::BROTLI_PARAM_MODE,
+                    ("2", 10..=20) => Param::BROTLI_PARAM_LGWIN,
+                    ("3", 0 | 16..=20) => Param::BROTLI_PARAM_LGBLOCK,
+                    ("4", 0..=1) => Param::BROTLI_PARAM_DISABLE_LITERAL_CONTEXT_MODELING,
+                    ("5", _) if n <= MAX_BINARY as u32 => Param::BROTLI_PARAM_SIZE_HINT,
+                    _ => return Err(INVALID),
+                };
+                params.push((param, n));
+            }
+        }
+        Ok(Self {
             state: State::Pending {
                 quality,
                 dictionary,
+                params,
             },
             total_out: 0,
-        }
+        })
     }
 
     pub(super) fn write(
@@ -60,6 +87,7 @@ impl Brotli {
         if let State::Pending {
             quality,
             dictionary,
+            params,
         } = &mut self.state
         {
             self.state = if let Some(quality) = *quality {
@@ -72,6 +100,11 @@ impl Brotli {
                     || !encoder.0.set_parameter(Param::BROTLI_PARAM_LGWIN, 20)
                 {
                     return Err(ENCODE);
+                }
+                for &(param, value) in params.iter() {
+                    if !encoder.0.set_parameter(param, value) {
+                        return Err("ERR_ZLIB_INITIALIZATION_FAILED: Brotli parameter");
+                    }
                 }
                 if !dictionary.is_empty() {
                     encoder

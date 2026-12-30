@@ -287,9 +287,11 @@ impl Stream {
             }
             Some("brotliCompress") if (-1..=11).contains(&level) => {
                 let quality = if level == -1 { 4 } else { level as u32 };
-                Codec::Brotli(Brotli::new(Some(quality), dictionary))
+                Codec::Brotli(Brotli::new(Some(quality), dictionary, &args[5])?)
             }
-            Some("brotliDecompress") if level == -1 => Codec::Brotli(Brotli::new(None, dictionary)),
+            Some("brotliDecompress") if level == -1 => {
+                Codec::Brotli(Brotli::new(None, dictionary, &args[5])?)
+            }
             Some("zstdCompress") if (-1..=22).contains(&level) => {
                 let pledged = if args[3].is_null() {
                     None
