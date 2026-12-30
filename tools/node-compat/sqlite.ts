@@ -15,6 +15,9 @@ type Rows = {names: string[], rows: Encoded[][]};
 type Execute = (method: string, source: string | number, bindings?: Encoded[]) => unknown;
 type CursorState = {id: number, cursor: number | undefined};
 type CursorStart = {cursor: number, names: string[], row: Encoded[] | null};
+// All connections in this instance share the synchronous callback channel.
+// A callback can issue nested queries, but cannot resume another live cursor.
+let callbackDepth = 0;
 const queries = channel("sqlite.db.query");
 const taggedStatements = new WeakSet<StatementSync>();
 const construct = Symbol("database.prepare");
@@ -129,7 +132,7 @@ export class StatementSync {
   #closed = false;
   #busy = false;
   #revision = 0;
-  readonly #access: () => void;
+  readonly #access: (live?: boolean) => void;
   #last: Encoded[];
   #large = false;
   #arrays = false;
@@ -140,7 +143,7 @@ export class StatementSync {
   readonly #databaseId: number;
   readonly #cursors: FinalizationRegistry<CursorState>;
   #cursor: CursorState | undefined;
-  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean, access: () => void,
+  constructor(token: symbol, sql: string, execute: Execute, options: Options, readonlyValid: () => boolean, access: (live?: boolean) => void,
     databaseId: number, cursors: FinalizationRegistry<CursorState>) {
     if (token !== construct) throw invalid("Illegal constructor", "ERR_ILLEGAL_CONSTRUCTOR");
     this.#sql = sql;
@@ -178,8 +181,8 @@ export class StatementSync {
   #releaseCursor() {
     const state = this.#cursor;
     if (!state) return;
-    this.#access();
     const cursor = state.cursor;
+    this.#access(cursor !== undefined);
     if (cursor !== undefined) this.#execute("return", cursor);
     this.#cursors.unregister(state);
     state.cursor = undefined;
@@ -302,6 +305,7 @@ export class StatementSync {
       finalized();
       if (done) return drained();
       check();
+      if (state.cursor !== undefined) this.#access(true);
       let row: Encoded[] | null;
       try {
         if (nested) {
@@ -479,7 +483,8 @@ export class DatabaseSync {
   #serial = 0;
   #authorizer: Callback | null = null;
   #active: string | undefined;
-  #access() {
+  #access(live = false) {
+    if (live && callbackDepth) throw invalid("SQLite operation in progress", "ERR_INVALID_STATE");
     if (this.#active === "authorize") {
       throw invalid("database cannot be accessed from an authorizer callback", "ERR_INVALID_STATE");
     }
@@ -545,6 +550,7 @@ export class DatabaseSync {
         const request = (response as {callback:Invocation}).callback;
         const active = this.#active;
         this.#active = request[0];
+        callbackDepth++;
         let value: unknown;
         try {
           if (!failed) value = invoke(request);
@@ -552,6 +558,7 @@ export class DatabaseSync {
           failed = true;
           failure = error;
         } finally {
+          callbackDepth--;
           this.#active = active;
         }
         response = taskSync("sqlite.resume", [!failed, value]);
@@ -665,7 +672,7 @@ export class DatabaseSync {
       const result = this.#call("sqlite." + method, args);
       if (trace) queries.publish({database:this, sql:expanded ?? source, duration:performance.now()-start});
       return result;
-    }, {...this.#options, ...options}, () => this.#id === id, () => this.#access(), id, this.#cursors);
+    }, {...this.#options, ...options}, () => this.#id === id, live => this.#access(live), id, this.#cursors);
   }
   createTagStore(maxSize = 1000) {
     const id = this.#handle();
