@@ -699,12 +699,25 @@ class Server extends EventEmitter{
  _socket(){return new Socket(this.options)}
  _accept(id,info){
   // A completed TLS handshake can follow close() for an already accepted socket.
-  if((!this.listening && !this._tls) || this._connections.size>=this.maxConnections ||
+  const closed=!this.listening&&!this._tls;
+  const max=closed?null:this.maxConnections;
+  const limited=max!=null&&this._connections.size>=max;
+  if(closed || limited ||
      (this.blockList && (!info.remoteAddress || !info.remoteFamily ||
       this.blockList.check(info.remoteAddress,info.remoteFamily)))){
-   b.rpc('command',id,'close');
-   if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
-   this.emit('drop',info);
+   try{
+    if(limited){
+     if(typeof this._address==='string')this.emit('drop');
+     else this.emit('drop',{
+      __proto__:null,
+      localAddress:info.localAddress,localPort:info.localPort,localFamily:info.localFamily,
+      remoteAddress:info.remoteAddress,remotePort:info.remotePort,remoteFamily:info.remoteFamily
+     });
+    }
+   }finally{
+    b.rpc('command',id,'close');
+    if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
+   }
    return;
   }
   const socket=info.helloToken===undefined?this._socket():this._takeHello(info.helloToken);
