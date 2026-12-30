@@ -1,25 +1,67 @@
 // Spec: docs/specs/node-compat.md
+import {codecOutputLimit} from "./codec-options.ts";
+
+type Options = ConstructorParameters<typeof import("./native-codec-stream.ts").NativeCodecStream>[0];
+type Count = {consumed: number; error?: string};
+type Reply = Uint8Array | {ok: number | null | Count} | {error: string};
+type Open = ["open", boolean, number, number, boolean, Record<string, number> | null];
+type Request = Open | ["write", number, number, boolean, boolean] | ["consumed" | "close", number];
+
 // Only the Node-enabled WASI bootstrap installs this realm-local codec.
-type Reply = Uint8Array | {ok: number | null} | {error: string};
-type Request = ["open", boolean] | ["write", number, boolean] | ["close", number];
 const host = globalThis as {__cavettoBrotli?: (meta: string, input: Uint8Array) => Reply};
 const binding = Object.hasOwn(host, "__cavettoBrotli") ? host.__cavettoBrotli : undefined;
 delete host.__cavettoBrotli;
 export const hasBrotli = typeof binding === "function";
 
+const limit = codecOutputLimit(undefined);
 const empty = new Uint8Array();
 const stringify = JSON.stringify;
-const setPrototypeOf = Object.setPrototypeOf;
-const hasOwn = Object.hasOwn;
+const {setPrototypeOf, hasOwn, create, keys} = Object;
+const isInteger = Number.isInteger;
+const isView = ArrayBuffer.isView;
+const cancelled = () => Object.assign(new Error("Codec stream closed"), {code: "ECANCELED"});
+const unsupported = (name: string) => Object.assign(new Error("Unsupported Web Brotli " + name), {code: "ENOTSUP"});
+
+function openRequest(options: boolean | Options): Open {
+  // Standard streams always reject trailing bytes and have no tuning API.
+  if (typeof options === "boolean") return ["open", options, -1, limit, true, null];
+  const {method, level = -1, maxOutputLength: max, dictionary, rejectGarbageAfterEnd: reject = false,
+    settings, resettable = false, pledgedSrcSize, ...extra} = options;
+  const decode = method === "brotliDecompress";
+  if (!decode && method !== "brotliCompress") throw unsupported("method");
+  if (dictionary?.byteLength) throw unsupported("dictionary");
+  if (!isInteger(level) || level < -1 || level > 4 || (decode && level !== -1)) throw unsupported("quality");
+  if (!isInteger(max) || max < 1 || max > limit || typeof reject !== "boolean" ||
+      typeof resettable !== "boolean" || pledgedSrcSize !== undefined || keys(extra).length) throw unsupported("option");
+
+  // The shared Node API normalizes params. Retain only supported primitives,
+  // detached from the caller and from any inherited toJSON hook.
+  let params: Record<string, number> | null = null;
+  if (settings !== undefined) {
+    for (const key of keys(settings)) {
+      const n = settings[key];
+      if (decode || n === undefined || !isInteger(n) || n < 0 || !(
+        (key === "0" && n <= 2) || (key === "2" && n >= 10 && n <= 20) ||
+        (key === "3" && (n === 0 || n >= 16 && n <= 20)) || (key === "4" && n <= 1) ||
+        (key === "5" && n <= limit)
+      )) throw unsupported("parameter");
+      (params ??= create(null))[key] = n;
+    }
+  }
+  return ["open", decode, level, max, reject, params];
+}
+
 function call(request: Request, input: Uint8Array = empty) {
   if (!binding) throw Object.assign(new Error("Web Brotli unavailable"), {code: "ERR_INVALID_STATE"});
   // User-defined Array.prototype.toJSON must not see or redirect a slot.
   const reply = binding(stringify(setPrototypeOf(request, null)), input);
+  if (isView(reply)) return reply;
+  if ("ok" in reply && hasOwn(reply, "ok")) return reply.ok;
   if ("error" in reply && hasOwn(reply, "error")) {
     const code = /^([A-Z0-9_]+):/.exec(reply.error)?.[1] || "EIO";
     throw Object.assign(new Error(reply.error), {code});
   }
-  return reply;
+  throw new Error("Invalid Brotli response");
 }
 
 function closeSlot(id: number) {
@@ -38,38 +80,82 @@ const untrack = collected?.unregister.bind(collected);
 export class WebBrotliStream {
   #id: number | undefined;
   #closed = false;
-  readonly #decode: boolean;
+  #restart = false;
+  #consumed = 0;
+  readonly #open: Open;
+  readonly #count: boolean;
 
-  constructor(decode: boolean) {
-    this.#decode = decode;
+  constructor(options: boolean | Options) {
+    this.#open = openRequest(options);
+    this.#count = typeof options !== "boolean";
   }
 
-  write(chunk: Uint8Array, flag: number): Uint8Array {
-    if (this.#closed) throw Object.assign(new Error("Codec stream closed"), {code: "ECANCELED"});
+  get bytesWritten() { return this.#consumed; }
+  get closed() { return this.#closed; }
+
+  reset() {
+    if (this.#closed) throw cancelled();
+    this.#restart = this.#id !== undefined;
+  }
+
+  #write(chunk: Uint8Array, flag: number, keepMember: boolean): Uint8Array {
+    if (this.#closed) throw cancelled();
     if (this.#id === undefined) {
-      const slot = call(["open", this.#decode]);
-      if (!("ok" in slot) || typeof slot.ok !== "number") throw new Error("Invalid Brotli slot");
-      this.#id = slot.ok;
-      track?.(this, this.#id, this);
+      const id = call(this.#open);
+      if (typeof id !== "number") throw new Error("Invalid Brotli slot");
+      this.#id = id;
+      track?.(this, id, this);
     }
+    const restart = this.#restart;
+    this.#restart = false;
     const finish = flag === 2;
-    const output = call(["write", this.#id, finish], chunk);
-    if (!(output instanceof Uint8Array)) throw new Error("Invalid Brotli output");
-    if (finish) this.#release(true);
+    // Node needs the decoder's actual input position, even on FINISH. Keep
+    // its counters alive through the immediate query before releasing them.
+    const retain = finish && (this.#count || keepMember);
+    const output = call(["write", this.#id, flag, restart, retain], chunk);
+    if (!isView(output)) {
+      if (output && typeof output === "object" && hasOwn(output, "error") && typeof output.error === "string") {
+        this.#consumed = output.consumed;
+        this.#release(true);
+        throw Object.assign(new Error(output.error), {code: "ERR_TRAILING_JUNK_AFTER_STREAM_END"});
+      }
+      throw new Error("Invalid Brotli output");
+    }
+    if (this.#count) {
+      const status = call(["consumed", this.#id]);
+      if (!status || typeof status !== "object" || isView(status)) throw new Error("Invalid Brotli count");
+      this.#consumed = status.consumed;
+    }
+    if (finish && !keepMember) this.#release(!retain);
     return output;
+  }
+
+  finishSync(chunk: Uint8Array, flag: number): Uint8Array {
+    try {
+      return this.#write(chunk, flag, false);
+    } finally {
+      this.close();
+    }
+  }
+
+  async write(chunk: Uint8Array, flag: number, keepMember = false): Promise<Uint8Array> {
+    try {
+      return this.#write(chunk, flag, keepMember);
+    } catch (error) {
+      this.close();
+      throw error;
+    }
   }
 
   close() {
     this.#release(false);
   }
 
-  #release(finished: boolean) {
+  #release(released: boolean) {
     this.#closed = true;
     if (this.#id === undefined) return;
     untrack?.(this);
-    // A successful finish consumes the slot. On failure the shared submit
-    // path also closes it, including when JS transfer failed before dispatch.
-    if (!finished) closeSlot(this.#id);
+    if (!released) closeSlot(this.#id);
     this.#id = undefined;
   }
 }
