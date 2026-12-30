@@ -2,6 +2,7 @@
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
 import {taskSync} from "./bridge.cjs";
+import {clockNow, pollOneoff} from "./wasi-poll.ts";
 
 type Options = {
   version: "preview1" | "unstable";
@@ -265,12 +266,10 @@ export class WASI {
       },
       clock_time_get(view,id,_precision,out) {
         if (id > 3) return INVAL;
-        const cpu = id === 3 ? process.threadCpuUsage() : id === 2 ? process.cpuUsage() : undefined;
-        const ns = cpu ? BigInt(cpu.user+cpu.system)*1000n :
-          id === 0 ? BigInt(Date.now())*1000000n : process.hrtime.bigint();
-        view.setBigUint64(out,ns,true);
+        view.setBigUint64(out,clockNow(id),true);
         return 0;
       },
+      poll_oneoff: (v,input,output,count,result)=>pollOneoff(v,input,output,count,result,files,rights),
       random_get(view,ptr,len) {
         const dest = new Uint8Array(view.buffer,ptr,len);
         for (let i=0;i<len;i+=65536) {
@@ -340,7 +339,7 @@ export class WASI {
     const pending = [
       "path_create_directory","path_filestat_get",
       "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
-      "path_symlink","path_unlink_file","poll_oneoff","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
+      "path_symlink","path_unlink_file","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
     for (const name of [...Object.keys(calls),"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {

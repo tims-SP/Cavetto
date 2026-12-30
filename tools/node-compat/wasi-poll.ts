@@ -1,0 +1,97 @@
+// Spec: docs/specs/node-compat.md
+// Node 24 uvwasi uses the same preview1 subscription and event layout in
+// both import namespaces. Do not retain guest memory or host status across calls.
+import {taskSync} from "./bridge.cjs";
+
+const BADF = 8, INVAL = 28, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
+const CLOCK = 0, READ = 1, WRITE = 2, ABSTIME = 1;
+const POLL_FD_READWRITE = 1n << 27n;
+const SUBSCRIPTION_SIZE = 48, EVENT_SIZE = 32;
+type Rights = (fd: number) => {base: bigint} | undefined;
+type Event = {user: bigint; type: number; error: number};
+type Alarm = {start: bigint; delay: bigint; user: bigint};
+
+export function clockNow(id: number): bigint {
+  if (id === 0) return BigInt(Date.now()) * 1000000n;
+  if (id === 1) return process.hrtime.bigint();
+  const cpu = id === 3 ? process.threadCpuUsage() : process.cpuUsage();
+  return BigInt(cpu.user + cpu.system) * 1000n;
+}
+
+export function pollOneoff(
+  view: DataView, input: number, output: number, count: number, result: number,
+  files: ReadonlyMap<number, number>, rights: Rights,
+) {
+  // Direct JS callers can omit arguments normally supplied by a Wasm import.
+  if (![input, output, count, result].every(Number.isInteger) || !count) return INVAL;
+  if (input + count * SUBSCRIPTION_SIZE > view.byteLength ||
+      output + count * EVENT_SIZE > view.byteLength || result + 4 > view.byteLength) return OVERFLOW;
+  if (count > 1024) return INVAL;
+
+  // Read every subscription before publishing results. Guest buffers can overlap.
+  const alarms = new Map<number, Alarm>();
+  const ready: Event[] = [];
+  const modes = new Map<number, number>();
+  for (let i = 0, p = input; i < count; i++, p += SUBSCRIPTION_SIZE) {
+    const user = view.getBigUint64(p, true);
+    const type = view.getUint8(p + 8);
+    const id = view.getUint32(p + 16, true);
+    if (type === CLOCK) {
+      const flags = view.getUint16(p + 40, true);
+      if (id > 3 || (flags & ~ABSTIME)) return INVAL;
+      const timeout = view.getBigUint64(p + 24, true);
+      const previous = alarms.get(id);
+      const start = previous?.start ?? clockNow(id);
+      const delay = flags & ABSTIME ? timeout - start : timeout;
+      if (!previous || delay < previous.delay) alarms.set(id, {start, delay, user});
+      continue;
+    }
+    if (type !== READ && type !== WRITE) return INVAL;
+    const current = rights(id);
+    if (!current) {
+      ready.push({user, type, error: BADF});
+      continue;
+    }
+    const required = POLL_FD_READWRITE | (type === READ ? 2n : 64n);
+    if ((current.base & required) !== required) return NOTCAPABLE;
+    const file = files.get(id);
+    if (file === undefined) return NOTCAPABLE;
+    // The stdio streams do not expose a synchronous readiness provider.
+    if (file < 3) return NOSYS;
+    let mode = modes.get(file);
+    if (mode === undefined) {
+      // The Linux provider rechecks the grant, requires a regular file and
+      // reports its actual access mode without consuming bytes or moving it.
+      const flags = taskSync("fs.fd.status", [file]);
+      if (!Number.isInteger(flags)) return NOSYS;
+      mode = flags & 3;
+      modes.set(file, mode);
+    }
+    if (mode !== 2 && mode !== (type === READ ? 0 : 1)) return NOTCAPABLE;
+    ready.push({user, type, error: 0});
+  }
+
+  // Match uvwasi's preference for descriptor events, then the earliest timer.
+  // There is no bounded synchronous sleep on the embedded JS thread.
+  if (!ready.length) {
+    let due: Alarm | undefined;
+    for (const [id, alarm] of alarms) {
+      if (clockNow(id) - alarm.start >= alarm.delay && (!due || alarm.delay < due.delay)) due = alarm;
+    }
+    if (!due) return NOSYS;
+    ready.push({user: due.user, type: CLOCK, error: 0});
+  }
+  view.setUint32(result, ready.length, true);
+  for (const {user, type, error} of ready) {
+    view.setBigUint64(output, user, true);
+    view.setUint16(output + 8, error, true);
+    view.setUint8(output + 10, type);
+    if (type !== CLOCK) {
+      // Like uvwasi, report readiness without a byte-count estimate.
+      view.setBigUint64(output + 16, 0n, true);
+      view.setUint16(output + 24, 0, true);
+    }
+    output += EVENT_SIZE;
+  }
+  return 0;
+}
