@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {invalidType} from "./module-errors.ts";
 import {received} from "./argument-errors.ts";
+import {TextDecoder, types} from "node:util";
 
 interface ResolveContext {
   parentURL:string|undefined;
@@ -20,7 +21,7 @@ export interface ResolveResult {
 }
 export interface LoadResult {
   format?:string|undefined;
-  source?:string|ArrayBuffer|ArrayBufferView|null;
+  source?:string|ArrayBufferLike|NodeJS.ArrayBufferView|null;
   shortCircuit?:boolean;
 }
 type Next<C,T> = (key:string,context?:Partial<C>)=>T;
@@ -103,13 +104,38 @@ export function resolveHooks(spec:string,ctx:ResolveContext,resolve:(id:string,c
     return Object.assign(Object.create(null) as ResolveResult,{url,format,importAttributes});
   });
 }
+const {isAnyArrayBuffer}=types;
+const isView=ArrayBuffer.isView;
+const textFormats=new Set([undefined,"module","commonjs","json","module-typescript","commonjs-typescript","typescript"]);
+let decoder:TextDecoder|undefined;
 export function loadHooks(url:string,ctx:LoadContext,load:(url:string,c:LoadContext)=>LoadResult) {
-  return chain("load",url,ctx,registry.map(h=>h.load),load,(_key,result)=>{
-    if(result.format!==undefined && typeof result.format!=="string")invalid("load","format","a string",result.format);
-    const {source}=result;
-    if(source!=null && typeof source!=="string" && !(source instanceof ArrayBuffer) && !ArrayBuffer.isView(source))
+  let selected:string|undefined;
+  let checked:{format:LoadResult["format"];source:LoadResult["source"]}|undefined;
+  const result=chain("load",url,ctx,registry.map(h=>h.load),load,(key,output,fromDefault)=>{
+    const {source,format}=output;
+    // Our default step represents an existing bundle factory with null
+    // source. Only that step can select one, and only for the original URL.
+    if(fromDefault && key===url && source===null && (format==="module" || format==="commonjs")) {
+      selected=format;
+    }
+    const factory=key===url && selected!==undefined && selected===format && source===null;
+    if(!factory && !key.startsWith("node:") && format!=="addon" &&
+        typeof source!=="string" && !isAnyArrayBuffer(source) && !isView(source))
       invalid("load","source","a string, an ArrayBuffer, or a TypedArray",source);
-    return result;
+    if(format!==undefined && typeof format!=="string")invalid("load","format","a string",format);
+    // nextLoad must return the hook's actual object. Keep its validated
+    // fields separately so the consumer never re-enters a user getter.
+    checked={format,source};
+    return output;
   });
+  if(!checked)return result;
+  const {source,format}=checked;
+  if(textFormats.has(format) && (isAnyArrayBuffer(source) || isView(source))){
+    decoder??=new TextDecoder();
+    const text=decoder.decode(source);
+    result.source=text;
+    checked.source=text;
+  }
+  return checked;
 }
 export function hasHooks(){return registry.length!==0}

@@ -131,26 +131,29 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
     if(context.format==="json" || target.endsWith(".json"))return readJSON(target);
     throw Object.assign(new Error("Unsupported module format for "+target),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
   }
-  const result=hasHooks()?loadHooks(url,{format,importAttributes,conditions},fallback):fallback(url,{format});
-  if((result.format??format)==="builtin"){
+  const {format:loadedFormat,source}=hasHooks()
+    ? loadHooks(url,{format,importAttributes,conditions},fallback)
+    : fallback(url,{format});
+  const effectiveFormat=loadedFormat??format;
+  if(effectiveFormat==="builtin"){
     const builtin = getBuiltinModule(url);
     if (builtin === undefined) {
       throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
     return builtin;
   }
-  if((result.format??format)==="addon" && mod?.filename && url.startsWith("file:") && result.source==null){
+  if(effectiveFormat==="addon" && mod?.filename && url.startsWith("file:") && source==null){
     process.dlopen(mod,mod.filename);
     return mod.exports;
   }
-  if(selected && compiled && mod?.filename && result.source==null && (result.format??format)===compiled.format){
+  if(selected && compiled && mod?.filename && source==null && effectiveFormat===compiled.format){
     // Only the build-time factory may execute. A hook supplying source text
     // cannot turn a runtime string into an executable JavaScript module.
     const local=makeRequire(mod,mod.filename);
     compiled.factory.call(mod.exports,mod.exports,local,mod,mod.filename,posix.dirname(mod.filename));
     return mod.exports;
   }
-  if((result.format??format)==="json")return parseJSON(resolvedName("",url),result.source);
+  if(effectiveFormat==="json")return parseJSON(resolvedName("",url),source);
   throw Object.assign(new Error("Unsupported module format for "+url),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
 }
 
