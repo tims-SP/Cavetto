@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
+import {packSessionSettings, type Settings} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
@@ -20,7 +21,7 @@ import {promises as dns} from "./dns.cjs";
 import {authority,rawFields,wireOrder,validateFields,markPairs,receivedFields,requestFields,type Fields as Headers,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null});
-type Options = {strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
+type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
 export const constants = Object.freeze(require("./linux-constants.json").http2 as typeof import("node:http2").constants);
 
 function failure(code: string) { return Object.assign(new Error(code), {code}); }
@@ -150,17 +151,18 @@ class ClientSession extends EventEmitter {
     this.strict=options.strictSingleValueFields!==false;
     if (options.createConnection) {
       if(rpc("h2_origin", "", null, true)) throw failure("EACCES");
+      const settings=packSessionSettings(options.settings,false);
       const socket=options.createConnection(origin,options);
-      this.#transport=bindDuplex(socket,false);
+      this.#transport=bindDuplex(socket,false,settings);
       this.#id=this.#transport.id;
       this.#transport.attach(this);
       this.connecting=false;
       return;
     }
     if (options.rejectUnauthorized === false) throw failure("EACCES");
-    void this.#open(options).catch(error => this.destroy(error));
+    void this.#open(options,packSessionSettings(options.settings,false)).catch(error => this.destroy(error));
   }
-  async #open(options: Options) {
+  async #open(options: Options, settings: string) {
     const tls = this.origin.protocol === "https:";
     const host = this.origin.hostname.replace(/^\[|\]$/g, "");
     const origin = this.origin.protocol + "//" + authority(this.origin);
@@ -170,7 +172,7 @@ class ClientSession extends EventEmitter {
     const managed = rpc("h2_origin", origin, servername, unsupported);
     const ip = host === "localhost" ? "127.0.0.1" : isIP(host) ? host : (await dns.lookup(host)).address;
     if (this.destroyed) return;
-    this.#id = rpc("connect", ip, port, servername, tls, true, managed ? {origin} : undefined);
+    this.#id = rpc("connect", ip, port, servername, tls, true, managed ? {origin,settings} : {settings});
     sockets.set(this.#id, this);
   }
   hostConnected() {
@@ -333,7 +335,7 @@ type Handler = (req: Http2ServerRequest, res: Http2ServerResponse) => void;
 function server(tls: boolean, options: Options | Handler = {}, listener?: Handler) {
   if (typeof options === "function") { listener = options; options = {}; }
   if (options.key || options.cert) throw failure("EACCES");
-  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, strictSingleValueFields:options.strictSingleValueFields!==false, dispatch, _disconnected: disconnected});
+  const instance = Object.assign(new Server(), {_tls: tls, _http2: true, _h2Settings:packSessionSettings(options.settings,true), strictSingleValueFields:options.strictSingleValueFields!==false, dispatch, _disconnected: disconnected});
   if (!tls) Object.assign(instance,{_acceptDuplex:(socket:Transport)=>acceptDuplex(instance,socket)});
   if (listener) instance.on("request", listener);
   return instance;
@@ -345,11 +347,11 @@ export function createSecureServer(options?: Options | Handler, listener?: Handl
   return server(true, options, listener);
 }
 
-export function performServerHandshake(socket:Transport, _options:Options={}) {
-  return acceptDuplex(server(!!socket.encrypted),socket);
+export function performServerHandshake(socket:Transport, options:Options={}) {
+  return acceptDuplex(server(!!socket.encrypted, {settings:options.settings, strictSingleValueFields:options.strictSingleValueFields}),socket);
 }
-function acceptDuplex(instance:Server,socket:Transport) {
-  const transport=bindDuplex(socket,true);
+function acceptDuplex(instance:Server & {_h2Settings:string},socket:Transport) {
+  const transport=bindDuplex(socket,true,instance._h2Settings);
   const {id}=transport;
   servers.set(id,instance);
   const session=sessionFor(instance,id,transport.view as import("node:net").Socket,false);

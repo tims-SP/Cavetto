@@ -100,14 +100,12 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     events: Events,
     metrics: Arc<Metrics>,
     lease: Weak<SocketLease>,
+    settings: crate::node_hpack::settings::Settings,
 ) {
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     let (stream,marks) = crate::node_hpack::observe(stream,true);
-    let mut builder = h2::server::Builder::new();
-    builder
-        .max_concurrent_streams(32)
-        .max_header_list_size(32768);
+    let builder = settings.server();
     let mut conn = tokio::select! {
         _=cancelled(&mut cancel)=>return,
         _=cancelled(&mut stop)=>return,
@@ -222,9 +220,10 @@ impl NodeServer {
         cancel: watch::Sender<bool>,
         stop_accepting: watch::Sender<bool>,
         flush: FlushQueue,
+        settings: crate::node_hpack::settings::Settings,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let grant = RequestGrant { listener: None, cancel, stop_accepting, flush: Some(flush) };
-        serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new())
+        serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new(), settings)
     }
 
     pub fn push(&mut self, parent: u64, request: &Value) -> Result<Value, String> {

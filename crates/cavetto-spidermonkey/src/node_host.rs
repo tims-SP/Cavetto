@@ -947,6 +947,7 @@ impl NodeHost {
                 a[11] == true,
                 if a[12].is_null() { None } else { Some(ticket_bytes(&a[12])?) },
                 a[13].as_str(),
+                &a[8]["settings"],
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -1036,6 +1037,7 @@ impl NodeHost {
                     a[14] == true,
                     a[13].as_str().filter(|s| s.len() == 44).map(str::to_owned),
                     a[15].as_str(),
+                    &a[5]["settings"],
                 )?;
                 if let Some((authority, origin)) = binding {
                     if let Err(error) = self.io.bind_http(socket, &authority, origin) {
@@ -1045,7 +1047,7 @@ impl NodeHost {
                 }
                 json!(socket)
             }
-            "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),
+            "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true, &a[2])?),
             "h2_control" => json!(self.io.duplex_control(id, a[1].as_str().unwrap_or(""))),
             "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {

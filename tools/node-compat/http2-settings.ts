@@ -9,7 +9,7 @@ const defaults = {
   maxHeaderListSize: 65535, enableConnectProtocol: false,
 };
 type Field = keyof typeof defaults;
-type Settings = Partial<typeof defaults> & {customSettings?: Record<string,number>};
+export type Settings = Partial<typeof defaults> & {customSettings?: Record<string,number>};
 const fields = new Map<number,Field>([
   [1,"headerTableSize"], [2,"enablePush"], [3,"maxConcurrentStreams"], [4,"initialWindowSize"],
   [5,"maxFrameSize"], [6,"maxHeaderListSize"], [8,"enableConnectProtocol"],
@@ -89,4 +89,21 @@ export function getUnpackedSettings(input: ArrayBufferView, options: {validate?:
     }
   }
   return result;
+}
+
+// Use the packed representation for all transports. The host independently
+// enforces codec and resource limits before touching an h2 builder.
+export function packSessionSettings(settings: Settings | undefined, server: boolean): string {
+  const packed = getPackedSettings(settings);
+  for (let offset = 0; offset < packed.length; offset += 6) {
+    const id = packed.readUInt16BE(offset);
+    const value = packed.readUInt32BE(offset + 2);
+    if (!fields.has(id) || (server ? id === 2 : id === 8) ||
+        (id === 1 && value > 4096) || (id === 3 && server && value > 32) ||
+        ((id === 5 || id === 6) && value > 32768)) {
+      throw Object.assign(new Error("Unsupported HTTP/2 session setting: " + (fields.get(id) ?? id)),
+        {code: "ENOTSUP"});
+    }
+  }
+  return packed.toString("base64");
 }

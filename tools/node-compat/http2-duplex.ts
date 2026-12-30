@@ -7,14 +7,14 @@ import {read, rpc, sockets, write} from "./bridge.cjs";
 
 const bound = new WeakSet<Duplex>();
 export type Transport = Duplex & {encrypted?:boolean; alpnProtocol?:string};
-export function bindDuplex(socket:Transport, server:boolean) {
+export function bindDuplex(socket:Transport, server:boolean, settings:string) {
   if (!socket || typeof socket.read !== "function" || typeof socket.write !== "function" ||
       typeof socket.on !== "function" || typeof socket.destroy !== "function") {
     throw Object.assign(new TypeError("Expected a Duplex stream"),{code:"ERR_INVALID_ARG_TYPE"});
   }
   if (bound.has(socket)) throw Object.assign(new Error("The socket is already bound to an Http2Session"),
     {code:"ERR_HTTP2_SOCKET_BOUND"});
-  const id:number = rpc("h2_duplex",server,!!socket.encrypted);
+  const id:number = rpc("h2_duplex",server,!!socket.encrypted,settings);
   bound.add(socket);
   let ended=false;
   let reading=false;

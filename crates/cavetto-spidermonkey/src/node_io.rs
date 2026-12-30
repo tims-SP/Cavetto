@@ -693,7 +693,7 @@ async fn run_socket(
     bound: Option<Arc<tokio::net::TcpListener>>,
     ws: Option<Value>,
     proxy: Option<proxy::Proxy>,
-    http2: bool,
+    settings: Option<crate::node_hpack::settings::Settings>,
     addr: SocketAddr,
     source: Option<std::net::IpAddr>,
     prebound: Option<socket2::Socket>,
@@ -723,7 +723,7 @@ async fn run_socket(
             .map_err(|_| "TCP timeout")?
             .map_err(|e| e.to_string())?;
         drop(bound);
-        if !http2 && ws.is_none() && proxy.is_none() {
+        if settings.is_none() && ws.is_none() && proxy.is_none() {
             if let Some(lease) = &resource.lease { lease.attach(&tcp); }
         }
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
@@ -759,8 +759,8 @@ async fn run_socket(
         if let Some(options) = ws {
             return websocket::drive(&resource, stream, options, &mut commands).await;
         }
-        if http2 {
-            return http2::drive(resource.id, &resource.emitter, stream, &mut commands)
+        if let Some(settings) = settings {
+            return http2::drive(resource.id, &resource.emitter, stream, &mut commands, settings)
                 .await
                 .map_err(|error| error.to_string());
         }
@@ -1090,6 +1090,7 @@ impl NodeIo {
         capture_session: bool,
         offered: Option<String>,
         version: Option<&str>,
+        h2_options: &Value,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
@@ -1099,6 +1100,7 @@ impl NodeIo {
             .map_err(|_| "ENOTSUP: DNS provider not installed")?;
         let addr = SocketAddr::new(ip, port);
         let (scope, bound) = self.authorize_peer(addr, server)?;
+        let settings = http2.then(|| crate::node_hpack::settings::Settings::decode(h2_options, false)).transpose()?;
         if prebound.is_some() && (bound.is_none() || local_address.is_some() || proxy.is_some()) {
             return Err("EACCES: bound source requires an owned listener".into());
         }
@@ -1186,7 +1188,7 @@ impl NodeIo {
         }
         let observe_tickets = tls.as_ref().is_some_and(|target| target.capture.is_some());
         self.runtime.spawn(client_tickets::scope(observe_tickets, finished::scope(run_socket(
-            resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
+            resource, bound, ws, proxy, settings, addr, source, prebound, tls, tls_config, commands, rx,
         ))));
         Ok(id)
     }

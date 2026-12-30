@@ -314,7 +314,7 @@ module.exports=function install(http){
    if(path===undefined&&(!Number.isInteger(port)||port<0||port>65535))throw fail('ERR_SOCKET_BAD_PORT','invalid or unsupported listener port');
    let a;
    if(path!==undefined&&this._http2)throw fail('ENOTSUP','Unix HTTP/2 unavailable');
-   try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout,this._validation):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout,this._validation); }
+   try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout,this._validation):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout,this._validation,this._http2?{settings:this._h2Settings}:undefined); }
    catch(e){
     if(e.code!=='EADDRINUSE')throw e;
     queueMicrotask(()=>this.emit('error',e));return this;

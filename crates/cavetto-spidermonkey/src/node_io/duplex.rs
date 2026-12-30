@@ -110,10 +110,12 @@ impl NodeIo {
         &mut self,
         server: Option<&super::super::node_server::NodeServer>,
         encrypted: bool,
+        h2_options: &Value,
     ) -> Result<u64, String> {
         if self.duplex.len() >= 32 {
             return Err("ENOBUFS: HTTP/2 duplex session budget".into());
         }
+        let settings = crate::node_hpack::settings::Settings::decode(h2_options, server.is_some())?;
         let id = self.next;
         self.next += 1;
         let (input, rx) = mpsc::channel(2); // one block and optional EOF
@@ -132,7 +134,7 @@ impl NodeIo {
         };
         let client = if let Some(server) = server {
             let serve =
-                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush);
+                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush, settings);
             self.runtime.spawn(async move {
                 serve.await;
                 emitter.send(Event::DuplexClosed(id, String::new()));
@@ -144,7 +146,7 @@ impl NodeIo {
                 let stream = Stream::Accepted(Box::new(wire));
                 let error = tokio::select! {
                     _ = cancelled(&mut cancelled_rx) => return,
-                    result = http2::drive(id, &emitter, stream, &mut commands) =>
+                    result = http2::drive(id, &emitter, stream, &mut commands, settings) =>
                         result.err().map(|e| e.to_string()).unwrap_or_default(),
                 };
                 emitter.send(Event::DuplexClosed(id, error));

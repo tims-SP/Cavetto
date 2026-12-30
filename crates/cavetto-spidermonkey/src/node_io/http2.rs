@@ -260,6 +260,7 @@ pub(super) async fn drive(
     emitter: &Emitter,
     stream: Stream,
     commands: &mut mpsc::Receiver<Command>,
+    settings: node_hpack::settings::Settings,
 ) -> Result<()> {
     if let Stream::Tls(tls) = &stream {
         if tls.get_ref().1.alpn_protocol() != Some(b"h2") {
@@ -267,8 +268,7 @@ pub(super) async fn drive(
         }
     }
     let (stream, marks) = node_hpack::observe(stream, false);
-    let (sender, connection) = client::Builder::new()
-        .max_header_list_size(32768)
+    let (sender, connection) = settings.client()
         .handshake::<_, Bytes>(stream)
         .await
         .context("HTTP/2 handshake")?;

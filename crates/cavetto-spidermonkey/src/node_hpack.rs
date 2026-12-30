@@ -13,6 +13,7 @@ use std::{
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 mod order;
+pub(crate) mod settings;
 const LIST_LIMIT: usize = 32768;
 const END_HEADERS: u8 = 4;
 

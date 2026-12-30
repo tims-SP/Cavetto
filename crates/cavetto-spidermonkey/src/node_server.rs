@@ -899,7 +899,7 @@ fn register_http(
 
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
-    h2: bool,
+    settings: Option<crate::node_hpack::settings::Settings>,
     server: u64,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
@@ -911,10 +911,10 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     lease: Arc<SocketLease>,
     header_deadline: Duration,
 ) {
-    if h2 {
+    if let Some(settings) = settings {
         let connection = id();
         let _guard = ConnectionGuard(events.clone(), server, connection);
-        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
+        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease), settings).await;
         return;
     }
     let Some(AcceptedHttp {
@@ -1266,6 +1266,7 @@ impl NodeServer {
         trace: bool,
         ticket_keys: Option<Vec<u8>>,
         version: Option<&str>,
+        h2_options: &Value,
     ) -> Result<Value, String> {
         if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
             return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
@@ -1317,6 +1318,7 @@ impl NodeServer {
         if self.listeners.len() >= self.listener_limit {
             return Err("EMFILE: listener budget".into());
         }
+        let settings = h2.then(|| crate::node_hpack::settings::Settings::decode(h2_options, true)).transpose()?;
         let tickets = if let Some(keys) = ticket_keys {
             if !tls || raw.is_none() || h2 {
                 return Err("EINVAL: ticket keys require raw TLS".into());
@@ -1483,14 +1485,14 @@ impl NodeServer {
                             let accepted = if h2 { None } else {
                                 register_http(&events, sid, Some(local), Some(peer), true, name)
                             };
-                            serve(stream,h2,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
+                            serve(stream,settings,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
                         }
                     } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
                             acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
-                        serve(stream,h2,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
+                        serve(stream,settings,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
                     }
                 });
             }
