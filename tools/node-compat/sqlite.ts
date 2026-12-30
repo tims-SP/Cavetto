@@ -327,6 +327,8 @@ export class StatementSync {
       } catch (error) {
         done = true;
         if (this.#cursor === state) {
+          // A failure may have preceded dispatch. Native return is idempotent.
+          try { this.#releaseCursor(); } catch { /* keep the step error */ }
           this.#cursors.unregister(state);
           this.#cursor = undefined;
           state.cursor = undefined;
@@ -479,6 +481,9 @@ export class DatabaseSync {
       // The database may already have released the cursor.
     }
   });
+  // Window values and inverse steps can span many next() calls. Each
+  // statement has its own group number space, including nested queries.
+  #cursorGroups = new Map<number, {groups: Map<number, unknown>, next: number}>();
   #callbacks = new Map<number, Registration>();
   #serial = 0;
   #authorizer: Callback | null = null;
@@ -491,8 +496,10 @@ export class DatabaseSync {
   }
   #call(method: string, args: unknown[], input?: Uint8Array, changeset?: ChangesetCallbacks): unknown {
     this.#access();
-    const groups = new Map<number, unknown>();
-    let next = 0;
+    const cursor = method === "sqlite.next" || method === "sqlite.return" ? args[1] as number : undefined;
+    const scope = (cursor === undefined ? undefined : this.#cursorGroups.get(cursor)) ??
+      {groups: new Map<number, unknown>(), next: 0};
+    const {groups} = scope;
     const invoke = ([phase, id, key, values]: Invocation) => {
       if (phase === "filter") {
         const table = values[0];
@@ -526,8 +533,8 @@ export class DatabaseSync {
       if (phase === "scalar" && fn) return returned(fn(...inputs));
       if (phase === "start") {
         const start = options.start;
-        groups.set(++next, typeof start === "function" ? start() : start);
-        return next;
+        groups.set(++scope.next, typeof start === "function" ? start() : start);
+        return scope.next;
       }
       const state = groups.get(key);
       if (phase === "step" || phase === "inverse") {
@@ -564,8 +571,17 @@ export class DatabaseSync {
         response = taskSync("sqlite.resume", [!failed, value]);
       }
       if (failed) throw failure;
+      if (method === "sqlite.iterate") {
+        const start = response as CursorStart;
+        if (start.row !== null) this.#cursorGroups.set(start.cursor, scope);
+      } else if (cursor !== undefined) {
+        if (method === "sqlite.return" || response === null) this.#cursorGroups.delete(cursor);
+      } else if (method === "sqlite.close" || method === "sqlite.authorizer" || method === "sqlite.deserialize") {
+        this.#cursorGroups.clear();
+      }
       return response;
     } catch (error) {
+      if (cursor !== undefined) this.#cursorGroups.delete(cursor);
       if (failed) throw failure;
       if (error instanceof Error && error.message.startsWith("ERR_SQLITE_ERROR: ")) {
         error.message = error.message.slice("ERR_SQLITE_ERROR: ".length);
