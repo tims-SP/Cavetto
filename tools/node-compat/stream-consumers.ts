@@ -2,6 +2,8 @@
 import {Buffer} from "node:buffer";
 import {Blob} from "./binary.ts";
 
+const Uint8ArrayCtor = globalThis.Uint8Array;
+
 type Input = AsyncIterable<string | Uint8Array | ArrayBuffer> | Iterable<string | Uint8Array | ArrayBuffer>;
 
 export async function blob(stream: Input): Promise<Blob> {
@@ -15,7 +17,7 @@ export async function arrayBuffer(stream: Input): Promise<ArrayBuffer> {
 }
 
 export async function bytes(stream: Input): Promise<Uint8Array> {
-  return (await blob(stream)).bytes();
+  return new Uint8ArrayCtor(await arrayBuffer(stream));
 }
 
 export async function buffer(stream: Input): Promise<Buffer> {
