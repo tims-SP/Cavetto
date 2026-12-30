@@ -266,20 +266,35 @@ class Socket extends Duplex{
   const signal=o.signal===undefined?this.#signal:checkSignal(o.signal);
   const blockList=checkList(o.blockList??this.blockList);
   if(onConnect)this.once('connect',onConnect);
+  const previousSignal=this.#signal;
   this.#signal=undefined;
   delete this.autoSelectFamilyAttemptedAddresses;
   const attempt=this.#attempt={onConnect};
   const current=()=>this.#attempt===attempt&&!this.destroyed;
   const fail=err=>{if(current())this.destroy(err)};
   this.connecting=true;
-  if(signal!==undefined){
-   const abort=()=>{if(current())fail(abortError(signal))};
-   if(signal.aborted){queueMicrotask(abort);return this}
-   const watch=addAbortListener(signal,abort);
-   attempt.unwatch=()=>watch[Symbol.dispose]();
-   if(!current()){attempt.unwatch();return this}
+  let timeout;
+  try{
+   if(signal!==undefined){
+    const abort=()=>{if(current())fail(abortError(signal))};
+    if(signal.aborted){queueMicrotask(abort);return this}
+    const watch=addAbortListener(signal,abort);
+    attempt.unwatch=()=>watch[Symbol.dispose]();
+    if(!current()){attempt.unwatch();return this}
+   }
+   timeout=o.timeout;
+  }catch(err){
+   if(current()){
+    this.#attempt=undefined;
+    this.connecting=false;
+    this.#signal=previousSignal;
+    try{
+     if(attempt.onConnect)this.removeListener('connect',attempt.onConnect);
+    }catch{/* Keep the connect setup error. */}
+    try{attempt.unwatch?.()}catch{/* Likewise for custom signals. */}
+   }
+   throw err;
   }
-  const timeout=o.timeout;
   if(!current())return this;
   if(timeout)this.setTimeout(timeout);
   const dial=(...args)=>{
