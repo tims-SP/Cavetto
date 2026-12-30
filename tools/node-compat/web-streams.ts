@@ -197,10 +197,16 @@ guard("WritableStream", ["getWriter", "abort", "close"]);
 // the original promise and options without inferring a terminal state.
 const pipe = streams.ReadableStream.prototype.pipeTo;
 const {pipeTo} = {
-  pipeTo(this: object, _destination: unknown) {
+  pipeTo(this: object, destination: object) {
     const result: Promise<void> = Reflect.apply(pipe, this, arguments);
     const source = webControl(this);
-    if (source) void result.then(() => source.complete(), () => {});
+    // With default options, fulfillment also confirms that the internal
+    // writer closed. Never re-read a caller's preventClose accessor.
+    const sink = arguments[1] == null ? webControl(destination) : undefined;
+    if (source || sink) void result.then(() => {
+      source?.complete();
+      sink?.complete();
+    }, () => {});
     return result;
   },
 };
