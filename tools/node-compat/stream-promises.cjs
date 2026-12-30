@@ -106,7 +106,7 @@ function pipeline(...args) {
 // owns a callback. Keep this narrow wait on the writable side event-driven.
 function waitForFinish(target, signal, errors, closing, writeDone, done) {
   const watchAborted = !closing && typeof target.aborted === "boolean";
-  let removeAbort, early, installing = true, detached = false;
+  let removeAbort, early, installingSignal = false, detached = false;
   function releaseSignal() {
     const remove = removeAbort;
     removeAbort = undefined;
@@ -133,8 +133,9 @@ function waitForFinish(target, signal, errors, closing, writeDone, done) {
   }
   function settle(error, cancelled = false) {
     if (!done) return;
-    // A foreign signal or a newListener hook can fire during registration.
-    if (installing) { early ??= {error, cancelled}; return; }
+    // Stream events settle synchronously, even inside a newListener hook.
+    // Only a signal subscription must wait for its remover to be returned.
+    if (installingSignal) { early ??= {error, cancelled}; return; }
     const notify = done;
     done = undefined;
     // Normal completion leaves the stream listeners in place until cleanup.
@@ -172,15 +173,18 @@ function waitForFinish(target, signal, errors, closing, writeDone, done) {
     target.on("finish", finish);
     if (errors) target.on("error", onError);
     target.on("close", close);
-    if (signal) {
+    if (signal && done) {
+      installingSignal = true;
       removeAbort = watchAbort(signal, abort);
       if (!early && signal.aborted) abort();
     }
   } catch (error) {
+    const notify = done;
     try { cleanup(); } catch { /* Preserve the registration error. */ }
+    if (early) Reflect.apply(notify, target, early.error ? [early.error] : []);
     throw error;
   }
-  installing = false;
+  installingSignal = false;
   if (early) settle(early.error, early.cancelled);
   return cleanup;
 }
@@ -367,7 +371,11 @@ function installWebMethods() {
         if (error) reject(error);
         else resolve();
       }
-      detach = observeNode(target, options, complete);
+      try { detach = observeNode(target, options, complete); }
+      catch (failure) {
+        // cleanup:true may have deferred an earlier stream error until detach.
+        throw early?.error || failure;
+      }
       if (early) complete(early.error);
     });
   });
