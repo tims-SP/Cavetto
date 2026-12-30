@@ -1,5 +1,5 @@
-//! Rune picks the rectangular extent of a rounded clip. Check only the
-//! masked corners of the picked command's ancestry before committing it.
+//! Check rounded corners and sampled local rectangles along the picked
+//! command's ancestry before committing it.
 use super::{activate, input, node_key, NodeCategory, OverflowProp, RuneView, Tx};
 use std::{cell::Cell, rc::Rc};
 
@@ -30,10 +30,45 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
+pub(super) fn motion_clip(
+    kind: NodeCategory,
+    overflow: Option<OverflowProp>,
+    rect: Option<[f32; 4]>,
+) -> Option<[f32; 4]> {
+    if overflow == Some(OverflowProp::Scroll)
+        || !matches!(
+            kind,
+            NodeCategory::Container
+                | NodeCategory::Row
+                | NodeCategory::Column
+                | NodeCategory::Button
+        )
+    {
+        return None;
+    }
+    let bounds @ [_, _, w, h] = rect?;
+    if w > 0. && h > 0. && bounds.iter().all(|v| v.is_finite() && v.abs() <= 65536.) {
+        Some(bounds)
+    } else {
+        Some([0.; 4])
+    }
+}
+
+fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
+    (left..left + w).contains(&x) && (top..top + h).contains(&y)
+}
+
 pub(crate) fn rounded_clips(
     view: &RuneView,
     id: u64,
 ) -> impl Iterator<Item = (u64, [f32; 4])> + '_ {
+    clip_masks(view, id).map(|(id, corners, _)| (id, corners))
+}
+
+fn clip_masks(
+    view: &RuneView,
+    id: u64,
+) -> impl Iterator<Item = (u64, [f32; 4], Option<[f32; 4]>)> + '_ {
     std::iter::successors(view.scene.node(id), |node| {
         // A portal leaves the invoking component's clip stack.
         if NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope {
@@ -43,22 +78,33 @@ pub(crate) fn rounded_clips(
         }
     })
     .filter_map(|node| {
-        if !node.attrs.contains_key("clip") && !node.attrs.contains_key("overflow") {
+        let kind = NodeCategory::from_node(&node.kind, &node.name);
+        let has_clip = node.attrs.contains_key("clip") || node.attrs.contains_key("overflow");
+        if !has_clip
+            && (!matches!(
+                kind,
+                NodeCategory::Container
+                    | NodeCategory::Row
+                    | NodeCategory::Column
+                    | NodeCategory::Button
+            ) || !view.stream.has_clip_rect(&view.scene, node))
+        {
             return None;
         }
         let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
-        if layout.overflow != Some(OverflowProp::Hidden) && layout.clip != Some(true) {
-            return None;
-        }
-        let corners = visual
-            .corner_radii
-            .unwrap_or([visual.radius.unwrap_or_default(); 4]);
-        corners
-            .iter()
-            .any(|r| *r > 0.)
-            .then_some((node.id, corners))
+        let corners = if has_clip
+            && (layout.overflow == Some(OverflowProp::Hidden) || layout.clip == Some(true))
+        {
+            visual
+                .corner_radii
+                .unwrap_or([visual.radius.unwrap_or_default(); 4])
+        } else {
+            [0.; 4]
+        };
+        let rect = motion_clip(kind, layout.overflow, visual.clip_rect);
+        (rect.is_some() || corners.iter().any(|r| *r > 0.)).then_some((node.id, corners, rect))
     })
 }
 
@@ -144,7 +190,7 @@ pub(crate) fn check_rounded_clips(
 ) {
     let generation = view.generation;
     let mut masks = Vec::new();
-    for (mask, corners) in rounded_clips(view, id) {
+    for geometry @ (mask, _, _) in clip_masks(view, id) {
         let key = node_key(generation, mask);
         // Picked::rect is a transformed window box. Pair Picked::local with
         // the untransformed size from the same frame instead.
@@ -154,7 +200,7 @@ pub(crate) fn check_rounded_clips(
             result.set(rect.map(|[_, _, w, h]| [w, h]));
             tx.live_only();
         });
-        masks.push((key, corners, size));
+        masks.push((key, geometry, size));
     }
     if masks.is_empty() {
         return done(view, tx, true);
@@ -182,11 +228,16 @@ pub(crate) fn check_rounded_clips(
         let inside = generation == view.generation
             && matched.as_ref().is_none_or(|hit| hit.get())
             && view.scene.same_snapshot(&scene)
-            && masks.iter().all(|(key, corners, size)| {
+            && clip_masks(view, id).eq(masks.iter().map(|(_, geometry, _)| *geometry))
+            && masks.iter().all(|(key, (_, corners, rect), size)| {
                 hits.iter()
                     .find(|hit| hit.key() == Some(key.as_str()))
                     .zip(size.get())
-                    .is_some_and(|(hit, size)| contains(hit.local(), size, *corners))
+                    .is_some_and(|(hit, size)| {
+                        let local = hit.local();
+                        contains(local, size, *corners)
+                            && rect.is_none_or(|bounds| inside_rect(local, bounds))
+                    })
             });
         if matched.is_none() || !inside {
             tx.live_only();

@@ -17,6 +17,10 @@ mod rounded_clip;
 pub(super) use rounded_clip::check_rounded_clips;
 pub(super) use rounded_clip::{if_inside_rounded_clips, rounded_clips};
 
+pub(super) fn supports_motion_clip(kind: NodeCategory, overflow: Option<OverflowProp>) -> bool {
+    rounded_clip::motion_clip(kind, overflow, Some([0.; 4])).is_some()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Type {
     size: f32,
@@ -298,7 +302,11 @@ fn element(
     {
         el = if !projecting
             && category == NodeCategory::Scroll
-            && node.attrs.get("data-message-scroller").and_then(Value::as_bool) == Some(true)
+            && node
+                .attrs
+                .get("data-message-scroller")
+                .and_then(Value::as_bool)
+                == Some(true)
         {
             // Let Rune use the same live layout for tail following and the reading anchor.
             el.scroll(ScrollSpec::stick_bottom()).scroll_anchor()
@@ -318,6 +326,20 @@ fn element(
         } else {
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
+    }
+    if let Some([x, y, w, h]) =
+        rounded_clip::motion_clip(category, layout.overflow, visual.clip_rect)
+    {
+        let mut path = rune::Path::new();
+        if w > 0. && h > 0. {
+            path = path
+                .move_to([x, y])
+                .line_to([x + w, y])
+                .line_to([x + w, y + h])
+                .line_to([x, y + h])
+                .close();
+        }
+        el = el.clip_path(&path);
     }
     if projecting {
         return Some(el);
@@ -630,7 +652,7 @@ fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) ->
             if let Some(p) = tx.press_point() {
                 // Rune can retain a stationary press as the viewport moves
                 // beneath it. Check the current local point before release.
-                let in_scroll = (kind == NodeCategory::Button || toggle)
+                let in_scroll = (kind == NodeCategory::Button || toggle || masked)
                     && input::scroll_viewport(&s.scene, id).is_some();
                 if (tx.touch_tap() || in_scroll)
                     && (!(0.0..p.w).contains(&p.x) || !(0.0..p.h).contains(&p.y))

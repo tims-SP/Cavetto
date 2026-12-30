@@ -106,7 +106,8 @@ impl InputState {
         });
         self.secondary_starts.clear();
         self.slider_preview.clear();
-        self.drags.retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
+        self.drags
+            .retain(|id, capture| scene.same_drag_binding(&capture.origin, *id));
         // The preview belongs to the old Scene, but Android can still deliver
         // its terminal event after any number of intervening publications.
         self.retired_back |= self
@@ -435,6 +436,20 @@ pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bo
     let extra = match kind {
         NodeCategory::Button => "contextmenu",
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
+        NodeCategory::Container | NodeCategory::Row | NodeCategory::Column => {
+            if !view.scene.has_listener(id, "click") {
+                return false;
+            }
+            let Some(node) = view.scene.node(id) else {
+                return false;
+            };
+            let (mut layout, mut visual, _, _) =
+                view.scene.parse_node_layout(node, &mut Vec::new());
+            view.stream
+                .apply_to_node(&view.scene, node, &mut visual, &mut layout);
+            return layout.overflow != Some(OverflowProp::Scroll)
+                && crate::renderer::rounded_clips(view, id).next().is_some();
+        }
         _ => return false,
     };
     (view.scene.has_listener(id, "click") || view.scene.has_listener(id, extra))
@@ -535,7 +550,9 @@ fn context_action(view: &RuneView, node: &SceneNode, el: El) -> El {
 
 fn focus_target(view: &RuneView, node: &SceneNode, el: El) -> El {
     let mut el = return_focus::track_focus_return(
-        view, node, grid::navigation(view, node, accessible(node, el)),
+        view,
+        node,
+        grid::navigation(view, node, accessible(node, el)),
     );
     let disabled = flag(node, "disabled");
     if disabled {

@@ -11,6 +11,39 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use web_time::Instant;
 
+#[derive(Default)]
+struct ClipTargets {
+    unique: std::cell::OnceCell<BTreeMap<String, Option<u64>>>,
+}
+
+impl ClipTargets {
+    fn supports(&self, scene: &Scene, node_id: Option<u64>, element: &str) -> bool {
+        let Some(id) = node_id else {
+            return false;
+        };
+        let Some(node) = scene.node(id) else {
+            return false;
+        };
+        let unique = self.unique.get_or_init(|| {
+            let mut targets = BTreeMap::new();
+            for (&candidate, current) in scene.nodes() {
+                targets
+                    .entry(scene.motion_element_id(candidate, current))
+                    .and_modify(|owner| *owner = None)
+                    .or_insert(Some(candidate));
+            }
+            targets
+        });
+        if unique.get(element) != Some(&Some(id)) {
+            return false;
+        }
+        let kind =
+            cavetto_scene_mutation::contract::NodeCategory::from_node(&node.kind, &node.name);
+        let (layout, _, _, _) = scene.parse_node_layout(node, &mut Vec::new());
+        super::renderer::supports_motion_clip(kind, layout.overflow)
+    }
+}
+
 struct ProviderMotion {
     producer: SceneProducer,
     seq: u64,
@@ -58,6 +91,18 @@ impl Stream {
                 .push((*channel, sample.value.clone()));
         }
         active
+    }
+
+    pub(super) fn has_clip_rect(&self, scene: &Scene, node: &SceneNode) -> bool {
+        if self.overrides.is_empty() {
+            return false;
+        }
+        let id = scene.motion_element_id(node.id, node);
+        self.overrides.get(&id).is_some_and(|values| {
+            values
+                .iter()
+                .any(|(channel, _)| matches!(channel, MotionPropertyChannel::ClipRect))
+        })
     }
 
     pub(super) fn apply_to_node(
@@ -154,17 +199,21 @@ impl Stream {
             // Sample existing tracks at the handoff timestamp before retargeting.
             domain.sample_to_us(now_us);
         }
+        let clip_targets = &mut ClipTargets::default();
         let mut events = events.into_iter().peekable();
         while let Some((_, _, op)) = events.peek() {
             if matches!(op, MotionOp::SubmitTrack { .. }) {
-                domain.submit_tracks(std::iter::from_fn(|| {
-                    let (_, _, MotionOp::SubmitTrack { track }) = events.peek()? else {
+                let tracks = std::iter::from_fn(|| {
+                    let (_, id, MotionOp::SubmitTrack { track }) = events.peek()? else {
                         return None;
                     };
+                    let supported = track.channel == MotionPropertyChannel::ClipRect
+                        && clip_targets.supports(scene, *id, &track.identity.element_id);
                     let track = track.clone();
                     events.next();
-                    Some(track)
-                }));
+                    Some((track, supported))
+                });
+                domain.submit_tracks_with_clip_rect_support(tracks);
             } else if let Some((_, _, op)) = events.next() {
                 Self::apply(domain, op.clone());
             }
@@ -210,6 +259,7 @@ impl Stream {
                 continue;
             }
             let prefix = format!("@surface/{ns}/");
+            let clip_targets = &mut ClipTargets::default();
             for (_, id, command) in events {
                 if id.is_some_and(|id| source.node(id).is_none())
                     && matches!(
@@ -220,16 +270,26 @@ impl Stream {
                     continue;
                 }
                 let mut op = command.clone();
-                match &mut op {
-                    MotionOp::SubmitTrack { track } => {
+                match op {
+                    MotionOp::SubmitTrack { mut track } => {
+                        let supported = track.channel == MotionPropertyChannel::ClipRect
+                            && clip_targets.supports(source, id, &track.identity.element_id);
                         track.track_id.insert_str(0, &prefix);
                         track.identity.element_id.insert_str(0, &prefix);
+                        domain.submit_tracks_with_clip_rect_support(std::iter::once((
+                            track, supported,
+                        )));
+                        continue;
                     }
-                    MotionOp::RegisterIdentity { identity, .. } => {
-                        identity.element_id.insert_str(0, &prefix)
-                    }
-                    MotionOp::ControlTrack { track_id, .. } => track_id.insert_str(0, &prefix),
-                    MotionOp::EvictElement { element_id, .. } => element_id.insert_str(0, &prefix),
+                    MotionOp::RegisterIdentity {
+                        ref mut identity, ..
+                    } => identity.element_id.insert_str(0, &prefix),
+                    MotionOp::ControlTrack {
+                        ref mut track_id, ..
+                    } => track_id.insert_str(0, &prefix),
+                    MotionOp::EvictElement {
+                        ref mut element_id, ..
+                    } => element_id.insert_str(0, &prefix),
                     _ => continue, // rejected before publication
                 }
                 Self::apply(domain, op);
@@ -242,8 +302,8 @@ impl Stream {
             MotionOp::RegisterIdentity { identity, .. } => {
                 domain.register_identity(identity);
             }
-            MotionOp::SubmitTrack { track } => {
-                let _ = domain.submit_track(track);
+            MotionOp::SubmitTrack { .. } => {
+                unreachable!("track submissions are handled at Scene ingestion")
             }
             MotionOp::ControlTrack { track_id, action } => {
                 let _ = domain.control_track(&track_id, action);
