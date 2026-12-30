@@ -93,3 +93,71 @@ pub(super) fn project(mut payload: Value, unverified: bool) -> Value {
     }
     payload
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_checks_the_published_excerpt_without_rewriting_the_index() -> Result<(), String> {
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::open(&root.path().join("system"))?;
+        let business = root.path().join("business");
+        fs::create_dir(&business).unwrap();
+        let excerpt = json!({"title":"Book", "chapter":"Path", "text":"Trail", "passage":1, "revision":"a".repeat(64)});
+        let mut books = BooksState {
+            excerpts: vec![excerpt.clone()],
+            ..Default::default()
+        };
+        books.save(&business)?;
+        let bytes = b"Trail\n";
+        let check = |books: &BooksState| books.check_export_snapshot(&business, 0, &excerpt);
+        books.export_formatted(&core, &business, bytes, check)?;
+        let file = format!("Documents/books/excerpt-{}.md", &digest(bytes)[..12]);
+        let receipt = books.receipt.clone().unwrap();
+        assert_eq!(receipt["status"], "saved");
+        assert_eq!(receipt["file"], file);
+        let index = fs::read(business.join("books.json")).unwrap();
+        let reopen = || -> Result<Value, String> {
+            let mut state = BooksState::load(&business)?;
+            state.check_last_export(&core);
+            assert_eq!(state.receipt.as_ref(), Some(&receipt));
+            assert_eq!(fs::read(business.join("books.json")).unwrap(), index);
+            Ok(state.payload(core.home_root(), &business)["receipt"].clone())
+        };
+        assert_eq!(reopen()?, receipt);
+        let path = core.home_root().join(&file);
+        fs::write(&path, b"Train\n").unwrap();
+        assert_eq!(reopen()?["reason"], "prior_export_unverified");
+        assert_eq!(fs::read(&path).unwrap(), b"Train\n");
+        fs::remove_file(&path).unwrap();
+        assert_eq!(reopen()?["status"], "unknown");
+        assert!(!path.exists());
+        core.write_home_file(&file, bytes)?;
+        assert_eq!(reopen()?, receipt);
+        books.export_formatted(&core, &business, bytes, check)?;
+        assert_eq!(
+            books.receipt,
+            Some(json!({"status":"conflict","file":file}))
+        );
+        assert_eq!(core.read_home_file(&file)?, bytes);
+        Ok(())
+    }
+
+    #[test]
+    fn a_receipt_cannot_relabel_another_home_file_as_an_excerpt() -> Result<(), String> {
+        let root = tempfile::tempdir().unwrap();
+        let core = Core::open(&root.path().join("system"))?;
+        let file = core.write_home_file("Imports/story.md", b"Trail\n")?;
+        let mut books = BooksState {
+            excerpts: vec![json!({})],
+            receipt: Some(
+                json!({"status":"saved","file":file.relative_path,"bytes":file.bytes,"sha256":file.sha256}),
+            ),
+            ..Default::default()
+        };
+        books.check_last_export(&core);
+        assert!(books.prior_export_unverified);
+        Ok(())
+    }
+}
