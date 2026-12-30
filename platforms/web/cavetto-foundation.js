@@ -3676,6 +3676,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   async function applyOpml(request, gesture) {
     if (!canOpenOpml || task || feedTask || opmlTask || opmlBusy || readerSite?.busy) return;
     if (request.action === "open_opml") return selectOpml(gesture);
+    // Only an in-flight removal needs its original binding during the busy view.
+    if (request.action !== "remove_opml") opmlRemoval = undefined;
     opmlBusy=true;
     try {
       await updateReader();

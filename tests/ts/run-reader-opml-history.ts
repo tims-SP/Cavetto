@@ -365,6 +365,8 @@ await click("reader-confirm-opml", {action: "confirm_opml", token: "after-remova
     const view = {
       canOpenOpml: true, task: null, readerSite: undefined, feedTask: null, opmlTask: null, opmlBusy: false,
       opmlUnavailable: false, opmlSaved: original, opmlCatalog: original, opmlStatus: "",
+      closed: false, opmlPreview: null, crypto,
+      vms: [null, {signal: new AbortController().signal, fitsMailbox: () => true}],
       OPML_KEY: "reader-subscriptions.json", OPML_LIMIT: 262144, AbortSignal, TextEncoder,
       library: {
         read() { if (stored === null) throw Error("unreadable"); return structuredClone(stored); },
@@ -372,8 +374,13 @@ await click("reader-confirm-opml", {action: "confirm_opml", token: "after-remova
       },
       updateReader() {}, resources: {exportOpml() { return {text: "OPML", count: 1}; }},
     };
-    const apply = vm.runInNewContext(source, view);
-    await apply({action: "export_opml", name: "Subscriptions.opml"});
+    const api = vm.runInNewContext(host.slice(binding, end) + source + "\n;({offerOpmlRemoval, applyOpml})", view);
+    const before = api.offerOpmlRemoval();
+    assert.ok(before);
+    await api.applyOpml({action: "export_opml", name: "Subscriptions.opml"});
+    const after = api.offerOpmlRemoval();
+    assert.notEqual(after, before);
+    assert.equal(Boolean(after), stored === original);
     assert.equal(attempts, stored === original ? 1 : 0);
     assert.equal(view.opmlUnavailable, stored !== original);
     assert.match(view.opmlStatus, stored === original ? /filename/i : /preview/i);
