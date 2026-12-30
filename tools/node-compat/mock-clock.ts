@@ -5,6 +5,8 @@ import {received} from "./argument-errors.ts";
 // Match NodeIo::timer's per-realm admission limit. Re-entrant tick calls
 // share one callback budget so an interval cannot monopolize the host.
 const limit = 16_384;
+const toNumber = Number;
+const {isFinite: finite, MAX_SAFE_INTEGER: maxId} = Number;
 type Callback = (...args:unknown[]) => unknown;
 
 function exhausted(): never {
@@ -20,7 +22,7 @@ export function checkTime(value:number, name = "time"): void {
     throw Object.assign(new TypeError('The "' + name + '" argument must be of type number. Received ' + received(value)),
       {code:"ERR_INVALID_ARG_TYPE"});
   }
-  if (!Number.isFinite(value) || value < 0) {
+  if (!finite(value) || value < 0) {
     throw Object.assign(new TypeError("Invalid time value " + value), {code:"ERR_INVALID_ARG_VALUE"});
   }
 }
@@ -64,9 +66,13 @@ export class MockClock {
       throw Object.assign(new TypeError('The "callback" argument must be of type function. Received ' + received(callback)),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
-    if (this.#timers.size >= limit || this.#serial >= Number.MAX_SAFE_INTEGER) exhausted();
-    const delay = Number(ms);
-    const duration = Number.isFinite(delay) && delay <= 0x7fffffff ? delay : 1;
+    if (this.#timers.size >= limit || this.#serial >= maxId) exhausted();
+    // Coercion can call application code which resets this generation or
+    // consumes the last slot. Only admit a timer after it has returned.
+    const delay = toNumber(ms);
+    const duration = finite(delay) && delay <= 0x7fffffff ? delay : 1;
+    if (!this.#active) invalidState("MockTimers is disabled");
+    if (this.#timers.size >= limit || this.#serial >= maxId) exhausted();
     const id = ++this.#serial;
     const timer:Timeout = new Timeout(id,callback,this.#now + duration,repeat ? duration : undefined,args,
       () => this.clear(timer));
@@ -89,7 +95,7 @@ export class MockClock {
   tick(time = 1): void {
     checkTime(time);
     const target = this.#now + time;
-    if (!Number.isFinite(target)) exhausted();
+    if (!finite(target)) exhausted();
     this.#now = target;
     if (this.#depth++ === 0) this.#remaining = limit;
     try {
@@ -126,6 +132,8 @@ export class MockClock {
   reset(): void {
     this.#active = false;
     this.#now = 0;
-    for (const timer of this.#timers.values()) this.clear(timer);
+    // Reset does not depend on the application retaining writable handles.
+    for (const id of this.#timers.keys()) this.#queue.remove(id);
+    this.#timers.clear();
   }
 }

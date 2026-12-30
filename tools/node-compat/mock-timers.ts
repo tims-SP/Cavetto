@@ -57,12 +57,12 @@ function replace(undo:Restore[], target:object, name:string, value:unknown):void
 }
 
 function restore(undo:Restore[]):void {
-  let failure:unknown;
+  let failure: {error: unknown}|undefined;
   while (undo.length) {
     try { undo.pop()!(); }
-    catch (error) { failure ??= error; }
+    catch (error) { failure ??= {error}; }
   }
-  if (failure) throw failure;
+  if (failure) throw failure.error;
 }
 
 function install(clock:MockClock, apis:Set<Api>, undo:Restore[]):void {
@@ -96,23 +96,32 @@ function install(clock:MockClock, apis:Set<Api>, undo:Restore[]):void {
 
 export class MockTimers {
   #clock:MockClock|undefined;
+  #changing=false;
   readonly #undo:Restore[] = [];
 
   enable(options:Options = {}):void {
-    if (this.#clock) invalidState("MockTimers is already enabled!");
-    const apis = select(options?.apis);
-    const clock = new MockClock(epoch(options?.now));
-    for (const api of apis) {
-      if (active.has(api)) invalidState(api + " is already being mocked!");
-    }
-    for (const api of apis) active.add(api);
-    this.#undo.push(() => { for (const api of apis) active.delete(api); });
-    this.#clock = clock;
+    if (this.#clock || this.#changing) invalidState("MockTimers is already enabled!");
+    this.#changing=true;
     try {
-      install(clock, apis, this.#undo);
-    } catch (error) {
-      this.reset();
-      throw error;
+      // Snapshot options once. User getters must not install a second clock
+      // in the middle of replacing this tracker's timer providers.
+      const config={...options};
+      const apis = select(config.apis || supported);
+      const clock = new MockClock(epoch(config.now ?? 0));
+      for (const api of apis) {
+        if (active.has(api)) invalidState(api + " is already being mocked!");
+      }
+      for (const api of apis) active.add(api);
+      this.#undo.push(() => { for (const api of apis) active.delete(api); });
+      try {
+        install(clock, apis, this.#undo);
+        this.#clock = clock;
+      } catch (error) {
+        try { clock.reset(); } finally { restore(this.#undo); }
+        throw error;
+      }
+    } finally {
+      this.#changing=false;
     }
   }
 
@@ -128,9 +137,14 @@ export class MockTimers {
   }
   reset():void {
     if (!this.#clock) return;
-    this.#clock.reset();
-    this.#clock = undefined;
-    restore(this.#undo);
+    this.#changing=true;
+    const clock=this.#clock;
+    this.#clock=undefined;
+    try {
+      try { clock.reset(); } finally { restore(this.#undo); }
+    } finally {
+      this.#changing=false;
+    }
   }
   [Symbol.dispose]() { this.reset(); }
 }
