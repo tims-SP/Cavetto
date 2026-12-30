@@ -72,6 +72,54 @@ class SpecReporter extends Transform {
       case "test:stderr": return data.message;
       case "test:log":
       case "test:diagnostic": return indent(data) + "ℹ " + data.message + "\n";
+      case "test:coverage": {
+        const summary = data.summary;
+        if (!summary || !Array.isArray(summary.files)) return;
+        const files = summary.files.filter(file=>file != null);
+        type Metric = "Line" | "Branch" | "Function";
+        const percent = (items:CoverageFile[],metric:Metric):string => {
+          if (!items.length) return "-";
+          let total = 0, covered = 0;
+          for (const file of items) {
+            const n = file[`total${metric}Count` as const];
+            const h = file[`covered${metric}Count` as const];
+            if (!Number.isSafeInteger(n) || !Number.isSafeInteger(h) || n<0 || h<0 || h>n) return "-";
+            total += n;
+            covered += h;
+            if (!Number.isSafeInteger(total)) return "-";
+          }
+          return (total ? covered/total*100 : 100).toFixed(2);
+        };
+        const uncovered = (lines:Hit[]):string => {
+          if (!Array.isArray(lines)) return "-";
+          const numbers = lines.filter(hit=>hit?.count===0 && Number.isSafeInteger(hit.line) && hit.line>0)
+            .map(hit=>hit.line).sort((a,b)=>a-b);
+          const ranges:string[] = [];
+          let start = 0, end = 0;
+          for (const line of numbers) {
+            if (line===end) continue;
+            if (!start || line!==end+1) {
+              if (start) ranges.push(start===end ? String(start) : `${start}-${end}`);
+              start = line;
+            }
+            end = line;
+          }
+          if (start) ranges.push(start===end ? String(start) : `${start}-${end}`);
+          return ranges.join(", ");
+        };
+        const names = files.map(file=>file.path && summary.workingDirectory ? relative(summary.workingDirectory,file.path) || "-" : file.path || "-");
+        const width = names.reduce((n,name)=>Math.max(n,Math.min(name.length,80)),"all files".length);
+        const depth = data.nesting ?? 0;
+        const prefix = "  ".repeat(Number.isSafeInteger(depth) ? Math.min(32,Math.max(0,depth)) : 0) + "ℹ ";
+        const row = (name:string,line:string,branch:string,fn:string,missing:string) =>
+          prefix + [name.padEnd(width),line.padStart(6),branch.padStart(8),fn.padStart(7),missing].join(" | ").trimEnd() + "\n";
+        const values = (name:string,items:CoverageFile[],missing:string) =>
+          row(name,percent(items,"Line"),percent(items,"Branch"),percent(items,"Function"),missing);
+        const out = [prefix+"start of coverage report\n",row("file","line %","branch %","funcs %","uncovered lines")];
+        files.forEach((file,i)=>out.push(values(names[i] ?? "-",[file],uncovered(file.lines))));
+        out.push(values("all files",files,""),prefix+"end of coverage report\n");
+        return out.join("");
+      }
       case "test:fail":
       case "test:pass": {
         if (type==="test:fail" && data.details?.error?.failureType!=="subtestsFailed") this.#errors.push(data);
