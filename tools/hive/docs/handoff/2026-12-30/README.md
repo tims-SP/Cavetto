@@ -256,3 +256,9 @@ export CAVETTO_HIVE_PROVIDER=codex
 - **调度**。24 个就绪主题的 128 个常驻源码组均已领取并回包。跨修订共 133 个作业，含 5 次复派，另有 4 次超长回包重试成功。最高同时执行 63 个。空档主要发生在前台收齐退出后，下一批尚待登记或补充实施。首次获准整个主题可省略 `--case`，部分获准时按上例点名同版接续，保留暂停和已有归属。
 - **增量接手**。将 `INBOX` 指向工作树外的已有目录。每批结束且仍在原提交时用 `./hive flow proposals NAME > "$INBOX/NAME.json"` 保存普通公开快照。下轮按时间顺序重复传入 `--prior-inbox "$INBOX/NAME.json"`，源码批次仍须选择 `--source-only`。文本摘要和差异预览不能替代公开快照。
 - **静态结果**。Node 静态编译、Web 打包与 TypeScript 检查通过。旧 Web CI 第 63 项的开发异常迟到回包问题由 `c166ea3f` 修复，`d2cde893` 的作业 `163236507620` 显示 `ok 63`，整轮随后被新推送中断。`76069d47..dee4b4a9` 整段 `check --all` 有 1 条 GOV 和 74 条待复核提示。两次独立升级 Rune 涉及架构图和 `tools/rune_web_assets.py`，整段同时含产品改动。未改门禁规则。
+- **编译范围**。`dee4b4a9` 的 Linux 桌面库与 `cavetto` 入口、Core、Foundation、Feeds、Renderer、Scene、Gateway、Node 宿主及 Web `static-web` WASM 均通过 `cargo check`。
+- **后续绘制快照**。`9164a76d` 的编辑框裁剪还支持同轴最小值和最大值相等的像素约束。绝对定位时，若父级对应轴尺寸已知，两端的像素偏移也可确定该轴的自动尺寸。该版本 Linux 桌面库与 `cavetto` 入口、Renderer、Scene、Gateway 和 Web `static-web` WASM 通过 `cargo check`。`76069d47..9164a76d` 整段仍有 1 条 GOV 和 74 条待复核提示。
+- **产品快照 `0a8355c8`**。自本轮基线累计 170 个提交、95 次推送并回读。`1b03b350` 锁定 Rune `1e9dc162`，`0a8355c8` 同步渲染器报告的版本。已核对 56 个锁文件来源和 4 个 Web 模块摘要。上游修复 X11 指针锁定时的移动事件，Cavetto 的普通键鼠和 Web 路径未新增锁定调用。
+- **该快照的静态检查**。Linux 桌面库与 `cavetto` 入口、Renderer、Scene、Gateway、Core、Foundation、Feeds、Node 兼容宿主及 Web `static-web` WASM 均通过 `cargo check`。TypeScript 检查、9 个应用脚本和两套 Node 引导构建通过。`561a2050..1b03b350` 和 `1b03b350..0a8355c8` 分段检查均无硬错误，分别有 5 条和 0 条提示。`76069d47..0a8355c8` 整段仍有 1 条 GOV 和 74 条待复核提示。
+- **自动 CI 后的修正**。`0a8355c8` 的 GitHub Linux 作业 `163264604681` 通过 260 项、失败 3 项。`611865da` 修复仅设 `maxHeight` 时滚动视口高度塌陷。`9f4f96d1` 在同批替换共享端点时先报告冲突，避免卸载吞掉诊断。`c6311224` 和 `4a77d94c` 分别覆盖显式重申宽度动画身份和仅改名两种交接，保留原有归属约束。
+- **产品快照 `4a77d94c`**。累计 174 个提交、98 次推送。Renderer、Scene、Gateway 的 `cargo check --all-targets` 及 Web `static-web` WASM 静态检查通过。`76069d47..4a77d94c` 整段架构检查有 1 条 GOV 和 75 条提示，新增 `motion/clip_tests.rs` 的 `REVIEW-ASSERT`。未在本地实测，尚无上述失败项复跑通过的结论。
