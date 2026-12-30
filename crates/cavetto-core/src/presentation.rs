@@ -150,6 +150,27 @@ pub struct Presentation {
 }
 
 impl crate::Core {
+    /// Resolve a saved layout against the current installation before the
+    /// host starts its shell worker. A hint cannot select a new installation.
+    /// The caller still decides which shell it trusts and probes its surface.
+    ///
+    /// # Errors
+    /// Returns an error if a referenced installation cannot be verified.
+    pub fn installed_skin(&self, shell: &str) -> Result<Option<Skin>, String> {
+        if self.presentation.preferred().map(|(app, _)| app) != Some(shell)
+            || !self
+                .install_status(shell)
+                .map_err(|e| e.to_string())?
+                .is_some_and(|s| s.enabled)
+        {
+            return Ok(None);
+        }
+        let release = self.store.active(shell)?;
+        Ok(self
+            .presentation
+            .skin_for(&release.app, &release.installation))
+    }
+
     /// The trusted Host designates a verified, running generation as its
     /// fallback. Never derive this choice from an application request or a
     /// saved preference. Registration conveys no provider grants.
@@ -187,11 +208,16 @@ impl Presentation {
     }
 
     pub fn desired_skin(&self, shell: &Subject) -> Option<Skin> {
+        if !shell.is_live() {
+            return None;
+        }
+        self.skin_for(shell.app(), shell.installation())
+    }
+
+    fn skin_for(&self, app: &str, installation: &str) -> Option<Skin> {
         self.selection
             .as_ref()
-            .filter(|s| {
-                shell.is_live() && s.app == shell.app() && s.installation == shell.installation()
-            })
+            .filter(|s| s.app == app && s.installation == installation)
             .map(|s| s.skin.clone())
     }
 
@@ -1007,6 +1033,8 @@ mod tests {
         host.focus(id, 2).unwrap();
         host.capture(id, 1, 2).unwrap();
 
+        assert_eq!(core.installed_skin("shell").unwrap(), Some(Skin::rows()));
+        assert_eq!(core.installed_skin("another").unwrap(), None);
         let current = core.reload(&old, |_| Ok(())).unwrap();
         let host = core.presentation();
         assert!(host.route(id, 1, 2, "click").is_err());
@@ -1027,6 +1055,7 @@ mod tests {
         drop(core);
         let mut core = Core::open(dir.path()).unwrap();
         let reinstalled = install(&mut core);
+        assert_eq!(core.installed_skin("shell").unwrap(), None);
         assert_eq!(core.presentation().desired_skin(&reinstalled), None);
         assert_eq!(core.presentation().skin(), Skin::columns());
     }

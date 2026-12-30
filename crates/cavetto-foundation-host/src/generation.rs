@@ -199,18 +199,23 @@ impl Staged {
         if bundles.len() != APPS.len() {
             return Err("incomplete Foundation release".into());
         }
-        let skin = core
-            .presentation_state()
-            .preferred()
-            .map(|(_, skin)| skin.clone())
-            .filter(|skin| matches!(skin.as_str(), "columns" | "rows" | "deck"))
-            .unwrap_or_else(Skin::columns);
+        // A split layout is supported by the standard shell as well as by
+        // the optional deck. Do not transfer a choice between installations.
+        let (shell, skin) = if core.installed_skin("shell-deck")? == Some(Skin::deck()) {
+            ("shell-deck", Skin::deck())
+        } else {
+            let skin = core
+                .installed_skin("shell")?
+                .filter(|skin| matches!(skin.as_str(), "columns" | "rows" | "deck"))
+                .unwrap_or_else(Skin::columns);
+            ("shell", skin)
+        };
         let mut candidate = Self {
             feed: super::feed::Feed::new(default_feed),
             targets: BTreeMap::new(),
             bundles: skins,
             articles,
-            shell: "shell",
+            shell,
             media: MediaState::default(),
             initial: READER,
             fresh_links: !signed_save,
@@ -319,25 +324,25 @@ impl Staged {
         runtime: &mut Runtime,
         standard: Bundle,
     ) -> Result<Target, String> {
-        if self.skin == Skin::deck() {
-            if let Some(bundle) = self.bundles.get("shell-deck") {
-                if let Ok(target) = start_vm(core, runtime, "shell-deck", bundle.clone()) {
+        if self.shell == "shell-deck" {
+            if let Some(bundle) = self.bundles.get(self.shell) {
+                if let Ok(target) = start_vm(core, runtime, self.shell, bundle.clone()) {
                     if runtime.scene(target).is_ok_and(|scene| {
                         scene.find_by_public_id("app-surface").is_some()
                             && scene.find_by_public_id("aux-surface").is_some()
                     }) {
-                        self.shell = "shell-deck";
                         return Ok(target);
                     }
                     runtime.close(target)?;
                 }
-                // On reload keep the live shell rather than replacing the
-                // running workspace with a different layout.
-                if core.presentation_state().shell().is_some() {
-                    return Err("optional deck is unavailable".into());
-                }
-                self.skin = Skin::columns();
             }
+            // A missing or broken optional bundle must not replace a live
+            // workspace during reload. A cold start can use the default.
+            if core.presentation_state().shell().is_some() {
+                return Err("optional deck is unavailable".into());
+            }
+            self.shell = "shell";
+            self.skin = Skin::columns();
         }
         start_vm(core, runtime, "shell", standard)
     }
