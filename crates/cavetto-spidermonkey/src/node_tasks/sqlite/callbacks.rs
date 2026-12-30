@@ -62,13 +62,36 @@ impl Callbacks {
                         return Err(InvalidQuery);
                     }
                     let result = CURRENT
-                        .with(|db| super::execute(db, &op, &params))
+                        .with(|db| self.execute(db, &op, &params))
                         .map_err(super::message)
                         .and_then(super::super::empty);
                     self.0.send(Frame::Done(result)).map_err(|_| InvalidQuery)?;
                 }
             }
         }
+    }
+
+    pub(super) fn execute(&self, db: &Connection, op: &str, args: &Value) -> Result<Value> {
+        if op != "sqlite.exec" || args.get(2).and_then(Value::as_bool) != Some(true) {
+            return super::execute(db, op, args);
+        }
+        use rusqlite::fallible_iterator::FallibleIterator;
+        let sql = super::query_sql(args)?;
+        // Use SQLite's own tail offsets (including bodies with embedded
+        // semicolons). Match execute_batch's single step per statement.
+        let mut batch = rusqlite::Batch::new(db, sql);
+        while let Some(mut stmt) = batch.next()? {
+            let expanded = stmt.expanded_sql();
+            let start = std::time::Instant::now();
+            stmt.raw_query().next()?;
+            drop(stmt);
+            let duration = start.elapsed().as_secs_f64() * 1000.0;
+            // Never substitute the entire batch for missing statement text.
+            if let Some(text) = expanded {
+                self.invoke(json!(["profile", 0, 0, [text, duration]]))?;
+            }
+        }
+        Ok(Value::Null)
     }
 
     pub(super) fn filter(&self, table: &str) -> Result<bool> {

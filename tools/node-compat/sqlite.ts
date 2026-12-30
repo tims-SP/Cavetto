@@ -501,6 +501,15 @@ export class DatabaseSync {
       {groups: new Map<number, unknown>(), next: 0};
     const {groups} = scope;
     const invoke = ([phase, id, key, values]: Invocation) => {
+      if (phase === "profile") {
+        const [sql, duration] = values;
+        if (method !== "sqlite.exec" || args[2] !== true ||
+            typeof sql !== "string" || typeof duration !== "number") {
+          throw invalid("Unknown SQLite callback", "ERR_INVALID_STATE");
+        }
+        if (queries.hasSubscribers) queries.publish({database:this, sql, duration});
+        return null;
+      }
       if (phase === "filter") {
         const table = values[0];
         if (!changeset?.filter || typeof table !== "string") {
@@ -667,9 +676,9 @@ export class DatabaseSync {
   }
   exec(sql: string) {
     check(sql, "sql", "string");
-    const start = queries.hasSubscribers ? performance.now() : undefined;
-    this.#call("sqlite.exec", [this.#handle(), sql]);
-    if (start !== undefined) queries.publish({database:this, sql, duration:performance.now()-start});
+    const trace = queries.hasSubscribers;
+    const id = this.#handle();
+    this.#call("sqlite.exec", trace ? [id, sql, true] : [id, sql]);
   }
   [Symbol.dispose]() { if (this.isOpen) this.close(); }
   prepare(sql: string, options: Pick<Options, "allowBareNamedParameters" | "allowUnknownNamedParameters" | "readBigInts" | "returnArrays"> = {}) {

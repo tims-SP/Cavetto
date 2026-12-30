@@ -939,7 +939,7 @@ impl State {
                     Ok(Value::Null)
                 }),
             "sqlite.apply" => apply(owner, args, input, self.callbacks.clone()),
-            _ => CURRENT.set(db, || execute(db, op, args)),
+            _ => CURRENT.set(db, || self.callbacks.execute(db, op, args)),
         }
     }
 }
