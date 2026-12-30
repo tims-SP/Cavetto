@@ -105,9 +105,22 @@ const {isNodeStream, isReadableStream, isWritableStream}: {
 } = require("readable-stream/lib/internal/streams/utils.js");
 
 export function styleText(format: string | string[], text: string, options?: StyleOptions) {
+  const validateStream = options?.validateStream ?? true;
+  if (!validateStream && typeof format === "string" && typeof text === "string") {
+    if (format === "none") return text;
+    const style = Object.hasOwn(colors, format) ? colors[format] : undefined;
+    if (style !== undefined) {
+      const open = "\x1b[" + style[0] + "m";
+      const close = "\x1b[" + style[1] + "m";
+      return open + replaceClose(text, open, close, style[2]) + close;
+    }
+    if (format[0] === "#" && hexPattern.test(format)) {
+      const open = hexOpen(format);
+      return open + replaceClose(text, open, hexClose) + hexClose;
+    }
+  }
   if (typeof text !== "string") invalidType("text", text);
   if (options !== undefined && (options === null || typeof options !== "object" || Array.isArray(options))) optionError(options);
-  const validateStream = options?.validateStream ?? true;
   if (typeof validateStream !== "boolean") booleanError(validateStream);
   let skipColorize = false;
   if (validateStream) {
