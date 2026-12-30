@@ -624,6 +624,21 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
     }
 }
 
+// Both callers reduce the angle before converting it to radians. Keep
+// quarter turns exact so a distant pixel pivot cannot magnify residual
+// sine or cosine into a translation along the other axis.
+fn rotation_components(degrees: f32) -> (f32, f32) {
+    if degrees % 90. != 0. {
+        return degrees.to_radians().sin_cos();
+    }
+    match ((degrees / 90.) as i32).rem_euclid(4) {
+        0 => (0., 1.),
+        1 => (1., 0.),
+        2 => (0., -1.),
+        _ => (-1., 0.),
+    }
+}
+
 // The default CPU painter drops general affine layers. Project paint and
 // hits together when no bounded software pass can consume those layers.
 // Test the original angle before a half turn can round away a fractional part.
@@ -644,7 +659,7 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
     let (mut x, mut y) = (t.translate_x, t.translate_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
     let el = if t.origin_is_pixels {
-        let (sin, cos) = radians.sin_cos();
+        let (sin, cos) = rotation_components(angle);
         x += ox - scale * (cos * ox - sin * oy);
         y += oy - scale * (sin * ox + cos * oy);
         el.origin(0., 0.)
@@ -674,7 +689,7 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
 // descendants and pointer hit testing. Fold a pixel pivot into translation
 // so it never depends on the preceding frame's layout or device scale.
 fn transform(view: &RuneView, el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
-    let (sin, cos) = t.rotate_deg.to_radians().sin_cos();
+    let (sin, cos) = rotation_components(t.rotate_deg);
     let (a, b) = ((cos - sin * sy) * t.scale_x, (sin + cos * sy) * t.scale_x);
     let (c, d) = ((cos * sx - sin) * t.scale_y, (sin * sx + cos) * t.scale_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
@@ -801,6 +816,23 @@ pub(super) fn activate(s: &RuneView, id: u64, point: Option<[f32; 2]>) {
         event.checked = checked;
         event.value = checked.map(Value::Bool);
     });
+}
+
+#[test]
+fn pixel_origin_compensation_keeps_exact_quarter_turn_axes() {
+    for (angle, expected) in [
+        (0., (0., 1.)),
+        (90., (1., 0.)),
+        (180., (0., -1.)),
+        (270., (-1., 0.)),
+    ] {
+        assert_eq!(rotation_components(angle), expected);
+        assert_eq!(rotation_components((angle - 360.) % 360.), expected);
+    }
+    let (sin, _) = rotation_components(180.);
+    assert_eq!(sin * 16_777_216., 0.);
+    let near = f32::from_bits(90_f32.to_bits() - 1);
+    assert_eq!(rotation_components(near), near.to_radians().sin_cos());
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
