@@ -1603,18 +1603,20 @@ impl MotionDomain {
     }
 
     pub fn advance_ms(&mut self, delta_ms: f64) -> PresentationSnapshot {
-        let clamped_ms = delta_ms.max(0.0);
-        // Sub-step deterministic advance in 16.667ms steps if large delta so analytical springs,
-        // settle checks, scroll decay & trace samples remain rich and exact
-        let mut remaining = clamped_ms;
-        if remaining <= 0.001 {
+        // Round the whole interval once. Rounding six fractional frames
+        // independently would place the 100 ms sample at 100,002 us.
+        const MAX_STEP_US: u64 = 16_667;
+        let delta_us = (delta_ms.max(0.0) * 1000.0).round();
+        let mut remaining_us = (delta_us as u64).min(u64::MAX - self.clock.now_us);
+        if !delta_us.is_finite() || remaining_us == 0 {
             return self.tick_to_us(self.clock.now_us);
         }
-        while remaining > 0.001 {
-            let step = remaining.min(16.6667);
-            self.clock.step_frame(Some(step));
-            self.step_at_clock(step);
-            remaining -= step;
+        while remaining_us > 0 {
+            let step_us = remaining_us.min(MAX_STEP_US);
+            let step_ms = step_us as f64 / 1000.0;
+            self.clock.step_frame(Some(step_ms));
+            self.step_at_clock(step_ms);
+            remaining_us -= step_us;
         }
         self.presentation_snapshot()
     }
