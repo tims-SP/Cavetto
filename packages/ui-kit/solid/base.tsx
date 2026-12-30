@@ -29,7 +29,7 @@ interface BreadcrumbProps extends BaseProps { items?: Array<string | BreadcrumbI
 interface EmptyProps extends BaseProps { title?: unknown; description?: unknown; }
 interface ItemProps extends BaseProps { label?: unknown; onClick?: (ev?: unknown) => void; }
 interface MarkerProps extends BaseProps { color?: string; }
-interface ProgressProps extends BaseProps { value?: number | string; width?: number; }
+interface ProgressProps extends BaseProps { name?: string | undefined; value?: number | string | undefined; width?: number; }
 interface SkeletonProps extends BaseProps { animated?: boolean; repeatCount?: number; width?: number | string; height?: number; }
 interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number; label?: unknown; }
 interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
@@ -221,10 +221,16 @@ export function Marker(props: MarkerProps) {
 
 /** UI Kit primitive for the `Progress` component. */
 export function Progress(props: ProgressProps) {
-  const pct = createMemo(() => Math.max(0, Math.min(100, Number(props.value || 0))));
+  const pct = createMemo(() => {
+    const raw = props.value;
+    if (raw == null || (typeof raw === "string" && !raw.trim())) return undefined;
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : undefined;
+  });
   return (
-    <panel id={props.id} role="progressbar" value={pct()} width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
-      <panel width={`${pct()}%`} height={8} radius={4} background={themes.dark.primary} />
+    <panel id={props.id} role="progressbar" name={controlName(props.name)} value={pct()}
+      width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
+      <panel width={`${pct() ?? 0}%`} height={8} radius={4} background={themes.dark.primary} />
     </panel>
   );
 }

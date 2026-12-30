@@ -264,7 +264,7 @@ export function UIKitShowcaseApp() {
                 <Alert id="showcase-alert" title="Progress controls">Use the buttons above or drag the slider below.</Alert>
                 <row gap={8} align="center">
                   <Typography id="showcase-typography" variant="h3">Progress: {sliderVal()}%</Typography>
-                  <Progress id="showcase-progress" value={sliderVal()} width={180} />
+                  <Progress id="showcase-progress" name="Progress" value={sliderVal()} width={180} />
                 </row>
                 <Separator id="showcase-separator" />
                 <Direction id="showcase-direction" dir="row">
