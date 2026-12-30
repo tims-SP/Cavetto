@@ -7,7 +7,7 @@ import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
-import {abortError, onLine} from "./events.ts";
+import {abortError, addAbortListener, onLine} from "./events.ts";
 import {columns, displayPosition} from "./readline-display.ts";
 
 type CompleterResult = [string[], string];
@@ -64,13 +64,14 @@ class LineReader extends EventEmitter {
   readonly terminal: boolean;
   readonly #decoder = new StringDecoder("utf8");
   readonly #dumb: boolean;
-  readonly #signal: AbortSignal | undefined;
+  #closeListener: ReturnType<typeof addAbortListener> | undefined;
   readonly crlfDelay: number;
   #crAt = -Infinity;
   #prompt: string;
   completer: Completer | undefined;
   #tabCount = 0;
-  #question: {prompt: string; answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
+  #question: {prompt: string; answer: Answer} | undefined;
+  #questionReject: ((error: Error) => void) | undefined;
   #nonterminalCursor: number | undefined;
   declare closed?: boolean;
   declare paused?: boolean;
@@ -115,9 +116,9 @@ class LineReader extends EventEmitter {
     this.#prompt = setup.prompt ?? "> ";
     this.completer = setup.completer;
     this.crlfDelay = Math.max(100, setup.crlfDelay || 100);
-    this.#signal = setup.signal;
-    if (setup.signal !== undefined && (setup.signal === null || typeof setup.signal !== "object" || !("aborted" in setup.signal))) {
-      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(setup.signal)), {code:"ERR_INVALID_ARG_TYPE"});
+    const signal = setup.signal;
+    if (signal !== undefined && (signal === null || typeof signal !== "object" || !("aborted" in signal))) {
+      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal)), {code:"ERR_INVALID_ARG_TYPE"});
     }
     if (setup.escapeCodeTimeout === undefined) {
       this.escapeCodeTimeout = 500;
@@ -126,11 +127,6 @@ class LineReader extends EventEmitter {
     } else {
       this.escapeCodeTimeout = setup.escapeCodeTimeout;
     }
-    if (this.#signal?.aborted) {
-      process.nextTick(this.#onClose);
-      return;
-    }
-    this.#signal?.addEventListener("abort", this.#onClose, {once: true});
     this.input.on("error", this.#fail);
     this.input.on("end", this.#end);
     if (this.terminal) {
@@ -140,6 +136,8 @@ class LineReader extends EventEmitter {
     } else {
       this.input.on("data", this.#data);
     }
+    if (signal?.aborted) process.nextTick(this.#onClose);
+    else if (signal) this.#closeListener = addAbortListener(signal, this.#onClose);
     this.input.resume();
   }
 
@@ -205,7 +203,9 @@ class LineReader extends EventEmitter {
   #fail = (error: Error) => this.emit("error", error);
   #end = () => {
     this.line += this.#decoder.end();
-    if (this.line) this.#emitLine();
+    // EOF publishes an incomplete line directly. Only a line delimiter
+    // delivers an answer to question().
+    if (this.line) this.emit("line", this.line);
     this.close();
   };
   #emitLine() {
@@ -216,7 +216,6 @@ class LineReader extends EventEmitter {
     const request = this.#question;
     if (request) {
       this.#question = undefined;
-      request.cleanup();
       this.#prompt = request.prompt;
       request.answer(line);
     } else this.emit("line", line);
@@ -434,9 +433,8 @@ class LineReader extends EventEmitter {
     return {cols: pos.cols, rows: pos.rows};
   }
   #interrupt(key: "C" | "D") {
-    const reject = this.#question?.cancel;
     this.close();
-    reject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+    this.#questionReject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
   }
   protected endInput() { if (!this.line) this.#interrupt("D"); }
   #onClose = () => this.close();
@@ -451,9 +449,8 @@ class LineReader extends EventEmitter {
       this.input.removeListener("keypress", this.#keypress);
       this.#setRawMode(false);
     }
-    this.#signal?.removeEventListener("abort", this.#onClose);
-    this.#question?.cleanup();
-    this.#question = undefined;
+    this.#closeListener?.[Symbol.dispose]();
+    this.#closeListener = undefined;
     this.emit("close");
   }
   [Symbol.dispose]() { this.close(); }
@@ -508,35 +505,54 @@ class LineReader extends EventEmitter {
   [Symbol.asyncIterator]() {
     return this.#iterator ??= onLine(this);
   }
-  protected ask(prompt: string, options: QuestionOptions, answer: Answer, cancel?: (error: Error) => void) {
-    if (this.closed) {
-      throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
-    }
-    const {signal} = options;
-    if (signal != null && (typeof signal !== "object" || !("aborted" in signal))) {
-      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal)), {
+  #cancelQuestion() {
+    const request = this.#question;
+    if (!request) return;
+    this.#question = undefined;
+    this.#prompt = request.prompt;
+    this.clearLine();
+  }
+  protected ask(prompt: string, options: QuestionOptions, answer?: Answer, reject?: (error: Error) => void) {
+    const signal = options?.signal;
+    if (signal && (typeof signal !== "object" || !("aborted" in signal))) {
+      throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received ' + received(signal)), {
         code: "ERR_INVALID_ARG_TYPE",
       });
     }
-    if (signal?.aborted) { cancel?.(abortError(signal)); return; }
-    if (this.#question) {
-      this.prompt();
-      return;
+    if (signal?.aborted) { reject?.(abortError(signal)); return; }
+    if (!answer && !signal) return;
+    if (this.closed) {
+      throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
     }
-    const saved = this.#prompt;
-    const onAbort = () => {
-      if (!this.#question) return;
-      const request = this.#question;
-      this.#question = undefined;
-      request.cleanup();
-      this.#prompt = saved;
-      this.clearLine();
-      if (signal) request.cancel?.(abortError(signal));
+
+    // There is one displayed question. Each call owns its cancellation
+    // listener, including a repeated prompt while the first is outstanding.
+    let subscription: ReturnType<typeof addAbortListener> | undefined;
+    const release = () => {
+      subscription?.[Symbol.dispose]();
+      if (this.#questionReject === cancel) this.#questionReject = undefined;
     };
-    Object.defineProperty(onAbort, "name", {value:"onAbort", configurable:true});
-    signal?.addEventListener("abort", onAbort, {once: true});
-    this.#question = {prompt: saved, answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", onAbort)};
-    this.#prompt = prompt;
+    const cancel = (error: Error) => {
+      release();
+      reject?.(error);
+    };
+    if (signal) {
+      const onAbort = () => {
+        this.#cancelQuestion();
+        if (reject) cancel(abortError(signal));
+        else release();
+      };
+      Object.defineProperty(onAbort, "name", {value: "onAbort", configurable: true});
+      subscription = addAbortListener(signal, onAbort);
+    }
+    if (reject) this.#questionReject = cancel;
+    if (!this.#question) {
+      this.#question = {prompt: this.#prompt, answer: line => {
+        release();
+        answer?.(line);
+      }};
+      this.#prompt = prompt;
+    }
     this.prompt();
   }
 }
@@ -544,8 +560,8 @@ class LineReader extends EventEmitter {
 const CallbackInterface = class Interface extends LineReader {
   question(prompt: string, options: QuestionOptions | Answer, callback?: Answer) {
     const answer = typeof options === "function" ? options : callback;
-    if (typeof answer !== "function") return;
-    this.ask(prompt, typeof options === "function" ? {} : options, answer);
+    const settings = options && typeof options === "object" ? options : {};
+    this.ask(prompt, settings, typeof answer === "function" ? answer : undefined);
   }
 };
 
@@ -555,8 +571,22 @@ const PromiseInterface = class Interface extends LineReader {
   }
 };
 Object.defineProperty(CallbackInterface.prototype.question, promisify.custom, {
-  value: function question(this: LineReader, prompt: string, options?: QuestionOptions) {
-    return PromiseInterface.prototype.question.call(this, prompt, options);
+  value: function question(this: InstanceType<typeof CallbackInterface>, prompt: string, options?: QuestionOptions) {
+    const settings = options && typeof options === "object" ? options : {};
+    const signal = settings.signal;
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    return new Promise<string>((resolve, reject) => {
+      const listener = signal ? addAbortListener(signal, () => reject(abortError(signal))) : undefined;
+      try {
+        this.question(prompt, settings, line => {
+          listener?.[Symbol.dispose]();
+          resolve(line);
+        });
+      } catch (error) {
+        listener?.[Symbol.dispose]();
+        reject(error);
+      }
+    });
   },
   configurable: true, writable: true, enumerable: true,
 });
