@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Keep the file read capability private, including when Blobs are sliced.
-import {DomError} from "./dom-exception";
-import {BlockList,cloneBlockList,SocketAddress} from "./net-address.ts";
+import {DomError,cloneDomError} from "./dom-exception";
+import {cloneBlockList,cloneSocketAddress} from "./net-address.ts";
 import {checkGraph,checkTransfer} from "./clone-policy";
 import {isTransferSignal,cloneWithSignals} from "./signal-transfer.ts";
 export type Segment = {
@@ -9,8 +9,25 @@ export type Segment = {
   read: (offset: number, count: number) => Uint8Array;
   file: boolean;
 };
-export const storage = new WeakMap<object, Segment[]>();
-export function installBlobClone(cloneHistogram: typeof import("./histogram.ts").cloneHistogram) {
+const records = new WeakMap<object, Segment[]>();
+export const storage = {get:records.get.bind(records), set:records.set.bind(records), has:records.has.bind(records)};
+
+// binary.ts is also spread onto node:buffer. Keep its private copier here.
+type BlobCopier = (value: object, parts: Segment[]) => object;
+let copyBlob: BlobCopier;
+export function registerBlobCopier(copy: BlobCopier) { copyBlob = copy; }
+
+function cloneBlob(value: object) {
+  const parts = storage.get(value);
+  if (!parts) return;
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i]!.file)
+      throw Object.assign(new Error("Invalid state: File-backed Blobs are not cloneable"), {code:"ERR_INVALID_STATE"});
+  }
+  return copyBlob(value, parts);
+}
+
+export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts").cloneHistogram) {
   const clone = globalThis.structuredClone;
   if (!clone) return;
   const transfer = Reflect.get(ArrayBuffer.prototype,"transfer") as ((this:ArrayBuffer)=>ArrayBuffer) | undefined;
@@ -41,24 +58,10 @@ export function installBlobClone(cloneHistogram: typeof import("./histogram.ts")
       for (const buffer of buffers) transfer?.call(buffer);
       return result;
     };
-    if (BlockList.isBlockList(value)) return finish(cloneBlockList(value) as T);
-    if (SocketAddress.isSocketAddress(value)) return finish(new SocketAddress(value.toJSON()) as T);
-    const histogram=cloneHistogram(value);
-    if (histogram) {
-      return finish(histogram as T);
-    }
-    if(DomError.branded(value)) {
-      const copy=new DomError(value.message,value.name);
-      Object.defineProperty(copy,"stack",{value:value.stack,configurable:true,writable:true});
-      return finish(copy as T);
-    }
-    if (value instanceof Blob && storage.has(value)) {
-      if (storage.get(value)?.some(part=>part.file))
-        throw Object.assign(new Error("Invalid state: File-backed Blobs are not cloneable"), {code:"ERR_INVALID_STATE"});
-      if (value instanceof File) {
-        return finish(new File([value],value.name,{type:value.type,lastModified:value.lastModified}) as T);
-      }
-      return finish(value.slice(0,undefined,value.type) as T);
+    if (value && typeof value === "object") {
+      const copy = cloneBlockList(value) ?? cloneSocketAddress(value) ?? cloneHistogram?.(value)
+        ?? cloneDomError(value) ?? cloneBlob(value);
+      if (copy) return finish(copy as T);
     }
     if (value instanceof ArrayBuffer && buffers.size === 1 && buffers.has(value) && transfer) {
       return transfer.call(value) as T;

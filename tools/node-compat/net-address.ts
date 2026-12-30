@@ -97,10 +97,17 @@ function integer(value:number, key:string, max:number) {
 
 const inspect = Symbol.for("nodejs.util.inspect.custom");
 type Inspect = (value:unknown,options:object)=>string;
+export let cloneSocketAddress: (value: object) => SocketAddress | undefined;
 export class SocketAddress {
   readonly #ip: Parsed;
   readonly #port:number;
   readonly #label:number;
+  static {
+    // A local copy must neither call a shadowed toJSON nor consult public getters.
+    cloneSocketAddress = value => #ip in value ? new SocketAddress({
+      address: value.#ip.address, family: value.#ip.family, port: value.#port, flowlabel: value.#label,
+    }) : undefined;
+  }
   constructor(options: Options = {}) {
     if (!options || typeof options !== "object" || Array.isArray(options)) throw invalid("Invalid options","ERR_INVALID_ARG_TYPE");
     const {family="ipv4",port=0,flowlabel=0} = options;
@@ -180,7 +187,7 @@ function remove(rules:Rule[],rule:Rule) {
 
 // A local clone has a distinct wrapper around the same mutable rule set.
 // IPv4 is represented by its IPv4-mapped IPv6 bits for cross-family checks.
-export let cloneBlockList:(list:BlockList)=>BlockList;
+export let cloneBlockList: (value: object) => BlockList | undefined;
 export class BlockList {
   static readonly PRIVATE_RANGES = Object.freeze(["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8",
     "::1/128","169.254.0.0/16","fe80::/10","fc00::/7"]);
@@ -189,7 +196,8 @@ export class BlockList {
     return !!value && typeof value === "object" && #state in value;
   }
   static {
-    cloneBlockList = (list:BlockList)=>{
+    cloneBlockList = list => {
+      if (!(#state in list)) return;
       const copy = new BlockList();
       copy.#state = list.#state;
       return copy;

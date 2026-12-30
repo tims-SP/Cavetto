@@ -37,7 +37,7 @@ export function isUtf8(input: ValidationInput): boolean {
   }
 }
 
-import {storage, type Segment} from "./blob-storage.ts";
+import {storage, registerBlobCopier, type Segment} from "./blob-storage.ts";
 function isObject(value: unknown) {
   return value !== null && (typeof value === "object" || typeof value === "function");
 }
@@ -78,8 +78,10 @@ function blobParts(parts: Iterable<Part>): Part[] {
 }
 
 // Each segment is immutable. File segments revalidate the descriptor on every read.
+let blobType: (value: Blob) => string;
 export class Blob {
   readonly #type: string;
+  static { blobType = value => value.#type; }
   constructor(parts: Iterable<Part> = [], options: BlobOptions = {}) {
     const sources = blobParts(parts);
     if (options != null && !isObject(options)) {
@@ -244,6 +246,18 @@ function takeBytes(bytes: Uint8Array): Uint8Array {
 export class File extends Blob {
   readonly #name: string;
   readonly #lastModified: number;
+  static {
+    registerBlobCopier((value, parts) => {
+      const type = blobType(value as Blob);
+      const copy = #name in value
+        ? new File([], value.#name, {type, lastModified:value.#lastModified})
+        : new Blob([], {type});
+      // Only immutable memory segments reach this point. Do not call a
+      // caller-supplied slice, iterator or metadata getter on the source.
+      storage.set(copy, parts);
+      return copy;
+    });
+  }
   constructor(parts: Iterable<Part>, name: string, options: BlobOptions & {lastModified?: number} = {}) {
     if (arguments.length < 2) throw Object.assign(new TypeError('The "fileBits" and "fileName" arguments must be specified'), {code:"ERR_MISSING_ARGS"});
     super(parts, options);

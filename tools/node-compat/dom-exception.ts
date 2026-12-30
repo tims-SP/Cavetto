@@ -42,6 +42,21 @@ export class DomError {
     return value!==null && typeof value==="object" && states.has(value);
   }
 }
+// Read the private DOM state, not shadowing properties. Only a string stack
+// may cross by value. The graph cloner restores cause with its other aliases.
+const domState = states.get.bind(states);
+const {getOwnPropertyDescriptor, defineProperty, hasOwn} = Object;
+const stackGetter = getOwnPropertyDescriptor(Error.prototype, "stack")?.get;
+export function cloneDomError(source: object) {
+  const state = domState(source);
+  if (!state) return;
+  const copy = new DomError(state.message, state.name);
+  const own = getOwnPropertyDescriptor(source, "stack");
+  const stack = own ? (hasOwn(own, "value") ? own.value : undefined) : !hasOwn(source, "name") && !hasOwn(source, "message")
+    ? stackGetter?.call(source) : undefined;
+  defineProperty(copy, "stack", {value: typeof stack === "string" ? stack : undefined, configurable:true, writable:true});
+  return copy;
+}
 Object.setPrototypeOf(DomError.prototype,Error.prototype);
 Object.defineProperty(DomError,"name",{value:"DOMException",configurable:true});
 Object.defineProperty(DomError.prototype,Symbol.toStringTag,{value:"DOMException",configurable:true});
