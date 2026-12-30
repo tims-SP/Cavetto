@@ -59,7 +59,7 @@ function writableMarkName(name: string): string {
   return key;
 }
 
-type EntryData = {name:string; entryType:Kind; startTime:number; duration:number; detail:unknown};
+type EntryData = {name:string; entryType:Kind; startTime:number; duration:number; detail:unknown; bufferedType:"mark" | "measure" | "resource" | undefined};
 const entryData = new WeakMap<PerformanceEntry,EntryData>();
 function entryValues(entry:PerformanceEntry) {
   const data = entryData.get(entry);
@@ -70,7 +70,8 @@ function entryValues(entry:PerformanceEntry) {
 export class PerformanceEntry {
   constructor(token: symbol, type: Kind, name: string, start: number, length: number, detail: unknown) {
     if (token !== createEntry) illegal();
-    entryData.set(this,{name:String(name),entryType:type,startTime:start,duration:length,detail});
+    entryData.set(this,{name:String(name),entryType:type,startTime:start,duration:length,detail,
+      bufferedType:type === "resource" ? "resource" : undefined});
   }
   get name() { return entryValues(this).name; }
   get entryType() { return entryValues(this).entryType; }
@@ -289,7 +290,7 @@ export class PerformanceObserver {
       if (!supportedEntryTypes.includes(type)) return;
       this.#types.add(type);
       if (buffered) {
-        const entries = timeline.filter(entry => entry.entryType === type);
+        const entries = timeline.filter(entry => entryValues(entry).bufferedType === type);
         entries.sort((a, b) => a.startTime - b.startTime);
         for (const entry of entries) this.#pending.push(entry);
         this.#schedule();
@@ -336,7 +337,13 @@ export class PerformanceObserver {
 }
 
 function record<T extends PerformanceEntry>(entry: T): T {
-  if (entry.entryType !== "function") timeline.push(entry);
+  const type = entry.entryType;
+  const data = entryValues(entry);
+  if ((data.entryType === "mark" || data.entryType === "measure") &&
+      (type === "mark" || type === "measure")) {
+    data.bufferedType = type;
+    timeline.push(entry);
+  }
   trace?.recordPerformance(entry);
   for (const observer of observers) observer[publish](entry);
   return entry;
@@ -344,7 +351,7 @@ function record<T extends PerformanceEntry>(entry: T): T {
 function clear(type: string, name?: string) {
   let count = 0;
   for (const entry of timeline) {
-    if (entry.entryType !== type || (name !== undefined && name !== entry.name)) timeline[count++] = entry;
+    if (entryValues(entry).bufferedType !== type || (name !== undefined && name !== entry.name)) timeline[count++] = entry;
   }
   timeline.length = count;
 }
