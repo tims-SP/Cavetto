@@ -18,6 +18,12 @@ type CursorStart = {cursor: number, names: string[], row: Encoded[] | null};
 // All connections in this instance share the synchronous callback channel.
 // A callback can issue nested queries, but cannot resume another live cursor.
 let callbackDepth = 0;
+type Profile = {sql: string, start: number};
+let profiling: DatabaseSync | undefined;
+// Mirror the existing owner-thread callback dispatch rules for a profile
+// published locally after a prepared statement returns.
+const profileQueries = new Set(["sqlite.prepare","sqlite.run","sqlite.get","sqlite.all",
+  "sqlite.columns","sqlite.expanded","sqlite.exec"]);
 const queries = channel("sqlite.db.query");
 const taggedStatements = new WeakSet<StatementSync>();
 const construct = Symbol("database.prepare");
@@ -483,11 +489,27 @@ export class DatabaseSync {
   });
   // Window values and inverse steps can span many next() calls. Each
   // statement has its own group number space, including nested queries.
-  #cursorGroups = new Map<number, {groups: Map<number, unknown>, next: number}>();
+  #cursorGroups = new Map<number, {groups: Map<number, unknown>, next: number, profile?: Profile}>();
   #callbacks = new Map<number, Registration>();
   #serial = 0;
   #authorizer: Callback | null = null;
   #active: string | undefined;
+  #publishProfile({sql,start}: Profile) {
+    if (!queries.hasSubscribers) return;
+    const duration = Math.round((performance.now() - start) * 1e6);
+    const previous = profiling;
+    const active = this.#active;
+    profiling = this;
+    this.#active = "profile";
+    callbackDepth++;
+    try {
+      queries.publish({__proto__:null, sql, database:this, duration});
+    } finally {
+      callbackDepth--;
+      this.#active = active;
+      profiling = previous;
+    }
+  }
   #access(live = false) {
     if (live && callbackDepth) throw invalid("SQLite operation in progress", "ERR_INVALID_STATE");
     if (this.#active === "authorize") {
@@ -496,6 +518,9 @@ export class DatabaseSync {
   }
   #call(method: string, args: unknown[], input?: Uint8Array, changeset?: ChangesetCallbacks): unknown {
     this.#access();
+    if (profiling && (profiling !== this || callbackDepth >= 8 || !profileQueries.has(method))) {
+      throw invalid("SQLite operation in progress", "ERR_INVALID_STATE");
+    }
     const cursor = method === "sqlite.next" || method === "sqlite.return" ? args[1] as number : undefined;
     const scope = (cursor === undefined ? undefined : this.#cursorGroups.get(cursor)) ??
       {groups: new Map<number, unknown>(), next: 0};
@@ -584,7 +609,11 @@ export class DatabaseSync {
         const start = response as CursorStart;
         if (start.row !== null) this.#cursorGroups.set(start.cursor, scope);
       } else if (cursor !== undefined) {
-        if (method === "sqlite.return" || response === null) this.#cursorGroups.delete(cursor);
+        if (method === "sqlite.return" || response === null) {
+          const profile = this.#cursorGroups.get(cursor)?.profile;
+          this.#cursorGroups.delete(cursor);
+          if (profile) this.#publishProfile(profile);
+        }
       } else if (method === "sqlite.close" || method === "sqlite.authorizer" || method === "sqlite.deserialize") {
         this.#cursorGroups.clear();
       }
@@ -696,8 +725,13 @@ export class DatabaseSync {
       const start = trace ? performance.now() : 0;
       const result = this.#call("sqlite." + method, args);
       if (trace) {
-        const duration = Math.round((performance.now() - start) * 1e6);
-        queries.publish({__proto__:null, sql:expanded ?? source, database:this, duration});
+        const profile = {sql:typeof expanded === "string" ? expanded : String(source), start};
+        // Only a live, nonempty iterator defers completion. A nested query
+        // is materialized by the callback channel and has no live cursor.
+        const cursor = method === "iterate" ? result as CursorStart : undefined;
+        const scope = cursor && cursor.row !== null ? this.#cursorGroups.get(cursor.cursor) : undefined;
+        if (scope) scope.profile = profile;
+        else this.#publishProfile(profile);
       }
       return result;
     }, {...this.#options, ...options}, () => this.#id === id, live => this.#access(live), id, this.#cursors);
