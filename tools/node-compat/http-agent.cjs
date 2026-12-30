@@ -196,6 +196,7 @@ class Agent extends EventEmitter {
       return;
     }
     if(!this.keepAlive||(this.totalSocketCount>=this.maxTotalSockets&&Object.keys(this.requests).length)||
+       (this.sockets[name]?.length||0)+(this.freeSockets[name]?.length||0)+1>this.maxSockets||
        (this.freeSockets[name]?.length||0)>=this.maxFreeSockets||
        this.totalSocketCount>this.maxTotalSockets||!this.keepSocketAlive(socket))return socket.destroy();
     socket._httpMessage=null;
