@@ -351,6 +351,16 @@ fn scrolling_a_pressed_panel_rejects_a_stale_release_but_keeps_label_clicks() {
     let y = y + 16.;
     assert_eq!(rt.scroll_offset_f64("cvt-1-4").unwrap().1, 0.);
     rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    {
+        let mut events = sink.0.lock();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].event_type, "click");
+        assert_eq!(events[0].target_node_id, 5);
+        events.clear();
+    }
+    rt.pointer_down(x, y);
     rt.frame(1. / 60.);
     rt.wheel(x, y, -40.);
     for _ in 0..40 {
