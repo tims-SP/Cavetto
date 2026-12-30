@@ -1513,7 +1513,7 @@
         "子线程的 net 仅支持接收、返还或关闭预绑定句柄及用它启动服务器。未开放子线程自行绑定和主动连接。",
         "Linux 支持 onread 固定缓冲区或缓冲区生成器。暂停时保留一个原生帧的未读部分，恢复后先交付余量。TCP 保活支持探测间隔和次数。服务器按监听代次等待连接关闭，支持 Symbol.asyncDispose。",
         "Linux 上显式释放 BoundSocket 只回收尚未被接管的预留句柄。已移交或关闭的包装不重复释放。",
-        "Linux 的 listen(bound) 和 listen({handle: bound}) 接管已授权的 BoundSocket。未指定 BoundSocket 时，fd 和 _handle 监听选项会触发 ENOTSUP。",
+        "Linux 的 listen(bound) 和 listen({handle: bound}) 接管已授权的 BoundSocket。省略 handle 或将其设为 null 或 undefined 时，使用 fd 或 _handle 监听会使主线程抛出 ENOTSUP，普通 Worker 抛出 EACCES。",
         "TCP 监听地址每次返回副本，开始关闭即返回 null。Unix 监听关闭后保留最近一次成功监听的路径，改用 TCP 后清除。Node 可能仍返回更早的路径。"
       ],
       "source_refs": [
@@ -2824,7 +2824,7 @@
         "Linux 普通 Worker、parentPort 和转交端口可在有界消息中保留内建 Error 的类型、栈文本、数据属性 cause、AggregateError.errors 及循环引用。消息总额 64 KiB 包含内部封装。不传引擎栈对象、自定义错误原型或带访问器的这些字段。",
         "随启动端口一并搬运的排队消息可以含上述错误对象，仍共用原有启动预算。workerData 和环境数据本身不开放错误对象。内部加载器和服务消息维持原有协议。",
         "Linux 的 Worker 异步释放等待 terminate 完成。锁状态超出剩余回复容量时，按原顺序尝试返回同一请求的简短错误。若连错误也放不下，仍报告 ENOBUFS。",
-        "Linux 普通 Worker 只能用显式移交的 BoundSocket 监听，可直传或放入 handle 选项。已接入的套接字销毁时清除本地地址。"
+        "Linux 普通 Worker 只能用显式移交的 BoundSocket 监听，可直传或放入 handle 选项。关闭后保留的路径以宿主最近一次确认成功的监听为准。宿主确认 TCP 监听后，清除旧的 Unix 路径。已接入的套接字销毁时清除本地地址。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
