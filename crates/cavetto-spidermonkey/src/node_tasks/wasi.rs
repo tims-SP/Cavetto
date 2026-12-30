@@ -101,6 +101,15 @@ pub(super) fn bind(
             let source = lookup(&dir, path, &args[6])?;
             ("fs.link", json!([source, relative(&args[5])?]))
         }
+        "times" => {
+            let target = lookup(&dir, path, &args[8])?;
+            let op = if args[8].as_bool() == Some(true) {
+                "fs.utimes"
+            } else {
+                "fs.lutimes"
+            };
+            (op, json!([target, args[5], args[6], args[7]]))
+        }
         "readlink" => ("fs.readlink", json!([path])),
         "mkdir" => ("fs.mkdir", json!([path, false, 0o700])),
         "rmdir" => ("fs.rmdir", json!([path, false])),
@@ -109,6 +118,38 @@ pub(super) fn bind(
         _ => return Err("ENOTSUP: WASI directory operation".into()),
     };
     Ok((dir, op, request))
+}
+
+/// uvwasi converts explicit, current and omitted times to whole seconds
+/// before passing them to libuv. Use the same metadata that the provider
+/// checks against its pinned file, including for a non-followed symlink.
+pub(super) fn times(args: &Value, meta: &cap_std::fs::Metadata) -> Result<Value, String> {
+    let flags = args[3]
+        .as_u64()
+        .filter(|f| *f <= 15 && f & 3 != 3 && f & 12 != 12)
+        .ok_or("EINVAL: WASI timestamp flags")?;
+    let now = if flags & 10 != 0 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "EIO: WASI wall clock")?
+            .as_secs() as i64
+    } else {
+        0
+    };
+    let seconds = |value: &Value, mode: u64, previous: i64| -> Result<i64, String> {
+        let ns = value
+            .as_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or("EINVAL: WASI timestamp")?;
+        Ok(match mode & 3 {
+            1 => (ns / 1_000_000_000) as i64,
+            2 => now,
+            _ => previous,
+        })
+    };
+    let access = seconds(&args[1], flags, meta.atime())?;
+    let modification = seconds(&args[2], flags >> 2, meta.mtime())?;
+    Ok(json!([args[0], access, modification]))
 }
 
 /// The preview1 adapter checks guest rights and owns guest descriptors.
