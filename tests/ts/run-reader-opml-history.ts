@@ -235,11 +235,14 @@ await click("reader-confirm-opml", {action: "confirm_opml", token: "after-remova
 // entries. The real L2 parser and storage are covered by the packaged host.
 {
   const host = readFileSync("platforms/web/cavetto-foundation.js", "utf8");
-  function section(start: string, end: string) {
-    const from = host.indexOf("  async function " + start + "(");
-    const to = host.indexOf("  async function " + end + "(", from);
-    assert(from >= 0 && to > from);
+  function block(start: string, end: string) {
+    const from = host.indexOf(start);
+    const to = host.indexOf(end, from);
+    assert(from >= 0 && to > from, start);
     return host.slice(from, to);
+  }
+  function section(start: string, end: string) {
+    return block("  async function " + start + "(", "  async function " + end + "(");
   }
   const source = section("validateOpml", "restoreOpml") + section("applyOpml", "poll") + "\napplyOpml";
   // The chooser has already returned. A stalled local read must release
@@ -260,8 +263,14 @@ await click("reader-confirm-opml", {action: "confirm_opml", token: "after-remova
       wake() { wakes++; }, restoreOpml() {}, updateReader() {}, publish() {},
       filesPreviewChanged: false, boardSharingChanged: false, epubImport: null, bookScan: null,
     };
-    const picker = vm.runInNewContext(section("readSelection", "applyOpml") +
-      section("poll", "loadShellBundle") + "\n({selectOpml, poll, readSelection})", view);
+    // poll also drains timer wakes. Use the host's actual scheduler and
+    // initial VM set, which has no mounted providers in this chooser scope.
+    const scheduler = block("const APPS = [", "const NAMESPACE =") +
+      block("  const vms = [];", "  let task =") +
+      block("  let frameProof, published =", "  let recent =") +
+      block("  function collectBatches(", "  function collect(");
+    const picker = vm.runInNewContext(scheduler + section("readSelection", "applyOpml") +
+      section("poll", "loadShellBundle") + "\nenableTimers(true);\n({selectOpml, poll, readSelection})", view);
     const turn = () => new Promise<void>(resolve => setImmediate(resolve));
     const feed = picker.readSelection(view.localFiles.chooseLocalFile());
     await picker.selectOpml();
