@@ -405,9 +405,13 @@ class ClientRequest extends OutgoingMessage {
   if(this.#responded||this.destroyed||socket&&socket._httpMessage!==this)return cb();
   if(!socket||socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   socket.write(chunk.length.toString(16)+'\r\n');
+  if(this.#responded||this.destroyed||socket._httpMessage!==this)return cb();
+  if(socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   // net.Socket sends one bounded native slice at a time and retains the
   // original view until completion. Do not copy or queue every slice here.
   socket.write(chunk);
+  if(this.#responded||this.destroyed||socket._httpMessage!==this)return cb();
+  if(socket.destroyed)return cb(error('ECONNRESET','socket closed'));
   socket.write('\r\n',cb);
  }
  #bodyCallback(cb){
@@ -949,7 +953,8 @@ class ClientRequest extends OutgoingMessage {
        socket.write(Buffer.from(raw,'latin1'));
        if(this.#expectLength!==undefined)this.#expectSocket=socket;
        for(const chunk of this.chunks){
-         if(this.#responded)break;
+         if(this.#responded||this.destroyed||socket._httpMessage!==this)break;
+         if(socket.destroyed)throw error('ECONNRESET','socket closed');
          socket.write(chunk);
          this.#sentBytes+=chunk.length;
        }
