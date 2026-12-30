@@ -179,6 +179,19 @@ export class Socket extends EventEmitter {
   #active() {
     if (this.#closed) throw fail("ERR_SOCKET_DGRAM_NOT_RUNNING", "socket is closed");
   }
+  #expectPeer(expected?: Endpoint) {
+    this.#active();
+    const current = this.#destination ?? this.#connecting;
+    if (current === expected) return;
+    if (current) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "Already connected");
+    throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "Not connected");
+  }
+  #numericPeer(address: string) {
+    // Match equivalent numeric IPv6 spellings to the granted endpoint,
+    // without resolving names or discarding a caller's zone identifier.
+    return this.type === "udp6" && isIP(address) === 6 && !address.includes("%")
+      ? new SocketAddress({family:"ipv6",address}).address : address;
+  }
   bind(options: number | {port?: number, address?: string} | (() => void) = 0,
        address?: string | (() => void), callback?: () => void) {
     this.#active();
@@ -262,14 +275,18 @@ export class Socket extends EventEmitter {
     }
   }
 
-  #checkPeer(port: number, address: string) {
-    this.#active();
+  #checkPeer(port: number, address: string, expected?: Endpoint) {
+    // Buffer-list getters, BlockList.check and bind hooks may disconnect
+    // and reconnect this socket before a send reaches the host.
+    this.#expectPeer(expected);
     const implicit = !this.#local;
-    if (implicit) this.bind();
-    this.#active();
+    if (implicit) {
+      this.bind();
+      this.#expectPeer(expected);
+    }
     if (this.#localOnly && this.#boundAddress === address && Number.isInteger(port) && port > 0 && port <= 65535) return;
     if (port !== this.#peer?.port || address !== this.#peer.address) {
-      if (implicit) this.#releaseBinding();
+      if (implicit && !this.#pending.size) this.#releaseBinding();
       throw fail("EACCES", "datagram destination is outside the granted pair");
     }
   }
@@ -287,6 +304,7 @@ export class Socket extends EventEmitter {
     if (this.#destination || this.#connecting) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     this.#active();
     if (callback && typeof callback !== "function") argument("listener","function",callback);
+    address = this.#numericPeer(address || this.#loopback());
     if (this.#blocked(address,callback)) return;
     const implicit = !this.#local;
     this.#checkPeer(port, address);
@@ -338,6 +356,8 @@ export class Socket extends EventEmitter {
     const family = this.type === "udp4" ? "IPv4" : "IPv6";
     const ip = new SocketAddress({family,address}).address;
     if (this.#sendBlockList?.check(ip,family)) throw fail("ERR_IP_BLOCKED","IP address is blocked: "+ip);
+    this.#expectPeer();
+    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
     const implicit = !this.#local;
     if (implicit) this.#bind(this.#loopback(),0,true);
     // A local UDP connect selects a peer without sending a packet. All writes
@@ -492,19 +512,19 @@ export class Socket extends EventEmitter {
     if (typeof address === "function") { candidate = address; address = undefined; }
     const callback = typeof candidate === "function" ? candidate : undefined;
     if (address != null && typeof address !== "string") argument("address","string",address);
-    address = address || this.#loopback();
+    address = this.#numericPeer(address || this.#loopback());
     this.#active();
     if (!data) throw fail("EMSGSIZE", "datagram too large");
     if (this.#blocked(address,callback)) return;
     const entry = {size: data.length, ...(callback && {callback: bind(callback)})};
     const implicit = !this.#local;
-    this.#checkPeer(port,address);
+    this.#checkPeer(port,address,peer);
     const token = nextId();
     try {
       const accepted = this.#localOnly ? write(this.#id, token, data, port) : write(this.#id, token, data);
       if (!accepted) throw fail(this.#localOnly ? "EACCES" : "ENOBUFS", "datagram destination denied or queue full");
     } catch (error) {
-      if (implicit) this.#releaseBinding();
+      if (implicit && !this.#pending.size) this.#releaseBinding();
       throw error;
     }
     this.#pending.set(token, entry);
@@ -521,7 +541,8 @@ export class Socket extends EventEmitter {
     const peer = this.#destination ?? this.#connecting;
     try {
       if ((!peer || (port === peer.port && remote.address === peer.address)) &&
-          !this.#receiveBlockList?.check(remote.address,remote.family) && !this.#closed) {
+          !this.#receiveBlockList?.check(remote.address,remote.family) && !this.#closed &&
+          peer === (this.#destination ?? this.#connecting)) {
         this.emit("message", Buffer.from(data.buffer, data.byteOffset, data.byteLength), {...remote, port, size: data.length});
       }
     } finally {
