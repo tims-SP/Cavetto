@@ -16,6 +16,7 @@ const APPS = ["shell", "feed-reader", "staging-board", "file-manager", "home", "
 const NAMESPACE = 2 ** 32;
 const FOLDERS = {documents: "Documents", archive: "Archive"};
 const FILE_PREVIEW_LIMIT = 64 << 10;
+const FILE_PNG_LIMIT = 32 << 20;
 const BOARD_FILE_SNAPSHOTS = "board-file-snapshots.json";
 const BOARD_FILE_LIMIT = 256 << 10;
 const FILE_SHARE_POLICY = "files-board-sharing.json";
@@ -33,6 +34,32 @@ function fileSharePolicy(value) {
 const readableExport = path => /^(Documents|Archive)\/(article|excerpt)-[a-f0-9]{16}\.txt$/.test(path);
 
 const bookMarkdown = path => /^Documents\/books\/excerpt-[0-9a-f]{12}\.md$/.test(path);
+const imagePng = path => /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
+
+// Reject a renamed file, oversized raster or trailing bytes before the browser
+// allocates a bitmap. Skip chunk bodies and let the decoder check the image.
+function checkFilesPng(bytes) {
+  const invalid = () => { throw Error("Invalid PNG export"); };
+  if (bytes.byteLength < 45 || bytes.byteLength > FILE_PNG_LIMIT) invalid();
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a ||
+      view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) invalid(); // IHDR
+  const width = view.getUint32(16), height = view.getUint32(20);
+  if (!width || !height || width > 16384 || height > 16384 || width * height > 32 * 1024 * 1024) invalid();
+  let payload = false;
+  for (let offset = 33; offset <= bytes.byteLength - 12;) {
+    const length = view.getUint32(offset), tag = view.getUint32(offset + 4);
+    if (length > bytes.byteLength - offset - 12 || tag === 0x49484452 || tag === 0x6163544c) invalid(); // IHDR, acTL
+    if (tag === 0x49444154 && length) payload = true; // IDAT
+    if (tag === 0x49454e44) { // IEND
+      if (!payload || length || offset + 12 !== bytes.byteLength || view.getUint32(offset + 8) !== 0xae426082) invalid();
+      return;
+    }
+    offset += length + 12;
+  }
+  invalid();
+}
+
 // Books originally stored TextEncoder output directly. Only its own export
 // paths may hold a Uint8Array in place of the Files provider's ArrayBuffer.
 const homeReadBuffer = (path, data) => data instanceof ArrayBuffer ||
@@ -820,7 +847,7 @@ function fileManagerNames(paths, extensions) {
       }
     } else if (parts.length === 3) {
       allowed = bookMarkdown(path) ||
-        /^Documents\/images\/image-[0-9a-f]{16}\.png$/.test(path);
+        imagePng(path);
     }
     if (!allowed) continue;
     if (visible.length >= 4096) return null;
@@ -1090,6 +1117,8 @@ export async function openLibrary(installation, authority) {
         // Read the snapshot captured by the original selection. An invalidated
         // browser snapshot cannot be substituted with a new File at this path.
         const bytes = new Uint8Array(await selected.arrayBuffer());
+        if (bytes.byteLength !== selected.size || bytes.byteLength > limit) throw Error("Home file changed");
+        if (!saved && imagePng(relative)) checkFilesPng(bytes);
         const sha256 = await digest(bytes);
         requireScopeGuard(guard);
         if (saved && saved.sha256 !== sha256) throw Error("Home file changed");
@@ -1889,6 +1918,7 @@ export async function openLibrary(installation, authority) {
               void done.catch(reject);
             });
           });
+          if (imagePng(key)) checkFilesPng(bytes);
           const sha256 = await digest(bytes);
           await nextRequest(() => {
             check();
@@ -2679,7 +2709,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     filesDownloadOperation = op;
     filesDownloadStatus = undefined;
     const current = () => filesDownloadOperation === op && !signal.aborted && currentFilesDownload(source) &&
-      source.published && filesVisible() ? source.markdown ?? source.preview.text : undefined;
+      source.published && filesVisible() ? source.bytes ?? source.preview.text : undefined;
     async function download() {
       if (current() === undefined) return;
       const name = source.preview.file.split("/").at(-1);
@@ -2725,7 +2755,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       read({subject:caller, generation:epoch, candidateId, requestId, version, maxBytes, signal}) {
         const op = filesOperation;
         if (!op || caller !== subject || epoch !== generation || !op.read || version !== op.version ||
-            maxBytes !== FILE_PREVIEW_LIMIT || signal.aborted || !current(candidateId, requestId)) throw Error("Home read expired");
+            maxBytes !== op.limit || signal.aborted || !current(candidateId, requestId)) throw Error("Home read expired");
         const read = op.read;
         op.read = undefined;
         return read(() => !signal.aborted && Boolean(current(candidateId, requestId)));
@@ -2734,54 +2764,76 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         typeof resources.confirmFilesDownload === "function") filesDownloadActor = actor;
   }
 
+  let filesPngWork;
   function startFilesPreview(candidateId, gesture) {
     if (!filesRead || !filesFrame || !filesVisible() || task || picker || importTask ||
         typeof candidateId !== "string" || typeof gesture !== "function") return;
     const [epoch, index, extra] = candidateId.split(":");
     if (epoch !== filesFrame.epoch || !/^(0|[1-9]\d{0,3})$/.test(index ?? "") || extra !== undefined) return;
     const file = filesFrame.files[Number(index)];
-    const markdown = bookMarkdown(file);
-    if (!file || !(readableExport(file) || (markdown && filesDownloadAvailable()))) return;
+    const markdown = bookMarkdown(file), png = imagePng(file);
+    const binary = markdown || png;
+    if (!file || !(readableExport(file) || (binary && filesDownloadAvailable()))) return;
     clearFilesPreview();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, vms[3].signal, AbortSignal.timeout(65000)]);
-    const op = {frame:filesFrame, file, candidateId, controller, signal, gesture, requestId:++filesRequest};
+    const op = {frame:filesFrame, file, candidateId, controller, signal, gesture, requestId:++filesRequest,
+      limit:png ? FILE_PNG_LIMIT : FILE_PREVIEW_LIMIT, cancelId:png ? crypto.randomUUID() : undefined};
     filesOperation = op;
-    let pin;
-    void library.withHomeSelection(file, FILE_PREVIEW_LIMIT, signal, (version, read) => {
-      if (filesOperation !== op || signal.aborted) throw Error("File selection expired");
-      op.version = version;
-      op.read = read;
-      return filesRead({candidateId, requestId:op.requestId, maxBytes:FILE_PREVIEW_LIMIT, signal});
-    }, selected => { pin = selected; }).then(async bytes => {
-      if (filesOperation !== op || signal.aborted || !filesVisible()) return;
-      if (markdown) {
-        // The short filename cannot identify a file by itself. Verify this
-        // exact approved Home snapshot, including legacy unversioned exports.
+    const current = () => filesOperation === op && !signal.aborted && filesVisible() && !closed &&
+      op.frame === filesFrame && op.requestId === filesRequest && !task && !picker && !importTask &&
+      (!binary || filesDownloadAvailable());
+    async function preview() {
+      // A cancelled bitmap decode may still hold browser memory. Keep only
+      // one full-size PNG in flight and let newer selections supersede waiters.
+      if (png && filesPngWork) await filesPngWork;
+      if (!current()) return;
+      let pin;
+      const bytes = await library.withHomeSelection(file, op.limit, signal, (version, read) => {
+        if (!current()) throw Error("File selection expired");
+        op.version = version;
+        op.read = read;
+        return filesRead({candidateId, requestId:op.requestId, maxBytes:op.limit, signal});
+      }, selected => { pin = selected; });
+      if (!current()) return;
+      if (binary) {
+        // Original image slots use a source ID. Only Markdown always uses the
+        // digest prefix. Both require this exact approved Home version.
         if (!validHomeVersion(pin) || pin.version !== op.version || pin.bytes !== bytes.byteLength ||
-            pin.bytes > FILE_PREVIEW_LIMIT || file !== excerptExportPath(pin.sha256) ||
+            pin.bytes > op.limit || (markdown && file !== excerptExportPath(pin.sha256)) ||
             await digest(bytes) !== pin.sha256) throw Error("Home file changed");
-        if (filesOperation !== op || signal.aborted || !filesVisible() || !filesDownloadAvailable() ||
-            op.frame !== filesFrame || op.requestId !== filesRequest) return;
+        if (!current()) return;
       }
-      const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
-      filesPreview = {file, text};
-      if (filesDownloadAvailable() && op.frame === filesFrame && op.requestId === filesRequest) {
+      if (png) {
+        checkFilesPng(bytes);
+        const thumbnail = await renderImage(bytes, {rotation:0, brightness:0}, "preview");
+        if (!current()) return;
+        const image = await previewUri(thumbnail);
+        if (!current()) return;
+        filesPreview = {file, image, text:""};
+      } else {
+        const text = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes);
+        filesPreview = {file, text};
+      }
+      if (filesDownloadAvailable()) {
         filesDownload = {actor:filesDownloadActor, frame:op.frame, requestId:op.requestId,
-          preview:Object.freeze(filesPreview), markdown:markdown ? bytes : undefined,
+          preview:Object.freeze(filesPreview), bytes:binary ? bytes : undefined,
           selection:crypto.randomUUID(), published:false};
       }
-      if (!markdown && pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
+      if (!binary && pin && liveFilesBoard()) filesPreviewPin = {file, pin, contents:bytes, preview:filesPreview,
         requestId:op.requestId, selection:crypto.randomUUID()};
-    }).catch(error => {
+    }
+    const work = preview().catch(error => {
       if (filesOperation !== op || !filesVisible()) return;
       filesPreviewStatus = error?.code === "DENIED" ? "File preview cancelled." : "Could not preview this file. Select it again.";
     }).finally(() => {
+      if (filesPngWork === work) filesPngWork = undefined;
       if (filesOperation !== op) return;
       filesOperation = undefined;
       filesPreviewChanged = true;
       if (!closed) wake();
     });
+    if (png) filesPngWork = work;
   }
   let epubRead, epubImport, bookNotice, epubRequest = 0;
   let epubOffers = new Map();
@@ -4215,7 +4267,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           status:result ? resources.filesBoardMessage(result) : filesPolicyStatus};
         const projected = {...data, filePreviewEpoch:filesFrame.epoch, filePreview:filesPreview,
           filePreviewStatus:filesPreviewStatus, fileSharing:sharing || undefined};
-        if (data.files.some(bookMarkdown) && filesDownloadAvailable()) projected.fileMarkdownPreview = true;
+        if (filesDownloadAvailable()) {
+          if (data.files.some(bookMarkdown)) projected.fileMarkdownPreview = true;
+          if (data.files.some(imagePng)) projected.filePngPreview = true;
+          if (filesOperation?.cancelId) projected.filePreviewCancelId = filesOperation.cancelId;
+        }
         if (currentFilesDownload(filesDownload) && filesVisible(layout)) {
           const offered = {...projected, fileDownload:filesDownload.selection};
           if (filesDownloadStatus) {
@@ -5042,7 +5098,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const file = copy ? imageCopyPath(sha256) : imageExportPath(id);
         let exists = false;
         try {
-          await library.writeHome(file, bytes);
+          await library.writeHome(file, bytes, sha256);
         } catch (error) {
           if (!error.message?.startsWith("conflict:")) throw error;
           exists = true;
@@ -5558,11 +5614,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (action?.action === "preview_home_export" || action?.action === "close_home_preview") {
       const event = events[0];
       const preview = action.action === "preview_home_export";
-      const expected = preview ? `file-preview-${action.id}` : "file-preview-close";
+      const cancel = !preview && typeof action.id === "string";
+      const expected = preview ? `file-preview-${action.id}` : cancel ? `file-preview-cancel-${action.id}` : "file-preview-close";
       if (owner !== 3 || events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
           event.event_type !== "click" || event.public_id !== expected) throw Error("Choose a file directly in Files.");
       if (preview) startFilesPreview(action.id, gesture);
-      else clearFilesPreview();
+      else if (cancel ? filesOperation?.cancelId === action.id : !filesOperation) clearFilesPreview();
       return publish(skin, {filesPreviewOnly:true});
     }
     const removalControl = action?.action === "review_shared_text_removal" ? "board-file-remove" :

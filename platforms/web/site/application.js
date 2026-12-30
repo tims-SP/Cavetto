@@ -109,7 +109,8 @@ function confirmLocalFileAction(heading, name, action, signal, download = undefi
       try {
         const content = download();
         if ((typeof content !== "string" && !(content instanceof Uint8Array)) || signal.aborted) throw new Error();
-        const type = content instanceof Uint8Array ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8";
+        const type = name.endsWith(".png") ? "image/png" :
+          content instanceof Uint8Array ? "text/markdown;charset=utf-8" : "text/plain;charset=utf-8";
         url = URL.createObjectURL(new Blob([content], {type}));
         allow.setAttribute("href", url);
         setTimeout(() => URL.revokeObjectURL(url), 60000);
@@ -222,7 +223,8 @@ function filesDownloadConfirmation(lifetime) {
   let pending = false;
   return async function confirmFilesDownload({name, gesture, signal, current} = {}) {
     const markdown = typeof name === "string" && /^excerpt-[0-9a-f]{12}\.md$/.test(name);
-    if (pending || typeof name !== "string" || !(markdown || /^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name)) ||
+    const png = typeof name === "string" && /^image-[0-9a-f]{16}\.png$/.test(name);
+    if (pending || typeof name !== "string" || !(png || markdown || /^(?:article|excerpt)-[0-9a-f]{16}\.txt$/.test(name)) ||
         typeof gesture !== "function" || typeof current !== "function" || !(signal instanceof AbortSignal) ||
         typeof globalThis.HTMLDialogElement?.prototype.showModal !== "function" ||
         document.querySelector("dialog[open]")) return false;
@@ -241,10 +243,13 @@ function filesDownloadConfirmation(lifetime) {
       }, {signal:watch.signal});
       if (!ready() || gesture() !== true) return false;
       const content = current();
-      if (markdown ? !(content instanceof Uint8Array) || !content.byteLength || content.byteLength > 64 * 1024
-                   : typeof content !== "string") return false;
+      const limit = png ? LOCAL_DOCUMENT_LIMIT : 64 * 1024;
+      if (markdown || png) {
+        if (!(content instanceof Uint8Array) || !content.byteLength || content.byteLength > limit) return false;
+      } else if (typeof content !== "string") return false;
       if (!ready() || document.querySelector("dialog[open]")) return false;
-      const heading = markdown ? "Download this Markdown excerpt?" : "Download this preview as a text file?";
+      const heading = png ? "Download the full PNG shown in the preview?" :
+        markdown ? "Download this Markdown excerpt?" : "Download this preview as a text file?";
       return await confirmLocalFileAction(heading, name, "Download once", active,
         () => ready() && current() === content ? content : undefined);
     } catch {

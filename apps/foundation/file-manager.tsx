@@ -53,7 +53,9 @@ interface FileState {
   fileHomeReview?: { id: string; step: "read" | "share"; file: string };
   filePreviewEpoch?: string;
   fileMarkdownPreview?: boolean;
-  filePreview?: { file: string; text: string };
+  filePngPreview?: boolean;
+  filePreviewCancelId?: string;
+  filePreview?: { file: string; text: string; image?: string };
   fileDownload?: string;
   filePreviewStatus?: string;
   fileSharing?: {
@@ -75,6 +77,10 @@ interface FileState {
 // request has no public handle, so retain only its original frame.
 function importChoice(frame: FileState) {
   return frame.importCancelId || (frame.importPending ? frame : undefined);
+}
+
+function isImagePng(file: string) {
+  return /^Documents\/images\/image-[a-f0-9]{16}\.png$/.test(file);
 }
 
 function isBookMarkdown(file: string) {
@@ -309,7 +315,7 @@ start<FileState>({ files: [] }, (state, request) => {
     if (/^(Documents|Archive)\/article-[a-f0-9]{16}\.txt$/.test(file)) return "Article";
     if (/^(Documents|Archive)\/excerpt-[a-f0-9]{16}\.txt$/.test(file) ||
         isBookMarkdown(file)) return "Excerpt";
-    if (/^Documents\/images\/image-[a-f0-9]{16}\.png$/.test(file)) return "Image export";
+    if (isImagePng(file)) return "Image export";
   }
   const showCategories = createMemo(() => category() !== "All" ||
     (state().files.length > 1 && state().files.some(file => exportCategory(file) !== undefined)));
@@ -342,7 +348,8 @@ start<FileState>({ files: [] }, (state, request) => {
     if (!epoch || frame.listError) return [];
     const visible = new Set(matches());
     return frame.files.flatMap((file, index) => visible.has(file) &&
-      (isHomeTextExport(file) || (frame.fileMarkdownPreview === true && isBookMarkdown(file)))
+      (isHomeTextExport(file) || (frame.fileMarkdownPreview === true && isBookMarkdown(file)) ||
+        (frame.filePngPreview === true && isImagePng(file)))
       ? [{file, id: `${epoch}:${index}`}] : []);
   });
   const previewPageSize = 32;
@@ -435,15 +442,22 @@ start<FileState>({ files: [] }, (state, request) => {
     const selected = createMemo<Preview | undefined>(previous => {
       const { filePreview, filePreviewEpoch, fileDownload, fileSharing } = state();
       if (!filePreview) return;
-      const { file, text } = filePreview;
-      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text };
+      const { file, text, image } = filePreview;
+      if (image !== undefined && (!isImagePng(file) || !image.startsWith("data:image/png;base64,"))) return;
+      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text, image };
       const owner = JSON.stringify([filePreviewEpoch, fileDownload, fileSharing?.generation,
         fileSharing?.blocked, fileSharing?.selection]);
-      return previous?.owner === owner && previous.file === file && previous.text === text
-        ? previous : { file, text, owner };
+      return previous?.owner === owner && previous.file === file && previous.text === text && previous.image === image
+        ? previous : { file, text, image, owner };
     });
     return (
       <>
+        <Show when={state().filePreviewCancelId} keyed>{id => (
+          <Action id={`file-preview-cancel-${id}`} quiet onClick={() => {
+            flush();
+            if (state().filePreviewCancelId === id) request("close_home_preview", {id});
+          }}>Cancel PNG preview</Action>
+        )}</Show>
         <Show when={state().filePreviewStatus}>
           <label id="file-preview-status" role="status">{state().filePreviewStatus}</label>
         </Show>
@@ -478,7 +492,7 @@ start<FileState>({ files: [] }, (state, request) => {
             <Heading level={3}>Read-only preview</Heading>
             <label id="file-preview-path" selectable>{preview.file}</label>
             <row gap={8} flexWrap={true}>
-              <Show when={state().fileSharing?.selection} keyed>{id => (
+              <Show when={isHomeTextExport(preview.file) && state().fileSharing?.selection} keyed>{id => (
                 <Action id={`files-share-board-${id}`} onClick={() => {
                   if (currentPreview()?.fileSharing?.selection === id) request("share_home_export", {id});
                 }}>Share to Board…</Action>
@@ -486,7 +500,7 @@ start<FileState>({ files: [] }, (state, request) => {
               <Show when={state().fileDownload} keyed>{id => (
                 <Action id={`files-download-${id}`} onClick={() => {
                   if (currentPreview()?.fileDownload === id) request("download_home_preview", {id});
-                }}>Download preview…</Action>
+                }}>{preview.image ? "Download full PNG…" : "Download preview…"}</Action>
               )}</Show>
               <Show when={!!fileList()?.epoch && state().files.includes(preview.file) && previewBinding()} keyed>{binding => (
                 <Action id="file-preview-locate" quiet onClick={() => {
@@ -497,7 +511,9 @@ start<FileState>({ files: [] }, (state, request) => {
                 if (currentPreview()) request("close_home_preview");
               }}>Close preview</Action>
             </row>
-            <label id="file-preview-text" selectable width="full">{preview.text}</label>
+            <Show when={preview.image} keyed fallback={
+              <label id="file-preview-text" selectable width="full">{preview.text}</label>
+            }>{src => <image id="file-preview-image" src={src} alt="PNG preview" width="full" height={240} fit="contain" />}</Show>
           </column>;
         }}</Show>
       </>

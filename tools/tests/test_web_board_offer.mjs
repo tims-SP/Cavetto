@@ -865,8 +865,8 @@ for (const app of ["reader", "board"]) {
   assert.equal(markdown.filePreview.text, text);
   assert.ok(markdown.fileDownload);
   assert.equal(host.filesPreviewPin, undefined);
-  assert.equal(vm.runInContext("homeReadBuffer(filesPreview.file, filesDownload.markdown)", host), true);
-  assert.equal(vm.runInContext("homeReadBuffer(filesFrame.files[0], filesDownload.markdown)", host), false);
+  assert.equal(vm.runInContext("homeReadBuffer(filesPreview.file, filesDownload.bytes)", host), true);
+  assert.equal(vm.runInContext("homeReadBuffer(filesFrame.files[0], filesDownload.bytes)", host), false);
   host.startFilesDownload(markdown.fileDownload, () => true);
   assert.equal(approved, undefined, "an unpublished selection cannot download");
   vm.runInContext("filesDownload.published = true", host);
