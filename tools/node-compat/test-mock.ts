@@ -148,23 +148,33 @@ export class MockTracker {
     return proxy;
   }
   method(obj:object,key:string|symbol,impl?:Callable|Options,opts:Options={}) {
+    if (typeof key!=="string" && typeof key!=="symbol") invalid("methodName","one of type string or symbol",key);
+    if (typeof obj!=="function" && (!obj || typeof obj!=="object" || Array.isArray(obj))) invalid("object","of type object",obj);
     if (impl!==null && typeof impl==="object") { opts=impl; impl=undefined; }
-    options(opts);
+    if (impl!==undefined) callable(impl,"implementation");
+    if (!opts || typeof opts!=="object" || Array.isArray(opts)) invalid("options","of type object",opts);
+    const {getter=false,setter=false,times=Infinity}=opts;
+    if (typeof getter!=="boolean") invalid("options.getter","of type boolean",getter);
+    if (typeof setter!=="boolean") invalid("options.setter","of type boolean",setter);
+    if (times!==Infinity) integer(times,"options.times",1);
+    if (getter && setter) bad("The property 'options.setter' cannot be used with 'options.getter'");
     const desc=descriptor(obj,key,"methodName");
-    const part=opts.getter ? "get" : opts.setter ? "set" : "value";
+    const part=getter ? "get" : setter ? "set" : "value";
     const original:unknown=desc[part];
     if (typeof original!=="function") bad("The argument 'methodName' must be a method");
     if (!desc.configurable && !desc.writable) throw new TypeError("Cannot redefine property: "+String(key));
     const {context,proxy}=MockFunctionContext.wrap(original as Callable,impl===undefined ? original as Callable : impl,
-      opts.times,()=>Object.defineProperty(obj,key,desc));
+      times,()=>Object.defineProperty(obj,key,desc));
     Object.defineProperty(obj,key,{...desc,[part]:proxy});
     this.#tracked.push(context);
     return proxy;
   }
   #accessor(kind:"getter"|"setter",obj:object,key:string|symbol,impl?:Callable|Options,opts:Options={}) {
     if (impl!==null && typeof impl==="object") { opts=impl; impl=undefined; }
-    if (opts[kind]===false) bad(`The property 'options.${kind}' cannot be false`);
-    return this.method(obj,key,impl,{...opts,[kind]:true});
+    else if (!opts || typeof opts!=="object" || Array.isArray(opts)) invalid("options","of type object",opts);
+    const {[kind]:flag=true}=opts;
+    if (flag===false) bad(`The property 'options.${kind}' cannot be false`);
+    return this.method(obj,key,impl,{__proto__:null,...opts,[kind]:flag} as Options);
   }
   getter(obj:object,key:string|symbol,impl?:Callable|Options,opts?:Options) {
     return this.#accessor("getter",obj,key,impl,opts);
