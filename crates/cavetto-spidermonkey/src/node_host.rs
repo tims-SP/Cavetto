@@ -935,7 +935,10 @@ impl NodeHost {
                     Some("bind_unix")=>self.server.reserve_unix(path,parent)?,
                     Some("unix_listen")=>{
                         let raw=(a[1]==true).then(|| self.io.acceptor());
-                        self.server.listen_unix(path,parent,a[5].as_u64(),raw,a[2]==true,a[3].as_u64().unwrap_or(0),a[4].as_u64().unwrap_or(0))?
+                        self.server.listen_unix(
+                            path, parent, listener_reservation(&a[5], false)?, raw,
+                            a[2] == true, a[3].as_u64().unwrap_or(0), a[4].as_u64().unwrap_or(0),
+                        )?
                     }
                     _=>{
                         let pin=self.server.own_unix(path,parent)?;
@@ -967,7 +970,7 @@ impl NodeHost {
                 a[4].as_bool() == Some(true),
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
                 a[7].as_u64().unwrap_or(0),
-                a[8].as_u64(),
+                listener_reservation(&a[8], a[4] == true)?,
                 alpn::decode(&a[9])?,
                 a[10].as_bool() == Some(true),
                 a[11] == true,
@@ -1130,6 +1133,26 @@ impl NodeHost {
             _ => return Err(format!("unsupported host op {op}")),
         })
     }
+}
+
+// An omitted argument is null on the control channel. HTTP/2 carries the
+// optional reservation beside settings, never inside application settings.
+fn listener_reservation(value: &Value, h2: bool) -> Result<Option<u64>, String> {
+    let key = match value {
+        Value::Null => return Ok(None),
+        Value::Object(fields) if h2 => {
+            if fields.keys().any(|name| name != "settings" && name != "reservation") {
+                return Err("EINVAL: HTTP/2 listener options".into());
+            }
+            let Some(key) = fields.get("reservation") else { return Ok(None) };
+            key
+        }
+        key => key,
+    };
+    key.as_u64()
+        .filter(|id| *id != 0)
+        .map(Some)
+        .ok_or_else(|| "EINVAL: listener reservation".into())
 }
 
 fn ticket_bytes(value: &Value) -> Result<Vec<u8>, String> {
