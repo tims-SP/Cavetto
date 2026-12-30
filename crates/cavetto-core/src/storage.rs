@@ -618,7 +618,7 @@ impl PreparedHomeFile {
 // Anchor both staging and rename to one open directory. A concurrent
 // replacement of Imports/ cannot redirect the publication into a symlink.
 #[cfg(target_os = "linux")]
-fn directory_anchor(directory: &File) -> PathBuf {
+pub(crate) fn directory_anchor(directory: &File) -> PathBuf {
     use std::os::fd::AsRawFd;
     PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()))
 }

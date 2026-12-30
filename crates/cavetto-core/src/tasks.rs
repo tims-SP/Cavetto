@@ -25,6 +25,7 @@ use admission::{
     current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
     VerifyAuthority,
 };
+use destination::Directory;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ACTIVE: usize = 4;
@@ -315,7 +316,7 @@ impl Job {
 
     fn run(
         &self,
-        dir: &Path,
+        dir: &Directory,
         name: &str,
         content: &[u8],
         mut journal: Option<&mut dyn SaveJournal>,
@@ -349,7 +350,7 @@ impl Job {
 
     fn write(
         &self,
-        dir: &Path,
+        directory: &Directory,
         name: &str,
         content: &[u8],
         journal: Option<&dyn SaveJournal>,
@@ -361,10 +362,8 @@ impl Job {
         }
         // A provider may have waited for another writer. Do not follow a
         // redirected destination after it has been authorized.
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(SaveError::Io);
-        }
-        let mut file = NamedTempFile::new_in(dir).map_err(|_| SaveError::Io)?;
+        let dir = directory.checked_path().map_err(|_| SaveError::Io)?;
+        let mut file = NamedTempFile::new_in(&dir).map_err(|_| SaveError::Io)?;
         let mut hash = Sha256::new();
         let mut bytes = 0;
         for chunk in content.chunks(CHUNK) {
@@ -379,6 +378,8 @@ impl Job {
             }
         }
         file.as_file().sync_all().map_err(|_| SaveError::Io)?;
+        file.reopen().map_err(|_| SaveError::Io)?;
+        directory.checked_path().map_err(|_| SaveError::Io)?;
         if cancelled() {
             return Ok(Status::Cancelled);
         }
@@ -392,11 +393,11 @@ impl Job {
                 SaveError::Io
             }
         })?;
-        sync_directory(dir).map_err(|_| SaveError::UnknownOutcome)?;
+        sync_directory(&dir).map_err(|_| SaveError::UnknownOutcome)?;
         let sha256 = format!("{:x}", hash.finalize());
         let verified = destination::verify(&path, &sha256, Some(&published))
             .map_err(|_| SaveError::UnknownOutcome)?;
-        if verified != bytes {
+        if verified != bytes || directory.checked_path().is_err() {
             return Err(SaveError::UnknownOutcome);
         }
         Ok(Status::Succeeded(SaveReceipt {
@@ -1095,7 +1096,7 @@ impl Tasks {
         directory: &Path,
         name: &str,
         journal: Option<&dyn SaveJournal>,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Directory, String> {
         let check_producer = || {
             if journal.is_some_and(|writer| !writer.is_authorized()) {
                 Err("save authority expired".to_string())
@@ -1113,6 +1114,7 @@ impl Tasks {
         if journal.is_some() && dir != directory {
             return Err("save destination changed after approval".into());
         }
+        let dir = Directory::open(&dir).map_err(|_| "invalid save destination")?;
         // Resolving the destination may block. Recheck before assigning work.
         check_producer()?;
         Ok(dir)
@@ -1122,7 +1124,7 @@ impl Tasks {
         &mut self,
         id: &TaskId,
         job: Arc<Job>,
-        dir: PathBuf,
+        dir: Directory,
         name: &str,
         content: Vec<u8>,
         mut journal: Option<Box<dyn SaveJournal>>,
@@ -1379,8 +1381,13 @@ mod tests {
             finished: None,
         };
         assert_eq!(
-            job.run(&path, "late.txt", b"abc", Some(&mut expiry))
-                .unwrap(),
+            job.run(
+                &Directory::open(&path).unwrap(),
+                "late.txt",
+                b"abc",
+                Some(&mut expiry)
+            )
+            .unwrap(),
             Status::Cancelled
         );
         assert_eq!(expiry.finished, Some(Status::Cancelled));
@@ -1571,7 +1578,9 @@ mod tests {
         // Force both sides of the race without relying on scheduler timing.
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
         let mut early = tasks.watch(&caller, &id).unwrap();
-        let written = job.write(dest.path(), "a", b"1", None).unwrap();
+        let written = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         assert!(tasks.cancel(&caller, &id).unwrap());
         assert_eq!(
             early.latest().unwrap().status,
@@ -1602,7 +1611,9 @@ mod tests {
             tasks.snapshot(&provider, &id).unwrap().status,
             Status::CancellationRequested
         );
-        let status = job.write(dest.path(), "a", b"1", None).unwrap();
+        let status = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         job.complete(journal.path(), status);
         assert_eq!(
             tasks.snapshot(&caller, &id).unwrap().status,
@@ -1622,7 +1633,9 @@ mod tests {
         let mut watch = tasks.watch(&provider, &id).unwrap();
         watch.take_initial().unwrap().unwrap();
         let cursor = watch.cursor().unwrap();
-        let status = job.write(dest.path(), "a", b"data", None).unwrap();
+        let status = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"data", None)
+            .unwrap();
         job.complete(journal.path(), status);
         drop(tasks);
 
@@ -1671,7 +1684,8 @@ mod tests {
         let provider = Subject::test("files");
         let mut tasks = Tasks::open(journal.path()).unwrap();
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
-        job.write(dest.path(), "a", b"1", None).unwrap();
+        job.write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         drop(tasks);
         let recovered = Tasks::open(journal.path()).unwrap();
         let state = recovered.snapshot(&caller, &id).unwrap();
@@ -1748,7 +1762,7 @@ mod tests {
             let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
             let mut watch = tasks.watch(&provider, &id).unwrap();
             let root = journal.path().to_owned();
-            let dir = dest.path().to_owned();
+            let dir = Directory::open(dest.path()).unwrap();
             // Pause each worker before its first write so retirement always
             // precedes the final cancellation point, even on a fast machine.
             let worker = thread::spawn(move || {

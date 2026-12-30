@@ -4,7 +4,58 @@ use super::MAX_BYTES;
 use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Keep the approved directory alive while a save waits for its writer lease.
+/// Staging, create-only publication and read-back all use the same directory.
+pub(super) struct Directory {
+    selected: PathBuf,
+    #[cfg(target_os = "linux")]
+    handle: File,
+}
+
+impl Directory {
+    pub(super) fn open(selected: &Path) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        let handle = {
+            use rustix::fs::{open, Mode, OFlags};
+            let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY;
+            File::from(open(selected, flags, Mode::empty())?)
+        };
+        let directory = Self {
+            selected: selected.to_owned(),
+            #[cfg(target_os = "linux")]
+            handle,
+        };
+        directory.checked_path()?;
+        Ok(directory)
+    }
+
+    pub(super) fn checked_path(&self) -> io::Result<PathBuf> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let anchor = crate::storage::directory_anchor(&self.handle);
+            let live = self.selected.symlink_metadata()?;
+            let pinned = self.handle.metadata()?;
+            if !live.is_dir()
+                || (live.dev(), live.ino()) != (pinned.dev(), pinned.ino())
+                || self.selected.canonicalize()? != self.selected
+                || anchor.canonicalize()? != self.selected
+            {
+                return Err(io::Error::other("save directory changed"));
+            }
+            Ok(anchor)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            if !self.selected.symlink_metadata()?.is_dir() {
+                return Err(io::Error::other("save directory changed"));
+            }
+            Ok(self.selected.clone())
+        }
+    }
+}
 
 fn same_file(expected: &Metadata, actual: &Metadata) -> bool {
     if !actual.is_file() || actual.len() != expected.len() {
@@ -66,6 +117,22 @@ pub(super) fn verify(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn exchanging_the_approved_directory_cannot_redirect_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().canonicalize().unwrap().join("Documents");
+        fs::create_dir(&path).unwrap();
+        let selected = Directory::open(&path).unwrap();
+        let staging = selected.checked_path().unwrap();
+        let original = path.with_file_name("retired");
+        fs::rename(&path, &original).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(selected.checked_path().is_err());
+        fs::write(staging.join("draft"), b"still bound").unwrap();
+        assert!(!path.join("draft").exists());
+        assert_eq!(fs::read(original.join("draft")).unwrap(), b"still bound");
+    }
 
     #[test]
     fn matching_bytes_at_another_inode_cannot_confirm_the_publication() {
