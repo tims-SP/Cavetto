@@ -336,7 +336,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
       require("http2");
       require("tls");
       require("./stream-install.cjs");
-      Object.assign(util,{TextEncoder,TextDecoder},require("./parse-args.cjs"));
+      require("./util-install.cjs");
       require("./assert-install.cjs");
     }
     function setTraceSigInt(enable) {

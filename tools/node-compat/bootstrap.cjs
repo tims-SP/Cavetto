@@ -78,18 +78,15 @@ const {stream,streamPromises} = require("./stream-install.cjs");
 const readline = require("./readline.ts");
 
 const util = Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
-const formatting = require("./util-format.ts");
 const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
 Object.assign(util,{transferableAbortController,transferableAbortSignal});
-Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
-Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("./parse-args.cjs")});
+require("./util-install.cjs");
 const assert = require("./assert-install.cjs");
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
 // The pinned numeric ABI also serves the Web Worker. Looking up constants
 // and error messages never needs a filesystem, socket or process operation.
-const {fs: fileCodes, os, extra, systemErrors} = require("./linux-constants.json");
-Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
+const {fs: fileCodes, os, extra} = require("./linux-constants.json");
 for (const group of Object.values(os)) if (typeof group === "object") Object.freeze(group);
 Object.defineProperty(optional.os,"constants",{value:Object.freeze(os),enumerable:true});
 const {createMainRequire, ...moduleApi} = require("./module.ts");
