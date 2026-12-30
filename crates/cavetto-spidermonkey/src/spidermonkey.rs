@@ -1534,13 +1534,27 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
         } else {
             None
         };
-        let r = state
+        let node = state
             .host
             .as_ref()
             .and_then(|h| h.node.as_ref())
-            .ok_or("Node compatibility disabled")?
-            .borrow_mut()
-            .op(req, packet);
+            .ok_or("Node compatibility disabled")?;
+        let r = if req[0] == "wasi_clock_wait" {
+            #[cfg(target_os = "linux")]
+            let waited = req
+                .as_array()
+                .filter(|request| request.len() == 2)
+                .and_then(|request| request[1].as_array())
+                .filter(|args| args.len() == 1)
+                .and_then(|args| args[0].as_u64())
+                .filter(|&nanos| nanos <= 9_007_199_254_740_991)
+                .is_some_and(|nanos| state.interrupt.wait_wasi_clock(nanos));
+            #[cfg(not(target_os = "linux"))]
+            let waited = false;
+            Ok(serde_json::Value::Bool(waited))
+        } else {
+            node.borrow_mut().op(req, packet)
+        };
         let out = match r {
             Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
             Err(e) => serde_json::json!({"error":e}),

@@ -60,6 +60,8 @@ fn queue_left(queued: Instant, now: Instant) -> Duration {
 
 struct Command {
     queued: Instant,
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    budget: Duration,
     scene: Scene,
     payload: Input,
     // Coalesced wake-up only. The actual start belongs to this worker.
@@ -297,6 +299,10 @@ impl Worker {
                         // Anchor on the owning thread. Descheduling the receiver
                         // cannot grant extra JS time or admit an expired worker.
                         let deadline = first_deadline(init_deadline, Instant::now(), budget);
+                        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+                        {
+                            *state.interrupt.clock_deadline.lock().unwrap() = Some(deadline);
+                        }
                         if Instant::now() >= init_deadline {
                             return Err(INIT_EXPIRED.into());
                         }
@@ -319,6 +325,11 @@ impl Worker {
                         // One command is in flight per VM. Publish its actual
                         // start without waiting for a batched host to collect it.
                         let start = Instant::now();
+                        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+                        {
+                            *state.interrupt.clock_deadline.lock().unwrap() =
+                                start.checked_add(command.budget);
+                        }
                         started.try_send(start).map_err(|_| "runtime closed")?;
                         if let Some(batch) = command.batch {
                             let _ = batch.try_send(());
@@ -411,6 +422,8 @@ impl Worker {
             .unwrap()
             .try_send(Command {
                 queued,
+                #[cfg(all(feature = "node-compat", target_os = "linux"))]
+                budget: self.turn_budget(),
                 scene,
                 payload,
                 batch,
@@ -546,13 +559,53 @@ unsafe impl Send for InterruptTarget {}
 pub(super) struct Interrupt {
     pub(super) requested: AtomicBool,
     #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    clock_wake: std::sync::Condvar,
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    clock_deadline: Mutex<Option<Instant>>,
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
     pub(super) trace: Mutex<Option<SyncSender<String>>>,
     pub(super) target: Mutex<Option<InterruptTarget>>,
 }
 
 impl Interrupt {
+    #[cfg(all(feature = "node-compat", target_os = "linux"))]
+    pub(super) fn wait_wasi_clock(&self, nanos: u64) -> bool {
+        let Ok(mut guard) = self.clock_deadline.lock() else {
+            return false;
+        };
+        let Some(deadline) = *guard else {
+            return false;
+        };
+        let Some(end) = Instant::now().checked_add(Duration::from_nanos(nanos)) else {
+            return false;
+        };
+        if end >= deadline {
+            return false;
+        }
+        loop {
+            let now = Instant::now();
+            if self.requested.load(Ordering::Acquire) || now >= deadline {
+                return false;
+            }
+            if now >= end {
+                return true;
+            }
+            let Ok((next, _)) = self.clock_wake.wait_timeout(guard, end - now) else {
+                return false;
+            };
+            guard = next;
+        }
+    }
+
     fn request(&self) {
+        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+        let guard = self.clock_deadline.lock().unwrap_or_else(|e| e.into_inner());
         self.requested.store(true, Ordering::Release);
+        #[cfg(all(feature = "node-compat", target_os = "linux"))]
+        {
+            drop(guard);
+            self.clock_wake.notify_all();
+        }
         self.poke();
     }
 
