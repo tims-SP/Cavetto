@@ -66,8 +66,34 @@ type CopyBranch = {
   source: BigIntStats; destination: BigIntStats;
   input: string; output: string; parent: CopyBranch | undefined;
 };
-type CopyTask = {file: string; target: string; parent?: CopyBranch | undefined;
-  finish?: CopyBranch & {created: boolean}};
+type CopyTask = {
+  file: string; target: string; inputPath: string; outputPath: string;
+  parent?: CopyBranch | undefined; finish?: CopyBranch & {created: boolean};
+};
+
+// A native error may name the canonical path used for a particular lookup.
+// Report the caller's spelling without changing errno, syscall or error type.
+// This wrapper only handles provider calls, never user filter exceptions.
+function copyAt<T>(file: string, run: () => Maybe<T>, target?: string): Maybe<T> {
+  const rethrow=(error: unknown): never => {
+    if (error instanceof Error && "path" in error && "code" in error) {
+      const e=error as NodeJS.ErrnoException & {dest?: string};
+      const from=e.path, to=e.dest;
+      if (typeof from==="string") {
+        const oldName=to===undefined ? "'"+from+"'" : "'"+from+"' -> '"+to+"'";
+        const newName=target===undefined ? "'"+file+"'" : "'"+file+"' -> '"+target+"'";
+        if (e.message.endsWith(oldName)) e.message=e.message.slice(0,-oldName.length)+newName;
+        e.path=file;
+        if (to!==undefined && target!==undefined) e.dest=target;
+      }
+    }
+    throw error;
+  };
+  try {
+    const result=run();
+    return result instanceof Promise ? result.catch(rethrow) : result;
+  } catch (error) { return rethrow(error); }
+}
 
 function within(root: string, child: string) {
   return child===root || child.startsWith(root.replace(/\/$/,"")+"/");
@@ -75,18 +101,20 @@ function within(root: string, child: string) {
 
 // A symlink in a missing destination's parent chain can redirect it into
 // the source. Resolve the nearest existing ancestor before creating anything.
-function *copyDirectoryTarget(io: IO, target: string, exists: boolean): Generator<unknown,string,unknown> {
+function *copyDirectoryTarget(
+  io: IO, target: string, exists: boolean, label: string,
+): Generator<unknown,string,unknown> {
   let parent=exists ? target : path.dirname(target);
   for (;;) {
-    const actual=yield io.realpath(parent);
+    const actual=yield copyAt(label,()=>io.realpath(parent));
     if (typeof actual==="string") {
-      const expected=(yield io.copyStat(parent,true)) as BigIntStats | undefined;
-      const resolved=(yield io.copyStat(actual,false)) as BigIntStats | undefined;
-      if (!expected?.isDirectory() || !identical(resolved,expected)) throw failure("EACCES",target);
+      const expected=(yield copyAt(label,()=>io.copyStat(parent,true))) as BigIntStats | undefined;
+      const resolved=(yield copyAt(label,()=>io.copyStat(actual,false))) as BigIntStats | undefined;
+      if (!expected?.isDirectory() || !identical(resolved,expected)) throw failure("EACCES",label);
       return path.join(actual,path.relative(parent,target));
     }
     const next=path.dirname(parent);
-    if (next===parent) throw failure("ENOENT",parent);
+    if (next===parent) throw failure("ENOENT",label);
     parent=next;
   }
 }
@@ -97,62 +125,66 @@ function identical(current: BigIntStats | undefined, original: BigIntStats) {
 
 // A resolved path is still a virtual app path. Before using it, check the
 // exact identity returned by stat, including inodes larger than 2^53.
-function *copyReferent(io: IO, file: string, expected: BigIntStats): Generator<unknown,string,unknown> {
-  const resolved=yield io.realpath(file);
-  if (typeof resolved!=="string") throw failure("ENOENT",file);
-  const actual=(yield io.copyStat(resolved,false)) as BigIntStats | undefined;
-  if (!identical(actual,expected)) throw failure("EACCES",file);
+function *copyReferent(
+  io: IO, file: string, expected: BigIntStats, label: string,
+): Generator<unknown,string,unknown> {
+  const resolved=yield copyAt(label,()=>io.realpath(file));
+  if (typeof resolved!=="string") throw failure("ENOENT",label);
+  const actual=(yield copyAt(label,()=>io.copyStat(resolved,false))) as BigIntStats | undefined;
+  if (!identical(actual,expected)) throw failure("EACCES",label);
   return resolved;
 }
 
-function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
-  const queue: CopyTask[]=[{file:src,target:dest}];
+function *copy(
+  io: IO, src: string, dest: string, opt: Copy, sourceName: unknown, destName: unknown,
+): Generator<unknown,void,unknown> {
+  const queue: CopyTask[]=[{file:typeof sourceName==="string" ? sourceName : src,
+    target:typeof destName==="string" ? destName : dest,inputPath:src,outputPath:dest}];
   while (queue.length) {
-    const {file,target,parent,finish}=queue.pop()!;
+    const {file,target,inputPath,outputPath,parent,finish}=queue.pop()!;
     if (finish) {
       // Child writes change the parent timestamps. A filter can also
       // replace either directory, so verify both before editing metadata.
-      const source=(yield io.copyStat(finish.input,false)) as BigIntStats | undefined;
-      const current=(yield io.copyStat(finish.output,false)) as BigIntStats | undefined;
+      const source=(yield copyAt(file,()=>io.copyStat(finish.input,false))) as BigIntStats | undefined;
+      const current=(yield copyAt(target,()=>io.copyStat(finish.output,false))) as BigIntStats | undefined;
       if (!source?.isDirectory() || !current?.isDirectory() ||
           !identical(source,finish.source) || !identical(current,finish.destination))
         throw failure("EACCES",target);
-      if (opt.preserveTimestamps) yield io.times(finish.output,source);
+      if (opt.preserveTimestamps) yield copyAt(target,()=>io.times(finish.output,source));
       const mode=Number(current.mode & source.mode & 0o700n);
-      if (finish.created && mode!==Number(current.mode & 0o700n)) yield io.chmod(finish.output,mode);
+      if (finish.created && mode!==Number(current.mode & 0o700n)) yield copyAt(target,()=>io.chmod(finish.output,mode));
       continue;
     }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
     // Filters receive the caller's paths. Traversal beneath a followed
     // directory uses its verified virtual location, even for long link chains.
-    const inputPath=parent ? path.join(parent.input,path.basename(file)) : file;
-    const outputPath=parent ? path.join(parent.output,path.basename(target)) : target;
     if (parent && opt.filter) {
-      const sourceDir=(yield io.copyStat(parent.input,false)) as BigIntStats | undefined;
-      const destDir=(yield io.copyStat(parent.output,false)) as BigIntStats | undefined;
+      const sourceDir=(yield copyAt(file,()=>io.copyStat(parent.input,false))) as BigIntStats | undefined;
+      const destDir=(yield copyAt(target,()=>io.copyStat(parent.output,false))) as BigIntStats | undefined;
       if (!identical(sourceDir,parent.source) || !identical(destDir,parent.destination))
         throw failure("EACCES",target);
     }
-    const entry=(yield io.copyStat(inputPath,false)) as BigIntStats | undefined;
+    const entry=(yield copyAt(file,()=>io.copyStat(inputPath,false))) as BigIntStats | undefined;
     if (!entry) throw failure("ENOENT",file);
     if (entry.isSymbolicLink() && opt.dereference && process.platform!=="linux")
       throw failure("ENOTSUP",file);
     const source=entry.isSymbolicLink() && opt.dereference
-      ? (yield io.copyStat(inputPath,true)) as BigIntStats | undefined : entry;
+      ? (yield copyAt(file,()=>io.copyStat(inputPath,true))) as BigIntStats | undefined : entry;
     if (!source) throw failure("ENOENT",file);
     if (process.platform==="linux" && target==="") throw failure("ENOENT",target);
     if (within(path.resolve(file),path.resolve(target))) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isSymbolicLink()) {
       // The provider pins both parents and the link before creating any
       // destination. Do not run mkdir, stat of the referent, or unlink here.
-      yield io.copyLink(file, target, String(source.dev), String(source.ino), opt.verbatimSymlinks === true);
+      yield copyAt(file,()=>io.copyLink(inputPath,outputPath,String(source.dev),String(source.ino),
+        opt.verbatimSymlinks===true),target);
       continue;
     }
-    const destEntry=(yield io.copyStat(outputPath,false)) as BigIntStats | undefined;
+    const destEntry=(yield copyAt(target,()=>io.copyStat(outputPath,false))) as BigIntStats | undefined;
     if (opt.dereference && destEntry?.isSymbolicLink() && process.platform!=="linux")
       throw failure("ENOTSUP",target);
     const existing=opt.dereference && destEntry?.isSymbolicLink()
-      ? (yield io.copyStat(outputPath,true)) as BigIntStats | undefined : destEntry;
+      ? (yield copyAt(target,()=>io.copyStat(outputPath,true))) as BigIntStats | undefined : destEntry;
     if (destEntry && !existing) throw failure("ENOTSUP",target);
     if (identical(existing,source)) throw failure("ERR_FS_CP_EINVAL",target);
     if (source.isDirectory()) {
@@ -166,8 +198,8 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
         if (identical(source,ancestor.destination) || identical(existing,ancestor.source) ||
             identical(existing,ancestor.destination)) throw failure("ERR_FS_CP_EINVAL",target);
       }
-      const input=yield* copyReferent(io,inputPath,source);
-      const output=yield* copyDirectoryTarget(io,outputPath,!!existing);
+      const input=yield* copyReferent(io,inputPath,source,file);
+      const output=yield* copyDirectoryTarget(io,outputPath,!!existing,target);
       if (within(input,output) || (opt.dereference && within(output,input)))
         throw failure("ERR_FS_CP_EINVAL",target);
       for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
@@ -175,17 +207,19 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
           throw failure("ERR_FS_CP_EINVAL",target);
       }
       if (existing && opt.force===false && opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
-      if (!existing) yield io.mkdir(output);
-      const destination=(yield io.copyStat(output,false)) as BigIntStats | undefined;
+      if (!existing) yield copyAt(target,()=>io.mkdir(output));
+      const destination=(yield copyAt(target,()=>io.copyStat(output,false))) as BigIntStats | undefined;
       if (!destination?.isDirectory() || (existing && !identical(destination,existing)))
         throw failure("EACCES",target);
       const branch: CopyBranch={input,output,source,destination,parent};
       if (opt.preserveTimestamps || (!existing && (source.mode & 0o700n)!==0o700n)) {
-        queue.push({file,target,finish:{...branch,created:!existing}});
+        queue.push({file,target,inputPath,outputPath,finish:{...branch,created:!existing}});
       }
-      const entries=(yield io.list(input)) as Dirent[];
+      const entries=(yield copyAt(file,()=>io.list(input))) as Dirent[];
       for (const entry of entries.reverse()) {
         queue.push({file:path.join(file,entry.name),target:path.join(target,entry.name),
+          inputPath:path.join(opt.dereference ? input : inputPath,entry.name),
+          outputPath:path.join(opt.dereference ? output : outputPath,entry.name),
           parent:opt.dereference ? branch : undefined});
       }
     } else {
@@ -193,25 +227,26 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
       if (source.isFIFO()) throw failure("ERR_FS_CP_FIFO_PIPE",target);
       if (!source.isFile()) throw failure("ENOTSUP",file);
       if (existing?.isDirectory()) throw failure("ERR_FS_CP_NON_DIR_TO_DIR",target);
-      if (existing?.isSymbolicLink() && io.statTarget && identical(io.statTarget(target),source)) {
-        throw failure("ERR_FS_CP_EINVAL",target);
+      if (existing?.isSymbolicLink() && io.statTarget) {
+        const referred=(yield copyAt(target,()=>io.statTarget!(outputPath))) as BigIntStats | undefined;
+        if (identical(referred,source)) throw failure("ERR_FS_CP_EINVAL",target);
       }
       if (existing && opt.force===false) {
         if (opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
         continue;
       }
-      const input=entry.isSymbolicLink() ? yield* copyReferent(io,inputPath,source) : inputPath;
+      const input=entry.isSymbolicLink() ? yield* copyReferent(io,inputPath,source,file) : inputPath;
       for (let ancestor: CopyBranch | undefined=parent; ancestor; ancestor=ancestor.parent) {
         if (within(ancestor.output,input)) throw failure("ERR_FS_CP_EINVAL",target);
       }
-      if (!existing) yield io.mkdir(path.dirname(outputPath));
+      if (!existing) yield copyAt(target,()=>io.mkdir(path.dirname(outputPath)));
       // cp replaces the directory entry. In particular, truncating a file
       // in place would also change every hard link to its old inode.
       const replace=destEntry?.isSymbolicLink() || (process.platform==="linux" && destEntry?.isFile())
         ? destEntry : undefined;
       const mode=(opt.mode ?? 0) | (!destEntry && process.platform==="linux" ? 1 : 0);
-      yield io.copy(input,outputPath,mode,replace);
-      if (opt.preserveTimestamps) yield io.times(outputPath,source);
+      yield copyAt(file,()=>io.copy(input,outputPath,mode,replace),target);
+      if (opt.preserveTimestamps) yield copyAt(target,()=>io.times(outputPath,source));
     }
   }
 }
@@ -475,7 +510,7 @@ export function tree(
     copy:copies.asyncFile,
   };
   function cpSync(src: unknown,dest: unknown,opt: Copy={}) {
-    const work=copy(sync,name(src),name(dest),normalizeCopy(opt));
+    const work=copy(sync,name(src),name(dest),normalizeCopy(opt),src,dest);
     let step=work.next();
     while(!step.done) {
       if (step.value instanceof Promise) throw Object.assign(new TypeError("Synchronous filter returned a Promise"),{code:"ERR_INVALID_RETURN_VALUE"});
@@ -486,7 +521,7 @@ export function tree(
     return cpValidated(src,dest,normalizeCopy(opt));
   }
   async function cpValidated(src: unknown,dest: unknown,opt: Copy) {
-    const work=copy(asyncIO,name(src),name(dest),opt);
+    const work=copy(asyncIO,name(src),name(dest),opt,src,dest);
     let step=work.next();
     while(!step.done) step=work.next(await step.value);
   }
