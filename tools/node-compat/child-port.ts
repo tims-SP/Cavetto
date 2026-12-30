@@ -227,7 +227,7 @@ function unpack(entry:Exclude<Incoming,{kind:"ports"}>) {
   return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
 }
 function dispatch(entry:Incoming) {
-  if (entry.kind === "ports") return emitTransferred(parentPort,entry.offer.message,entry.offer.ports);
+  if (entry.kind === "ports") return emitTransferred(parentPort,entry.offer);
   parentPort.emit("message",unpack(entry));
 }
 function receivePort(entry:Incoming) {

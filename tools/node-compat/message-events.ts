@@ -185,12 +185,13 @@ export class CloseEvent extends Event {
 type Listener = ((e:MessageEvent)=>void)|{handleEvent(e:MessageEvent):void};
 export let eventTargetSnapshots: (target: unknown, type: string | symbol) => Listener[] | undefined;
 type ListenerChange = (type:string,active:boolean)=>void;
+type Delivery = "value" | "event" | undefined;
 export let setMessageHandler:(target:EventTarget,type:string,wrapper:Listener,active:boolean)=>void;
 // Node and DOM listeners on a MessagePort share registration order, removal,
 // abort, once and propagation. Only the argument delivered to them differs.
 export let bindPortEvents:(target:EventTarget,change:ListenerChange)=>{
   add(type:string,listener:Listener,once:boolean):void;
-  emit(event:Event,value:unknown):void;
+  emit(event:Event,value:unknown):Delivery;
   count(type:string):number;
   names():string[];
   clear(type?:string):void;
@@ -371,9 +372,11 @@ export class EventTarget {
   }
   dispatchEvent(event:Event) {
     EventTarget.#checkThis(this);
-    return this.#dispatch(event,event);
+    this.#dispatch(event,event);
+    return !eventState(event).cancelled;
   }
-  #dispatch(event:Event,nodeValue:unknown) {
+  #dispatch(event:Event,nodeValue:unknown):Delivery {
+    let delivered:Delivery;
     const state=states.get(event);
     if (!state) throw Object.assign(new TypeError('The "event" argument must be an instance of Event. Received '+received(event)),{code:"ERR_INVALID_ARG_TYPE"});
     if (state.current) throw new DomError("Already dispatching","InvalidStateError");
@@ -390,8 +393,15 @@ export class EventTarget {
         const value = (r.node ? nodeValue : event) as MessageEvent;
         state.passive = r.passive && !r.node;
         try {
-          if (typeof callback === "function") observeResult(Reflect.apply(callback,this,[value]));
-          else if (callback.handleEvent) observeResult(callback.handleEvent(value));
+          if (typeof callback !== "function" && !callback.handleEvent) continue;
+          const method = typeof callback === "function" ? callback : callback.handleEvent;
+          // A preceding listener can remove or stop the only DOM recipient.
+          // Once a callback sees the event, it may retain all of its ports.
+          if (typeof method === "function") {
+            if (!r.node) delivered = "event";
+            else delivered ??= "value";
+          }
+          observeResult(Reflect.apply(method,typeof callback === "function" ? this : callback,[value]));
         } catch (error) {
           reportFailure(error);
         } finally {
@@ -399,7 +409,7 @@ export class EventTarget {
         }
       }
     } finally { state.current=null;state.stopped=false; }
-    return !state.cancelled;
+    return delivered;
   }
 }
 

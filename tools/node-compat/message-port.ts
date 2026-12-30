@@ -20,7 +20,7 @@ type Connection = {
   receive?():Entry|undefined;
 };
 const connections = new WeakMap<MessagePort,Connection>();
-export let emitTransferred:(target:MessagePort,data:unknown,ports:MessagePort[])=>void;
+export let emitTransferred:(target:MessagePort,entry:PortDelivery)=>void;
 const peers = new WeakMap<MessagePort,MessagePort>();
 const references = new Set<MessagePort>();
 let schedulePort:(port:MessagePort)=>void;
@@ -66,7 +66,7 @@ class Port extends EventTarget {
   static {
     isPort = (item:unknown):item is Port => typeof item==="object" && item!==null && #events in item;
     schedulePort = port => port.#schedule();
-    emitTransferred = (target,data,ports) => target.#emit("message",data,ports);
+    emitTransferred = (target,entry) => target.#emit("message",entry.message,entry);
   }
   readonly #events = bindPortEvents(this,(type,active) => {
     if (type !== "message") return;
@@ -119,14 +119,21 @@ class Port extends EventTarget {
       throw Object.assign(new TypeError('The "type" argument must be of type string. Received '+received(type)),
         {code:"ERR_INVALID_ARG_TYPE"});
     }
-    return this.#emit(type,data,[]);
+    return this.#emit(type,data);
   }
-  #emit(type:string,data:unknown,ports:MessagePort[]) {
-    if (!this.#events.count(type)) return false;
+  #emit(type:string,data:unknown,entry?:Entry) {
+    if (!this.#events.count(type)) {
+      // start() can drain the queue without an installed listener.
+      if (entry) discardPorts(entry,this);
+      return false;
+    }
+    const ports = entry?.ports ?? [];
     const event = type === "message" || type === "messageerror"
       ? receivedMessage(type,data,ports as unknown as globalThis.MessagePort[])
       : new CustomEvent(type,{detail:data});
-    this.#events.emit(event,data);
+    const delivered = this.#events.emit(event,data);
+    if (entry && !delivered) discardPorts(entry,this);
+    else if (entry && delivered === "value") releaseUnused(entry,this);
     return true;
   }
   postMessage(message: unknown, transferList: WorkerTransfer = []) {
@@ -181,8 +188,7 @@ class Port extends EventTarget {
       const entry = queues.get(this)?.shift();
       if (!entry) return;
       try {
-        // start() can drain the queue without an installed listener.
-        if (!this.#emit("message",entry.message,entry.ports ?? [])) discardPorts(entry,this);
+        this.#emit("message",entry.message,entry);
       } finally { this.#schedule(); }
     });
   }
@@ -264,11 +270,13 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   const entry = queues.get(port)?.shift() ?? connections.get(port)?.receive?.();
   finishIfDrained(port);
   // The synchronous API returns only the value, never MessageEvent.ports.
-  if (entry && Object.hasOwn(entry,"releaseUnused")) {
-    try { entry.releaseUnused!(); }
-    catch (error) { port.emit("messageerror",error); }
-  }
+  if (entry) releaseUnused(entry,port);
   return entry && {message:entry.message};
+}
+function releaseUnused(entry:Entry,port:MessagePort) {
+  if (!Object.hasOwn(entry,"releaseUnused")) return;
+  try { entry.releaseUnused!(); }
+  catch (error) { port.emit("messageerror",error); }
 }
 
 function invalidTransfer():never {
