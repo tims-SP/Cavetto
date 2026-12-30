@@ -130,8 +130,12 @@ Object.defineProperties(EventEmitter,{
 });
 EventEmitter.init=function(options){
  Base.init.call(this);
- this[capture]=options?.captureRejections==null?EventEmitter.captureRejections:
+ if(options?.captureRejections){
   checked('options.captureRejections',options.captureRejections);
+  this[capture]=!!options.captureRejections;
+ }else{
+  this[capture]=EventEmitter.prototype[capture];
+ }
 };
 function onRejection(ee,reason,name,args){
  if(typeof ee[rejection]==='function'){ee[rejection](reason,name,...args);return}
