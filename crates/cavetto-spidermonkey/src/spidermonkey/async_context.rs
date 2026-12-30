@@ -59,9 +59,9 @@ pub(super) struct AsyncContext {
     empty: RefCell<Root>,
     queued: RefCell<VecDeque<(usize, Root)>>,
     #[cfg(not(target_os = "wasi"))]
-    rejections: RefCell<VecDeque<(Root, bool)>>,
+    rejections: RefCell<VecDeque<(Root, bool, Option<Root>)>>,
     #[cfg(not(target_os = "wasi"))]
-    notifying: RefCell<VecDeque<(Root, bool)>>,
+    notifying: RefCell<VecDeque<(Root, bool, Option<Root>)>>,
     count: Cell<usize>,
     cleanup: RefCell<VecDeque<(Box<Heap<*mut JSFunction>>, Root)>>,
     tracer_installed: Cell<bool>,
@@ -224,15 +224,16 @@ impl AsyncContext {
         if handled {
             for queue in [&self.rejections, &self.notifying] {
                 let mut pending = queue.borrow_mut();
-                if let Some(index) = pending.iter().position(|(item, _)| item.get() == promise) {
+                if let Some(index) = pending.iter().position(|(item, _, _)| item.get() == promise) {
                     pending.remove(index);
                     return;
                 }
             }
         }
+        let frame = (!handled).then(|| self.current.borrow().clone());
         self.rejections
             .borrow_mut()
-            .push_back((root(promise), handled));
+            .push_back((root(promise), handled, frame));
     }
 
     // Keep the current batch rooted across callbacks. New rejections wait until
@@ -254,8 +255,12 @@ impl AsyncContext {
         self.notifying.swap(&self.rejections);
         loop {
             let next = self.notifying.borrow_mut().pop_front();
-            let Some((target, handled)) = next else { break };
+            let Some((target, handled, frame)) = next else { break };
             rooted!(&in(cx) let promise = target.get());
+            rooted!(&in(cx) let saved = self.current.borrow().get());
+            if let Some(frame) = frame {
+                self.current.replace(frame);
+            }
             rooted!(&in(cx) let mut reason = UndefinedValue());
             rooted!(&in(cx) let mut result = UndefinedValue());
             // SAFETY: The queue traces rejected promises until they are moved onto
@@ -268,13 +273,21 @@ impl AsyncContext {
                 } else {
                     c"__cavettoNodeUnhandledRejection"
                 };
-                if !api::JS_CallFunctionName(
+                let called = api::JS_CallFunctionName(
                     cx,
                     global,
                     name.as_ptr(),
                     &HandleValueArray::from(&args),
                     result.handle_mut(),
-                ) {
+                );
+                // Microtasks queued by this event inherit its frame, even
+                // when the next notification belongs to another store.
+                let recorded = if called { self.record(cx) } else { Ok(()) };
+                if !handled {
+                    self.current.replace(root(saved.get()));
+                }
+                recorded?;
+                if !called {
                     return Err(exception(cx));
                 }
             }
@@ -359,13 +372,16 @@ unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
         a.current.borrow().trace(trc);
         a.empty.borrow().trace(trc);
         #[cfg(not(target_os = "wasi"))]
-        for (promise, _) in a
+        for (promise, _, frame) in a
             .rejections
             .borrow()
             .iter()
             .chain(a.notifying.borrow().iter())
         {
             promise.trace(trc);
+            if let Some(frame) = frame {
+                frame.trace(trc);
+            }
         }
         for (_, r) in a.queued.borrow().iter() {
             r.trace(trc);
