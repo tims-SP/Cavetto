@@ -103,18 +103,30 @@ def inspect(view, out, phase, expected, report):
       }
       return labels;
     }""")
+    # The label is passive. Hit it independently before selecting the row,
+    # deriving the expected button from the painted task, not vice versa.
+    label, = [item for item in labels if item["name"].startswith("Save · ")]
+    row = label["name"].removeprefix("Save · ")
+    assert len(row) == 8 and row.startswith("h") and row.isascii() and row.isalnum()
+    bounds = label["bounds"]
+    canvas = page.locator("canvas[data-rune-canvas]").bounding_box()
+    point = [canvas["x"] + bounds["x"] + bounds["width"] / 2,
+             canvas["y"] + bounds["y"] + bounds["height"] / 2]
+    assert page.evaluate("([x,y]) => document.elementFromPoint(x,y)?.matches('canvas[data-rune-canvas]')", point)
+    page.mouse.click(*point)
+    after_label = view.node("activity-result")[0]
     control, = [item for item in labels if str(item.get("id", "")).startswith("activity-follow-")]
-    assert control["name"] == "Select"
-    row = control["id"].removeprefix("activity-follow-")
-    assert row and any(item["name"] == f"Save · {row}" for item in labels)
+    assert control["id"] == "activity-follow-" + row and control["name"] == "Select"
+    assert view.node(control["id"])[0]["name"] == "Select"
     selection = view.click(control["id"], "activity-watch-selected", f"Selected · {row} ·")
-    point = report["clicks"][-1]["point"]
+    select_point = report["clicks"][-1]["point"]
     page.screenshot(path=out / f"{phase}-activity.png")
     after = view.node("activity-result")[0]
     receipt = view.click("activity-open-files", "file-receipt")
     page.screenshot(path=out / f"{phase}-files.png")
     observed = json.loads(receipt["value"])
-    report[phase] = {"activity": result, "rowClick": point, "selection": selection, "afterClick": after,
+    report[phase] = {"activity": result, "rowClick": point, "afterLabel": after_label,
+                     "selectClick": select_point, "selection": selection, "afterClick": after,
                      "labels": [item["name"] for item in labels],
                      "files": receipt, "receipt": observed, "status": view.node("shell-status")[0]["name"]}
     # Preserve both observations even if the first one is stale. Do not
@@ -125,8 +137,9 @@ def inspect(view, out, phase, expected, report):
     if phase == "live" and not any(item["name"] == "Saved" for item in labels):
         errors.append("live: historical task lost its saved result")
     latest = "Check Files" if expected != SAVED else f"Saved · {SAVED['bytes']} bytes"
-    if result["name"] != latest or after["name"] != latest:
-        errors.append(f"{phase}: expected {latest}, saw {result['name']} / {after['name']}")
+    readings = [item["name"] for item in (result, after_label, after)]
+    if any(name != latest for name in readings):
+        errors.append(f"{phase}: expected {latest}, saw {' / '.join(readings)}")
     if observed != expected or (expected != SAVED and "unconfirmed" not in receipt["name"]):
         errors.append(f"{phase}: unexpected Files receipt {observed}")
 
