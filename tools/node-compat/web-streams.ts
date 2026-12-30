@@ -3,7 +3,7 @@ import * as streams from "web-streams-polyfill";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
 import {cloneForPort} from "./blob-storage.ts";
-import {type WebControl, webControl} from "./web-stream-control.ts";
+import {WebControl, webControl} from "./web-stream-control.ts";
 
 export {streams};
 
@@ -249,7 +249,10 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   const reader = new streams.ReadableStreamDefaultReader(stream);
   trackWebLock(stream, reader, reader.closed);
   const outputs: (streams.ReadableStreamDefaultController<T> | undefined)[] = [];
+  const controls: WebControl[] = [];
   const reasons: unknown[] = [];
+  let cancellations = 0;
+  let supplied = false;
   let reading = false;
   let finished = false;
   let settle!: (result?: Promise<void>) => void;
@@ -258,16 +261,18 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   function end(reason: "close" | "error" | "cloneError", error?: unknown) {
     if (finished) return;
     finished = true;
-    for (const output of outputs) {
+    for (const [index, output] of outputs.entries()) {
       if (reason === "close") output?.close();
       else output?.error(error);
+      // Closing with queued chunks leaves the branch readable until EOF.
+      if (reason !== "close" || !supplied) controls[index]!.complete();
     }
     if (reason !== "cloneError") return settle();
     // A failed copy leaves no consumer for the source. Report the original
     // error on both live outputs and let any prior cancellation wait for
     // upstream cleanup. With no cancel caller, handle cleanup failure here.
     const cleanup = reader.cancel(error);
-    settle(outputs[0] && outputs[1] ? cleanup.catch(() => {}) : cleanup);
+    settle(cancellations ? cleanup : cleanup.catch(() => {}));
   }
 
   function pull() {
@@ -283,6 +288,7 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
         const second = outputs[1] ? cloneForPort(value, []) : value;
         outputs[0]?.enqueue(value);
         outputs[1]?.enqueue(second);
+        supplied = true;
       } catch (error) {
         end("cloneError", error);
       }
@@ -290,19 +296,31 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
   }
 
   function branch(index: 0 | 1) {
-    return new streams.ReadableStream<T>({
+    function retire() {
+      outputs[index] = undefined;
+      control.complete();
+      if (!outputs[0] && !outputs[1] && !finished) {
+        finished = true;
+        // A signal errors just this branch. Only two explicit cancels
+        // authorize a cancellation of the original source.
+        settle(cancellations === 2 ? reader.cancel(reasons) : undefined);
+      }
+    }
+    const control = new WebControl(error => {
+      outputs[index]?.error(error);
+      retire();
+    });
+    controls[index] = control;
+    return control.bind(new streams.ReadableStream<T>({
       start(controller) { outputs[index] = controller; },
       pull,
       cancel(reason) {
         reasons[index] = reason;
-        outputs[index] = undefined;
-        if (!outputs[0] && !outputs[1] && !finished) {
-          finished = true;
-          settle(reader.cancel(reasons));
-        }
+        cancellations++;
+        retire();
         return canceled;
       },
-    });
+    }));
   }
   void reader.closed.catch(error => end("error", error));
   return [branch(0), branch(1)];
