@@ -88,18 +88,19 @@ function wrapDeprecated(fn: Function, emit: () => void, modifyPrototype: boolean
 export function deprecate(fn: Function, message: string, code?: string, {modifyPrototype = true} = {}): Function {
   if (code !== undefined) validateString("code", code);
   let warned = false;
-  return wrapDeprecated(fn, () => {
+  const deprecated = wrapDeprecated(fn, () => {
     if (warned) return;
     warned = true;
     if (code === "ExperimentalWarning") {
-      process.emitWarning(message, code);
+      Reflect.apply(process.emitWarning, process, [message, code, deprecated]);
     } else if (code === undefined) {
-      process.emitWarning(message, "DeprecationWarning");
+      Reflect.apply(process.emitWarning, process, [message, "DeprecationWarning", deprecated]);
     } else if (!warnedCodes.has(code)) {
+      Reflect.apply(process.emitWarning, undefined, [message, "DeprecationWarning", code, deprecated]);
       warnedCodes.add(code);
-      process.emitWarning(message, "DeprecationWarning", code);
     }
   }, modifyPrototype);
+  return deprecated;
 }
 
 Object.defineProperty(callbackify, "name", {value:"callbackify", configurable:true});
