@@ -2,9 +2,23 @@
 import {EventEmitter} from "node:events";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
 import {notifyPort,type MessageEvent} from "./message-events.ts";
+import type {WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
 type Entry = {message: unknown};
+type Connection = {
+  postMessage(value:unknown,transfer:WorkerTransfer):void;
+  close():void;
+  receive?():Entry|undefined;
+};
+const connections = new WeakMap<MessagePort,Connection>();
+let referenced = 0;
+export function portsBusy() { return referenced > 0; }
+export function connectPort(connection:Connection) {
+  const port = new MessagePort(token);
+  connections.set(port,connection);
+  return port;
+}
 const queues = new WeakMap<MessagePort, Entry[]>();
 const pendingClose = new WeakSet<MessagePort>();
 const closing = new WeakSet<MessagePort>();
@@ -14,18 +28,20 @@ function finishClose(port: MessagePort) {
   closing.add(port);
   pendingClose.delete(port);
   port.unref();
-  setImmediate(() => {
+  const finish = () => {
     queues.delete(port);
     closing.delete(port);
     port.emit("close");
-  });
+  };
+  if (typeof setImmediate === "function") setImmediate(finish);
+  else process.nextTick(finish);
 }
 
 function finishIfDrained(port: MessagePort) {
   if (pendingClose.has(port) && queues.get(port)?.length === 0) finishClose(port);
 }
 
-/** Entangled, realm-local ports. Each message is cloned at send time. */
+/** Local peers and the parent link share the same listener and reference state. */
 class Port extends EventEmitter {
   #peer: MessagePort | undefined;
   #started = false;
@@ -51,7 +67,9 @@ class Port extends EventEmitter {
       }
     });
   }
-  postMessage(message: unknown, transferList: readonly unknown[] | {transfer?:readonly unknown[]} = []) {
+  postMessage(message: unknown, transferList: WorkerTransfer = []) {
+    const connection = connections.get(this);
+    if (connection) return connection.postMessage(message,transferList);
     const list = transferList && "transfer" in transferList ? transferList.transfer : transferList;
     const transfer = Array.from(list as readonly unknown[] ?? []) as Transferable[];
     const peer = this.#peer;
@@ -92,12 +110,24 @@ class Port extends EventEmitter {
   }
   get onmessage() { return this.#handler; }
   start() { this.#started = true; this.#schedule(); }
-  ref() { if (!closing.has(this) && queues.has(this)) this.#referenced = true; }
-  unref() { this.#referenced = false; }
+  ref() {
+    if (!this.#referenced && !closing.has(this) && queues.has(this)) {
+      this.#referenced = true;
+      referenced++;
+    }
+  }
+  unref() {
+    if (this.#referenced) {
+      this.#referenced = false;
+      referenced--;
+    }
+  }
   hasRef() { return this.#referenced; }
   close(callback?: () => void) {
     if (closing.has(this) || !queues.has(this)) return;
     if (callback) this.once("close", callback);
+    connections.get(this)?.close();
+    connections.delete(this);
     const peer = this.#peer;
     this.#peer = undefined;
     if (peer) peer.#peer = undefined;
@@ -131,7 +161,7 @@ for(const [ctor,name] of [[MessagePort,"MessagePort"],[MessageChannel,"MessageCh
 export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   if(port instanceof BroadcastChannel) return receiveBroadcast(port);
   if (!(port instanceof MessagePort)) throw Object.assign(new TypeError('The "port" argument must be a MessagePort instance'),{code:"ERR_INVALID_ARG_TYPE"});
-  const entry = queues.get(port)?.shift();
+  const entry = connections.get(port)?.receive?.() ?? queues.get(port)?.shift();
   finishIfDrained(port);
   return entry;
 }

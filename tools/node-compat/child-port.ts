@@ -6,7 +6,8 @@ import {control} from "./worker-control.ts";
 import {environment} from "./process-env.ts";
 export {SHARE_ENV} from "./process-env.ts";
 import {EventEmitter} from "node:events";
-import {notifyPort,type MessageEvent} from "./message-events.ts";
+import {connectPort,MessageChannel,MessagePort,portsBusy} from "./message-port.ts";
+export {MessageChannel,MessagePort,receiveMessageOnPort} from "./message-port.ts";
 import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.ts";
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
@@ -38,6 +39,12 @@ export const isInternalThread = input.filename==="cavetto:module-hooks";
 declare const __CAVETTO_INTERNAL_LOADER__: boolean;
 const timers: typeof import("./thread-timers.ts") | undefined =
   __CAVETTO_INTERNAL_LOADER__ || isInternalThread ? undefined : require("./thread-timers.ts");
+if (timers) {
+  // The engine only accepts a value. Reuse the public transfer and mark
+  // checks before enabling local MessageChannels in the ordinary realm.
+  require("./blob-storage.ts").installBlobClone();
+  Object.assign(globalThis,{MessageChannel,MessagePort});
+}
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
 export const resourceLimits: {stackSizeMb?: number} = input.resourceLimits ? {...input.resourceLimits} : {};
@@ -101,26 +108,7 @@ function deliverCpu(frame: CpuRequest) {
   }
   transmit("service", encodeMessage(reply));
 }
-type PortHandler = ((event:MessageEvent)=>void)|null;
-class ParentPort extends EventEmitter {
-  // Property subscriptions use the same listener list, reference decision
-  // and FIFO as EventEmitter consumers of parentPort.
-  #handler:PortHandler=null;
-  #errorHandler:PortHandler=null;
-  #dispatch = (data:unknown) => notifyPort(this,"message",data,this.#handler);
-  #dispatchError = (data:unknown) => notifyPort(this,"messageerror",data,this.#errorHandler);
-  get onmessage() { return this.#handler; }
-  set onmessage(fn:PortHandler) {
-    if (this.#handler) this.off("message",this.#dispatch);
-    this.#handler=typeof fn==="function" ? fn : null;
-    if (this.#handler) this.on("message",this.#dispatch);
-  }
-  get onmessageerror() { return this.#errorHandler; }
-  set onmessageerror(fn:PortHandler) {
-    if (this.#errorHandler) this.off("messageerror",this.#dispatchError);
-    this.#errorHandler=typeof fn==="function" ? fn : null;
-    if (this.#errorHandler) this.on("messageerror",this.#dispatchError);
-  }
+export const parentPort = connectPort({
   postMessage(value: unknown, transfer: WorkerTransfer = []) {
     if (closed) return;
     const {buffers,handles} = workerTransfers(transfer);
@@ -139,13 +127,14 @@ class ParentPort extends EventEmitter {
     if (bytes < 0) throw Object.assign(new Error("Worker outbox full"),{code:"ENOBUFS"});
     count++;
     size += bytes;
-  }
-  close() { closed = true; }
-}
-for (const key of ["onmessage","onmessageerror"]) {
-  Object.defineProperty(ParentPort.prototype,key,{enumerable:true});
-}
-export const parentPort = new ParentPort();
+  },
+  close() { closed = true; },
+  receive() {
+    if (closed || exiting) return;
+    const entry = waiting.shift();
+    if (entry) return {message:unpack(entry)};
+  },
+});
 
 function sendStdio(frame: StdioFrame) {
   transmit("service", encodeMessage(frame));
@@ -177,8 +166,11 @@ function drop(entry:Incoming) {
   }
   retiring.push(...entry.tickets);
 }
+function unpack(entry:Incoming) {
+  return entry.kind === "bindings" ? unpackTransfer(entry) : entry.value;
+}
 function dispatch(entry:Incoming) {
-  parentPort.emit("message", entry.kind === "bindings" ? unpackTransfer(entry) : entry.value);
+  parentPort.emit("message",unpack(entry));
 }
 function receivePort(entry:Incoming) {
   if (closed || exiting) return drop(entry);
@@ -237,7 +229,7 @@ host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
   const listening = !closed && parentPort.listenerCount("message") > 0;
-  const idle = !exiting && !listening && !retiring.length
+  const idle = !exiting && !portsBusy() && !retiring.length
     && !timers?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
