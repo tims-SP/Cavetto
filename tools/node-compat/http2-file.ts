@@ -93,7 +93,8 @@ export function fileMethods(stream:Output,headRequest:boolean):FileMethods {
           if(checked===false || stream.headersSent || stream.destroyed) return finish();
           offset=!owned && stat ? range.offset|0 : range.offset;
           const length=!owned && stat ? range.length|0 : range.length;
-          remaining=owned && stat ? Math.max(0,stat.size-offset) : Infinity;
+          if(offset < -1) throw fail("ERR_OUT_OF_RANGE","File position must be at least -1");
+          remaining=owned && stat ? Math.max(0,stat.size-Math.max(0,offset)) : Infinity;
           if(length>=0) remaining=Math.min(remaining,length);
           if(owned) headers["content-length"]=remaining;
           for(const key of Object.keys(headers)) {
@@ -106,14 +107,20 @@ export function fileMethods(stream:Output,headRequest:boolean):FileMethods {
           if(writeError || !remaining || stream.destroyed || stream.writableEnded) return finish(writeError);
           const chunk=Buffer.allocUnsafe(Math.min(16384,remaining));
           busy=true;
-          fs.read(descriptor,chunk,0,chunk.length,offset,(err,n)=>{
+          try {
+            fs.read(descriptor,chunk,0,chunk.length,offset,(err,n)=>{
+              busy=false;
+              if(err) return finish(fail("ERR_HTTP2_STREAM_ERROR","Stream closed with error code NGHTTP2_INTERNAL_ERROR"));
+              if(!n || stream.destroyed) return finish();
+              if(offset!==-1) offset+=n;
+              remaining-=n;
+              try { stream.write(chunk.subarray(0,n),next); }
+              catch(e) { finish(e instanceof Error ? e : new Error(String(e))); }
+            });
+          } catch(e) {
             busy=false;
-            if(err) return finish(fail("ERR_HTTP2_STREAM_ERROR","Stream closed with error code NGHTTP2_INTERNAL_ERROR"));
-            if(!n || stream.destroyed) return finish();
-            if(owned || offset!==-1) offset+=n;
-            remaining-=n;
-            stream.write(chunk.subarray(0,n),next);
-          });
+            finish(e instanceof Error ? e : new Error(String(e)));
+          }
         }
         next();
       }
