@@ -15,7 +15,7 @@ type Options = {
 };
 type Import = (...args: (number|bigint)[]) => number;
 type Instance = {exports: {memory: WebAssembly.Memory; _start?: () => void; _initialize?: () => void}};
-const BADF = 8, NOTCAPABLE = 76, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61;
+const BADF = 8, NOTCAPABLE = 76, INVAL = 28, IO = 29, NOSYS = 52, NOTSUP = 58, OVERFLOW = 61;
 const encoder = new TextEncoder();
 const errno: Record<string,number> = {
   EACCES:2, EAGAIN:6, EBADF:BADF, EBUSY:10, EEXIST:20, EFBIG:22, EILSEQ:25, EINTR:27, EINVAL:INVAL,
@@ -35,6 +35,7 @@ const importSignatures: Record<string,Signature> = {
   fd_pread:[5,3], fd_prestat_get:[2], fd_prestat_dir_name:[3], fd_pwrite:[5,3],
   fd_read:[4], fd_readdir:[5,3], fd_renumber:[2], fd_seek:[4,1],
   fd_sync:[1], fd_tell:[2], fd_write:[4], poll_oneoff:[4], sched_yield:[0],
+  sock_accept:[3], sock_recv:[6], sock_send:[5], sock_shutdown:[2],
 };
 function validArguments(signature:Signature, args:(number|bigint)[]) {
   const [arity,wide,secondWide] = signature;
@@ -255,17 +256,27 @@ export class WASI {
 
     // Check the entire vector before doing any I/O. A memory.grow between
     // imports can detach the previous buffer, so never cache its views.
-    function transfer(view: DataView, write: boolean, fd:number, ptr:number, n:number, result:number, position?:number) {
-      const file = files.get(fd);
-      if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
-      if (result+4 > view.byteLength || ptr+n*8 > view.byteLength) return OVERFLOW;
+    function ioVectors(view: DataView, ptr: number, n: number, result: number) {
+      if (result+4 > view.byteLength || ptr >= view.byteLength || ptr+n*8 > view.byteLength) return OVERFLOW;
       if (n > 1024) return INVAL;
       const vectors: Uint8Array[] = [];
       for (let i=0;i<n;i++,ptr+=8) {
         const offset=view.getUint32(ptr,true), length=view.getUint32(ptr+4,true);
-        if (offset+length > view.byteLength) return OVERFLOW;
+        if (offset >= view.byteLength || offset+length > view.byteLength) return OVERFLOW;
         vectors.push(new Uint8Array(view.buffer,offset,length));
       }
+      return vectors;
+    }
+    // WASI has no socket preopens. Reject missing IDs separately from
+    // file and directory descriptors, none of which can lend socket rights.
+    function socketError(fd:number) {
+      return rights(fd) ? NOTCAPABLE : BADF;
+    }
+    function transfer(view: DataView, write: boolean, fd:number, ptr:number, n:number, result:number, position?:number) {
+      const file = files.get(fd);
+      if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
+      const vectors = ioVectors(view,ptr,n,result);
+      if (typeof vectors === "number") return vectors;
       if (position !== undefined && file < 3) return NOTCAPABLE;
       let total = 0;
       for (const bytes of vectors) {
@@ -379,12 +390,28 @@ export class WASI {
         this.#code = code;
         throw this.#exit;
       },
+      // Sending signals to the process shared by applications is unavailable.
+      proc_raise: ()=>NOSYS,
       sched_yield: ()=>rpc("wasi_sched_yield") === true ? 0 : NOSYS,
+      sock_accept(view,fd,flags,out) {
+        if (flags & ~4) return NOTSUP; // Only NONBLOCK is defined for accept.
+        if (out + 4 > view.byteLength) return OVERFLOW;
+        return socketError(fd);
+      },
+      sock_recv(view,fd,ptr,n,flags,out,flagsOut) {
+        if (flagsOut + 4 > view.byteLength) return OVERFLOW;
+        const vectors = ioVectors(view,ptr,n,out);
+        if (typeof vectors === "number") return vectors;
+        return flags ? NOTSUP : socketError(fd);
+      },
+      sock_send(view,fd,ptr,n,flags,out) {
+        const vectors = ioVectors(view,ptr,n,out);
+        if (typeof vectors === "number") return vectors;
+        return flags ? INVAL : socketError(fd);
+      },
+      sock_shutdown: (_view,fd)=>socketError(fd),
     };
-    const pending = [
-      "proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
-    ];
-    for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
+    for (const name of [...Object.keys(importSignatures),...pathNames]) {
       const signature = importSignatures[name];
       this.wasiImport[name] = (...args) => {
         if (signature && !validArguments(signature,args)) return INVAL;
