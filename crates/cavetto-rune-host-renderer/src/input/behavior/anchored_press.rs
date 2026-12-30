@@ -67,6 +67,61 @@ fn anchor_is_a_single_toggle_and_other_dismissals_still_work() {
 }
 
 #[test]
+fn a_fitted_panel_uses_its_actual_window_for_paint_click_and_dismissal() {
+    let (mut rt, sink) = runtime();
+    rt.state
+        .motion()
+        .lock()
+        .clock
+        .set_mode(cavetto_motion::ClockMode::DeterministicTest);
+    rt.set_renderer_kind(rune::RendererKind::Cpu);
+    let mut scene = rt.state.scene.clone();
+    attach(&mut scene, "popover", json!(3));
+    scene
+        .apply_batch(&[
+            json!(["attr", 4, "id", "flyout"]),
+            json!(["attr", 4, "background", "#ff0000"]),
+            json!(["event", 4, "click", true]),
+        ])
+        .unwrap();
+    show(&mut rt, scene.clone());
+    let trigger = rt.find(&node_key(1, 3)).unwrap();
+    let inside = rt.find(&node_key(1, 4)).unwrap();
+    let outside = (inside.0 + 36., inside.1);
+    let rect = |w| json!({"kind":"clip_rect","x":30,"y":0,"width":w,"height":24});
+    scene
+        .apply_batch(&[json!(["motion",4,{"op":"submit_track","track":{
+            "track_id":"reveal","identity":{"scene_id":"main","element_id":"flyout"},
+            "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+            "from":rect(40),"to":rect(48)
+        }}])])
+        .unwrap();
+    show(&mut rt, scene.clone());
+    let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
+    let rgba = frame.rgba();
+    let rgb = |(x, y): (f32, f32)| {
+        let i = (360 * y as usize + x as usize) * 4;
+        &rgba[i..i + 3]
+    };
+    assert_eq!(rgb(inside), [255, 0, 0]);
+    assert_eq!(rgb(outside), [255; 3]);
+    press(&mut rt, inside);
+    assert_eq!(events(&sink), [(4, "click".into())]);
+    press(&mut rt, outside);
+    assert_eq!(events(&sink), [(4, "dismiss".into())]);
+    press(&mut rt, trigger);
+    assert_eq!(events(&sink), [(3, "click".into())]);
+    scene
+        .apply_batch(&[
+            json!(["motion",4,{"op":"control_track","track_id":"reveal","action":"cancel"}]),
+        ])
+        .unwrap();
+    show(&mut rt, scene);
+    press(&mut rt, outside);
+    assert_eq!(events(&sink), [(4, "click".into())]);
+}
+
+#[test]
 fn passive_or_disabled_anchors_do_not_hide_the_outside_press() {
     for inactive in [
         json!(["event", 3, "click", false]),
