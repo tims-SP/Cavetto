@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, flush, For, Show } from "solid-js";
+import { createMemo, createSignal, flush, For, Show } from "solid-js";
 import { WorkspaceAction as Action, applications, Heading, theme } from "./app.tsx";
 import { Apps, type AppsProps } from "./workspace-apps.tsx";
 import { AccessReview, Settings, type ReviewCapability } from "./workspace-settings.tsx";
@@ -45,7 +45,7 @@ function SaveRow(props: {
   task: Task;
   filesAvailable: boolean;
   id?: string;
-  follow?: (() => void) | undefined;
+  follow?: { target: string; select: () => void } | undefined;
   selected?: boolean;
 }) {
   const size = () => {
@@ -69,12 +69,17 @@ function SaveRow(props: {
       <Show when={size()}>
         <label color={theme().muted} fontSize={13}>{size()}</label>
       </Show>
-      <Show when={props.follow}>
-        <Action id={"activity-follow-" + props.task.id} compact disabled={!!props.selected}
-          onClick={() => props.follow?.()}>
-          {pending(props.task.phase) ? (props.selected ? "Following" : "Follow")
-            : (props.selected ? "Selected" : "Select")}
-        </Action>
+      <Show when={props.follow?.target} keyed>
+        {target => (
+          <Action id={"activity-follow-" + props.task.id} compact disabled={!!props.selected}
+            onClick={() => {
+              const follow = props.follow;
+              if (follow?.target === target) follow.select();
+            }}>
+            {pending(props.task.phase) ? (props.selected ? "Following" : "Follow")
+              : (props.selected ? "Selected" : "Select")}
+          </Action>
+        )}
       </Show>
     </row>
   );
@@ -182,6 +187,14 @@ function Activity(props: PaneProps & ActivityProps) {
   const pages = () => Math.ceil(filtered().length / pageSize);
   const page = () => Math.min(props.activity.current(), Math.max(0, pages() - 1));
   const visible = () => filtered().slice(page() * pageSize, (page() + 1) * pageSize);
+  // A different set of saves can occupy exactly the same number of pages.
+  // Keep controls mounted across an unchanged projection and retire them when
+  // their filter, page, provider or ordered task identities change.
+  const pageTarget = createMemo(() => {
+    const files = props.state.workspace?.apps.find(app => app.name === "files");
+    return JSON.stringify([files?.generation, files?.codeRevision, issues(), page(),
+      tasks()?.map(task => [task.id, task.revision, task.phase])]);
+  });
   const revealTarget = () => {
     const workspace = props.state.workspace;
     const task = selected();
@@ -189,27 +202,23 @@ function Activity(props: PaneProps & ActivityProps) {
     if (workspace?.section !== "activity" || !watch()?.updated || watch()?.error
       || !task || !rows || task.revision === undefined || pending(task.phase)
       || visible().some(row => row.id === task.id)) return undefined;
-    const files = workspace.apps.find(app => app.name === "files");
-    return JSON.stringify([workspace.revision, files?.generation, files?.codeRevision,
-      task.id, task.revision, task.phase, issues(), props.activity.current(), page(),
-      rows.map(row => [row.id, row.revision, row.phase])]);
+    return JSON.stringify([workspace.revision, pageTarget(), task.id, props.activity.current()]);
   };
   function reveal(target: string) {
     flush();
-    if (target !== revealTarget()) return;
+    if (!active() || target !== revealTarget()) return;
     const index = tasks()?.findIndex(row => row.id === watch()?.selected);
     if (index !== undefined && index >= 0) props.activity.showAll(Math.floor(index / pageSize));
   }
   function follow({ id, revision }: Task) {
     flush();
-    if (props.state.workspace?.section === "activity" && watch() && watch()?.selected !== id
+    if (active() && watch() && watch()?.selected !== id
       && visible().some(task => task.id === id && task.revision === revision)) {
       props.request("follow_activity_task", { id, revision });
     }
   }
   // Release a press only against the filter and destination that received it.
-  const filterTarget = () => issues() ? "all" : "issues";
-  const pagination = () => pages() > 1 && JSON.stringify([issues(), page(), pages()]);
+  const pagination = () => pages() > 1 && pageTarget();
   function turn(target: string, delta: number) {
     flush();
     if (!active() || target !== pagination()) return;
@@ -273,7 +282,7 @@ function Activity(props: PaneProps & ActivityProps) {
             <row gap={10} flexWrap={true} align="center">
               <Action id="activity-review-board" compact onClick={() => {
                 flush();
-                if (reviewTarget() === target) props.request("board");
+                if (active() && reviewTarget() === target) props.request("board");
               }}>Review on Board</Action>
               <label minWidth={180} flex={1} color={theme().muted} fontSize={13}>
                 To try again, choose an article, use Save as… and confirm a destination in Files.
@@ -288,13 +297,13 @@ function Activity(props: PaneProps & ActivityProps) {
           </label>
         }>
           <row gap={8} align="center" flexWrap={true}>
-            <Show when={filterTarget()} keyed>
+            <Show when={pageTarget()} keyed>
               {target => (
                 <Action id="activity-filter" compact primary={issues()} onClick={() => {
                   flush();
-                  if (active() && tasks()?.length && target === filterTarget()) props.activity.toggle();
+                  if (active() && tasks()?.length && target === pageTarget()) props.activity.toggle();
                 }}>
-                  {target === "all" ? "Show all saves" : "Show issues"}
+                  {issues() ? "Show all saves" : "Show issues"}
                 </Action>
               )}
             </Show>
@@ -308,7 +317,8 @@ function Activity(props: PaneProps & ActivityProps) {
           <For each={visible()}>
             {task => (
               <SaveRow task={task} filesAvailable={filesAvailable()} selected={watch()?.selected === task.id}
-                follow={watch() && task.revision !== undefined ? () => follow(task) : undefined} />
+                follow={watch() && task.revision !== undefined
+                  ? { target: pageTarget() + "/" + task.id, select: () => follow(task) } : undefined} />
             )}
           </For>
           <Show when={pagination()} keyed>

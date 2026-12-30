@@ -778,6 +778,22 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     enter("activity", { tasks });
     assert.ok(contains("9 tasks") && contains("1 / 2"), id + " must not change a hidden page");
   }
+  // An off-page row can be replaced without changing either page count or
+  // the first visible task. A press still belongs to the old history.
+  const listed = tasks.map((task, index) => ({ ...task, revision: index + 1 }));
+  const tracking = { selected: null, updated: false, error: false };
+  for (const id of ["activity-next", "activity-filter", "activity-follow-save-0"]) {
+    enter("home");
+    enter("activity", { tasks: listed, activityWatch: tracking });
+    const pressed = target(id);
+    const changed = listed.map((task, index) => index === 8 ? { ...task, id: "replacement" } : task);
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, section: "activity", tasks: changed, activityWatch: tracking } } });
+    act(id, null, pressed);
+    enter("home");
+    enter("activity", { tasks: changed, activityWatch: tracking });
+    assert.ok(contains("9 tasks") && contains("1 / 2"), id + " must retain the new history's page");
+  }
   enter("home");
   enter("activity", { tasks, latestSave: { status: "unknown" } });
   assert.ok(contains("Check Files") && contains("9 tasks") && contains("1 / 2"));
