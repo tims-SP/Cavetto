@@ -236,20 +236,34 @@ function globListing(io: IO,dir: string) {
 
 function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: EntryFactory): Generator<GlobStep,void,Probe> {
   const {cwd,include,ignore,exclude,withFileTypes,followSymlinks}=options;
-  // Absolute patterns are anchored at the application root. Mixing them
-  // with relative patterns must preserve both result spellings.
-  const todo=["/",""].map(prefix=>({
-    prefix,ancestors:new Set<string>(),
-    rules:include.filter(rule=>rule.set.some(parts=>(parts[0]==="")===(prefix==="/"))),
-  })).filter(item=>item.rules.length>0);
+  // A brace expansion can contain relative, parent and absolute branches.
+  // Keep their result spellings distinct. Every provider request still uses
+  // the normalized absolute path under the application's virtual root.
+  const starts = new Map<string, Set<Minimatch>>();
+  for (const rule of include) {
+    for (const parts of rule.set) {
+      let up = 0;
+      while (parts[up] === "..") ++up;
+      const prefix = parts[0] === "" ? "/" : parts.slice(0, up).join("/");
+      let group = starts.get(prefix);
+      if (!group) {
+        group = new Set();
+        starts.set(prefix, group);
+      }
+      group.add(rule);
+    }
+  }
+  const todo = [...starts].reverse().map(([prefix, group]) => ({
+    prefix, ancestors: new Set<string>(), rules: [...group], root: true,
+  }));
   while (todo.length) {
-    const {prefix,ancestors,rules}=todo.pop()!;
+    const {prefix, ancestors, rules, root: starting} = todo.pop()!;
     const dir=path.resolve(cwd,prefix);
     // A pattern ending in /** can match the directory with a trailing slash
     // even when it doesn't suppress the directory entry itself.
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
-    if (prefix==="" || prefix==="/") {
-      const matchesRoot=rules.some(rule=>prefix==="/" ? rule.match("/") : rule.set.some(parts=>
+    if (starting) {
+      const matchesRoot=rules.some(rule=>prefix ? rule.match(prefix) || rule.match(prefix+"/") : rule.set.some(parts=>
         (parts[0]===GLOBSTAR || parts[0]===".") && (parts.length===1 || (parts.length===2 && parts[1]===""))));
       if (matchesRoot) {
         const stat=yield {read:io.stat(dir)};
@@ -305,7 +319,7 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
           });
         }
       }
-      if (descend) todo.push({prefix:candidate,ancestors:branch,rules});
+      if (descend) todo.push({prefix:candidate,ancestors:branch,rules,root:false});
       if (match!==undefined) yield {match};
     }
   }
