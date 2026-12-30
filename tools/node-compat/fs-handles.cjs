@@ -86,14 +86,16 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return new Stats(0,fd===0?0o010400:0o010200,1,0,0,0,4096,fd+1);
  }
  function openS(p,flags='r',m){p=name(p);try{return taskSync('fs.fd.open',[p,checkFlags(flags),creationMode(mode(m),0o666)])}catch(e){throw decorate(e,'open',p)}}
- function openRequest(p,flags,m){
-   return [name(p),checkFlags(flags),creationMode(mode(m),0o666)];
+ // Paths in open requests have already been bound by name(). A provider
+ // name captured at virtual root may still look relative.
+ function openRequest(path,flags,m){
+   return [path,checkFlags(flags),creationMode(mode(m),0o666)];
  }
  async function submitOpen(request,signal){
    try{return await taskAsync('fs.fd.open',request,undefined,signal?()=>abort(signal):undefined)}
    catch(e){throw decorate(e,'open',request[0])}
  }
- async function openA(p,flags='r',m){return submitOpen(openRequest(p,flags,m))}
+ async function openA(p,flags='r',m){return submitOpen(openRequest(name(p),flags,m))}
  function readS(fd,r){const data=sync('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return data.length}
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
@@ -505,7 +507,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    if(!flush&&directPath(o))return (append?appendFile:writeFile)(p,d,o);
    // Resolve the provider name and mode now, but never open with truncation
    // until the entire payload passes the existing byte and abort checks.
-   const request=openRequest(p,o?.flag??(append?'a':'w'),o?.mode);
+   const request=openRequest(name(p),o?.flag??(append?'a':'w'),o?.mode);
    const bytes=await gather(d,o);
    checkSize(bytes);
    const signal=o?.signal;
@@ -562,14 +564,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function invoke(io,method,...args){
    return invokeMethod(io,io[method],...args);
  }
- async function openStream(owner,custom){
+ async function openStream(owner,native){
    const io=owner.io,open=io.open;
-   if(custom||io!==fs||open!==nativeOpen){
+   if(!native||io!==fs||open!==nativeOpen){
      return invokeMethod(io,open,owner.path,owner.flags,owner.mode);
    }
    // Only a successful internal open earns a managed close. Neither public
    // stream.fd nor an application-supplied open callback proves ownership.
-   const fd=await openA(owner.path,owner.flags,owner.mode);
+   const fd=await submitOpen(openRequest(native.path,native.flags,native.mode),native.signal);
    ownedDescriptors.set(owner,fd);
    return fd;
  }
@@ -634,8 +636,12 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      owner.fd=existing instanceof FileHandle?attachStream(owner,existing):existing;
      return Promise.resolve();
    }
-   owner.path=typeof p==='object'&&p?.protocol==='file:'?name(p):p;
-   if(!custom)name(p);
+   // The native open runs on a later turn. A changed cwd, mutable Buffer,
+   // or rewritten public stream.path must not redirect an accepted open.
+   const url=typeof p==='object'&&p?.protocol==='file:';
+   const path=!custom||url?name(p):undefined;
+   owner.path=url?path:p;
+   const native=custom?undefined:{path,flags:owner.flags,mode:owner.mode,signal:o.signal};
    return new Promise((resolve,reject)=>process.nextTick(()=>{
      if(owner.open!==readOpen&&owner.open!==writeOpen){
        // A legacy open override signals completion via emit(). Defer
@@ -660,7 +666,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        try{owner.open()}catch(e){restore();reject(e)}
        return;
      }
-     openStream(owner,custom).then(fd=>{
+     openStream(owner,native).then(fd=>{
        owner.fd=fd;resolve();owner.emit('open',fd);owner.emit('ready');
      },reject);
    }));
