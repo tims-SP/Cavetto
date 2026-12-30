@@ -2,7 +2,7 @@
 // Preview 1 imports only operate on the supplied memory and instance-local descriptors.
 import {Buffer} from "node:buffer";
 import {taskSync} from "./bridge.cjs";
-import {clockNow, clockResolution, pollOneoff} from "./wasi-poll.ts";
+import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
   directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
   uint64, validTimeFlags, type Directory, type Rights,
@@ -166,7 +166,11 @@ export class WASI {
     function rights(fd: number): Rights | undefined {
       const stored = reduced.get(fd);
       if (stored) return stored;
-      if (!files.has(fd)) return dirs.has(fd) ? directoryRights : undefined;
+      const file = files.get(fd);
+      if (file === undefined) return dirs.has(fd) ? directoryRights : undefined;
+      // Only the provider descriptor, not its guest slot, determines
+      // direction. Virtual streams cannot seek, inherit or change flags.
+      if (file < 3) return {base:POLL_FD_READWRITE | (file === 0 ? 2n : 64n), inheriting:0n};
       // These are uvwasi's maximum rights. The file's actual open mode
       // and Rune grant are enforced separately by every host operation.
       return fileRights;
@@ -197,9 +201,10 @@ export class WASI {
       const current = rights(fd);
       if (!current) return BADF;
       const file = files.get(fd);
-      const type = file !== undefined ? 4 : 3;
-      if (file !== undefined && file < 3) return NOTCAPABLE;
-      const flags = file === undefined ? 0x8000 : taskSync("fs.fd.status",[file]);
+      // An embedded stream is not a regular file or a host TTY. Expose
+      // the virtual endpoint's actual rights with UNKNOWN type and no flags.
+      const type = file === undefined ? 3 : file < 3 ? 0 : 4;
+      const flags = file === undefined ? 0x8000 : file < 3 ? 0 : taskSync("fs.fd.status",[file]);
       view.setUint8(out, type);
       // Bytes 1 and 4..7 are padding and are preserved.
       view.setUint16(out + 2, flags, true);

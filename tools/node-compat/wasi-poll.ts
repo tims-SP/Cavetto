@@ -6,7 +6,7 @@ import {standardReadiness} from "./stdio.ts";
 
 const BADF = 8, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
 const CLOCK = 0, READ = 1, WRITE = 2, ABSTIME = 1;
-const POLL_FD_READWRITE = 1n << 27n;
+export const POLL_FD_READWRITE = 1n << 27n;
 const SUBSCRIPTION_SIZE = 48, EVENT_SIZE = 32;
 type Rights = (fd: number) => {base: bigint} | undefined;
 type Event = {user: bigint; type: number; error: number; hangup?: boolean};
