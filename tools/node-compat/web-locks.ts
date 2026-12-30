@@ -147,6 +147,7 @@ class LockManager {
     let release = false;
     let withdrawn=false;
     let receivedGrant=false;
+    let stolen=false;
     publish("start",{name,mode});
     const run=async (rejectRequest?:(reason:unknown)=>void)=>{
     try {
@@ -175,7 +176,7 @@ class LockManager {
           switch(frame.kind) {
             case "grant": receivedGrant=true;withdrawn=false;resolve(true);break;
             case "miss": release=false;resolve(false);break;
-            case "stolen": release=false;revoke(new DomError("Lock was stolen","AbortError"));break;
+            case "stolen": stolen=true;release=false;revoke(new DomError("Lock was stolen","AbortError"));break;
             case "overflow": release=false;reject(new DomError("Lock capacity exceeded","QuotaExceededError"));break;
           }
         });
@@ -185,8 +186,10 @@ class LockManager {
       return await Promise.race([revoked,granted.then(held=>{
         stopListening?.();
         stopListening=undefined;
+        if(held && stolen) return revoked;
         if(signal?.aborted) return undefined;
         publish(held?"grant":"miss",held?{name,mode}:{name,mode,ifAvailable});
+        if(held && stolen) return revoked;
         return callback(held?new Lock(secret,name,mode):null);
       })]);
     } catch(error) { failure=error;throw error; }
