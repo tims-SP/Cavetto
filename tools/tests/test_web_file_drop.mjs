@@ -153,7 +153,7 @@ test("untrusted, departed and stale drags do not enumerate any file", () => {
 });
 
 test("cancel, replacement and expiry retire approval before reading", () => {
-  for (const change of ["button", "escape", "instance", "generation", "expired", "dispose"]) {
+  for (const change of ["button", "escape", "instance", "generation", "expired", "dispose", "blur", "reader"]) {
     const f = fixture();
     f.drag("dragenter");
     f.drag("drop");
@@ -165,6 +165,10 @@ test("cancel, replacement and expiry retire approval before reading", () => {
     if (change === "generation") f.scope({...f.initial, generation: 2});
     if (change === "expired") f.advance(100);
     if (change === "dispose") f.binding.dispose();
+    if (change === "blur") Object.defineProperty(allow, "disabled", {set() { f.binding.cancel(); }});
+    if (change === "reader") f.zone.ownerDocument.defaultView.FileReader = class {
+      constructor() { throw new Error("Reader unavailable"); }
+    };
     allow.fire("click", {button: 0});
     assert.equal(f.modal(), undefined, change);
     assert.equal(f.timers.size, 0, change);

@@ -81,9 +81,16 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
       finish(selection);
       return;
     }
-    button.disabled = true;
-    const reader = new view.FileReader();
+    let reader;
+    try {
+      reader = new view.FileReader();
+    } catch {
+      return finish(selection);
+    }
     selection.reader = reader;
+    button.disabled = true;
+    // Disabling the focused control may synchronously retire its recipient.
+    if (pending !== selection || !selection.dialog.open || !active(selection)) return finish(selection);
     reader.onload = () => {
       if (pending !== selection) return;
       // close() clears open before the queued close event reaches us.
