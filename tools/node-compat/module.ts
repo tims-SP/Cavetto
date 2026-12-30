@@ -143,7 +143,7 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
   if(selected && compiled && mod?.filename && result.source==null && (result.format??format)===compiled.format){
     // Only the build-time factory may execute. A hook supplying source text
     // cannot turn a runtime string into an executable JavaScript module.
-    const local=createRequire(mod.filename);
+    const local=makeRequire(mod,mod.filename);
     compiled.factory.call(mod.exports,mod.exports,local,mod,mod.filename,posix.dirname(mod.filename));
     return mod.exports;
   }
@@ -244,6 +244,10 @@ export function createRequire(filename: string | URL) {
   const parent=new Module(file);
   parent.filename=file;
   parent.paths=lookupPaths(file,"package")??[];
+  return makeRequire(parent,file);
+}
+
+function makeRequire(parent:Module,file:string) {
   const load=(id:string)=>requireFrom(parent,file,id);
   const resolve=(id:string,options?:unknown)=>{
     if(typeof id!=="string")throw invalidType("request","string",id);
