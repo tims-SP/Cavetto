@@ -370,6 +370,26 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
     assert_paint_press(&mut rt, &clicks, inside, outside, &[]);
     assert_paint_press(&mut rt, &clicks, inside, inside, &[3]);
 
+    rt.pointer_down(inside[0], inside[1]);
+    rt.frame(0.);
+    update_paint(&mut rt, &[json!(["attr", 2, "name", "Repaint"])]);
+    rt.pointer_up(inside[0], inside[1]);
+    rt.frame(0.);
+    assert_eq!(std::mem::take(&mut *clicks.0.lock()), vec![3]);
+
+    rt.pointer_down(inside[0], inside[1]);
+    rt.frame(0.);
+    update_paint(
+        &mut rt,
+        &[
+            json!(["event", 3, "click", false]),
+            json!(["event", 3, "click", true]),
+        ],
+    );
+    rt.pointer_up(inside[0], inside[1]);
+    rt.frame(0.);
+    assert!(clicks.0.lock().is_empty());
+
     rt.pointer_down(outside[0], outside[1]);
     rt.frame(0.);
     assert!(clicks.0.lock().is_empty());
@@ -386,6 +406,22 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
     rt.frame(0.);
     assert!(clicks.0.lock().is_empty());
     assert_paint_press(&mut rt, &clicks, outside, outside, &[3]);
+}
+
+#[test]
+fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
+    for name in ["panel", "row", "column"] {
+        let (mut rt, clicks) = build_named(name, json!([]));
+        update_paint(
+            &mut rt,
+            &[
+                json!(["attr", 3, "width", 160]),
+                json!(["attr", 3, "height", 40]),
+                json!(["attr", 3, "background", "#ff0000"]),
+            ],
+        );
+        assert_element_clip(rt, clicks, true);
+    }
 }
 
 #[test]

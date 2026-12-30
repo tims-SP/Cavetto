@@ -81,15 +81,25 @@ fn return_button(scene: &Scene, node: &SceneNode) -> Option<u64> {
     .then_some(*id)
 }
 
-pub(super) fn masked_return_label(view: &RuneView, id: u64) -> bool {
-    view.scene.node(id).is_some_and(|node| {
-        category(node) == NodeCategory::Text
-            && super::clickable_leaf(&view.scene, id)
-            && single(&view.scene)
-            && mounted(&view.scene, id)
-            && parse_focus_props(&node.attrs).restore_focus == Some(true)
-            && return_button(&view.scene, node).is_some()
-    })
+fn shares_observer(node: &SceneNode) -> bool {
+    matches!(
+        category(node),
+        NodeCategory::Text
+            | NodeCategory::Container
+            | NodeCategory::Row
+            | NodeCategory::Column
+            | NodeCategory::Scroll
+    )
+}
+
+pub(super) fn masked_return_wrapper(view: &RuneView, id: u64) -> bool {
+    single(&view.scene)
+        && mounted(&view.scene, id)
+        && view.scene.node(id).is_some_and(|node| {
+            shares_observer(node)
+                && parse_focus_props(&node.attrs).restore_focus == Some(true)
+                && return_button(&view.scene, node).is_some()
+        })
 }
 
 pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) -> El {
@@ -111,11 +121,11 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
         props.restore_focus == Some(true) && mounted(&view.scene, id) && node.children.len() == 1;
     let masked = wrapper && super::masked_command(view, id, category(node));
     let button = wrapper.then(|| return_button(&view.scene, node)).flatten();
-    let return_label = masked && category(node) == NodeCategory::Text && button.is_some();
-    if wrapper && (!masked || return_label) {
+    let shared = masked && shares_observer(node) && button.is_some();
+    if wrapper && (!masked || shared) {
         if let Some(id) = button {
-            // A masked label shares the passive observer in clipped_press.
-            if !return_label {
+            // A clickable wrapper shares the passive observer in clipped_press.
+            if !shared {
                 let pressed = current.clone();
                 el = el.on_any_press(move |view: &mut RuneView, _, _, _| {
                     if pressed(view) {

@@ -97,7 +97,8 @@ impl InputState {
                 && (self.scene.same_button_binding(scene, id)
                     || self.scene.same_canvas_binding(scene, id)
                     || self.scene.same_toggle_binding(scene, id)
-                    || self.scene.same_leaf_binding(scene, id))
+                    || self.scene.same_leaf_binding(scene, id)
+                    || self.scene.same_container_binding(scene, id))
                 && self
                     .scene
                     .node(id)
@@ -452,35 +453,19 @@ fn navigation_link(view: &RuneView, id: u64, el: El) -> El {
     })
 }
 
-fn clickable_leaf(scene: &Scene, id: u64) -> bool {
-    scene.has_listener(id, "click")
-        && scene
-            .node(id)
-            .is_some_and(|node| matches!(category(node), NodeCategory::Image | NodeCategory::Text))
-}
-
 pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bool {
     let extra = match kind {
         NodeCategory::Button => "contextmenu",
-        // The mask can disappear before release. A canvas must still pair
-        // that release with a down accepted by the mask on its own frame.
-        NodeCategory::CustomPaint => return view.scene.has_listener(id, "click"),
-        NodeCategory::Image | NodeCategory::Text => return clickable_leaf(&view.scene, id),
+        // A mask can be removed before release. A rejected down must
+        // never become a click on the newly exposed part of the target.
+        NodeCategory::CustomPaint
+        | NodeCategory::Image
+        | NodeCategory::Text
+        | NodeCategory::Container
+        | NodeCategory::Row
+        | NodeCategory::Column
+        | NodeCategory::Scroll => return view.scene.has_listener(id, "click"),
         NodeCategory::Checkbox | NodeCategory::Switch => "change",
-        NodeCategory::Container | NodeCategory::Row | NodeCategory::Column => {
-            if !view.scene.has_listener(id, "click") {
-                return false;
-            }
-            let Some(node) = view.scene.node(id) else {
-                return false;
-            };
-            let (mut layout, mut visual, _, _) =
-                view.scene.parse_node_layout(node, &mut Vec::new());
-            view.stream
-                .apply_to_node(&view.scene, node, &mut visual, &mut layout);
-            return layout.overflow != Some(OverflowProp::Scroll)
-                && crate::renderer::rounded_clips(view, id).next().is_some();
-        }
         _ => return false,
     };
     (view.scene.has_listener(id, "click") || view.scene.has_listener(id, extra))
@@ -489,7 +474,7 @@ pub(super) fn masked_command(view: &RuneView, id: u64, kind: NodeCategory) -> bo
 
 // Rune captures a rectangular target and passes the release point to
 // on_press. Check the down point in its own frame without taking capture.
-// A canvas keeps the observer even between animated clips.
+// Keep the observer on containers and content even between animated clips.
 pub(super) fn clipped_press(
     view: &RuneView,
     id: u64,
@@ -499,13 +484,13 @@ pub(super) fn clipped_press(
 ) -> El {
     let generation = view.generation;
     let origin = view.scene.clone();
-    let return_label = return_focus::masked_return_label(view, id);
+    let return_wrapper = return_focus::masked_return_wrapper(view, id);
     el.on_any_press(move |view: &mut RuneView, button, p, tx| {
         tx.live_only();
         if view.generation != generation || !view.scene.same_snapshot(&origin) {
             return;
         }
-        if return_label && overlay::current_dismissal(view, id) {
+        if return_wrapper && overlay::current_dismissal(view, id) {
             view.inputs.returning = return_focus::State::default();
         }
         let secondary = match button {

@@ -71,6 +71,22 @@ impl Scene {
             || self.same_click_binding(other, id, NodeCategory::Text)
     }
 
+    /// A container may repaint or scroll during a held pointer gesture.
+    /// Keep that gesture only while the original listener remains mounted.
+    pub fn same_container_binding(&self, other: &Self, id: u64) -> bool {
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        let kind = NodeCategory::from_node(&node.kind, &node.name);
+        matches!(
+            kind,
+            NodeCategory::Container
+                | NodeCategory::Row
+                | NodeCategory::Column
+                | NodeCategory::Scroll
+        ) && self.same_click_binding(other, id, kind)
+    }
+
     fn same_click_binding(&self, other: &Self, id: u64, kind: NodeCategory) -> bool {
         let matches = |scene: &Scene| {
             scene.has_listener(id, "click")

@@ -554,6 +554,10 @@ impl SceneData {
                                         | contract::NodeCategory::CustomPaint
                                         | contract::NodeCategory::Image
                                         | contract::NodeCategory::Text
+                                        | contract::NodeCategory::Container
+                                        | contract::NodeCategory::Row
+                                        | contract::NodeCategory::Column
+                                        | contract::NodeCategory::Scroll
                                 ))
                     })) =>
             {
