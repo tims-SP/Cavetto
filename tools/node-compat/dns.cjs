@@ -2,7 +2,7 @@ const {taskAsync}=require('./bridge.cjs');
 const {AsyncResource}=require('./async-context.cjs');
 const {isIP}=require('./net-address.ts');
 const {received}=require('./argument-errors.ts');
-const {inspect}=require('util');
+const {inspect,promisify}=require('util');
 const orders=['verbatim','ipv4first','ipv6first'];
 let order='verbatim',warned=false;
 const invalid=(message,code='ERR_INVALID_ARG_TYPE')=>Object.assign(TypeError(message),{code});
@@ -169,7 +169,18 @@ function lookupServicePromise(ip,port){
  if(arguments.length!==2)throw invalid('The "address" and "port" arguments must be specified','ERR_MISSING_ARGS');
  return service(ip,port,undefined,false);
 }
-function setDefaultResultOrder(s){if(!['verbatim','ipv4first','ipv6first'].includes(s))throw Object.assign(TypeError('invalid order'),{code:'ERR_INVALID_ARG_VALUE'});order=s}
+// util.promisify must keep both callback results. Using the callback API
+// here also preserves its string family options and next-tick fast paths.
+for(const [operation,first,second] of [[lookup,'address','family'],[lookupService,'hostname','service']]){
+ Object.defineProperty(operation,promisify.custom,{configurable:true,value:(...args)=>new Promise((resolve,reject)=>{
+  operation(...args,(err,value,other)=>{
+   if(err)reject(err);
+   else if(Array.isArray(value))resolve(value);
+   else resolve({[first]:value,[second]:other});
+  });
+ })});
+}
+function setDefaultResultOrder(s){choice(s,'dnsOrder',orders);order=s}
 // Node public error-name constants are pure values and shared by both exports.
 const codes=Object.fromEntries('NODATA FORMERR SERVFAIL NOTFOUND NOTIMP REFUSED BADQUERY BADNAME BADFAMILY BADRESP CONNREFUSED TIMEOUT EOF FILE NOMEM DESTRUCTION BADSTR BADFLAGS NONAME BADHINTS NOTINITIALIZED LOADIPHLPAPI ADDRGETNETWORKPARAMS CANCELLED'.split(' ').map(k=>[k,k==='EOF'?k:'E'+k]));
 const api={...codes,ADDRCONFIG:32,V4MAPPED:8,ALL:16,lookup,lookupService,promises:{...codes,lookup:lookupPromise,lookupService:lookupServicePromise,setDefaultResultOrder,getDefaultResultOrder:()=>order},setDefaultResultOrder,getDefaultResultOrder:()=>order};
