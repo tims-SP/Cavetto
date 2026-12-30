@@ -1144,6 +1144,18 @@ console.log("Foundation media control contracts passed");
   await books.click("book-chapter-next", locate(9));
   await load(window, "a".repeat(64));
   await books.click("book-chapter-next", null, stale);
+  // Same edition, new passage. The original press can arrive before the
+  // host has flushed the new page into the numeric listener tree.
+  for (const button of ["book-page-next", "book-chapter-next"]) {
+    await load(window);
+    const old = books.handle(button);
+    books.queueState({
+      shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
+      current:{...current, position:6, text:"Harbor lights", chapterWindow:window},
+    });
+    await books.click(button, null, old);
+    await books.click(button, locate(button === "book-page-next" ? 7 : 9));
+  }
   const loadStarts = (chapterStarts: unknown) => books.load({
     shelf:[{id, name:"crossing.md", title:current.title}], available:[], excerpts:[],
     current:{...current, chapterStarts},

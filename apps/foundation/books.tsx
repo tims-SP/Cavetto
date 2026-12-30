@@ -441,7 +441,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     const position = note.passage - 1;
     if (position >= 0 && position < current.passages && position !== current.position) return position;
   }
-  function jump(position: number | undefined) {
+  function jump(position: number | undefined, page?: string) {
+    // A relative button belongs to its rendered passage. The host checks
+    // the book revision, which can stay the same across a queued page turn.
+    if (page !== undefined) {
+      flush();
+      if (pageKey() !== page) return;
+    }
     const current = state().current;
     if (!current || position === undefined || position < 0 || position >= current.passages) return;
     removal().cancel();
@@ -481,9 +487,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     if (draft && current && canLocate() && draft.id === current.id && draft.revision === current.revision &&
         Number.isSafeInteger(draft.position) && draft.position >= 0 && draft.position < current.passages) return draft;
   });
-  function turnPage(step: -1 | 1) {
+  function turnPage(page: string, step: -1 | 1) {
     const current = state().current;
-    if (current) jump(current.position + step);
+    if (current) jump(current.position + step, page);
   }
   function changeAppearance(patch: Partial<Pick<Appearance, "size" | "tone">>) {
     removal().cancel();
@@ -768,10 +774,10 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             </Show>
             <row flexWrap={true} gap={8}>
               <Show when={(state().current?.position ?? 0) > 0}>
-                <Action id="book-page-prev" onClick={() => turnPage(-1)}>Previous page</Action>
+                <Action id="book-page-prev" onClick={() => turnPage(page, -1)}>Previous page</Action>
               </Show>
               <Show when={(state().current?.position ?? 0) + 1 < (state().current?.passages ?? 0)}>
-                <Action id="book-page-next" onClick={() => turnPage(1)}>Next page</Action>
+                <Action id="book-page-next" onClick={() => turnPage(page, 1)}>Next page</Action>
               </Show>
               <Show when={returnableDraft()} keyed>{draft => (
                 <Button id="book-return-draft" size="sm" variant="outline" theme={theme().name}
@@ -811,23 +817,23 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
             <Show when={chapters()}>
               <row flexWrap={true} gap={8}>
                 <Show when={chapters()?.previous !== undefined}>
-                  <Action id="book-chapter-prev" compact quiet onClick={() => jump(chapters()?.previous)}>Previous chapter</Action>
+                  <Action id="book-chapter-prev" compact quiet onClick={() => jump(chapters()?.previous, page)}>Previous chapter</Action>
                 </Show>
                 <Show when={chapters()?.start !== undefined}>
-                  <Action id="book-chapter-start" compact quiet onClick={() => jump(chapters()?.start)}>Chapter start</Action>
+                  <Action id="book-chapter-start" compact quiet onClick={() => jump(chapters()?.start, page)}>Chapter start</Action>
                 </Show>
                 <Show when={chapters()?.next !== undefined}>
-                  <Action id="book-chapter-next" compact quiet onClick={() => jump(chapters()?.next)}>Next chapter</Action>
+                  <Action id="book-chapter-next" compact quiet onClick={() => jump(chapters()?.next, page)}>Next chapter</Action>
                 </Show>
               </row>
             </Show>
                 <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
                   <row flexWrap={true} gap={8}>
                     <Show when={bookmarks().previous !== undefined}>
-                      <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous)}>Previous bookmark</Action>
+                      <Action id="book-bookmark-prev" compact quiet onClick={() => jump(bookmarks().previous, page)}>Previous bookmark</Action>
                     </Show>
                     <Show when={bookmarks().next !== undefined}>
-                      <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next)}>Next bookmark</Action>
+                      <Action id="book-bookmark-next" compact quiet onClick={() => jump(bookmarks().next, page)}>Next bookmark</Action>
                     </Show>
                   </row>
                 </Show>
