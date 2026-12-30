@@ -12,9 +12,10 @@ Object.assign(util, {
   format: formatting.format,
   formatWithOptions: formatting.formatWithOptions,
 });
+const {createPromisify, ...functions} = require("./util-functions.ts");
 Object.assign(util, {
   TextEncoder, TextDecoder, debug:util.debuglog,
-  ...require("./util-functions.ts"),
+  ...functions,
   ...require("./util-text.ts"),
   ...require("./rate-limit.ts"),
   ...require("./mime.cjs"),
@@ -23,3 +24,7 @@ Object.assign(util, {
 });
 const {os,systemErrors} = require("./linux-constants.json");
 Object.assign(util,require("./system-errors.ts").systemErrors(systemErrors,os.signals));
+// The shared assert installer replaces npm's Promise heuristic with the
+// realm's native predicate. Capture it before exposing util to the application.
+require("./assert-install.cjs");
+util.promisify = createPromisify(util.types.isPromise);

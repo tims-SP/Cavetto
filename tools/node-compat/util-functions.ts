@@ -20,6 +20,58 @@ export function inherits(ctor: Ctor, superCtor: Ctor): void {
   Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
 }
 
+type Promisify = ((original: unknown) => Function) & {custom: symbol};
+
+const custom = Symbol.for("nodejs.util.promisify.custom");
+const {apply, get} = Reflect;
+const {defineProperties, defineProperty, getOwnPropertyDescriptors, getPrototypeOf, setPrototypeOf, values} = Object;
+const push = Array.prototype.push;
+const PromiseCtor = Promise;
+
+function markPromisified(fn: Function): Function {
+  const marker = {__proto__: null, value: fn, configurable: true, enumerable: false, writable: false};
+  return defineProperty(fn, custom, marker);
+}
+
+// DNS and file operations already expose named results through their custom hooks.
+export function createPromisify(isPromise: (value: unknown) => boolean): Promisify {
+  function promisify(original: unknown): Function {
+    if (typeof original !== "function") invalid("original", original);
+    // Node tests the hook first, then reads it again to select the function.
+    if (get(original, custom)) {
+      const fn: unknown = get(original, custom);
+      if (typeof fn !== "function") invalid("util.promisify.custom", fn);
+      return markPromisified(fn);
+    }
+    const wrapped = function(this: unknown, ...args: unknown[]): Promise<unknown> {
+      return new PromiseCtor((resolve, reject) => {
+        const done = (error: unknown, ...results: unknown[]) => {
+          if (error) reject(error);
+          else resolve(results[0]);
+        };
+        apply(push, args, [done]);
+        if (isPromise(apply(original, this, args))) {
+          process.emitWarning("Calling promisify on a function that returns a Promise is likely a mistake.",
+            "DeprecationWarning", "DEP0174");
+        }
+      });
+    };
+    setPrototypeOf(wrapped, getPrototypeOf(original));
+    markPromisified(wrapped);
+    const descriptors = getOwnPropertyDescriptors(original);
+    const list = values(descriptors);
+    // User code can replace the array iterator before calling promisify.
+    for (let i = 0; i < list.length; i++) {
+      const descriptor = list[i];
+      if (descriptor) setPrototypeOf(descriptor, null);
+    }
+    return defineProperties(wrapped, descriptors);
+  }
+  defineProperty(promisify, "name", {value: "promisify", configurable: true});
+  promisify.custom = custom;
+  return promisify;
+}
+
 function callbackifyOnRejected(rej: unknown, cb: Callback): void {
   if (!rej) {
     const err = new Error("Promise was rejected with falsy value") as Error & {code?: string; reason?: unknown};
