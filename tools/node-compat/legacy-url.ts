@@ -120,10 +120,14 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
   proto.resolveObject = function(relative) {
     const target = typeof relative === "string" ? mod.parse(relative, false, true) : relative;
     if (target.protocol === "file:" && target.slashes && this.protocol !== "file:") return target;
-    const changed = target.host != null && this.host !== target.host;
+    // The resolver copies all relative fields for a protocol switch or
+    // a network-path reference, including an explicitly empty auth.
+    const replaced = target.protocol ? target.protocol !== this.protocol : target.slashes;
+    const changed = (target.host != null && this.host !== target.host) ||
+      (target.hostname != null && this.hostname !== target.hostname);
     const result = resolveObject.call(this,target);
     if (target.host != null && result.host === target.host) result.port = target.port;
-    if (changed && !target.auth) {
+    if (!replaced && changed && !target.auth) {
       result.auth = null;
       result.href = result.format();
     }
