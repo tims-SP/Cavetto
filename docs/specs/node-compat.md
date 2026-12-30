@@ -305,10 +305,12 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - 原生 `node:perf_hooks` 的稀疏 HDR 直方图支持快照、差分、合并、滑动窗口和事件循环延迟监控。`timerify` 支持构造调用以及同步和异步函数采样。Rust 使用 minicbor 处理直方图编码，使用 statrs 计算置信区间和分位数密度。与 Node 双向核对了 15 组 CBOR 字节，密度估计使用上游 R 参考数据验证。直方图共享仅覆盖同一应用内的顶层结构化克隆，尚未覆盖嵌套对象和跨 Worker 传递。
 - 原生 `node:repl` 的 `isValidSyntax` 通过 Rust 绑定解析并直接释放 SpiderMonkey stencil，不实例化、缓存或执行输入。顶层 await 的支持仍受脚本解析语境限制。编辑模式支持补全共同前缀。额外运行的 `test-repl-custom-eval.js` 在 SpiderMonkey 通过，参考 Node 超时。
 - 原生 `node:repl` 支持自定义求值回调、上下文重置、点命令、历史文件及退出事件。终端模式支持回显、退格与行首 Ctrl+D。默认脚本求值依赖引擎上下文，仍不可用。测试套件支持通过 `concurrency` 并行调度子用例。
-- 原生 [`node:wasi`](../../tools/node-compat/wasi.ts) 提供 preview1 和 unstable 导入表，支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。应用 CSP 保持不变。Web 不注册此模块。`proc_raise` 和 `sock_*` 返回 ENOSYS。
-- **Linux 预打开目录**。[路径适配](../../tools/node-compat/wasi-path.ts) 支持 `path_open`、`path_filestat_get`、`path_filestat_set_times`、`path_create_directory`、`path_remove_directory`、`path_unlink_file`、`path_readlink`、`path_symlink`、`path_link` 和 `path_rename`。路径及符号链接目标限不含 `..` 分量的 UTF-8 相对路径，最长 4095 字节。硬链接和重命名分别核验两端权限，要求目录描述符指向同一目录且预打开根相同。时间按 Node 24.24.0 的 uvwasi 行为取整秒。
+- 原生 [`node:wasi`](../../tools/node-compat/wasi.ts) 的 preview1 和 unstable 均提供 Node 24.24.0 的 46 个导入名。支持为已有实例绑定线性内存、初始化、运行、参数与环境编码、时钟、随机数、标准流与退出码。参数和环境先检查字符串区和指针区，再写入来宾内存。应用 CSP 保持不变。Web 不注册此模块。
+- **Linux 预打开目录**。[路径适配](../../tools/node-compat/wasi-path.ts) 支持 `path_open`、`path_filestat_get`、`path_filestat_set_times`、`path_create_directory`、`path_remove_directory`、`path_unlink_file`、`path_readlink`、`path_symlink`、`path_link` 和 `path_rename`。路径及符号链接目标限不含 `..` 分量的 UTF-8 相对路径，最长 4095 字节。硬链接和重命名可跨同一预打开根下的目录。来宾两端须各有对应权限，宿主从同一根句柄分别核验并绑定源目录和目标目录。时间按 Node 24.24.0 的 uvwasi 行为取整秒。
 - [原生文件服务](../../crates/cavetto-spidermonkey/src/node_tasks/wasi.rs) 通过 `storage.app.files` 复核预打开根和当前目录的路径、设备号与 inode。目录缺少身份信息时返回 ENOSYS。`fd_readdir` 按宿主顺序重新枚举一层，目录变动时游标可能改变。每个 WASI 实例最多保留 128 个来宾打开的文件和目录。普通文件沿用应用的虚拟描述符、读写预算和撤权清理。根目录与多重硬链接的元数据修改仍受文件服务限制。
-- **Linux 轮询**。[`poll_oneoff`](../../tools/node-compat/wasi-poll.ts) 每次接受 1 至 1024 项订阅，优先报告已授权普通文件的读写就绪或无效描述符事件。没有描述符事件时，返回最早到期的一个时钟事件。实时和单调时钟可在当前执行预算内由 [虚拟机工作线程](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs) 进行一次可中断等待，唤醒后复核到期时间。需要等待 CPU 时钟、标准流就绪或超出预算时返回 ENOSYS。取消或未到期时不发布时钟事件。上述新增路径操作和轮询仅按源码登记，未计入实测。
+- **Linux 标准流**。[内嵌标准流](../../tools/node-compat/stdio.ts) 只授予对应方向的读或写及轮询权限。读取返回已有字节，默认空输入报告 EOF。输出遇到背压即停止继续写入。轮询不读取输入，按已绑定的流判断缓冲、EOF、可写与错误。对显式重定向的输出只检查已授权句柄的就绪状态，并保留原输出额度。
+- **Linux 轮询**。[`poll_oneoff`](../../tools/node-compat/wasi-poll.ts) 每次接受 1 至 1024 项订阅，优先报告已就绪的描述符或无效描述符事件。没有描述符事件时，返回最早到期的一个时钟事件。尚未就绪的流或 CPU 时钟不会阻止其他计时器到期。[虚拟机工作线程](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs) 可在当前执行预算内对实时或单调时钟进行一次可中断等待，唤醒后复核各时钟。仅需等待 CPU 时钟或流、超出预算时返回 ENOSYS。取消或未到期时不发布时钟事件。`sched_yield` 在同一预算内让出当前线程。
+- **宿主限制**。不向共享宿主发送进程信号，`proc_raise` 返回 ENOSYS。没有来宾可用的预打开套接字。`sock_*` 检查参数、缓冲区与描述符，在参数有效时对缺失描述符返回 EBADF，对文件和目录返回 ENOTCAPABLE，不发起网络操作。上述新增能力按源码登记，未计入实测。
 - 应用标准输出和错误输出连接到日志，标准输入无交互终端。行编辑、进程间通信、网络地址族并发回退和动态模块装载仍需完善。显式传入的数据可用于 SourceMap 位置查询。
 
 ### 文件句柄生命周期与异步上下文复测
