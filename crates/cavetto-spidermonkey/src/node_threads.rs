@@ -43,7 +43,7 @@ struct WorkerSlot(Arc<Family>);
 impl Family {
     fn next_id(&self) -> Result<u64> {
         self.last_id
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
                 (id < 9_007_199_254_740_991).then_some(id + 1)
             })
             .map(|id| id + 1)
@@ -52,7 +52,7 @@ impl Family {
 
     fn reserve(self: &Arc<Self>) -> Result<WorkerSlot> {
         self.active
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < 4).then_some(count + 1)
             })
             .map_err(|_| anyhow!("EAGAIN: worker limit"))?;
