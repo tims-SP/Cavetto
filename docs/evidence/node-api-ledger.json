@@ -316,7 +316,8 @@
         "tools/node-compat/assert-messages.ts",
         "tools/node-compat/assert-match.ts",
         "tools/node-compat/assert-string.ts",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/assert-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -368,7 +369,8 @@
         "tools/node-compat/assert-messages.ts",
         "tools/node-compat/assert-match.ts",
         "tools/node-compat/assert-string.ts",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/assert-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -801,7 +803,8 @@
       "restrictions": [
         "仅限宿主授权的回环端点对。同一零端口地址只允许本实例内收发。通配地址映射到该实例的回环接口。单包上限 65507 字节。广播和组播选项不扩大可发送的地址范围。加入组播组仅限回环接口，IPv6 指定来源的组播成员操作返回 ENOTSUP。",
         "每个本地接收端最多保留 32 条未交付记录，超限淘汰最早的记录，内容计入现有字节配额。",
-        "Linux 的异步 bind 完成后才发布连接状态，已连接的收发仍检查授权对端。"
+        "Linux 的异步 bind 完成后才发布连接状态，已连接的收发仍检查授权对端。",
+        "Linux 在读取绑定选项后复核套接字的存活与绑定状态，终止时解除取消监听。"
       ],
       "source_refs": [
         "tools/node-compat/dgram.ts",
@@ -809,7 +812,9 @@
         "tools/node-compat/net-address.ts",
         "crates/cavetto-spidermonkey/src/node_host.rs",
         "crates/cavetto-spidermonkey/src/node_io.rs",
-        "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs"
+        "crates/cavetto-spidermonkey/src/node_io/datagram/multicast.rs",
+        "tools/node-compat/event-abort-listener.ts",
+        "tools/node-compat/abort.ts"
       ],
       "evidence": [
         "tools/node-compat/diagnostics-resource-interop.mts",
@@ -978,7 +983,8 @@
       "reference_export_count": 17,
       "platform_limits": [],
       "restrictions": [
-        "events 3.3.0 加事件迭代和取消，未覆盖全部 EventTarget 和错误捕获语义"
+        "events 3.3.0 加事件迭代和取消，未覆盖全部 EventTarget 和错误捕获语义",
+        "主域和普通 Worker 的 once、on 和 addAbortListener 复用受保护的取消监听，支持安装期间触发或失败时的清理。监听检查限已适配的 EventTarget 与 EventEmitter。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -990,7 +996,9 @@
         "tools/node-compat/abort.ts",
         "tools/node-compat/thread-services.ts",
         "tools/node-compat/listener-limit.ts",
-        "tools/node-compat/event-abort-listener.ts"
+        "tools/node-compat/event-abort-listener.ts",
+        "tools/node-compat/event-listeners.ts",
+        "tools/node-compat/event-iterator.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1042,12 +1050,14 @@
         "watchFile 定时检查授权路径，重复订阅共享 StatWatcher 及引用计数。文件 Blob 每次分块读取前后检查描述符和元数据。",
         "umask 在应用实例内设置，实际创建权限还会受宿主掩码限制。",
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
-        "文件队列同时提交 8 项，额外等待上限为 256 项和 8 MiB。同步重试会阻塞应用线程 100 ms。",
+        "文件队列同时提交 8 项，普通请求额外等待上限为 256 项和 8 MiB。另保留最多 128 个受管关闭等待位，与普通请求共用执行位。外部传入的数字 fd 和自定义流接口不享受内建流的关闭预留。同步重试会阻塞应用线程 100 ms。",
         "目录读取使用受限快照。标准流元数据描述应用内的虚拟管道。Linux 的 stat、lstat、fstat 和 FileHandle.stat 支持 bigint 选项，纳秒时间通过十进制字符串传给 BigIntStats。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
         "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
-        "Linux 的 glob 保留绝对和相对模式，分别处理 ** 的条目排除与子目录剪枝。cp 可在虚拟根内跟随文件或目录链接，按分支核对设备号、inode 和目标祖先，复制完成后可恢复目录时间。覆盖前先有界读取并复核目标身份，再解除旧目录项并独占创建。此替换不保证原子性。",
-        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。"
+        "Linux 的 glob 保留绝对及相对模式，区分 ** 的条目排除与子目录剪枝。cp 在虚拟根内跟随链接时按分支校验设备号、inode 与目标祖先。覆盖普通文件时先在同目录的私有暂存文件中准备数据、权限与可选时间，再复核身份并重命名。重命名不能防止外部写入者在最后一次核对后竞改目标。copyFile 沿用原路径。",
+        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
+        "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
+        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1075,7 +1085,11 @@
         "tools/node-compat/readfile-flags-interop.mts",
         "tools/node-compat/readv-interop.mts",
         "tools/node-compat/fs-stats.cjs",
-        "tools/node-compat/fs-write-args.cjs"
+        "tools/node-compat/fs-write-args.cjs",
+        "tools/node-compat/fs-read-args.cjs",
+        "tools/node-compat/fs-web-stream.ts",
+        "tools/node-compat/fs-dirents.cjs",
+        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1144,8 +1158,10 @@
         "链接限应用目录和 UTF-8 路径。虚拟绝对链接用相对路径保存，跨层移动后可能失效。Linux 所有权修改遵循系统权限，不对多硬链接普通文件修改所有权。",
         "目录来自打开时的受限快照。链接、监听和非 UTF-8 父目录的递归路径尚未完整支持任意字节。",
         "Linux 的 cp 可复制应用私有目录内的受限符号链接，仅允许复制到新路径。未接入强制写时复制。",
-        "Linux 的 glob 保留绝对和相对模式，分别处理 ** 的条目排除与子目录剪枝。cp 可在虚拟根内跟随文件或目录链接，按分支核对设备号、inode 和目标祖先，复制完成后可恢复目录时间。覆盖前先有界读取并复核目标身份，再解除旧目录项并独占创建。此替换不保证原子性。",
-        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。"
+        "Linux 的 glob 保留绝对及相对模式，区分 ** 的条目排除与子目录剪枝。cp 在虚拟根内跟随链接时按分支校验设备号、inode 与目标祖先。覆盖普通文件时先在同目录的私有暂存文件中准备数据、权限与可选时间，再复核身份并重命名。重命名不能防止外部写入者在最后一次核对后竞改目标。copyFile 沿用原路径。",
+        "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
+        "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
+        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1168,7 +1184,12 @@
         "tools/node-compat/readfile-flags-interop.mts",
         "tools/node-compat/readv-interop.mts",
         "tools/node-compat/fs-stats.cjs",
-        "tools/node-compat/fs-write-args.cjs"
+        "tools/node-compat/fs-write-args.cjs",
+        "tools/node-compat/fs-read-args.cjs",
+        "tools/node-compat/fs-web-stream.ts",
+        "tools/node-compat/fs-dirents.cjs",
+        "tools/node-compat/file-queue.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1229,7 +1250,8 @@
         "WebSocket 每条消息和待发字节各限 8 MiB，发送队列最多 4096 项。未协商压缩扩展，未对照 wss 和自定义 dispatcher。",
         "托管客户端须声明 network.http 并匹配宿主下发的范围，拒绝代理、自定义 lookup、createConnection 和 Unix socketPath。绑定审计存储不授予访问权",
         "WebSocket 升级响应允许首帧紧跟 101 响应头，首次写入合计不超过 16 KiB。拒绝和未答复的升级随 HTTP 请求终止。服务端没有通用 CONNECT 隧道。",
-        "应用交给 connection 的 Duplex 解析单个请求，正文上限 1 MiB。支持 checkContinue、checkExpectation、CONNECT 和通过 shouldUpgradeCallback 选择的 upgrade。协议切换交还同批首段数据，HTTP/1.1 仍按 requireHostHeader 检查 Host。原生监听器保留原有协议与授权范围。"
+        "应用交给 connection 的 Duplex 解析单个请求，正文上限 1 MiB。支持 checkContinue、checkExpectation、CONNECT 和通过 shouldUpgradeCallback 选择的 upgrade。协议切换交还同批首段数据，HTTP/1.1 仍按 requireHostHeader 检查 Host。原生监听器保留原有协议与授权范围。",
+        "客户端可先发送 Expect 头并在等待 100 Continue 时保留受限正文。应用提供的 Duplex 收到符合升级条件的 101 响应时，交还原流和首段剩余数据。该路径不适用于普通原生套接字、代理和托管请求。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_server.rs",
@@ -1670,7 +1692,8 @@
         "每库最多 64 个会话。过滤和冲突回调随同一次变更集应用执行，共用 200 毫秒时限。启用过滤时至多处理 4096 个表段，冲突回调至多 4096 次。变更集和镜像各限 8 MiB。",
         "授权回调和变更集回调中禁止重入。自定义 SQL 函数中仅允许同库的其他语句，最多嵌套 8 层。回调内的嵌套迭代使用有界结果，不可推进或关闭外层游标。导入的数据库保持非可信模式。文件数据库及其锁等待不受支持。",
         "应用变更集前须能读取主库的日志模式。禁用回滚日志或授权拒绝读取时在写入前失败。",
-        "普通 iterate 在第一次 next 打开语句，此后逐行推进。窗口函数按游标保留状态。每实例跨库合计最多 64 个活动游标，每个查询的行数、字节数和 200 毫秒处理时间跨步累计。提前返回、替换授权器或关闭数据库会释放相关游标。"
+        "普通 iterate 在第一次 next 打开语句，此后逐行推进。窗口函数按游标保留状态。每实例跨库合计最多 64 个活动游标，每个查询的行数、字节数和 200 毫秒处理时间跨步累计。提前返回、替换授权器或关闭数据库会释放相关游标。",
+        "Linux 的诊断订阅按 exec 中已完成的语句发布耗时，单位为纳秒。有活动游标的迭代延至读尽或提前返回时结算。行解码失败也会尝试释放游标。诊断回调受同库重入与深度限制。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
@@ -1714,7 +1737,8 @@
         "tools/node-compat/assert-location.mts",
         "tools/node-compat/mock-clock.ts",
         "tools/node-compat/mock-date.ts",
-        "tools/node-compat/mock-timers.ts"
+        "tools/node-compat/mock-timers.ts",
+        "tools/node-compat/test-output.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1747,7 +1771,8 @@
       ],
       "source_refs": [
         "tools/node-compat/test-reporters.ts",
-        "tools/node-compat/test-runner.ts"
+        "tools/node-compat/test-runner.ts",
+        "tools/node-compat/test-output.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1811,7 +1836,8 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
         "tools/node-compat/path-glob.ts",
-        "tools/node-compat/path-compat.ts"
+        "tools/node-compat/path-compat.ts",
+        "tools/node-compat/path-install.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1842,7 +1868,8 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
         "tools/node-compat/path-glob.ts",
-        "tools/node-compat/path-compat.ts"
+        "tools/node-compat/path-compat.ts",
+        "tools/node-compat/path-install.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1873,7 +1900,8 @@
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/package.json",
         "tools/node-compat/path-glob.ts",
-        "tools/node-compat/path-compat.ts"
+        "tools/node-compat/path-compat.ts",
+        "tools/node-compat/path-install.cjs"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2125,7 +2153,8 @@
       "reference_export_count": 8,
       "platform_limits": [],
       "restrictions": [
-        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
+        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。",
+        "支持多行命令内部移动、换行编辑的撤销与恢复，以及从当前光标重绘补全结果。普通 Worker 共用相同的应用流接口。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
@@ -2185,7 +2214,8 @@
       "reference_export_count": 3,
       "platform_limits": [],
       "restrictions": [
-        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。"
+        "多行重绘、撤销重做、复合表情宽度及多列补全仍未完全验证。应用提供的流不授予对宿主终端的访问权。",
+        "支持多行命令内部移动、换行编辑的撤销与恢复，以及从当前光标重绘补全结果。普通 Worker 共用相同的应用流接口。"
       ],
       "source_refs": [
         "tools/node-compat/readline.ts",
@@ -2241,7 +2271,8 @@
       ],
       "restrictions": [
         "两端都依赖应用自定义求值回调。非全局 context 是普通对象，不提供 vm.Context 隔离、内建求值或 Inspector。",
-        "仅 Linux 的 isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。"
+        "仅 Linux 的 isValidSyntax 使用 SpiderMonkey 解析。顶层 await 的语法适配不覆盖嵌套 return 等所有语境。",
+        "Linux 在应用文件区内支持 .load、.save 与历史文件。命令源码和编辑历史分开保存。历史写入使用同一文件句柄，合并等待的快照，结束前排空写入。"
       ],
       "source_refs": [
         "tools/node-compat/repl.ts",
@@ -2250,7 +2281,8 @@
         "crates/cavetto-spidermonkey/src/stencil.rs",
         "tools/node-compat/build.cjs",
         "tools/node-compat/bootstrap.cjs",
-        "tools/node-compat/readline-editor.ts"
+        "tools/node-compat/readline-editor.ts",
+        "tools/node-compat/repl-history-file.ts"
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
@@ -2273,7 +2305,8 @@
       "reference_export_count": 20,
       "platform_limits": [],
       "restrictions": [
-        "readable-stream 4.7.0 加 Web Streams 适配，未覆盖所有背压与错误语义"
+        "readable-stream 4.7.0 加 Web Streams 适配，未覆盖所有背压与错误语义",
+        "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -2284,7 +2317,10 @@
         "tools/node-compat/stream-dispose.ts",
         "tools/node-compat/stream-promises.cjs",
         "tools/node-compat/stream-from-web.ts",
-        "tools/node-compat/stream-install.cjs"
+        "tools/node-compat/stream-install.cjs",
+        "tools/node-compat/web-stream-control.ts",
+        "tools/node-compat/web-stream-constructors.ts",
+        "tools/node-compat/web-streams.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2345,14 +2381,17 @@
       "reference_export_count": 2,
       "platform_limits": [],
       "restrictions": [
-        "finished 可复用 fromWeb 或调用者已取得的公开读写锁的 closed，无需再加锁。缺少完成通知时返回 ENOTSUP。pipeline 会拒绝已锁定或重复的 Web 写入端，并预查已关闭的 Node 管道目标。未覆盖任意自定义流。"
+        "finished 可复用 fromWeb 或调用者已取得的公开读写锁的 closed，无需再加锁。缺少完成通知时返回 ENOTSUP。pipeline 会拒绝已锁定或重复的 Web 写入端，并预查已关闭的 Node 管道目标。未覆盖任意自定义流。",
+        "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
         "tools/node-compat/stream-promises.cjs",
         "tools/node-compat/stream-install.cjs",
         "tools/node-compat/stream-from-web.ts",
-        "tools/node-compat/web-streams.ts"
+        "tools/node-compat/web-streams.ts",
+        "tools/node-compat/web-stream-control.ts",
+        "tools/node-compat/web-stream-constructors.ts"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -2374,7 +2413,8 @@
       "restrictions": [
         "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
         "Linux 和 Web Preview 支持 gzip、deflate、deflate-raw 和 Brotli 增量处理，每条流累计输入、输出各限 8 MiB。Web 的前三种格式复用 pako，Brotli 走共享 Rust 实现并与 node:zlib 的 Brotli、Zstd 共用两个槽位。CompressionStream 没有新增 Zstd 格式。",
-        "ReadableStreamTee 可以为第二分支结构化克隆普通流的数据，字节流沿用默认分流。克隆失败会向分支报告错误并取消源流。"
+        "ReadableStreamTee 可以为第二分支结构化克隆普通流的数据，字节流沿用默认分流。克隆失败会向分支报告错误并取消源流。",
+        "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2393,7 +2433,9 @@
         "crates/cavetto-spidermonkey/src/spidermonkey/web_codec.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
         "tools/node-compat/web-readable.ts",
-        "tools/node-compat/web-stream-install.cjs"
+        "tools/node-compat/web-stream-install.cjs",
+        "tools/node-compat/web-stream-control.ts",
+        "tools/node-compat/web-stream-constructors.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2449,7 +2491,8 @@
       "platform_limits": [],
       "restrictions": [
         "util 的旧别名，未模拟 Node 弃用警告",
-        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。"
+        "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
+        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2460,7 +2503,9 @@
         "crates/cavetto-spidermonkey/src/spidermonkey/call_sites.rs",
         "tools/node-compat/handled-promise.ts",
         "tools/node-compat/process-trace-sigint.ts",
-        "crates/cavetto-spidermonkey/src/node_host/sigint.rs"
+        "crates/cavetto-spidermonkey/src/node_host/sigint.rs",
+        "tools/node-compat/parse-args.cjs",
+        "tools/node-compat/rate-limit.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -2822,7 +2867,8 @@
         "只在同一上下文转移 AbortSignal。对访问器动态返回的信号未验证遗漏转移列表时的错误。",
         "官方 callbackify 栈断言依赖 V8，deprecate 文件还使用私有 internal/util.pendingDeprecate。",
         "Linux 仅独占进程可开启 SIGINT 追踪。普通宿主拒绝接管信号，Worker 返回 ERR_WORKER_UNSUPPORTED_OPERATION。",
-        "Linux 与启用 Node 的 Web Preview 支持显式转移标记过的 AbortSignal。限同一实例内的结构化克隆。"
+        "Linux 与启用 Node 的 Web Preview 支持显式转移标记过的 AbortSignal。限同一实例内的结构化克隆。",
+        "parseArgs 支持 allowNegative、布尔项取反和 token 顺序。去抖与节流调用在取消或首次调度被拒时结算等待项。"
       ],
       "source_refs": [
         "tools/node-compat/builtin-registry.json",
@@ -2849,7 +2895,8 @@
         "tools/node-compat/clone-policy.ts",
         "tools/node-compat/bootstrap.cjs",
         "tools/node-compat/clone-projection.ts",
-        "crates/cavetto-spidermonkey/src/spidermonkey.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey.rs",
+        "tools/node-compat/parse-args.cjs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -3037,7 +3084,9 @@
         "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。",
         "Linux 普通 Worker 在 parentPort 暂无消息监听时另存至多 16 条消息，按接收顺序交付。超限报告 messageerror，丢弃的移交票据交回宿主。内部加载器不启用此队列。",
         "Linux 和 Web 的本地端口共用一张事件监听表，提供 Node 监听方法和 EventTarget 接口。应用内结构化克隆支持移交本地端点及其未读消息。",
-        "Linux 可通过已连接端口向同一直属链路投递新的本地端口。同步收取维持队首顺序。仅传值的场合回收未嵌入数据的端口，DOM 消息回调保留 event.ports。释放通知因队列已满而未送达时，按链路合并并有限重试。"
+        "Linux 可通过已连接端口向同一直属链路投递新的本地端口。同步收取维持队首顺序。仅传值的场合回收未嵌入数据的端口，DOM 消息回调保留 event.ports。释放通知因队列已满而未送达时，按链路合并并有限重试。",
+        "Linux 普通 Worker 复用 readline、事件等待与迭代、监听查询及上限设置。可对已移交的 FileHandle 逐行读取、使用 Web 字节流和有界写流，无法凭此按路径打开其他文件。加载器保持独立能力集。",
+        "回复队列按链路保序。重试计时器满额时借用后续普通调度轮处理已接收的帧，静默链路可能延迟。释放票据受原发送上限约束。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
@@ -3089,7 +3138,11 @@
         "tools/node-compat/thread-replies.ts",
         "tools/node-compat/message-port.ts",
         "crates/cavetto-spidermonkey/src/node_threads/mailbox.rs",
-        "tools/node-compat/build.cjs"
+        "tools/node-compat/build.cjs",
+        "tools/node-compat/fs-web-stream.ts",
+        "tools/node-compat/fs-write-args.cjs",
+        "tools/node-compat/event-listeners.ts",
+        "tools/node-compat/event-iterator.ts"
       ],
       "evidence": [
         "tools/node-compat/worker-file-fixture.cjs",
