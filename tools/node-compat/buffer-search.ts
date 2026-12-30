@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
+import {isByteArray, rawBytes} from "./buffer-read.ts";
 
 function invalidValue(value: unknown): never {
   throw Object.assign(new TypeError('The "value" argument must be one of type number or string or an instance of Buffer or Uint8Array. Received ' + received(value)), {code:"ERR_INVALID_ARG_TYPE"});
@@ -68,8 +69,8 @@ export function installBufferSearch(Buffer: typeof import("node:buffer").Buffer)
         throw Object.assign(new TypeError("Unknown encoding: " + String(enc)), {code:"ERR_UNKNOWN_ENCODING"});
       }
       needle = from(value, encodingArg);
-    } else if (value instanceof Uint8Array) {
-      needle = viewBytes(value);
+    } else if (isByteArray(value)) {
+      needle = rawBytes(value);
     } else {
       invalidValue(value);
     }
