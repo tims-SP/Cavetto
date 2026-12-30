@@ -6,6 +6,7 @@ mod access;
 mod artifact;
 #[cfg(not(target_os = "wasi"))]
 mod mounted;
+pub mod registry;
 #[cfg(not(target_os = "wasi"))]
 pub use access::AppAccessReview;
 #[cfg(not(target_os = "wasi"))]

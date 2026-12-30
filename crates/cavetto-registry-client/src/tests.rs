@@ -52,10 +52,17 @@ fn catalog_metadata_is_checked_as_a_whole_before_selecting_a_release() {
     let parse = |entries: Vec<serde_json::Value>| {
         catalog(&serde_json::to_vec(&json!({"applications":entries})).unwrap())
     };
-    assert_eq!(parse(vec![valid.clone()]).unwrap().len(), 1);
+    let rows = parse(vec![valid.clone()]).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(serde_json::to_value(&rows[0]).unwrap(), valid);
+    assert_eq!(
+        rows[0].release().unwrap().route(),
+        "/v1/apps/org.example.journal/1"
+    );
     assert!(parse(vec![valid.clone(), valid.clone()]).is_err());
     for (key, value) in [
         ("version", json!(0)),
+        ("version", json!(9_007_199_254_740_992_u64)),
         ("name", json!("hidden\u{202e}")),
         ("capabilities", json!(["storage.app", "storage.app"])),
         ("url", json!("http://example.org")),

@@ -10,8 +10,9 @@ mod transport;
 use anyhow::{ensure, Result};
 use cavetto_core::app;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
+pub use cavetto_core::app::registry::{CATALOG_LIMIT, MAX_RELEASES};
 pub use credential::{token, DESKTOP_PREFIX};
 #[cfg(feature = "publisher")]
 pub use transport::PublishRejection;
@@ -19,8 +20,6 @@ pub use transport::{Client, Interrupted};
 
 /// The same protocol limits and routes are used by the service and client.
 pub const CATALOG: &str = "/v1/apps";
-pub const CATALOG_LIMIT: usize = 512 * 1024;
-pub const MAX_RELEASES: usize = 256;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub const BINARY: &str = "application/octet-stream";
 pub const JSON: &str = "application/json";
@@ -110,34 +109,20 @@ impl Entry {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Catalog {
-    applications: Vec<Entry>,
-}
-
 fn catalog(response: &[u8]) -> Result<Vec<Entry>> {
-    let catalog: Catalog = serde_json::from_slice(response)
-        .map_err(|_| anyhow::anyhow!("Malformed registry catalog."))?;
-    ensure!(
-        catalog.applications.len() <= MAX_RELEASES,
-        "The registry catalog is too large."
-    );
-    let mut seen = BTreeSet::new();
-    for entry in &catalog.applications {
-        let release = entry.release()?;
-        app::validate_declarations(&entry.name, &entry.capabilities)?;
-        let digest = |s: &str| {
-            s.len() == 64
-                && s.bytes()
-                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
-        };
-        ensure!(
-            seen.insert(release) && digest(&entry.publisher) && digest(&entry.digest),
-            "Invalid registry catalog entry."
-        );
-    }
-    Ok(catalog.applications)
+    // Keep the native public fields and Release API while sharing the wire parser.
+    Ok(app::registry::parse(response)?
+        .applications
+        .into_iter()
+        .map(|row| Entry {
+            id: row.id,
+            version: row.version,
+            name: row.name,
+            publisher: row.publisher,
+            capabilities: row.capabilities,
+            digest: row.digest,
+        })
+        .collect())
 }
 
 /// Downloaded bytes tied to the original request. Verify away from the UI thread.
