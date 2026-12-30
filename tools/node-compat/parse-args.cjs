@@ -85,8 +85,10 @@ function parseArgs(config = {}) {
       value = false;
     }
     const option = get(options, name);
-    if (option != null && get(option, "multiple")) (values[name] ??= []).push(value);
-    else values[name] = value;
+    if (option != null && get(option, "multiple")) {
+      if (values[name]) Array.prototype.push.call(values[name], value);
+      else values[name] = [value];
+    } else values[name] = value;
   }
   for (const [name, entry] of entries) {
     if (name === "__proto__" || own(values, name)) continue;
