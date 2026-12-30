@@ -1,14 +1,10 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {abortError, toReadable, invalidStreamArgument} from "./web-readable.ts";
+import {abortError, destroyer, toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
 import {fromDuplex, fromReadable, fromWritable} from "./stream-from-web.ts";
-
-function asError(reason: unknown) {
-  return reason instanceof Error ? reason : new Error(String(reason));
-}
 
 type PendingWrite = {resolve(): void; reject(error: unknown): void};
 // Legacy streams may emit another error after finished() has settled.
@@ -80,7 +76,7 @@ function toWritable(stream: Writable) {
       });
     },
     abort(reason) {
-      stream.destroy(asError(reason));
+      destroyer(stream, reason);
     },
   }, strategy);
 }

@@ -1,9 +1,15 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, type ReadableByteStreamController, type ReadableStreamDefaultController} from "web-streams-polyfill";
-import {Readable} from "node:stream";
+import {Readable, type Writable} from "node:stream";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
+
+// Reuse the same cancellation path as pipeline(). It preserves a caller's
+// reason and supplies AbortError only for an unfinished stream without one.
+export const {destroyer}: {
+  destroyer(stream: Readable | Writable, reason: unknown): void;
+} = require("readable-stream/lib/internal/streams/destroy.js");
 
 // Node keeps one passive listener after readable completion. destroy() can set
 // destroyed before it dispatches an error, including while the reader cancels.
@@ -118,7 +124,7 @@ export function toReadable(
     canceled = true;
     detach();
     stream.pause();
-    if (!stream.destroyed) stream.destroy((reason ?? abortError()) as Error);
+    destroyer(stream, reason);
   };
 
   const highWaterMark = stream.readableHighWaterMark;
