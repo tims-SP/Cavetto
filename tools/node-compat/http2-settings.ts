@@ -34,6 +34,14 @@ function check(name: Field, value: unknown) {
   if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) throw invalid(name,value);
   return value;
 }
+function customEntries(settings: Settings) {
+  const entries = Object.entries(settings.customSettings ?? {});
+  if (entries.length > 10) {
+    throw Object.assign(new Error("Number of custom settings exceeds MAX_ADDITIONAL_SETTINGS"),
+      {code:"ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS"});
+  }
+  return entries;
+}
 export function getPackedSettings(settings: Settings = {}) {
   if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
     throw Object.assign(new TypeError('The "settings" argument must be of type object. Received '+received(settings)),
@@ -47,11 +55,7 @@ export function getPackedSettings(settings: Settings = {}) {
       pairs.push([id,check("maxHeaderSize",settings.maxHeaderSize)]);
     } else if (value !== undefined) pairs.push([id,Number(value)]);
   }
-  const custom = Object.entries(settings.customSettings ?? {});
-  if (custom.length > 10) {
-    throw Object.assign(new RangeError("Too many custom settings"),{code:"ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS"});
-  }
-  for (const [key,value] of custom) {
+  for (const [key,value] of customEntries(settings)) {
     const id=Number(key);
     if (!Number.isInteger(id) || id<1 || id>65535 || !Number.isInteger(value) || value<0 || value>0xffffffff) {
       throw invalid(key,value);
@@ -65,7 +69,7 @@ export function getPackedSettings(settings: Settings = {}) {
   }
   return buffer;
 }
-export function getUnpackedSettings(input: ArrayBufferView, options: {validate?: boolean} | null = {}) {
+export function getUnpackedSettings(input: ArrayBufferView, options: {validate?: boolean} | null = null) {
   if (!ArrayBuffer.isView(input) || input instanceof DataView) {
     throw Object.assign(new TypeError('The "buf" argument must be an instance of Buffer or TypedArray. Received '+received(input)),
       {code:"ERR_INVALID_ARG_TYPE"});
@@ -90,11 +94,7 @@ export function getUnpackedSettings(input: ArrayBufferView, options: {validate?:
     }
   }
   if (options?.validate) {
-    const custom = Object.entries(result.customSettings ?? {});
-    if (custom.length > 10) {
-      throw Object.assign(new RangeError("Too many custom settings"),{code:"ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS"});
-    }
-    for (const [key,value] of custom) {
+    for (const [key,value] of customEntries(result)) {
       const id=Number(key);
       if (!Number.isInteger(id) || id<0 || id>0xffff) throw invalid("customSettings:id",id);
       if (!Number.isInteger(value) || value<0 || value>0xffffffff) throw invalid("customSettings:value",value);
