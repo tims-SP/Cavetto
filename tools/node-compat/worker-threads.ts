@@ -69,12 +69,9 @@ function codedError<T extends Error>(error: T, code: string): T {
   return error;
 }
 
-// Worker IDs are scoped to this parent and shared with its child ports and message hub.
-let nextThreadId = 1;
-
 /** Executes only entries packaged by the host build. Never accepts source text. */
 export class Worker extends EventEmitter {
-  #id = nextThreadId++;
+  #id: number = rpc("worker_next_id");
   #stopping = false;
   readonly #loader:boolean;
   readonly #ports = new PortLinks(1,

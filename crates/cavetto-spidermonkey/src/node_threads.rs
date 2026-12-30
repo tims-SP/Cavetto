@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, TryRecvError},
         Arc, Mutex,
     },
@@ -29,7 +29,45 @@ pub(crate) enum Inbox {
     Service(String),
 }
 
+// Every descendant of one application generation uses the same immutable
+// bundle table, monotonically allocated thread IDs and four Worker slots.
+struct Family {
+    entries: BTreeMap<String, String>,
+    last_id: AtomicU64,
+    active: AtomicUsize,
+}
+
+struct WorkerSlot(Arc<Family>);
+
+impl Family {
+    fn next_id(&self) -> Result<u64> {
+        self.last_id
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id < 9_007_199_254_740_991).then_some(id + 1)
+            })
+            .map(|id| id + 1)
+            .map_err(|_| anyhow!("EAGAIN: worker id limit"))
+    }
+
+    fn reserve(self: &Arc<Self>) -> Result<WorkerSlot> {
+        self.active
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 4).then_some(count + 1)
+            })
+            .map_err(|_| anyhow!("EAGAIN: worker limit"))?;
+        Ok(WorkerSlot(self.clone()))
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct Child {
+    // Released after the owner has joined, also on failed startup.
+    _slot: WorkerSlot,
     loader: bool,
     deferred: VecDeque<Outgoing>,
     reference: TaskReference,
@@ -133,7 +171,7 @@ pub(super) struct Threads {
     pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
     metrics: Arc<Metrics>,
     engine: JSEngineHandle,
-    entries: BTreeMap<String, String>,
+    family: Arc<Family>,
     children: BTreeMap<u64, Child>,
     // At most 4 workers × 16 events. Packets outlive an exit collected
     // in the same poll, but never the owning application generation.
@@ -165,7 +203,11 @@ impl Threads {
         };
         Ok(Self {
             engine,
-            entries,
+            family: Arc::new(Family {
+                entries,
+                last_id: AtomicU64::new(0),
+                active: AtomicUsize::new(0),
+            }),
             #[cfg(target_os = "linux")]
             entry: None,
             metrics,
@@ -193,6 +235,7 @@ impl Threads {
                 .context("EINVAL: worker message")
         };
         match op {
+            "worker_next_id" => return Ok(json!(self.family.next_id()?)),
             "worker_env" => {
                 if args[0] == "init" {
                     if self.environment.is_some() {
@@ -211,12 +254,14 @@ impl Threads {
             "worker_start" => {
                 let path = args[1].as_str().context("EINVAL: worker path")?;
                 let source = self
+                    .family
                     .entries
                     .get(path)
                     .context("ERR_WORKER_PATH: entry not bundled")?;
-                if self.children.len() >= 4 || self.children.contains_key(&id) {
+                if self.children.contains_key(&id) {
                     bail!("EAGAIN: worker limit");
                 }
+                let slot = self.family.reserve()?;
                 let data = payload(2)?;
                 let stack_size = worker_stack_size(&data)?;
                 let source = source.clone();
@@ -268,6 +313,7 @@ impl Threads {
                 self.children.insert(
                     id,
                     Child {
+                        _slot: slot,
                         loader,
                         deferred: VecDeque::new(),
                         reference: TaskReference::new(&self.metrics),
