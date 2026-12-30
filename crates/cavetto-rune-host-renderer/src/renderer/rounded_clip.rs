@@ -49,10 +49,16 @@ pub(crate) fn clip_placement(
     scene: &Scene,
     node: &SceneNode,
     kind: NodeCategory,
-    layout: &LayoutProps,
+    layout: &mut LayoutProps,
     overlay: Option<&OverlaySpec>,
 ) -> Option<ClipPlacement> {
     if node.is_text_field() {
+        // Rune's single_line sets flex-shrink to one before place() applies
+        // explicit overrides. Carry the same default to the in-flow frame.
+        // Even a pixel-sized field can then be allocated less than requested.
+        if kind == NodeCategory::Input && layout.position != Some(PositionProp::Absolute) {
+            layout.flex_shrink.get_or_insert(1.);
+        }
         if editor_size(layout).is_some() {
             return Some(ClipPlacement::Editor);
         }
@@ -229,6 +235,7 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
     }
     let mut axes = [true; 2];
     let mut main = None;
+    let mut in_column = false;
     for (parent, kind) in ancestors.into_iter().rev() {
         // Rune records keyed layout reads while building rows and portals.
         // Only descendants can establish known axes again at either boundary.
@@ -237,6 +244,7 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
                 return None;
             }
             axes = [false; 2];
+            in_column = true;
             main = Some(1); // Rows::child wraps each item in its own column.
             continue;
         }
@@ -254,8 +262,10 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
         if kind == NodeCategory::Scroll || outer.overflow == Some(OverflowProp::Scroll) {
             axes[1] = false;
         }
-        let row = super::row_layout(kind, &outer);
-        main = (outer.flex_wrap != Some(true)).then_some(if row { 0 } else { 1 });
+        // Wrapping makes the flex allocation content-dependent, but does
+        // not remove the main-axis automatic minimum of each line.
+        in_column = !super::row_layout(kind, &outer);
+        main = (outer.flex_wrap != Some(true)).then_some(usize::from(in_column));
     }
     // Rune grow() sets a zero basis for both flex and flexGrow. Only
     // Cavetto's flex shorthand also supplies an explicit zero minimum.
@@ -263,7 +273,7 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
     // on shaped text. An omitted height has our own default minimum.
     let auto_min = layout.min_height == Some(LengthValue::Auto)
         || (layout.min_height.is_none() && layout.flex.is_none());
-    if main == Some(1)
+    if in_column
         && node.name == "input"
         && node.attrs.contains_key("height")
         && layout.position != Some(PositionProp::Absolute)
@@ -475,7 +485,7 @@ fn clip_masks(
         }
         let (mut layout, mut visual, overlay, _) =
             view.scene.parse_node_layout(node, &mut Vec::new());
-        let placement = clip_placement(&view.scene, node, kind, &layout, overlay.as_ref());
+        let placement = clip_placement(&view.scene, node, kind, &mut layout, overlay.as_ref());
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
         // A stationary held press can survive an ancestor shrinking.

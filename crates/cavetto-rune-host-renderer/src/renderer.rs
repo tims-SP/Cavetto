@@ -213,7 +213,7 @@ fn element(
         // The read-only snapshot participates directly in the sizing pass.
         None
     } else {
-        clip_placement(&view.scene, node, category, &layout, overlay.as_ref())
+        clip_placement(&view.scene, node, category, &mut layout, overlay.as_ref())
     };
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
@@ -404,13 +404,11 @@ fn element(
     let frame = if needs_frame && !resting_menu {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
-        let frame = col().items_stretch().min_w(0.);
-        let mut frame = if needs_measure && category == NodeCategory::Input {
-            // Match Rune's single_line shrink factor and automatic height floor.
-            frame.shrink()
-        } else {
-            frame.min_h(0.)
-        };
+        let mut frame = col().items_stretch().min_w(0.);
+        if !needs_measure || category != NodeCategory::Input {
+            // A measured single line retains its automatic height floor.
+            frame = frame.min_h(0.);
+        }
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
         } else if !viewport && !intrinsic_panel {

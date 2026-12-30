@@ -77,7 +77,7 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 - [面板外框](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::PanelClip)接受根图层的尺寸、定位和可用空间约束。任一轴依赖内容时，仅在遮罩生效期间使用[透明测量子树](../../crates/cavetto-rune-host-renderer/src/renderer.rs::measure_panel)，沿用原有排版、换行和间距。测量不挂接编辑、事件、媒体、虚拟行或嵌套弹层。抽屉拖动时，裁剪窗口与面板一同移动。
 - 锚定菜单的外框和真实菜单按同一触发器定位。菜单保留滚动、焦点、键盘导航及无障碍触发器关系。指定的锚点无法解析，或菜单另设 `transform2d` 或 `Transform2D` 轨道时，不接受菜单本身的 `ClipRect`。Rune 会分别按窗口坐标重新定位两层，不能保证独立变换后的边界一致。
 
-[`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持固定尺寸、按父级分配和由内容撑开的布局。固定像素尺寸可直接使用。Rune 通过 `memo::layout_size` 读取带键外框的尺寸，在同一次提交内重测相对尺寸。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](motion.md)的只读绘制代理不复制编辑器。原场景的编辑器独占输入和焦点，仍可独立裁剪。
+[`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持固定尺寸、按父级分配和由内容撑开的布局。不参与伸缩的固定像素尺寸可直接使用。普通流中的单行输入框沿用 Rune 的 `single_line` 默认收缩系数 1，即使指定像素宽高，兄弟元素也可能挤压它。此时与相对尺寸一样，通过 `memo::layout_size` 读取带键外框实际分配的宽高。绝对定位不参与主轴伸缩，显式 `flexShrink={0}` 仍禁止收缩。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](motion.md)的只读绘制代理不复制编辑器。原场景的编辑器独占输入和焦点，仍可独立裁剪。
 
 - 同一轴的[最小和最大尺寸](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::fixed_limit)若是相等、有限且非负的像素值，例如 `minWidth` 和 `maxWidth` 均为 160 或 `minHeight` 和 `maxHeight` 均为 48，则这一轴即使省略尺寸、指定 `auto`、`full` 或百分比，也可由上下限确定。内边距总和仍是尺寸下限。另一轴须单独确定。若非像素尺寸还受 `aspectRatio` 影响，则读取实际布局。
 - 未被等值像素上下限固定的 `full` 和百分比尺寸，以及相对的最小或最大尺寸，可在父级有对应基准时直接取分配结果。滚动内容不提供纵向基准。任一轴缺少基准或依赖内容时，使用下述固有尺寸测量。

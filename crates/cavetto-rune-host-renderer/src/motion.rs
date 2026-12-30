@@ -91,8 +91,8 @@ impl ClipTargets {
             return false;
         }
         let kind = NodeCategory::from_node(&node.kind, &node.name);
-        let (layout, _, overlay, _) = scene.parse_node_layout(node, &mut Vec::new());
-        super::renderer::clip_placement(scene, node, kind, &layout, overlay.as_ref()).is_some()
+        let (mut layout, _, overlay, _) = scene.parse_node_layout(node, &mut Vec::new());
+        super::renderer::clip_placement(scene, node, kind, &mut layout, overlay.as_ref()).is_some()
     }
 }
 
