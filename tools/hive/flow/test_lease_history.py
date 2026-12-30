@@ -341,3 +341,71 @@ class LeaseHistoryTest(unittest.TestCase):
         legacy=public(data)
         self.assertIsNone(legacy.get('lease_peak'))
         self.assertIsNone(legacy['groups'][0].get('lease_peak'))
+
+    def test_call_windows_share_half_open_events_and_accumulate_separate_peaks(self):
+        self.flow('queued')
+        model=provider.MODEL
+        rows=[dict(begin=a,end=b,model=m,slot=i,outcome=outcome)
+              for i,(a,b,m,outcome) in enumerate([
+                  (9,10,model,'error'),(0,1,'elsewhere','json'),
+                  (2,6,model,'json'),(3,4,model,'error'),
+                  (4,5,model,'json'),(8,11,model,'json'),
+                  (12,14,'elsewhere','json'),(3,4,'elsewhere','json'),
+                  (15,15.1,model,'error')])]
+        (self.root/'usage.jsonl').write_text('\n'.join(map(json.dumps,rows)))
+        data=dict(self.report(),catalog=[])
+        view=public(data)
+        for raw,projected,calls,peak,window,busy,mean,at_peak in (
+                (data,view,8,3,14,10,1,1),
+                (data['provider'],view['provider'],5,2,9,7,10/9,3)):
+            stats=raw['timing']
+            self.assertEqual((stats['calls'],stats['peak'],stats['slots']),(calls,peak,calls))
+            self.assertEqual(stats['outcomes']['error'],2)
+            self.assertEqual(stats['window_seconds'],window)
+            self.assertEqual(stats['busy_seconds'],busy)
+            self.assertAlmostEqual(stats['mean_active'],mean)
+            self.assertEqual(stats['peak_seconds'],at_peak)
+            self.assertEqual(projected['timing'],{key:stats[key] for key in (
+                'calls','peak','slots','p50','p95','window_seconds','busy_seconds',
+                'mean_active','peak_seconds')})
+        self.assertEqual((data['timing']['p50'],data['timing']['p95'],data['timing']['longest']),(1,4,4))
+        self.assertEqual(data['provider']['timing']['p50'],1)
+
+    def test_empty_call_windows_and_legacy_projection_do_not_imply_zero(self):
+        self.flow('queued')
+        data=dict(self.report(),catalog=[])
+        fields=('window_seconds','busy_seconds','mean_active','peak_seconds')
+        view=public(data)
+        for raw,projected in ((data,view),(data['provider'],view['provider'])):
+            stats=raw['timing']
+            self.assertEqual((stats['calls'],stats['peak']),(0,0))
+            for key in fields:
+                self.assertIsNone(stats[key])
+                self.assertIsNone(projected['timing'][key])
+                del stats[key]
+            stats.update(calls=1,peak=1,private='PRIVATE_REPLY')
+        legacy=public(data)
+        for source in (legacy,legacy['provider']):
+            self.assertEqual(source['timing']['peak'],1)
+            self.assertTrue(set(fields).isdisjoint(source['timing']))
+            self.assertNotIn('private',source['timing'])
+        self.assertNotIn('PRIVATE_REPLY',page(data))
+
+    def test_short_token_usage_and_observation_keep_their_original_scope(self):
+        counts=dict(input_tokens=3,output_tokens=2)
+        calls=[(1,1.1,0,'json','m',counts),(2,2.2,1,'error','m',{}),
+               (3,5,2,'json','m',None),(6,7,3,'json','other',counts)]
+        observed=[]
+        stats=ledger.call_stats(iter(calls),'m',codex_only=True,observe=observed.append)
+        self.assertEqual(observed,[(2,2.2-2)])
+        self.assertEqual((stats['calls'],stats['peak'],stats['outcomes']),(1,1,{'error':1}))
+        self.assertEqual(stats['codex_tokens'],dict(measured=1,missing=1,
+            totals=dict(input_tokens=3,output_tokens=2,total_tokens=5)))
+        for key in ('window_seconds','busy_seconds','peak_seconds'):
+            self.assertAlmostEqual(stats[key],.2)
+        self.assertEqual(stats['mean_active'],1)
+        short=ledger.call_stats(calls[:1])
+        self.assertEqual(short['codex_tokens']['measured'],1)
+        self.assertEqual(short['calls'],0)
+        for key in ('window_seconds','busy_seconds','mean_active','peak_seconds'):
+            self.assertIsNone(short[key])
