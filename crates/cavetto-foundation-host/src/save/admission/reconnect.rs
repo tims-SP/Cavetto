@@ -5,6 +5,7 @@ use super::{authority, Positions, Runtime, Subject, TaskId, Workspace, BOARD, DE
 use crate::save::{read_record, reconcile, Receipt, Status};
 use cavetto_core::tasks::admission::ReconnectChecks;
 
+#[derive(Eq, PartialEq)]
 pub(crate) struct Reconnection {
     previous: [String; 2],
     task: TaskId,
@@ -41,24 +42,45 @@ impl Workspace {
             task: Positions::load(&self.core).ok_or(DENIED)?.task,
             epoch: authority(&mut self.core, caller, provider)(caller, provider).ok_or(DENIED)?,
         };
+        if self
+            .recovered_task
+            .as_ref()
+            .is_some_and(|id| id != &proof.task)
+            || self
+                .reconnected_save
+                .as_ref()
+                .is_some_and(|old| old != &proof)
+        {
+            return Err(DENIED.into());
+        }
         let receipt = proof.receipt(self).ok_or(DENIED)?;
+        self.recovered_task = Some(proof.task.clone());
         self.reconnected_save = Some(proof);
         self.receipt = Some(receipt);
         self.status = "Saved. Open Files for the receipt.".into();
-        self.publish(runtime)
+        if let Err(error) = self.publish(runtime) {
+            self.receipt = Some(Receipt::Unknown);
+            self.status = "Save result unknown. Check Files.".into();
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn recheck_registered_save(&mut self) {
+        if self.saving() || !matches!(self.receipt, Some(Receipt::Saved { .. })) {
+            return;
+        }
         let Some(proof) = self.reconnected_save.take() else {
             return;
         };
         if let Some(receipt) = proof.receipt(self) {
             self.receipt = Some(receipt);
-            self.reconnected_save = Some(proof);
         } else {
             self.receipt = Some(Receipt::Unknown);
             self.status = "Save result unknown. Check Files.".into();
         }
+        // Keep the original evidence for an explicit, fully checked reconnect.
+        self.reconnected_save = Some(proof);
     }
 }
 

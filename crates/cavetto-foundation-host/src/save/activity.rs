@@ -122,7 +122,7 @@ impl Workspace {
             _ => false,
         };
         if !valid {
-            self.recovered_task = None;
+            // Losing confirmation does not transfer ownership to another row.
             self.receipt = Some(Receipt::Unknown);
             self.status = "Save result unknown. Check Files.".into();
         }
@@ -131,6 +131,8 @@ impl Workspace {
     // Only a current selection of the original task can initiate recovery.
     fn reconcile_followed_save(&mut self, row: &Snapshot, index: &Path) {
         if self.saving()
+            || self.reconnected_save.is_some()
+            || self.recovered_task.as_ref().is_some_and(|id| id != &row.id)
             || !matches!(self.receipt, Some(Receipt::Unknown))
             || !matches!(row.status, Status::Failed(SaveError::UnknownOutcome))
         {
@@ -142,11 +144,9 @@ impl Workspace {
         };
         if let Some(receipt) = self.verified_recovery(record, Some(&row.id)) {
             self.receipt = Some(receipt);
-            if cfg!(target_os = "linux") {
-                self.recovered_task = Some(row.id.clone());
-                if self.status == "Save result unknown. Check Files." {
-                    self.status = "Recovered file. Check Files.".into();
-                }
+            self.recovered_task = Some(row.id.clone());
+            if cfg!(target_os = "linux") && self.status == "Save result unknown. Check Files." {
+                self.status = "Recovered file. Check Files.".into();
             }
         }
     }

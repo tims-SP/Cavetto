@@ -378,6 +378,13 @@ fn signed_save_uses_one_registered_id_and_two_private_cursors() -> Result<(), St
     assert_eq!(fs::read(&saved).unwrap(), changed);
     assert_eq!(fs::read(&journal).unwrap(), record_before);
     fs::write(&saved, content).unwrap();
+    assert_eq!(app.recovered_task.as_ref(), Some(&id));
+    assert!(app.reconnected_save.is_some());
+    app.recheck_registered_save();
+    assert!(matches!(app.receipt, Some(Receipt::Unknown)));
+    assert!(app.recover_registered_save(&mut runtime, |_, _| {
+        Some([old[1].clone(), old[0].clone()])
+    }).is_err());
     app.recover_registered_save(&mut runtime, previous)?;
     press(&mut app, &mut runtime, "nav-apps")?;
     let request = access(&mut app, &mut runtime, "save", "revoke")?;

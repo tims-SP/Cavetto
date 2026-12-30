@@ -963,8 +963,9 @@ impl Workspace {
 
     fn cancel_transfer(&mut self, changed: Option<Link>) {
         if changed.is_none() || changed == Some(Link::Save) {
-            let recovered = self.recovered_task.take().is_some();
-            if self.reconnected_save.take().is_some() || recovered {
+            // Invalidating a receipt cannot authorize a different task or
+            // predecessor pair. A new picker clears these constraints.
+            if self.reconnected_save.is_some() || self.recovered_task.is_some() {
                 self.receipt = Some(super::Receipt::Unknown);
                 self.snapshot = None;
             }

@@ -1086,6 +1086,7 @@ fn activity_recovers_only_the_followed_publication_with_live_authority() -> Resu
     app.restore_activity_row();
     assert!(matches!(app.receipt, Some(Receipt::Unknown)));
     assert_eq!(fs::read(&file).unwrap(), changed_article());
+    assert_eq!(app.recovered_task.as_ref(), Some(&task));
     fs::write(&file, ARTICLE).unwrap();
     #[cfg(unix)]
     {

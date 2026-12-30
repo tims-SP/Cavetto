@@ -146,7 +146,10 @@ impl Workspace {
 
     pub(crate) fn mark_save_unknown(&mut self) {
         let _ = self.stop_active_save();
-        self.active_task = None;
+        if let Some((task, _)) = self.active_task.take() {
+            self.reconnected_save = None;
+            self.recovered_task = Some(task);
+        }
         self.active_admission = None;
         self.active_source = None;
         self.snapshot = None;

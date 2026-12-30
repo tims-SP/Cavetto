@@ -831,7 +831,8 @@ pub struct Workspace {
     active_admission: Option<save::admission::Positions>,
     registration_observer: Option<save::admission::RegistrationObserver>,
     reconnected_save: Option<save::admission::Reconnection>,
-    // A verified copy stays bound to its task even when Activity selects another row.
+    // Only the original task may regain a lost confirmation. This ID is
+    // a constraint on recovery, never evidence of authority or success.
     recovered_task: Option<TaskId>,
     active_source: Option<provider_access::Link>,
     snapshot: Option<Value>,
@@ -1135,6 +1136,7 @@ impl Workspace {
         self.snapshot = None;
         self.last_task_rev = 0;
         self.receipt = state.receipt;
+        self.reconnected_save = None;
         self.recovered_task = None;
         self.status = state.status;
         self.home = state.home;
@@ -3153,6 +3155,9 @@ impl Workspace {
         self.last_task_rev = snap.revision;
         self.snapshot = Some(task_to_json(&snap));
         let receipt = receipt_from_status(&rel_file, &snap.status);
+        if matches!(receipt, Receipt::Unknown) {
+            self.recovered_task = Some(task_id);
+        }
         self.status = match &receipt {
             Receipt::Saved { .. } => "Saved. Open Files for the receipt.".into(),
             Receipt::Conflict { .. } => "Already exists. Existing file unchanged.".into(),
