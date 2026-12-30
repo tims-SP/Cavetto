@@ -7,7 +7,7 @@ import {AsyncLocalStorage} from "./async-hooks.cjs";
 declare const __CAVETTO_WEB__: boolean;
 
 type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
-type Hook = (context: TestContext) => unknown;
+type Hook = Callback;
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
 type Description = {name: string; options: Options; callback: Callback | undefined};
@@ -178,7 +178,20 @@ async function invoke(body: Callback, context: TestContext, options: Options) {
 }
 
 async function runHooks(hooks: Hook[], context: TestContext) {
-  for (const hook of hooks) await hook(context);
+  for (const hook of hooks) {
+    if (hook.length === 2) {
+      const {promise, resolve, reject} = Promise.withResolvers<void>();
+      void promise.catch(() => {});
+      const result = hook(context, error => error ? reject(error) : resolve());
+      if (result instanceof Promise) {
+        void result.catch(() => {});
+        throw new Error("Cannot combine a callback and a Promise");
+      }
+      await promise;
+    } else {
+      await (hook as (context: TestContext) => unknown)(context);
+    }
+  }
 }
 
 async function execute(description: Description, suite: boolean, parent?: TestContext) {
@@ -193,6 +206,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
   let unexpectedPass=false;
   try {
     await current.run(context, async () => {
+      let firstFailure: {error: unknown} | undefined;
       try {
         if (!suite) await current.run(parent,()=>runHooks(hooks.beforeEach, context));
         if (callback) await invoke(callback, context, options);
@@ -205,11 +219,24 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         await Promise.all(context.children);
         await context.verifyPlan();
         context.passed=!options.expectFailure;
+      } catch (error) {
+        firstFailure = {error};
       } finally {
         context.controller.abort();
-        await runHooks(context.hooks.after, context);
-        if (!suite) await current.run(parent,()=>runHooks(hooks.afterEach, context));
+        try {
+          await runHooks(context.hooks.after, context);
+        } catch (error) {
+          firstFailure ??= {error};
+        }
+        if (!suite) {
+          try {
+            await current.run(parent,()=>runHooks(hooks.afterEach, context));
+          } catch (error) {
+            firstFailure ??= {error};
+          }
+        }
       }
+      if (firstFailure) throw firstFailure.error;
     });
     if (options.expectFailure && !context.skipped) {
       unexpectedPass=true;
@@ -260,11 +287,21 @@ function schedule(description: Description, suite: boolean, parent?: TestContext
   pending++;
   const done = topLevel.then(async () => {
     const root=rootContext ??= new TestContext("<root>",true);
+    let failed = false;
     try {
       await runHooks(globals.before.splice(0), root);
       await work();
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      if (pending===1) await runHooks(globals.after.splice(0),root);
+      if (pending===1) {
+        try {
+          await runHooks(globals.after.splice(0),root);
+        } catch (error) {
+          if (!failed) throw error;
+        }
+      }
     }
   });
   topLevel = done.then(
