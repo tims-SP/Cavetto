@@ -9,6 +9,7 @@ use brotli::enc::{
     interface, StandardAlloc,
 };
 use brotli::{BrotliDecompressStream, BrotliResult, BrotliState};
+use std::sync::Arc;
 
 type Decoder = BrotliState<StandardAlloc, StandardAlloc, StandardAlloc>;
 
@@ -24,7 +25,7 @@ enum State {
     Pending {
         quality: Option<u32>,
         params: Vec<(Param, u32)>,
-        dictionary: Vec<u8>,
+        dictionary: Arc<Vec<u8>>,
     },
     Encode(Box<Encoder>),
     Decode {
@@ -41,7 +42,7 @@ pub(super) struct Brotli {
 impl Brotli {
     pub(super) fn new(
         quality: Option<u32>,
-        dictionary: Vec<u8>,
+        dictionary: Arc<Vec<u8>>,
         settings: &serde_json::Value,
     ) -> Result<Self, &'static str> {
         let mut params = Vec::new();
@@ -117,7 +118,7 @@ impl Brotli {
                     StandardAlloc::default(),
                     StandardAlloc::default(),
                     StandardAlloc::default(),
-                    std::mem::take(dictionary).into(),
+                    Arc::unwrap_or_clone(std::mem::take(dictionary)).into(),
                 ));
                 decoder.large_window = false;
                 State::Decode {

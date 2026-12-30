@@ -13,6 +13,7 @@ const cancelled = () => Object.assign(new Error("Codec stream closed"), {code: "
 
 interface Options {
   method: string;
+  resettable?: boolean;
   level?: number;
   maxOutputLength: number;
   dictionary?: Uint8Array;
@@ -27,16 +28,24 @@ interface Options {
 export class NativeCodecStream {
   #id: number | undefined;
   #closed = false;
+  #restart = false;
   #dictionary: Uint8Array | undefined;
   readonly #args: unknown[];
 
   constructor(options: Options) {
     const {method, level = -1, maxOutputLength, dictionary, pledgedSrcSize, rejectGarbageAfterEnd} = options;
-    this.#args = [method, level, maxOutputLength, pledgedSrcSize, rejectGarbageAfterEnd, options.settings];
+    this.#args = [method, level, maxOutputLength, pledgedSrcSize, rejectGarbageAfterEnd, options.settings, options.resettable];
     this.#dictionary = dictionary;
   }
 
-  async write(chunk: Uint8Array, flag: number): Promise<Uint8Array> {
+  // The next write performs the reset on its worker. Repeated resets before
+  // any input are a no-op and never allocate another native slot.
+  reset() {
+    if (this.#closed) throw cancelled();
+    this.#restart = this.#id !== undefined;
+  }
+
+  async write(chunk: Uint8Array, flag: number, keepMember = false): Promise<Uint8Array> {
     if (this.#closed) throw cancelled();
     try {
       if (this.#id === undefined) {
@@ -45,9 +54,11 @@ export class NativeCodecStream {
         this.#dictionary = undefined;
         collected?.register(this, id, this);
       }
-      const bytes: Uint8Array = await taskAsync("zlib.stream.write", [this.#id, flag], chunk);
+      const restart = this.#restart;
+      this.#restart = false;
+      const bytes: Uint8Array = await taskAsync("zlib.stream.write", [this.#id, flag, restart, keepMember], chunk);
       if (this.#closed) throw cancelled();
-      if (flag === 2) this.#release(true);
+      if (flag === 2 && !keepMember) this.#release(true);
       return bytes;
     } catch (error) {
       this.close();

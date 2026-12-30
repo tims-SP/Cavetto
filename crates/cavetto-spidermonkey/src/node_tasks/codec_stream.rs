@@ -36,6 +36,10 @@ struct Table {
 struct Slot {
     cancelled: Arc<AtomicBool>,
     stream: Option<Stream>,
+    // Only Node Transform streams support resetting a member. The original
+    // dictionary stays private to this slot and its pending encoder.
+    original: Option<(Value, Arc<Vec<u8>>)>,
+    finished: bool,
 }
 
 impl Drop for Slot {
@@ -61,10 +65,15 @@ impl Streams {
             if table.slots.len() >= MAX_TASKS || table.next >= (1 << 53) - 1 {
                 return Err("ENOBUFS: codec stream limit".into());
             }
-            let stream = Stream::new(args, input)?;
+            let dictionary = Arc::new(input);
+            let stream = Stream::new(args, dictionary.clone())?;
+            let original = (args[6] == true && !matches!(stream.codec, Codec::Web(_)))
+                .then(|| (args.clone(), dictionary));
             let slot = Slot {
                 cancelled: stream.budget.cancelled.clone(),
                 stream: Some(stream),
+                original,
+                finished: false,
             };
             table.next += 1;
             let id = table.next;
@@ -80,18 +89,31 @@ impl Streams {
             return Err(INVALID.into());
         }
         let flush = Flush::parse(&args[1])?;
-        let mut stream = table
-            .slots
-            .get_mut(&id)
-            .ok_or(CANCELLED)?
-            .stream
-            .take()
-            .ok_or("EBUSY: pending codec write")?;
+        let slot = table.slots.get_mut(&id).ok_or(CANCELLED)?;
+        let restart = if args[2] == true {
+            Some(slot.original.clone().ok_or(INVALID)?)
+        } else if slot.finished {
+            return Err(INVALID.into());
+        } else {
+            None
+        };
+        let keep_member = args[3] == true && slot.original.is_some();
+        let mut stream = slot.stream.take().ok_or("EBUSY: pending codec write")?;
         drop(table);
-        let result = stream.write(&input, flush);
+        let result = (|| {
+            if let Some((options, dictionary)) = restart {
+                // Drop/rebuild CPU state on the write worker, never under the
+                // table mutex. The stream's budget and cancellation are shared
+                // by all members, even after an explicit FINISH followed by reset.
+                stream.budget.check()?;
+                stream.codec = Stream::new(&options, dictionary)?.codec;
+            }
+            stream.write(&input, flush)
+        })();
         let mut table = self.0.lock().map_err(|_| CANCELLED)?;
         let slot = table.slots.get_mut(&id).ok_or(CANCELLED)?;
-        if result.is_ok() && flush != Flush::Finish {
+        if result.is_ok() && (flush != Flush::Finish || keep_member) {
+            slot.finished = flush == Flush::Finish;
             slot.stream = Some(stream);
         } else {
             table.slots.remove(&id);
@@ -173,7 +195,7 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
     if method == "zstdCompress" && options[3].is_null() {
         options[3] = json!(data.len());
     }
-    let mut stream = Stream::new(&options, dictionary.to_vec())?;
+    let mut stream = Stream::new(&options, Arc::new(dictionary.to_vec()))?;
     // The synchronous convenience call processes its input with finishFlush.
     // The callback form has a writable phase before the final empty write.
     if let Some(value) = args.get(7) {
@@ -247,7 +269,7 @@ enum Codec {
     Brotli(Brotli),
     ZstdPending {
         level: Option<i32>,
-        dictionary: Vec<u8>,
+        dictionary: Arc<Vec<u8>>,
         pledged: Option<u64>,
         settings: ZstdSettings,
     },
@@ -262,7 +284,7 @@ enum Codec {
 }
 
 impl Stream {
-    fn new(args: &Value, dictionary: Vec<u8>) -> Result<Self, &'static str> {
+    fn new(args: &Value, dictionary: Arc<Vec<u8>>) -> Result<Self, &'static str> {
         let level = args[1].as_i64().ok_or(INVALID)?;
         let max = args[2]
             .as_u64()

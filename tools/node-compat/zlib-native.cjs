@@ -133,6 +133,7 @@ function submit(op,config,data,callback){
 // A zero-length write participates in the same queue as ordinary data. This
 // preserves the order of writes, explicit flushes, corking and end().
 const flushMarkers=new WeakMap();
+const resetMarker=Symbol('reset');
 function streamInteger(name,value,min,max,option=true){
   numeric(name,value,min,max,option);
   if(!Number.isInteger(value))throw coded(RangeError(name+' must be an integer'),'ERR_OUT_OF_RANGE');
@@ -164,10 +165,18 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.#chunkSize=chunkSize;
       this.#max=args[1];
       this.#remaining=limit-args[2];
-      this.#stream=new NativeCodecStream({method,level:args[0],maxOutputLength:this.#max,
+      this.#stream=new NativeCodecStream({method,resettable:true,level:args[0],maxOutputLength:this.#max,
         dictionary:dict,pledgedSrcSize:args[3],rejectGarbageAfterEnd:args[4],settings:args[6]});
       this.bytesWritten=0;
       if(signal!==undefined)addAbortSignal(signal,this);
+    }
+    reset(){
+      if(this.destroyed||this.writableEnded)throw coded(Error('zlib binding closed'),'ERR_ASSERTION');
+      // A reset must follow earlier writes, including corked data, without
+      // racing an in-flight native job or overwriting a pending flush.
+      const marker=Buffer.alloc(0);
+      flushMarkers.set(marker,resetMarker);
+      this.write(marker);
     }
     flush(kind,callback){
       if(typeof kind==='function'){callback=kind;kind=undefined}
@@ -184,10 +193,16 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.destroy();
     }
     _transform(chunk,encoding,callback){
-      this.#write(chunk,flushMarkers.get(chunk)??this.#flushFlag,false,callback);
+      const marker=flushMarkers.get(chunk);
+      if(marker===resetMarker){
+        try{this.#stream.reset()}catch(error){return callback(error)}
+        this.#ended=false;
+        return callback();
+      }
+      this.#write(chunk,marker??this.#flushFlag,false,callback);
     }
     _flush(callback){
-      if(this.#ended)return callback();
+      if(this.#ended){this.#stream.close();return callback()}
       this.#write(Buffer.alloc(0),this.#finishFlag,true,callback);
     }
     #write(chunk,flag,final,callback){
@@ -195,14 +210,12 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       const length=chunk.byteLength;
       if(length>this.#remaining)return callback(coded(RangeError('codec input budget'),'EFBIG'));
       this.#pending=callback;
-      this.#stream.write(chunk,flag).then(value=>{
+      this.#stream.write(chunk,flag,!final&&flag===2).then(value=>{
         if(this.#pending!==callback)return;
         this.#remaining-=length;
         this.bytesWritten+=length;
-        if(final||flag===2){
-          this.#ended=true;
-          this.#stream.close();
-        }
+        if(final||flag===2)this.#ended=true;
+        if(final)this.#stream.close();
         this.#publish(buffer(value),0);
       },error=>{
         if(this.#pending!==callback)return;
