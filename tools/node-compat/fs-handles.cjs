@@ -9,7 +9,7 @@ const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=req
 const {assertEncoding}=require('./fs-directory.ts');
 const {readArgs}=require('./fs-read-args.cjs');
 const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
-const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter}=require('./fs-write-args.cjs');
+const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
@@ -706,11 +706,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const handle=await owner.opening;
    const io=owner.io;
    const method=!handle&&((vector&&io.writev)||!io.write)?'writev':'write';
-   const destroyed=()=>Object.assign(Error('Cannot call '+method+' after a stream was destroyed'),
-     {code:'ERR_STREAM_DESTROYED'});
    let index=0,retries=0;
    while(index<chunks.length){
-     if(owner.destroyed)throw destroyed();
+     if(owner.destroyed)throw streamDestroyed(method);
      const chunk=chunks[index],size=Math.min(MAX,chunk.length);
      let requested=size;
      let written;
@@ -732,15 +730,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        if(error?.code!=='EAGAIN')throw error;
        written=0;
      }
-     if(owner.destroyed)throw destroyed();
-     if(!Number.isSafeInteger(written)||written<0||written>requested)throw fail('invalid write count','EIO');
      // Retain the same bytes and position until a write makes progress.
-     if(!written){
-       if(++retries>5)throw Object.assign(Error(method+' failed'),
-         {name:'SystemError',code:'ERR_SYSTEM_ERROR',info:method+' failed'});
-       continue;
-     }
-     retries=0;
+     retries=checkStreamWrite(method,owner.destroyed,written,requested,retries);
+     if(!written)continue;
      owner.bytesWritten+=written;
      if(owner.position!==null)owner.position+=written;
      while(index<chunks.length&&written>=chunks[index].length)written-=chunks[index++].length;

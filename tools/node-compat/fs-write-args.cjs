@@ -57,6 +57,18 @@ function scatter(data,views){
  return n;
 }
 
+function streamDestroyed(method){
+ return Object.assign(Error('Cannot call '+method+' after a stream was destroyed'),{code:'ERR_STREAM_DESTROYED'});
+}
+function checkStreamWrite(method,destroyed,written,requested,retries){
+ if(destroyed)throw streamDestroyed(method);
+ if(!Number.isSafeInteger(written)||written<0||written>requested)throw fail('invalid write count','EIO');
+ if(written)return 0;
+ if(++retries>5)throw Object.assign(Error(method+' failed'),
+   {name:'SystemError',code:'ERR_SYSTEM_ERROR',info:method+' failed'});
+ return retries;
+}
+
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 async function gatherBytes(data,o,abort){
@@ -77,4 +89,4 @@ async function gatherBytes(data,o,abort){
  abort(signal);return Buffer.concat(chunks,length);
 }
 
-module.exports={MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,encoding,toBytes,gatherBytes};
+module.exports={MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,encoding,toBytes,gatherBytes,streamDestroyed,checkStreamWrite};
