@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {Transform, type TransformCallback, type TransformOptions} from "node:stream";
 import {relative} from "node:path";
-import {inspect} from "node:util";
+import {inspect, type InspectOptions} from "node:util";
 
 type Hit = {line:number; count:number; name?:string};
 type CoverageFile = {
@@ -14,7 +14,7 @@ type ReportError = Error & {failureType?:string;code?:string;actual?:unknown;exp
 type Data = {
   name?:string; message?:string; nesting?:number; level?:string;
   testNumber?:number; count?:number;
-  tests?:{name:string;file?:string;line?:number;column?:number}[];
+  tests?:{name:string;file?:string;line?:number;column?:number;nesting?:number}[];
   skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean|string;
   file?:string; line?:number; column?:number; classname?:string;
   details?:{duration_ms?:number; type?:string; passed_on_attempt?:number; error?:ReportError};
@@ -22,6 +22,11 @@ type Data = {
 };
 type Entry = {type:string; data:Data};
 type Source = Iterable<Entry> | AsyncIterable<Entry>;
+
+function inspectReport(value:unknown, options:InspectOptions={}) {
+  try { return inspect(value, options); }
+  catch { return inspect(value, {...options,customInspect:false}); }
+}
 
 function title(data:Data, failed:boolean, showCause=false) {
   const {skip,todo,details} = data;
@@ -37,7 +42,10 @@ function title(data:Data, failed:boolean, showCause=false) {
     label += " # " + (typeof todo==="string" && todo || "TODO");
   } else if (data.expectFailure !== undefined) label += " # EXPECTED FAILURE";
   const error = details?.error;
-  if (showCause && error) label += "\n  " + inspect(error.cause ?? error).replaceAll("\n","\n  ");
+  if (showCause && error) {
+    const detail = error.code === "ERR_TEST_FAILURE" ? error.cause : error;
+    label += "\n  " + inspectReport(detail).replace(/\r?\n/g,"\n  ");
+  }
   return icon + " " + label + "\n";
 }
 
@@ -66,11 +74,33 @@ export async function* dot(source: Source) {
 class SpecReporter extends Transform {
   #pending: Data[] = [];
   #errors: Data[] = [];
+  readonly #cwd = process.cwd();
+  #failures() {
+    if (!this.#errors.length) return "";
+    const output = ["\n✖ failing tests:\n"];
+    for (const data of this.#errors) {
+      if (data.file) output.push(`test at ${relative(this.#cwd,data.file)}:${data.line}:${data.column}`);
+      output.push(title(data,true,true));
+    }
+    this.#errors.length = 0;
+    return output.join("\n");
+  }
   constructor(options?:TransformOptions) { super({...options,writableObjectMode:true}); }
   #render({type,data}:Entry) {
     const indent = (item:Data) => "  ".repeat(item.nesting ?? 0);
     switch (type) {
       case "test:start": this.#pending.push(data); return;
+      case "test:summary": return data.file === undefined ? this.#failures() : undefined;
+      case "test:watch:restarted": return "\nRestarted at " + new Date().toLocaleString() + "\n";
+      case "test:interrupted": {
+        if (!data.tests?.length) return;
+        const output = ["\nInterrupted while running:\n"];
+        for (const test of data.tests) {
+          const location = test.file ? ` (${relative(this.#cwd,test.file)}:${test.line}:${test.column})` : "";
+          output.push(indent(test) + "⚠ " + test.name + location);
+        }
+        return output.join("\n") + "\n";
+      }
       case "test:stdout":
       case "test:stderr": return data.message;
       case "test:log":
@@ -140,12 +170,8 @@ class SpecReporter extends Transform {
     done(null,text);
   }
   override _flush(done:TransformCallback) {
-    if (!this.#errors.length) return done();
-    let text = "\n✖ failing tests:\n\n";
-    for (const data of this.#errors) {
-      if (data.file) text += `test at ${relative(process.cwd(),data.file)}:${data.line}:${data.column}\n`;
-      text += title(data,true,true);
-    }
+    let text:string;
+    try { text=this.#failures(); } catch (e) { done(e as Error); return; }
     done(null,text);
   }
 }
@@ -214,7 +240,7 @@ function renderSuite(node:Suite, data:Data, failure:boolean) {
       const message = error?.message ?? "";
       attrs += ` failure="${attribute(message)}"`;
       const type = attribute(error?.failureType || error?.code);
-      const trace = content(inspect(error,{colors:false,breakLength:Infinity})).replaceAll("]]>","]]&gt;");
+      const trace = content(inspectReport(error,{colors:false,breakLength:Infinity})).replaceAll("]]>","]]&gt;");
       node.children.push(`${indent}\t<failure type="${type}" message="${attribute(message.trim())}">\n${trace}\n${indent}\t</failure>\n`);
     }
   }
@@ -279,7 +305,7 @@ function tapField(indent: string, name: string, value: unknown, seen = new Set<o
   if (typeof value === "string" && value.includes("\n")) {
     return key + " |-\n" + value.split(/\r?\n/).map(line => indent + "  " + line + "\n").join("");
   }
-  return key + " " + inspect(value, {colors:false,breakLength:Infinity}) + "\n";
+  return key + " " + inspectReport(value, {colors:false,breakLength:Infinity}) + "\n";
 }
 
 const wrappedFailures = new Set(["testCodeFailure", "hookFailed", "uncaughtException", "unhandledRejection"]);
