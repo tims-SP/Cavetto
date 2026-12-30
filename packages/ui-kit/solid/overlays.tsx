@@ -184,6 +184,7 @@ export function Tooltip(props: TooltipProps) {
 /** UI Kit primitive for the `DropdownMenu` component. */
 export function DropdownMenu(props: DropdownMenuProps) {
   const items = () => props.items || [];
+  const dismiss = liveChoice(() => props.open ? props.onOpenChange : undefined);
   return (
     <column>
       {props.trigger}
@@ -202,10 +203,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
                 function select(event: unknown) {
                   const option = current(event);
                   if (!option || option.disabled) return;
-                  // Selection can synchronously replace the menu owner.
+                  // The original owner may dismiss even after its item is
+                  // removed. Never close a replacement via a shared handler.
+                  const owner = props.id;
                   const onOpenChange = props.onOpenChange;
                   option.onSelect?.();
-                  onOpenChange?.(false);
+                  if (!onOpenChange) return;
+                  const active = dismiss();
+                  if (active && (owner === props.id || active !== onOpenChange)) onOpenChange(false);
                 }
                 return <Button
                   id={item().id}

@@ -651,6 +651,18 @@ for (const control of ["Input", "Textarea"]) {
   assert.deepEqual(calls, [["edit", "草稿"], ["commit", ""]]);
   assert.equal(view.node("edit").attrs.value, "kept");
 }
+{
+  const calls = [];
+  const action = { id: "choose", label: "Choose", onSelect() {
+    calls.push("pick");
+    view.queueUpdate({ actions: [{ ...action, closeOnSelect: false }] });
+  } };
+  const view = render("ActionSheet", {
+    id: "sheet", open: true, actions: [action], onOpenChange: open => calls.push(open),
+  });
+  view.click("choose");
+  assert.deepEqual(calls, ["pick"], "the retained action withdrew dismissal");
+}
 for (const change of [{ id: "other" }, { open: false }, { actions: [] }]) {
   const calls = [];
   const view = render("ActionSheet", {
@@ -919,6 +931,20 @@ for (const component of ["DropdownMenu", "ContextMenu"]) {
 }
 // The same public action ID can be reused by a different open panel.
 // Only a refresh of the original owner may receive the second activation.
+for (const component of ["DropdownMenu", "ContextMenu"]) {
+  for (const change of [{ id: "other" }, { open: false }, { onOpenChange: undefined }]) {
+    const calls = [];
+    const view = render(component, {
+      id: "menu", open: true, onOpenChange: open => calls.push(open),
+      items: [{ id: "pick", label: "Pick", onSelect() {
+        calls.push("picked");
+        view.queueUpdate(change);
+      } }],
+    });
+    view.click("pick");
+    assert.deepEqual(calls, ["picked"], component);
+  }
+}
 for (const component of ["ActionSheet", "DropdownMenu", "ContextMenu"]) {
   const field = component === "ActionSheet" ? "actions" : "items";
   for (const [id, nextId] of [["old", "new"], ["old", undefined], [undefined, "new"], ["old", "old"], [undefined, undefined]]) {

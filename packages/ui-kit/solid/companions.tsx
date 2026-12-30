@@ -487,7 +487,9 @@ export function ActionSheet(props: ActionSheetProps) {
                   // the action, replaces the panel or withdraws dismissal.
                   const dismiss = act.closeOnSelect === false ? undefined : props.onOpenChange;
                   act.onSelect?.();
-                  if (dismiss && current(event) && props.onOpenChange) dismiss(false);
+                  if (!dismiss) return;
+                  const latest = current(event);
+                  if (latest && latest.closeOnSelect !== false && props.onOpenChange) dismiss(false);
                 }}
               >
                 {action().label}
