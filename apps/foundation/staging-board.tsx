@@ -61,7 +61,7 @@ interface BoardState {
   boardItemReadError?: "missing" | "denied" | "failed" | "limit";
   boardItemEpoch?: string;
   boardItemRemoval?: { kind: SharedSnapshot["kind"]; id: string; token: string };
-  boardItemRemovalStatus?: "removed" | "changed" | "missing" | "denied" | "failed";
+  boardItemRemovalStatus?: "removed" | "changed" | "missing" | "denied" | "gesture" | "failed";
   excerpt?: {id:string; offset:number; next:number; total:number; text:string};
 }
 
@@ -97,8 +97,9 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   const openSnapshot = createMemo<OpenItem | undefined>(previous => {
     const frame = state();
     const {boardSnapshot:value, boardItemEpoch:epoch, boardItemRemovalStatus:status} = frame;
-    if (!value || frame.boardListErrors?.[value.kind] === "denied" || frame.boardItemReadError ||
-        (status && status !== "failed")) return;
+    if (!value || frame.boardListErrors?.[value.kind] === "denied" ||
+        (frame.boardItemReadError && frame.boardItemReadError !== "failed") ||
+        (status && status !== "failed" && status !== "gesture")) return;
     // A temporary listing failure may still carry our last verified preview.
     // A successful listing without the ID retires that selection.
     const ids = value.kind === "image-item" ? frame.boardImages : frame.boardHistory;
@@ -172,6 +173,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
         "Shared text removed from Board. The original file is unchanged.";
       case "missing": return "This copy is no longer on Board.";
       case "denied": return "Removal needs access to the current Board. Open the copy again to review it.";
+      case "gesture": return "Choose Remove this copy directly in Board to review it again.";
       case "changed": return "Shared items changed. Check the copy on Board before trying again.";
       case "failed": return "Could not confirm removal. Check Board before trying again.";
     }

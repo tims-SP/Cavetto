@@ -2209,11 +2209,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     boardItemRemovalStatus = undefined;
     selected.token = undefined;
     if (cancel || selected.readable === false) return;
+    boardItemError = undefined;
     const permitted = () => liveBoardRecipient() === recipient && !stopped(2) &&
       section === "home" && (active === 2 || companionFor(active) === 2) &&
       document.visibilityState === "visible" && openBoardSnapshot === selected;
-    if (!permitted() || !gesture?.()) {
+    if (!permitted()) {
+      openBoardSnapshot = undefined;
       boardItemRemovalStatus = "denied";
+      return;
+    }
+    if (!gesture?.()) {
+      boardItemRemovalStatus = "gesture";
       return;
     }
     if (review) {
@@ -2228,15 +2234,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     let outcome;
     try {
       outcome = await library.boardItems.remove(selected.pin, live, signal);
+      // Only an interrupted guard can mean timeout. Explicit access errors
+      // below and a committed deletion keep their authoritative result.
+      if (outcome === "denied" && signal.reason?.name === "TimeoutError" && permitted()) outcome = "failed";
     } catch (error) {
       outcome = removal.signal.aborted || !permitted() ? "denied" : boardStorageFailure(error);
     } finally {
       selected.removing = undefined;
     }
     if (openBoardSnapshot !== selected || liveBoardRecipient() !== recipient) return;
-    // Expiry of the I/O deadline can interrupt a storage guard as well as
-    // the transaction itself. A committed removal still wins that race.
-    if (outcome === "denied" && signal.reason?.name === "TimeoutError" && permitted()) outcome = "failed";
     boardItemRemovalStatus = outcome;
     // Only a committed change or expired authority retires the verified pin.
     if (outcome !== "failed") openBoardSnapshot = undefined;
@@ -5298,8 +5304,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         throw Error("Choose a shared item directly in Board.");
       }
       boardItemError = boardItemRemovalStatus = undefined;
+      const previous = openBoardSnapshot;
       openBoardSnapshot = undefined;
       if (opening) {
+        let received = false;
         try {
           const pin = {kind:action.kind, id:action.id};
           const snapshot = await library.boardItems.read(action.kind, action.id, file => Object.assign(pin, file));
@@ -5308,6 +5316,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
             return publish();
           }
           const bytes = await snapshot.arrayBuffer();
+          received = true;
           const value = action.kind === "image-item"
             ? {kind:action.kind, snapshotId:action.id, bytes:snapshot.size,
               preview:await previewUri(await renderImage(bytes, {rotation:0, brightness:0}, "preview"))}
@@ -5319,7 +5328,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           if (liveBoardRecipient() === recipient) {
             openBoardSnapshot = {recipient, value, pin, epoch:crypto.randomUUID()};
           }
-        } catch (error) { boardItemError = boardStorageFailure(error); }
+        } catch (error) {
+          boardItemError = boardStorageFailure(error);
+          // An interrupted reread can keep the same verified preview. The
+          // previous approval and any action queued on its epoch are retired.
+          if (!received && boardItemError === "failed" && previous?.recipient === recipient &&
+              previous.value.kind === action.kind && previous.value.snapshotId === action.id &&
+              liveBoardRecipient() === recipient) {
+            openBoardSnapshot = {recipient, value:previous.value, pin:previous.pin, epoch:crypto.randomUUID()};
+          }
+        }
       }
       return publish();
     }
