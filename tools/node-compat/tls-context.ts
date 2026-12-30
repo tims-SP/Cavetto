@@ -141,7 +141,10 @@ export function clientOptions(options:Options) {
   if("checkServerIdentity" in options && typeof options.checkServerIdentity!=="function")
     invalid("options.checkServerIdentity","of type function",options.checkServerIdentity);
   const context=options.secureContext;
-  if(context==null) return options;
+  if(context==null) {
+    versions(options);
+    return options;
+  }
   if(typeof context!=="object" || !authorities.has(context))
     invalid("options.secureContext","an instance of SecureContext",context);
   return {...options,ca:authorities.get(context)};
