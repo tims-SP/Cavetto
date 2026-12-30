@@ -3,7 +3,7 @@
 import type {EventEmitter} from "node:events";
 import {received} from "./argument-errors.ts";
 import {resistAbort, resistantOption, rollbackUntrackedAbort, type ResistantOptions} from "./abort.ts";
-import {addAbortListener, invalidArg} from "./event-abort-listener.ts";
+import {invalidArg} from "./event-abort-listener.ts";
 
 export type Emitter = EventEmitter | EventTarget;
 type Listener = (...args: unknown[]) => void;
@@ -24,6 +24,13 @@ export function abortError(signal: AbortSignal) {
   return Object.assign(new Error("The operation was aborted", {cause: signal.reason}), {
     name: "AbortError", code: "ABORT_ERR",
   });
+}
+
+// A throwing reason accessor must still settle the waiter and remove its
+// event subscriptions. Keep the actual thrown value as the rejection.
+function abortFailure(signal: AbortSignal) {
+  try { return abortError(signal); }
+  catch (error) { return error; }
 }
 
 function isEmitter(target: Emitter): target is EventEmitter {
@@ -82,12 +89,12 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
         }
       }
     }
-    function finish(result: {args: unknown[]} | {error: unknown}) {
+    function finish(result: {args: unknown[]} | {error: unknown} | {aborted: AbortSignal}) {
       if (settled) return;
       settled = true;
       if (!installing) cleanup();
       if ("args" in result) resolve(result.args);
-      else reject(result.error);
+      else reject("aborted" in result ? abortFailure(result.aborted) : result.error);
     }
     function register(add: () => () => void, rollback: () => void) {
       if (settled) return;
@@ -114,13 +121,13 @@ export async function once(target: Emitter, name: Name, options: Options = {}) {
     try {
       // A synchronous subscription hook can abort before the signal listener is attached.
       registerEvent(name, (...args) => finish(installing && signal?.aborted
-        ? {error: abortError(signal)} : {args}));
-      if (!settled && signal?.aborted) finish({error: abortError(signal)});
+        ? {aborted: signal} : {args}));
+      if (!settled && signal?.aborted) finish({aborted: signal});
       if (!settled && name !== "error" && isEmitter(target)) {
-        registerEvent("error", error => finish({error: installing && signal?.aborted ? abortError(signal) : error}));
+        registerEvent("error", error => finish(installing && signal?.aborted ? {aborted: signal} : {error}));
       }
       if (!settled && signal) {
-        const onAbort = () => finish({error: abortError(signal)});
+        const onAbort = () => finish({aborted: signal});
         if (signal.aborted) onAbort();
         else {
           register(
@@ -238,10 +245,14 @@ function privateQueue<T>(
       }
     }
     if (signal && !closed) {
-      // newListener can abort during registration. addAbortListener also
-      // delivers that cancellation if the signal has already transitioned.
-      const subscription = addAbortListener(signal, () => finish(abortError(signal)));
-      track(() => subscription[Symbol.dispose]());
+      const onAbort = () => { if (!closed) finish(abortFailure(signal)); };
+      // Preserve addAbortListener's microtask for a newListener abort.
+      // A custom signal may also transition before its add delegates.
+      if (signal.aborted) queueMicrotask(onAbort);
+      else {
+        track(resistAbort(signal, onAbort));
+        if (!closed && signal.aborted) onAbort();
+      }
     }
   } catch (error) {
     try {
