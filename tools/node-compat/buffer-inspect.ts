@@ -113,10 +113,11 @@ function inspectBody(self: ArrayBufferView, length: number, ctx?: InspectOptions
             valueText = inspect(d.value, {...ctx, breakLength: Infinity, compact: true});
           }
           const keyText = typeof key === "symbol"
-            ? inspect(key, {breakLength: Infinity, compact: true})
+            ? "[" + inspect(key, {breakLength: Infinity, compact: true}) + "]"
             : (isValidIdentifier(key) ? key : inspect(key, {breakLength: Infinity, compact: true}));
           pieces.push(keyText + ": " + valueText);
         }
+        if (ctx.sorted) pieces.sort(typeof ctx.sorted === "function" ? ctx.sorted : undefined);
         hex += pieces.join(", ");
       }
     }
