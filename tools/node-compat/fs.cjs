@@ -273,7 +273,7 @@ function symlinkArgs(target,path,type) {
  return [name(path),dest,type];
 }
 function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
-const {validateRmOptions,validateRmdirOptions}=require('./fs-rmdir.cjs');
+const {validateRmOptions,validateRmdirOptions,removeSync,removeAsync}=require('./fs-rmdir.cjs');
 let warnedRmdirRecursive = false;
 function warnRmdirRecursive() {
   if (warnedRmdirRecursive) return;
@@ -287,26 +287,26 @@ function warnRmdirRecursive() {
 }
 
 function rmSync(path, options) {
-  const {recursive,force} = validateRmOptions(options);
-  s('rm', path, recursive, force);
+  const checked = validateRmOptions(options);
+  removeSync(s, 'rm', name(path), checked);
 }
 
-async function remove(path, {recursive,force}) {
-  await a('rm', path, recursive, force);
+function remove(path, options) {
+  return removeAsync(a, 'rm', path, options);
 }
 
 function rmdirSync(path, options) {
-  const {recursive} = validateRmdirOptions(options);
+  const checked = validateRmdirOptions(options);
   const p = name(path);
-  if (recursive) warnRmdirRecursive();
-  s('rmdir', p, recursive);
+  if (checked.recursive) warnRmdirRecursive();
+  removeSync(s, 'rmdir', p, checked);
 }
 
 async function rmdir(path, options) {
-  const {recursive} = validateRmdirOptions(options);
+  const checked = validateRmdirOptions(options);
   const p = name(path);
-  if (recursive) warnRmdirRecursive();
-  await a('rmdir', p, recursive);
+  if (checked.recursive) warnRmdirRecursive();
+  return removeAsync(a, 'rmdir', p, checked);
 }
 
 const fsConstants=Object.assign(Object.create(null),require('./linux-constants.json').fs,require('./fs-flags.ts').flags);

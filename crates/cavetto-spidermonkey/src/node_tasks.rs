@@ -73,6 +73,31 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
     format!("{code}: filesystem operation failed")
 }
 
+// Keep transient removal failures distinct from an authorization denial.
+fn removal_error(error: std::io::Error) -> String {
+    #[cfg(target_os = "linux")]
+    match error.raw_os_error() {
+        Some(libc::EBUSY) => return "EBUSY: entry busy".into(),
+        Some(libc::EMFILE) => return "EMFILE: descriptor limit".into(),
+        Some(libc::ENFILE) => return "ENFILE: system file limit".into(),
+        Some(libc::EPERM) => return "EPERM: operation not permitted".into(),
+        _ => {}
+    }
+    ioerr(error)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_removal(meta: &cap_std::fs::Metadata, expected: &Value) -> Result<(), String> {
+    use cap_std::fs::MetadataExt;
+    if !expected.is_null()
+        && (expected[0].as_str() != Some(meta.dev().to_string().as_str())
+            || expected[1].as_str() != Some(meta.ino().to_string().as_str()))
+    {
+        return Err("EACCES: removal target changed".into());
+    }
+    Ok(())
+}
+
 pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
     if s.contains(['\\', ':', '\0']) {
         return Err("EACCES: invalid virtual path".into());
@@ -775,6 +800,8 @@ impl Authority {
                     let removal = match dir.symlink_metadata(&p) {
                         Ok(m) => {
                             suffix.check_entry(&m)?;
+                            #[cfg(target_os = "linux")]
+                            verify_removal(&m, &args[3])?;
                             if !m.is_dir() {
                                 dir.remove_file(&p)
                             } else if args[1].as_bool() == Some(true) {
@@ -787,7 +814,7 @@ impl Authority {
                     };
                     if let Err(error) = removal {
                         if !force || error.kind() != std::io::ErrorKind::NotFound {
-                            return Err(ioerr(error));
+                            return Err(removal_error(error));
                         }
                     }
                     empty(Value::Null)
@@ -1016,14 +1043,16 @@ impl Authority {
                     if recursive || suffix != PathSuffix::None {
                         let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
                         suffix.check_entry(&meta)?;
+                        #[cfg(target_os = "linux")]
+                        verify_removal(&meta, &args[3])?;
                         if !meta.is_dir() {
                             return Err("ENOTDIR: not a directory".into());
                         }
                     }
                     if recursive {
-                        dir.remove_dir_all(&p).map_err(ioerr)?;
+                        dir.remove_dir_all(&p).map_err(removal_error)?;
                     } else {
-                        dir.remove_dir(&p).map_err(ioerr)?;
+                        dir.remove_dir(&p).map_err(removal_error)?;
                     }
                     empty(Value::Null)
                 }
