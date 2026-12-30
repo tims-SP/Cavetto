@@ -134,8 +134,8 @@ export class TextDecoder {
   readonly #decodeIgnoreBOM: boolean;
   readonly #codec: globalThis.TextDecoder;
   constructor(label = "utf-8", options: TextDecoderOptions | null = {}) {
-    const settings: TextDecoderOptions = optionsObject(options);
     const name = `${label}`;
+    const settings: TextDecoderOptions = optionsObject(options);
     // Keep the codec responsible for buffering. Only UTF-8 needs Node's
     // BOM handling, which can reset independently of a pending character.
     if (normalizeEncoding(name) === "utf-8") {
