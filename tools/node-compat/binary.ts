@@ -137,7 +137,9 @@ export class Blob {
   slice(start=0, end=this.size, type = "") {
     const size = this.size;
     const normalize = (v:number) => {
-      const n = Math.trunc(v) || 0;
+      const value = +v || 0;
+      const lower = Math.floor(value);
+      const n = value - lower === 0.5 && lower % 2 === 0 ? lower : Math.round(value);
       return n < 0 ? Math.max(0,size+n) : Math.min(size,n);
     };
     const first = normalize(start), last = normalize(end);
@@ -155,13 +157,29 @@ export class Blob {
   }
   stream() {
     const parts = this.#chunks();
-    return new ReadableStream<Uint8Array>({
-      pull(controller) {
-        const next = parts.next();
-        if (next.done) controller.close();
-        else controller.enqueue(new Uint8Array(next.value));
+    let cancelled = false;
+    return new ReadableStream({
+      type: "bytes",
+      async pull(controller) {
+        while (!cancelled && (controller.desiredSize ?? -1) >= 0) {
+          const next = parts.next();
+          if (next.done) {
+            controller.close();
+            controller.byobRequest?.respond(0);
+            return;
+          }
+          controller.enqueue(new Uint8Array(next.value));
+          await new Promise<void>(resolve => {
+            if (typeof setImmediate === "function") setImmediate(resolve);
+            else queueMicrotask(resolve);
+          });
+        }
       },
-    });
+      cancel() {
+        cancelled = true;
+        parts.return(undefined);
+      },
+    }, {highWaterMark: 0});
   }
   textStream() {
     const decoder = new TextDecoder();
