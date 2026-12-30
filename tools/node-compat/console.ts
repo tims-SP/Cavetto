@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {type InspectOptions} from "node:util";
-import {formatWithOptions, format, display, optionError} from "./util-format";
+import {formatWithOptions, display, optionError} from "./util-format";
 import {tableText} from "./console-table";
 import {shouldColorize} from "./tty-output.ts";
 
@@ -121,7 +121,17 @@ class Output {
     else args.unshift("Assertion failed");
     this.warn(...args);
   }
-  trace(...args:unknown[]) {this.error("Trace: "+format(...args)+"\n"+new Error().stack);}
+  trace(...args:unknown[]) {
+    const message=args.length===1 && typeof args[0]==="string"?args[0]:formatWithOptions(this.#inspect(this._stderr),...args);
+    const err=new Error(message);
+    err.name="Trace";
+    if("captureStackTrace" in Error && typeof Error.captureStackTrace==="function") {
+      Error.captureStackTrace(err,Output.prototype.trace);
+    }
+    const header=message===""?"Trace":"Trace: "+message;
+    const stack=err.stack;
+    this.error(!stack?header:stack===header || stack.startsWith(header+"\n")?stack:header+"\n"+stack);
+  }
   count(label="default") {
     label=`${label}`;
     const next=(this.#counts.get(label)??0)+1;
