@@ -10,6 +10,11 @@ type Receipt={kind:"receipt";id:number;to:number;status:Status};
 export type Request=LockRequest|BroadcastRequest|Delivery|Receipt|{kind:"cancel";id:number};
 export type Reply=LockReply|{kind:"data";id:number;value:unknown}|{kind:"message";id:number;from:number;text:string}|{kind:"result";id:number;status:Status};
 export type CpuReply={kind:"cpu";request:number;user:number;system:number}|{kind:"cpu";request:number;error:string};
+// Messaging timeouts use the realm's original scheduling providers, even if
+// application code later replaces global timers or process.uptime.
+const schedule = globalThis.setTimeout;
+const clear = globalThis.clearTimeout;
+const uptime = process.uptime;
 let threadId=0;
 let send:(req:Request)=>void;
 let next=1;
@@ -50,24 +55,43 @@ export async function postMessageToThread(to:number,value?:unknown,transfer:read
   if(timeout!==undefined) {
     if(typeof timeout!=="number") throw Object.assign(new TypeError("Invalid timeout"),{code:"ERR_INVALID_ARG_TYPE"});
     if(!(timeout>=0)) throw Object.assign(new RangeError("Invalid timeout"),{code:"ERR_OUT_OF_RANGE"});
-    if(typeof setTimeout!=="function") throw Object.assign(new Error("Worker timers unavailable"),{code:"ENOTSUP"});
+    if(typeof schedule!=="function") throw Object.assign(new Error("Worker timers unavailable"),{code:"ENOTSUP"});
   }
   if(to===threadId) throw error("SAME_THREAD");
   if(!Number.isSafeInteger(to)) throw error("FAILED");
   const text=value===undefined && !transfer.length ? "" : encodeMessage(value,transfer);
   const id=next++;
+  // The upstream zero-duration atomic wait is already timed out when the
+  // message is sent. Delivery still proceeds, but no receipt can win.
+  if (timeout === 0) {
+    send({kind:"send",id,to,text});
+    send({kind:"cancel",id});
+    throw error("TIMEOUT");
+  }
   let timer:ReturnType<typeof setTimeout>|undefined;
   try {
     await new Promise<void>((resolve,reject)=>{
       waiting.set(id,status=>status==="OK"?resolve():reject(error(status)));
-      if(timeout!==undefined) timer=setTimeout(()=>{
-        reject(error("TIMEOUT"));
-        send({kind:"cancel",id});
-      },timeout);
+      if (timeout !== undefined && timeout !== Infinity) {
+        // A messaging deadline can exceed the public setTimeout range.
+        // Never let its overflow fallback turn a long wait into one ms.
+        const limit = timeout;
+        const start = uptime();
+        const check = () => {
+          const remaining = limit - (uptime() - start) * 1000;
+          if (remaining > 0) {
+            timer = schedule(check, Math.min(0x7fffffff, Math.ceil(remaining)));
+            return;
+          }
+          reject(error("TIMEOUT"));
+          send({kind:"cancel",id});
+        };
+        timer = schedule(check, Math.min(0x7fffffff, Math.ceil(limit)));
+      }
       send({kind:"send",id,to,text});
     });
   } finally {
     waiting.delete(id);
-    if(timer!==undefined) clearTimeout(timer);
+    if(timer!==undefined) clear(timer);
   }
 }
