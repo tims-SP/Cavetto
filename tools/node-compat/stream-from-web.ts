@@ -76,7 +76,16 @@ export function fromReadable(stream: ReadableStream<unknown>, options: ReadableO
       destroy(error, done) {
         const work: Promise<void>[] = [];
         source.cancel(error, work);
-        finishDestroy(work, error, done);
+        const complete = () => {
+          try {
+            done(error);
+          } catch (cause) {
+            process.nextTick(() => { throw cause; });
+          }
+        };
+        const cancellation = work[0];
+        if (cancellation) void cancellation.then(complete, complete);
+        else complete();
       },
     });
     source.observe(node);
