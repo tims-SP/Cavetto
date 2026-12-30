@@ -98,7 +98,8 @@ export async function open(block, clock = performance, hooks = {}) {
         super();
         hooks.createWorker?.();
       }
-      postMessage({text, boot, mode, key, mailbox}) {
+      postMessage({text, boot, mode, key, mailbox, bytes}) {
+        if (mode === 2) hooks.verifyCatalog?.(bytes, key);
         if (boot) {
           vmWorker = this;
           this.mailbox = mailbox;
@@ -145,7 +146,7 @@ export async function open(block, clock = performance, hooks = {}) {
   });
   stub("files-webdav", {filesWebDAV:null});
   stub("reader-feed", {siteFeed:() => null});
-  stub("app-catalog", {appCatalog:() => null});
+  stub("app-catalog", {appCatalog:hooks.appCatalog ?? (() => null)});
   stub("reader-session", {registerSiteFeed:null});
   stub("package-review", {packageReview:(_store, _digest, bindings) => bindings});
   stub("cavetto-image-sharing", {createImageShareAdapter:null});
