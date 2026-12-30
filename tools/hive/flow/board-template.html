@@ -16,7 +16,9 @@ main{padding:23px 0 35px}.numbers{display:grid;grid-template-columns:1.2fr 1fr 1
 .card{padding:17px 20px}.metric{font-size:30px;font-weight:650;letter-spacing:-1px;line-height:1.5}.card.primary{background:var(--rail);border-color:var(--rail);color:white}.primary small{color:#c1ded8}
 .leases{display:flex;justify-content:space-between;gap:5px;flex-wrap:wrap}.leases>div:last-child{text-align:right}#peak{color:#99e3c5}
 #roles,#mix,#held,#dispatch{display:flex;gap:1px 12px;flex-wrap:wrap}#roles>span,#mix>span,#held>span{white-space:nowrap}
-#slots{display:flex;gap:3px;height:10px;margin:2px 0 11px}#slots span{border-radius:2px;flex:1;background:#486666}#slots .on{background:#88e3bc}
+#ordinary{margin-top:13px}#ordinary:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:6px 16px}
+#ordinary>div{display:grid;gap:2px}#ordinary b{font-size:21px;overflow-wrap:anywhere}#ordinaryMeta{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 16px;overflow-wrap:anywhere}
+#dispatch:not(:empty){margin-top:12px}#slots{display:flex;gap:3px;height:10px;margin:2px 0 11px}#slots span{border-radius:2px;flex:1;background:#486666}#slots .on{background:#88e3bc}
 .pill{font-size:12px;padding:3px 8px;border-radius:6px;color:#495d65;background:#eff2f3;white-space:nowrap;display:inline-block;line-height:1.6}
 .done,.passed,.detected,.ok{color:#0a685a;background:var(--mint2)}.active,.running,.ready{color:#194f89;background:#e7f0fb}.waiting,.incomplete,.review,.paused,.skipped,.survived,.expired,.unconfirmed{color:var(--warn);background:#fff0d9}.blocked,.failed,.inconclusive{color:var(--red);background:#fceae5}
 #notice{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;margin-top:14px;padding:11px 16px;border-radius:9px;font-size:13px;overflow-wrap:anywhere}
@@ -51,10 +53,20 @@ dl{margin:15px 0;display:grid;grid-template-columns:112px minmax(0,1fr);gap:0}dt
 <div><small>全局有效租约</small><div class="metric" id="active"></div></div>
 <div><small>历史租约峰值</small><div class="metric" id="peak"></div></div>
 </div><div id="slots" aria-hidden="true"></div><div id="roles"></div><small id="mix"></small></div>
-<div class="card"><small>队列未完节点</small><div class="metric" id="live"></div><small id="held"></small><small id="dispatch"></small></div>
+<div class="card"><small>具名批次未完节点</small><div class="metric" id="live"></div><small id="held"></small></div>
 <div class="card"><small>当前产品未完项</small><div class="metric" id="tasks"></div><small id="blocked"></small></div>
 <div class="card"><small>本地交接记录</small><div class="metric" id="commits"></div><small>独立审批和远端合入另验</small></div>
-</section><p id="notice" role="status"><span id="routeStatus"></span><span id="modelHistory"></span></p>
+</section>
+<section class="card" id="ordinary" aria-label="本库普通任务" hidden>
+<div><small>本库普通任务</small><b id="ordinaryTotal"></b></div>
+<div><small>已收回</small><b id="ordinaryDone"></b></div>
+<div><small>等候</small><b id="ordinaryWaiting"></b></div>
+<div><small>已占用</small><b id="ordinaryRunning"></b></div>
+<div><small>阻塞</small><b id="ordinaryBlocked"></b></div>
+<small id="ordinaryMeta"></small>
+</section>
+<small id="dispatch"></small>
+<p id="notice" role="status"><span id="routeStatus"></span><span id="modelHistory"></span></p>
 <nav class="controls" aria-label="看板视图"><div class="tabs">
 <button id="runs" aria-pressed="true">执行批次</button><button id="inbox" aria-pressed="false">待处理</button><button id="plan" aria-pressed="false">产品待办</button><button id="changes" aria-pressed="false">本地交付</button></div>
 <input id="query" type="search" autocomplete="off" aria-label="搜索批次、编号或用例" placeholder="搜索批次、编号或用例">
@@ -62,8 +74,8 @@ dl{margin:15px 0;display:grid;grid-template-columns:112px minmax(0,1fr);gap:0}dt
 <section class="layout"><div id="list" class="panel" aria-label="项目列表"></div>
 <article class="panel" id="detail" aria-label="条目详情"></article></section>
 <footer><p id="base"></p><p>全局租约含共享槽上的所有任务。角色按快照时的有效租约划分，模型租约是其中一部分。历史峰值按本机队列事件计算。</p>
-<p>调用峰值按本机已结束且至少 0.2 秒的调用区间重叠计算，无法据此推断服务端并发或交付速度。</p>
-<p>队列统计各版本已登记的批次节点，排除已废弃节点。节点执行完仍可能有失败或跳过。产品未完项取自当前候选的交付目录。</p></footer>
+<p>调用统计从本库首个 flowintake- 事件算到快照，无此事件时取全部历史。仅计已结束且至少 0.2 秒的调用，含失败。区间重叠峰值不能说明服务端并发或交付速度。</p>
+<p>具名批次统计各版本已登记的节点，排除已废弃节点。节点执行完仍可能有失败或跳过。产品未完项取自当前候选的交付目录。</p></footer>
 </main>
 <script type="application/json" id="payload">@@SNAPSHOT@@</script>
 <!-- APP -->

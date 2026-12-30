@@ -41,7 +41,29 @@ function progress(g){
   m.setAttribute("aria-hidden","true");
   return m;
 }
+function showOrdinary(){
+  const pool=data.ordinary_summary;
+  if(!pool)return;
+  set("ordinaryTotal",pool.total);
+  set("ordinaryDone",pool.done);
+  set("ordinaryWaiting",pool.waiting);
+  set("ordinaryRunning",pool.unconfirmed&&!pool.running?"—":pool.running);
+  set("ordinaryBlocked",pool.blocked);
+  const notes=["截至快照保留的全部普通任务，收回仅表示交件，产品验收另计。"];
+  if(pool.expired)notes.push("租约过期 "+pool.expired);
+  if(pool.unconfirmed)notes.push("租约期限未核实 "+pool.unconfirmed);
+  if(pool.other)notes.push("其他状态 "+pool.other);
+  if(pool.last_claim!=null){
+    notes.push("近一小时有领取记录 "+pool.claimed_hour+" 项",
+      "最近领取 "+new Date(pool.last_claim*1000).toLocaleString("zh-CN",{hour12:false}));
+  }else{
+    notes.push("无可核对的领取时间记录");
+  }
+  breakdown("ordinaryMeta",notes);
+  $("ordinary").hidden=false;
+}
 function init(){
+  showOrdinary();
   set("revision","候选 "+data.revision.substring(0,12)+"　·　基线 "+data.base.substring(0,12));
   set("generated",new Date(data.now*1000).toLocaleString("zh-CN",{hour12:false}));
   set("active",data.active+" / "+data.limit);
@@ -68,7 +90,7 @@ function init(){
     if(dispatch.no_pending)reasons.push("暂无待派节点");
     if(dispatch.unobserved)reasons.push("缺少近期调度记录 "+dispatch.unobserved);
     if(dispatch.unstarted)reasons.push("登记待启动 "+dispatch.unstarted);
-    breakdown("dispatch",reasons);
+    if(reasons.length)breakdown("dispatch",["本库待派",...reasons]);
   }
   breakdown("held", [`已执行 ${data.counts.done ?? 0}`, `无前置就绪 ${ready.length}`, `阻塞 ${data.counts.blocked ?? 0}`]);
   set("tasks",data.catalog.length);set("blocked","可推进 "+work.length+" · 等待 "+(data.catalog.length-work.length));
@@ -83,8 +105,8 @@ function init(){
     (limit.cause==="429"?"触发限流":limit.cause==="network"?"传输异常":"需要检查访问条件");
   set("routeStatus",route+(gate?"模型通道"+cause+"，"+waiting+"。本地任务可继续。":"未记录模型退避。")+clause);
   set("modelHistory",data.timing.calls?
-    "本机记录 "+data.timing.calls+" 次调用 · 重叠峰值　全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
-    "本机暂无模型调用记录");
+    "本库记录 "+data.timing.calls+" 次调用 · 重叠峰值　全部模型 "+data.timing.peak+" · 本模型 "+(limit.timing?.calls?limit.timing.peak:"暂无记录"):
+    "本库暂无模型调用记录");
 }
 const modes=["runs","plan","changes","inbox"];
 const issues=data.inbox||[];
@@ -120,6 +142,11 @@ function source(){
 function render(){
   const items=source(), target=$("list"), detail=$("detail");
   target.replaceChildren();detail.replaceChildren();
+  if(mode==="runs"&&!groups.length&&data.ordinary_summary){
+    target.append(make("p","empty","本库暂无具名批次"));
+    detail.append(make("p","empty","本库普通任务的收回与等候情况见上方汇总。"));
+    return;
+  }
   if(!items.length){target.append(make("p","empty","没有匹配项"));detail.append(make("p","empty","试试其他编号或筛选条件"));return}
   if(!items.some(i=>keyOf(i)===current)){current=keyOf(items[0]);state="all"}
   for(const g of items){
