@@ -143,10 +143,13 @@ function parse(input, sep, eq, options) {
   return out;
 }
 
+const abs = Math.abs;
+const numberIsFinite = Number.isFinite;
+
 function stringifyValue(value) {
   if (typeof value === 'string') return value;
-  if (typeof value === 'boolean' || typeof value === 'bigint') return String(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean' || typeof value === 'bigint') return '' + value;
+  if (typeof value === 'number' && numberIsFinite(value)) return '' + value;
   return '';
 }
 
@@ -157,24 +160,35 @@ function stringify(obj, sep, eq, options) {
   if (options && typeof options.encodeURIComponent === 'function') {
     encode = options.encodeURIComponent;
   }
+  const convert = encode === escape ? value => {
+    if (typeof value === 'string') return value.length ? encode(value) : '';
+    if (typeof value === 'number' && numberIsFinite(value)) {
+      return abs(value) < 1e21 ? '' + value : encode('' + value);
+    }
+    if (typeof value === 'bigint') return '' + value;
+    if (typeof value === 'boolean') return value ? 'true' : 'false';
+    return '';
+  } : value => encode(stringifyValue(value));
   if (obj == null || typeof obj !== 'object') return '';
   let result = '';
   const keys = Object.keys(obj);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const value = obj[key];
-    const prefix = encode(key) + eq;
+    const prefix = convert(key) + eq;
     if (Array.isArray(value)) {
       const len = value.length;
+      if (len === 0) continue;
+      if (result) result += sep;
       for (let j = 0; j < len; j++) {
-        if (result !== '' || j > 0) result += sep;
+        if (j) result += sep;
         result += prefix;
-        result += encode(stringifyValue(value[j]));
+        result += convert(value[j]);
       }
     } else {
-      if (result !== '') result += sep;
+      if (result) result += sep;
       result += prefix;
-      result += encode(stringifyValue(value));
+      result += convert(value);
     }
   }
   return result;
