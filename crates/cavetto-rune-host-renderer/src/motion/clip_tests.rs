@@ -287,3 +287,58 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
         }
     }
 }
+
+#[test]
+fn a_new_composition_cannot_rewind_one_producer_or_consume_the_others_controls() {
+    let initial = panels();
+    let mut shell = initial.clone();
+    let mut provider = panels();
+    let mut domain = domain();
+    let mut stream = Stream::default();
+    let epoch = Instant::now();
+    let mount = |root: &Scene, source: &Scene, revision| {
+        root.mount_surfaces(&[("other", source, 7)], revision)
+            .unwrap()
+    };
+    shell
+        .apply_batch(&[submit(2, "grow", "clip_rect")])
+        .unwrap();
+    let mut branch = provider.clone();
+    provider
+        .apply_batch(&[submit(2, "grow", "clip_rect")])
+        .unwrap();
+    let old_layout = provider.clone();
+    provider
+        .apply_batch(&[json!(["attr", 2, "label", "current"])])
+        .unwrap();
+    stream.sample(&mut domain, &mount(&shell, &provider, 10), epoch, true);
+
+    // One earlier private revision still has the same motion cursor. A
+    // different branch reaches the current revision without the submission.
+    branch
+        .apply_batch(&[json!(["attr", 2, "label", "a"])])
+        .unwrap();
+    branch
+        .apply_batch(&[json!(["attr", 2, "label", "b"])])
+        .unwrap();
+    shell.apply_batch(&[control(2, "pause")]).unwrap();
+    for late in [
+        mount(&shell, &old_layout, 11),
+        mount(&shell, &branch, 11),
+        mount(&initial, &provider, 11),
+    ] {
+        assert!(stream.stale_publication(&late));
+        stream.sample(&mut domain, &late, epoch, true);
+        assert_eq!(stream.last_scene_revision, 10);
+        assert_eq!(domain.tracks["grow"].state, TrackState::Running);
+        assert_eq!(domain.tracks["@surface/7/grow"].state, TrackState::Running);
+    }
+
+    stream.sample(&mut domain, &mount(&shell, &provider, 11), epoch, true);
+    assert_eq!(domain.tracks["grow"].state, TrackState::Paused);
+    let replacement = mount(&shell, &panels(), 12);
+    assert!(!stream.stale_publication(&replacement));
+    stream.sample(&mut domain, &replacement, epoch, true);
+    assert!(!domain.tracks.contains_key("@surface/7/grow"));
+    assert_eq!(domain.tracks["grow"].state, TrackState::Paused);
+}

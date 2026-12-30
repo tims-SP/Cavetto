@@ -58,6 +58,7 @@ impl ClipTargets {
 
 struct ProviderMotion {
     producer: SceneProducer,
+    revision: u64,
     seq: u64,
     visible: bool,
 }
@@ -145,10 +146,19 @@ impl Stream {
                 .is_some_and(|root| !root.owns(scene))
     }
 
+    // A newer composition can carry a late private tree. Reject it before
+    // refresh replaces hit targets or applies any part of the root journal.
+    // A new provider in the same namespace has independent counters.
     pub(super) fn stale_publication(&self, scene: &Scene) -> bool {
         self.motion_root.as_ref().is_some_and(|root| {
             scene.revision() < self.last_scene_revision
                 || (scene.revision() == self.last_scene_revision && !root.owns(scene))
+                || (root.owns(scene) && scene.motion_seq() < self.last_motion_seq)
+        }) || scene.mounted_motion().iter().any(|(ns, source)| {
+            self.provider_motion.get(ns).is_some_and(|cursor| {
+                cursor.producer.owns(source)
+                    && (source.revision() < cursor.revision || source.motion_seq() < cursor.seq)
+            })
         })
     }
 
@@ -285,6 +295,7 @@ impl Stream {
             };
             let current = ProviderMotion {
                 producer: source.producer(),
+                revision: source.revision(),
                 seq: source.motion_seq(),
                 visible: true,
             };
