@@ -271,6 +271,11 @@ pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) 
         // must instead use their layout extent, including the spacers for
         // unmounted rows, even during a redraw at the end of the list.
         items = items.growth(GrowthSpec::default());
+    } else if rows.offset != 0 || rows.count > node.children.len() {
+        // Sparse providers prefetch data in Rows::observe. Mount only the
+        // viewport here: idle fill would build additional empty wrappers
+        // without making any more provider data available.
+        items = items.virtual_overscan(0., 0.);
     }
     if let Some(index) = number(node, "scrollToIndex").filter(|i| *i < rows.count) {
         let target = format!("vr-{id}-{index}");
