@@ -17,6 +17,7 @@ const fail=(code,message)=>Object.assign(Error(message),{code});
 const {markPairs}=require('./http2-headers.ts');
 const {validationFlags}=require('./http-validation.ts');
 const checkingInterval=Symbol.for('cavetto.http.connectionsCheckingInterval');
+const {addAbortListener}=require('./event-abort-listener.ts');
 module.exports=function install(http){
  const {IncomingMessage,OutgoingMessage,STATUS_CODES}=http;
  // Hyper owns the connection. Keep its HTTP request ID separate from the
@@ -382,9 +383,31 @@ module.exports=function install(http){
      if(!(socket instanceof RequestSocket))this._acceptDuplex(socket);
    });
    this.listening=false;this._address=null;this._id=null;if(listener)this.on('request',listener)}
+  #starting=false;
+  #listenGeneration;
+  #releaseListen(generation){
+   if(!generation)return;
+   if(this.#listenGeneration===generation)this.#listenGeneration=undefined;
+   const {watch,listener}=generation;
+   generation.watch=generation.listener=undefined;
+   // A custom signal remover must not interrupt native teardown.
+   try{watch?.[Symbol.dispose]()}catch{}
+   if(listener)this.removeListener('listening',listener);
+  }
   listen(port=0,host,callback){
+   if(this._id!==null||this.#starting)throw fail('ERR_SERVER_ALREADY_LISTEN','server already listening');
+   const generation={watch:undefined,listener:undefined,aborted:false};
+   this.#starting=true;
+   try{
+    return this.#listen(port,host,callback,generation);
+   }finally{
+    this.#starting=false;
+    if(this.#listenGeneration!==generation)this.#releaseListen(generation);
+   }
+  }
+  #listen(port,host,callback,generation){
    if(typeof port==='function'){callback=port;port=0}
-   if(this._id!==null)throw fail('ERR_SERVER_ALREADY_LISTEN','server already listening');
+   const signal=typeof port==='object'&&port!==null?port.signal:undefined;
    const path=typeof port==='string'&&!/^\d+$/.test(port)?port:port?.path;
    if(typeof port==='object'&&port!==null){callback=typeof host==='function'?host:callback;host=port.host;port=port.port}
    if(typeof host==='function'){callback=host;host=undefined}
@@ -392,6 +415,17 @@ module.exports=function install(http){
    if(path===undefined&&(!Number.isInteger(port)||port<0||port>65535))throw fail('ERR_SOCKET_BAD_PORT','invalid or unsupported listener port');
    let a;
    if(path!==undefined&&this._http2)throw fail('ENOTSUP','Unix HTTP/2 unavailable');
+   if(callback!=null&&typeof callback!=='function'){
+    throw Object.assign(TypeError('The "listener" argument must be of type function'),{code:'ERR_INVALID_ARG_TYPE'});
+   }
+   if(signal!==undefined){
+    generation.watch=addAbortListener(signal,()=>{
+     generation.aborted=true;
+     if(this.#listenGeneration===generation&&this.listening)this.close();
+    });
+    // An overridden addEventListener may have aborted before subscribing.
+    if(signal.aborted)generation.aborted=true;
+   }
    try { a=path!==undefined?b.rpc('unix_listen',path,false,!!this._tls,this.headersTimeout,this._validation):b.rpc('server_listen',host||'127.0.0.1',port,!!this._tls,false,!!this._http2,this.headersTimeout,this.requestTimeout,this._validation,this._http2?{settings:this._h2Settings}:undefined); }
    catch(e){
     if(e.code!=='EADDRINUSE')throw e;
@@ -412,10 +446,25 @@ module.exports=function install(http){
     },Math.max(1,Math.min(this.connectionsCheckingInterval,2147483647))).unref();
    }catch(e){b.rpc('server_close',a.id);throw e}
    this._id=a.id;this._address=a.path??{address:a.address,port:a.port,family:a.family};this.listening=true;b.servers.set(a.id,this);
-   if(callback)this.once('listening',callback);queueMicrotask(()=>{if(this.listening){
+   this.#listenGeneration=generation;
+   if(callback&&!generation.aborted){
+    generation.listener=callback;
+    try{this.once('listening',callback)}
+    catch(error){
+     try{this.close()}catch{/* Keep the original registration error. */}
+     throw error;
+    }
+    if(this.#listenGeneration!==generation)this.removeListener('listening',callback);
+   }
+   queueMicrotask(()=>{
+    if(this.#listenGeneration!==generation||!this.listening)return;
+    if(generation.aborted){this.close();return}
     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
+    if(this.#listenGeneration!==generation||!this.listening)return;
+    generation.listener=undefined;
     this.emit('listening');
-   }});return this
+   });
+   return this
   }
   setTimeout(ms,cb){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid server timeout');
@@ -434,7 +483,20 @@ module.exports=function install(http){
   }
   closeAllConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,false)}
   closeIdleConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,true)}
-  close(cb){if(this._id===null){if(cb)queueMicrotask(()=>cb(fail('ERR_SERVER_NOT_RUNNING','server is not running')));return this}if(cb)this.once('close',cb);b.rpc('server_close',this._id);this.listening=false;return this}
+  close(cb){
+   if(this._id===null){
+    if(cb)queueMicrotask(()=>cb(fail('ERR_SERVER_NOT_RUNNING','server is not running')));
+    return this;
+   }
+   const generation=this.#listenGeneration;
+   if(cb)this.once('close',cb);
+   if(generation&&this.#listenGeneration===generation){
+    b.rpc('server_close',this._id);
+    this.listening=false;
+    this.#releaseListen(generation);
+   }
+   return this;
+  }
   async [Symbol.asyncDispose](){
    if(this._id===null)return;
    await new Promise((resolve,reject)=>{
@@ -592,6 +654,7 @@ module.exports=function install(http){
    if(socket&&!socket.destroyed){socket.destroyed=true;socket.readable=socket.writable=false;socket.emit('close',false)}
   }
   _closed(){
+   this.#releaseListen(this.#listenGeneration);
    for(const k of this._incoming.keys())this._disconnected(k);
    clearInterval(this[checkingInterval]);
    for(const socket of this._connections)if(socket._timeoutMs)socket.setTimeout(0);
