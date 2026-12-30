@@ -5,6 +5,7 @@ interface Request {
   id:number;
   op:string;
   fd?:number;
+  release?:boolean;
   header:string;
   bytes:Uint8Array;
   start:(header:string,input:Uint8Array)=>void;
@@ -12,6 +13,7 @@ interface Request {
 }
 const maxActive=8;
 const maxPending=256;
+const maxReleases=128;
 const maxBytes=8*1024*1024;
 
 export class FileQueue {
@@ -19,6 +21,7 @@ export class FileQueue {
   #preparing=0;
   #bytes=0;
   #pending:Request[]=[];
+  #releases=0;
   // Native blocking jobs can finish out of order. In particular, Utf8Stream
   // submits fsync immediately after write and closes in the fsync callback.
   // Only wait on earlier writes to this descriptor. Later writes must not
@@ -34,13 +37,17 @@ export class FileQueue {
   }
   get pending(){return this.#preparing + this.#pending.length;}
 
+  // Managed closes have their own bounded wait slots. They still share
+  // the normal active limit and must wait for earlier descriptor writes.
+  get #ordinaryPending(){return this.pending - this.#releases;}
+
   // Reserve the write before invoking the iterable. Collecting its chunks
   // can itself need file operations, so never hold a native slot here.
   async prepareWrite(
     request: Omit<Request, "bytes"> & {fd: number},
     collect: () => Promise<Uint8Array>,
   ): Promise<void> {
-    if (this.pending >= maxPending) {
+    if (this.#ordinaryPending >= maxPending) {
       throw Object.assign(new Error("File request queue full"), {code: "ENOBUFS"});
     }
     this.#writes.set(request.id, request.fd);
@@ -70,8 +77,16 @@ export class FileQueue {
       return;
     }
     const {header,bytes}=request;
+    if(request.release && request.op==="fs.fd.close" && bytes.byteLength===0){
+      if(this.#releases>=maxReleases){
+        throw Object.assign(new Error("File request queue full"),{code:"ENOBUFS"});
+      }
+      this.#pending.push({...request,bytes:new Uint8Array()});
+      this.#releases++;
+      return;
+    }
     const cost=bytes.byteLength+header.length*2;
-    if(this.pending>=maxPending || this.#bytes+cost>maxBytes) {
+    if(this.#ordinaryPending>=maxPending || this.#bytes+cost>maxBytes) {
       throw Object.assign(new Error("File request queue full"),{code:"ENOBUFS"});
     }
     // Just like immediate submission, capture views before callers can reuse
@@ -89,7 +104,8 @@ export class FileQueue {
       const index=this.#pending.findIndex(request=>this.#ready(request));
       if(index===-1)break;
       const request=this.#pending.splice(index,1)[0]!;
-      this.#bytes-=request.bytes.byteLength+request.header.length*2;
+      if(request.release && request.op==="fs.fd.close" && request.bytes.byteLength===0)this.#releases--;
+      else this.#bytes-=request.bytes.byteLength+request.header.length*2;
       try {this.submit(request);}
       catch (error) {
         this.#writes.delete(request.id);

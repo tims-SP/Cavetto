@@ -26,7 +26,21 @@ function badFd(error,op){
  }
  return error;
 }
-function call(op,fd,args=[],bytes){return taskAsync('fs.fd.'+op,[id(fd),...args],bytes).catch(e=>{throw badFd(e,op)})}
+function call(op,fd,args=[],bytes,onCloseAccepted){
+ return taskAsync('fs.fd.'+op,[id(fd),...args],bytes,undefined,onCloseAccepted).catch(e=>{throw badFd(e,op)});
+}
+// These helpers opened the file themselves and have no caller to retry a
+// rejected submission. All their descriptor operations are already settled.
+async function releaseTemporary(fd){
+ let accepted=false;
+ try{await call('close',fd,[],undefined,()=>{accepted=true})}
+ catch(error){
+   if(!accepted && error.code==='ENOBUFS'){
+     try{sync('close',fd)}catch{ /* Preserve the original admission error. */ }
+   }
+   throw error;
+ }
+}
 function sync(op,fd,args=[],bytes){
  try{return taskSync('fs.fd.'+op,[id(fd),...args],bytes)}
  catch(e){throw badFd(e,op)}
@@ -149,11 +163,13 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const data=await readBytes(fd);
    abort(o?.signal);
    return finishRead(target,data,o);
-  }finally{if(own)await call('close',fd)}
+  }finally{if(own)await releaseTemporary(fd)}
  }
  const attached=new WeakSet();
+ // The public constructor alone cannot grant a reserved cleanup slot.
+ const managed=Symbol('managed file');
  class FileHandle extends require('events').EventEmitter{
-   #fd;#closePromise;#pending=0;#finishClose;
+   #fd;#closePromise;#pending=0;#finishClose;#managed;#retryClose;
    static { require("./file-transfer.ts").registerFiles({
      fd(value) {
        if (!value || typeof value !== "object" || !(#fd in value)) return undefined;
@@ -161,15 +177,16 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        return value.#fd;
      },
      move(value) {
-       const moved = new FileHandle(value.#fd);
+       const moved = new FileHandle(value.#fd,value.#managed?managed:undefined);
        collectedFiles.unregister(value);
        value.#fd = -1;
        return moved;
      },
    }); }
-   constructor(fd){
+   constructor(fd,source=undefined){
      super();
      this.#fd=id(fd);
+     this.#managed=source===managed;
      collectedFiles.register(this,this.#fd,this);
    }
    get fd(){return this.#fd}
@@ -221,16 +238,37 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    writeFile(d,o){return this.#run('writeFile',fd=>writeDescriptor(fd,d,o))}
    appendFile(d,o){return this.writeFile(d,o)} // Same descriptor flags/cursor as Node.
    [Symbol.asyncDispose]() {return this.close()}
+   #release(fd){
+     if(!this.#managed)return call('close',fd);
+     let accepted=false;
+     return call('close',fd,[],undefined,()=>{
+       accepted=true;
+       collectedFiles.unregister(this);
+     }).catch(error=>{
+       // No native job owns an unadmitted descriptor. Keep the finalizer
+       // and allow an explicit close retry without reopening the stream.
+       if(!accepted && error.code==='ENOBUFS'){
+         this.#retryClose=fd;
+         this.#closePromise=undefined;
+       }
+       throw error;
+     });
+   }
    close(){
-     if(this.#fd<0)return Promise.resolve();
+     if(this.#retryClose!==undefined){
+       const fd=this.#retryClose;
+       this.#retryClose=undefined;
+       return this.#closePromise=this.#release(fd);
+     }
      if(this.#closePromise)return this.#closePromise;
-     collectedFiles.unregister(this);
+     if(this.#fd<0)return Promise.resolve();
+     if(!this.#managed)collectedFiles.unregister(this);
      const fd=this.#fd;
      this.#closePromise=new Promise((resolve,reject)=>{
        this.#finishClose=()=>{
          this.#finishClose=undefined;
          this.#fd=-1;
-         call('close',fd).then(()=>resolve(),reject);
+         this.#release(fd).then(resolve,reject);
        };
        if(this.#pending===0)this.#finishClose();
      });
@@ -314,7 +352,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      op(...args,(error,n,b)=>error?reject(error):resolve({[count]:n,[data]:b}));
    })});
  }
- promises.open=async(p,flags='r',m)=>new FileHandle(await openA(p,flags,m));
+ promises.open=async(p,flags='r',m)=>new FileHandle(await openA(p,flags,m),managed);
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
  const dataBytes=(d,o)=>typeof d==='string'?Buffer.from(d,typeof o==='string'?o:o?.encoding||'utf8'):view(d);
@@ -419,7 +457,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      await call('writeFile',fd,[],bytes);
      if(flush)await invoke(fs,'fsync',fd);
      abort(o?.signal);
-   }finally{await call('close',fd)}
+   }finally{await releaseTemporary(fd)}
  }
  function writeCallback(p,d,o,cb,append){
    if(typeof o==='function'){cb=o;o=undefined}

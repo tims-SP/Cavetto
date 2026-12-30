@@ -15,7 +15,7 @@ function decodeTask(id,r,op){
 }
 function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()),op);}
 const fileQueue=new (require("./file-queue.ts").FileQueue)();
-function taskAsync(op,args,input,beforeStart){
+function taskAsync(op,args,input,beforeStart,onCloseAccepted){
  const id=next++;
  return new Promise((resolve,reject)=>{
   const header=JSON.stringify({id,op,args,async:true});
@@ -24,10 +24,11 @@ function taskAsync(op,args,input,beforeStart){
     beforeStart?.();
     result(task(header,bytes));
     tasks.set(id,{resolve,reject,op});
+    onCloseAccepted?.();
   }
   if (op === "fs.fd.writeFile" && typeof input === "function") {
     fileQueue.prepareWrite({id,op,fd:args[0],header,start,reject}, input).catch(reject);
-  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
+  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject,release:onCloseAccepted!==undefined});
   else start(header,bytes);
  });
 }
