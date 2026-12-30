@@ -92,6 +92,62 @@ function candidates(socket,host,port,value,all,current){
  }
  return ordered;
 }
+// For plain TCP, keep the existing write barrier until one candidate
+// actually connects. Never replay a write or switch peers after connect.
+function connectCandidates(socket,attempt,rows,start,current,timeout){
+ const {promise,resolve,reject}=Promise.withResolvers();
+ const errors=[];
+ let index=0,timer;
+ const clear=()=>{
+  if(timer)timers.clearTimeout(timer);
+  timer=undefined;
+ };
+ attempt.finish=()=>{
+  clear();
+  attempt.next=attempt.finish=undefined;
+  resolve();
+ };
+ const next=failure=>{
+  clear();
+  if(failure){
+   // Revocation closes the entire connection attempt, including retries.
+   if(failure.code==='EACCES')return reject(failure);
+   errors.push(failure);
+  }
+  while(current()&&index<rows.length){
+   const {address,family}=rows[index++];
+   try{start(address,family)}
+   catch(e){
+    if(!current())return;
+    // A denied candidate cannot grant access to any other address.
+    // Every subsequent candidate must pass the same native dial gate.
+    if(!['EACCES','ERR_IP_BLOCKED','EADDRNOTAVAIL','EADDRINUSE'].includes(e.code))return reject(e);
+    errors.push(e);
+    continue;
+   }
+   if(!current()||index===rows.length)return;
+   const id=socket._id;
+   try{
+    timer=timers.setTimeout(()=>{
+     if(!current()||socket._id!==id||!socket.connecting)return;
+     timer=undefined;
+     socket._id=null;
+     b.sockets.delete(id);
+     try{
+      b.rpc('command',id,'close');
+      socket.emit('connectionAttemptTimeout',address,attempt.port,family);
+     }catch(err){return reject(err)}
+     if(current())next(connectFailure('TCP timeout',address,attempt.port));
+    },timeout).unref();
+   }catch(err){reject(err)}
+   return;
+  }
+  if(current())reject(Object.assign(new AggregateError(errors,errors[0].message),{code:errors[0].code}));
+ };
+ attempt.next=next;
+ next();
+ return promise;
+}
 function writeAfterFIN(data,encoding,callback){
  if(!this.writableEnded)return Duplex.prototype.write.call(this,data,encoding,callback);
  const err=error('This socket has been ended by the other party','EPIPE');
@@ -286,7 +342,12 @@ class Socket extends Duplex{
    wait(promise.then(value=>{
     if(!current())return;
     const rows=candidates(this,host,port,value,all,current);
-    if(rows.length>1)this.autoSelectFamilyAttemptedAddresses=attempt.addresses=[];
+    if(rows.length>1){
+     this.autoSelectFamilyAttemptedAddresses=attempt.addresses=[];
+     // Native TLS and proxy handshakes share the connect notification.
+     // An application-level verification failure must never trigger fallback.
+     if(name===null&&!proxy&&!this.encrypted)return connectCandidates(this,attempt,rows,start,current,this._attemptTimeout);
+    }
     for(const [i,row] of rows.entries()){
      if(!current())return;
      try{start(row.address,row.family);return}catch(e){
@@ -319,7 +380,10 @@ class Socket extends Duplex{
  }
  hostConnected(tls,local,authorized=!this.authorizationError){
   const id=this._id;
-  if(this.#attempt)this.#attempt.onConnect=undefined;
+  if(this.#attempt){
+   this.#attempt.onConnect=undefined;
+   this.#attempt.finish?.();
+  }
   if(local)this._local=local;
   if(this._destination)this._peer=this._destination;
   this.connecting=false;this._touch();
@@ -342,6 +406,7 @@ class Socket extends Duplex{
    const {address,port,family}=attempt;
    this.emit('connectionAttemptFailed',address,port,family,failure);
    if(this.destroyed||this.#attempt!==attempt)return;
+   if(attempt.next)return attempt.next(failure);
   }
   this.connecting=false;
   this.#drainWrites(failure);
@@ -427,6 +492,7 @@ class Socket extends Duplex{
   }
   if(this._timeout)timers.clearTimeout(this._timeout);
   attempt?.unwatch?.();
+  attempt?.finish?.();
   if(attempt?.onConnect)this.removeListener('connect',attempt.onConnect);
   this.#drainWrites(err||error('socket destroyed'));
   if(waiting)waiting.cb(err||error('Socket closed before the connection was established','ERR_SOCKET_CLOSED_BEFORE_CONNECTION'));
