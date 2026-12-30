@@ -1,6 +1,7 @@
 // Node API semantics only. The trusted native provider owns listening,
 // HTTP framing, connection lifecycle, quotas, and revocation.
 const {EventEmitter}=require('events'),{Buffer}=require('buffer'),b=require('./bridge.cjs');
+const {promisify}=require('util');
 const dc=require('./diagnostics.ts');
 const onRequestStartChannel=dc.channel('http.server.request.start');
 const onResponseCreatedChannel=dc.channel('http.server.response.created');
@@ -647,11 +648,13 @@ module.exports=function install(http){
    // Secure HTTP/2 inherits net.Server disposal. Plain HTTP/2 calls the
    // base close directly, while HTTP and HTTPS dispatch to this.close.
    if(this._http2&&this._tls&&(this._id===null||this.#closeGeneration.closing))return;
-   await new Promise((resolve,reject)=>{
-    const done=err=>err?reject(err):resolve();
-    if(this._http2&&!this._tls)this.#close(done);
-    else this.close(done);
-   });
+   if(this._http2&&!this._tls){
+    await new Promise((resolve,reject)=>{
+     this.#close(err=>err?reject(err):resolve());
+    });
+    return;
+   }
+   await Reflect.apply(promisify(this.close),this,[]);
   }
   _watchTimeout(req,res,socket=req.socket){
    // Native HTTP/1 sockets outlive their individual requests. Injected
