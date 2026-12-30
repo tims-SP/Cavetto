@@ -551,7 +551,6 @@ class ClientRequest extends OutgoingMessage {
    socket._httpMessage=this;
    const timeout=this.timeoutCb=()=>this.emit('timeout');
    socket.once('timeout',timeout);
-   if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
    // An abort after assignment may bypass start() entirely. Keep the error
    // handler until the transport has actually reported its close.
    const beforeStartClose=()=>{
@@ -566,6 +565,7 @@ class ClientRequest extends OutgoingMessage {
      socket.once('end',earlyClose);
    }
    socket.once('close',beforeStartClose);
+   if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
    if(!pooled)await Promise.resolve();
    this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,beforeStartClose,snapshot};
    if(!this.destroyed)this.emit('socket',socket);
