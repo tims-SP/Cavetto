@@ -230,15 +230,15 @@ export class TracingChannel {
       throw invalid('The "callback" argument must be of type function. Received ' + received(callback));
     }
     const trace = this;
-    Reflect.apply(arraySplice, args, [position, 1, function(this: unknown, ...received: unknown[]) {
-      if (received[0]) {
-        context.error = received[0];
+    Reflect.apply(arraySplice, args, [position, 1, function wrappedCallback(this: unknown, err: unknown, res: unknown) {
+      if (err) {
+        context.error = err;
         trace.error.publish(context);
       } else {
-        context.result = received[1];
+        context.result = res;
       }
       trace.asyncStart.runStores(context, () => {
-        try { return Reflect.apply(callback, this, received); }
+        try { return Reflect.apply(callback, this, arguments); }
         finally { trace.asyncEnd.publish(context); }
       });
     }]);
