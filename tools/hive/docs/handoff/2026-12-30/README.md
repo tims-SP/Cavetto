@@ -1,6 +1,6 @@
 # 第 186 轮 Linux 与 Web 交接
 
-[接续到第 192 轮](#第-192-轮-linux-与-web-交接) · [第 191 轮](#第-187-至-191-轮-linux-与-web-接续) · [Hive 调度与复核](#继续使用原蜂群) · [版本与首败](#版本首败与门禁)
+[接续到第 193 轮](#第-193-轮-linux-与-web-交接) · [第 192 轮](#第-192-轮-linux-与-web-交接) · [第 191 轮](#第-187-至-191-轮-linux-与-web-接续) · [Hive 调度与复核](#继续使用原蜂群) · [版本与首败](#版本首败与门禁)
 
 [接手步骤](../README.md) · [第 185 轮](../2026-12-29/README.md#第-185-轮-linux-与-web-接续开发) · [产品任务](../../../../../docs/product/catalog.json#/delivery/tasks) · [产品决策](../../../../../docs/product/catalog.json#/delivery/decisions) · [分工与复核](../../checklist/README.md)
 
@@ -205,3 +205,43 @@ export CAVETTO_HIVE_PROVIDER=codex
 ### Linux 停止上传后的核对
 
 如果用户主动停止时上传可能已经发出，只有任务返回未知结果、原 Files 主体与目标仍有效、写入方已退出且原日志可核对时，才提供一次新的“核对远端副本”操作。点击后重新检查 Files 授权和原记录，仅执行 GET。结果匹配只说明当前副本一致。明确取消、冲突或内部撤销不恢复旧操作。发起时锁忙须重新点击，接收时锁忙只保留匹配结果并重查本地身份，超过十秒后要求重新点击。不会自动重传。阶段映射与真实派发可从 `apps/foundation/file-manager.tsx` 和 `crates/cavetto-foundation-host/src/remote/verify.rs` 继续追踪。以上是源码行为说明，未在本地运行应用。
+
+## 第 193 轮 Linux 与 Web 交接
+
+[前一轮](#第-192-轮-linux-与-web-交接) · [PR #192](https://github.com/tims-SP/Cavetto/pull/192) · [产品目录](../../../../../docs/product/catalog.json#/delivery/tasks) · [Hive 连续实施](../../../flow/README.md#连续实施同一批生产功能)
+
+分支 `iterate/20261224-resume`，本轮基线 `76069d47`，代码快照 `d176db32`。只推进 Linux 与 Web。未做宿主实测、UAT 或正式验收，未按源码提案或静态构建结果关闭目录任务。
+
+### 先分清任务与派工范围
+
+原 48 项中，40 项进入实现范围排查，其中 24 项就绪、15 项仍有前置依赖、`M5-OWNERSHIP` 待验证。另有 6 项交付汇总（`M1-CI`、`M6-E2E`、`M7-RELEASE`、`M8-WEB`、`M8-PORTS`、`M9-FINAL`）和 2 项待决策（`M1-RUNE-MOTION-RFC`、`M5-SERVER`），沿用[原决策边界](#目录边界与待决事项)。
+
+在上述快照，24 个就绪主题按文件和互斥子区域可拆成 **105 组源码范围**。同一功能可涉及多组，多组也可能指向同一根因。统计剩余功能时按实际调用链去重，不能用 105 或 48 推算缺陷数、并发数或完成率。本轮另有 27 个已修改的 Node 文件仅通过临时分工覆盖，转入长期登记后须按接续时的 HEAD 重算。
+
+### 已改动的用户路径与限制
+
+- **绘制与输入**。[Rune](../../../../../docs/specs/rune-backend.md#画布和图表) 固定到 `10a7c672`，锁文件中的 56 个依赖条目和[四个 Web 模块的摘要](../../../../../tools/rune_web_assets.py)已核对。`ClipRect` 扩展到独立排版文本、滚动视口、虚拟列表及固定像素宽高的编辑框。绘制和命中共用裁剪范围，重挂载时清退旧按下、旧纹理和回调。`M1-PAINT` 仍缺依赖父级测量的自适应编辑框裁剪，包括百分比和伸缩约束。
+- **工作台与媒体**。Home 编辑绑定当前访问和布局，列表换筛选条件时撤下旧行和翻页操作。Books 相对跳转复核当前段落。视频保留同批输入的首个请求，Web 原生解码在可取得帧时间区间时拒绝旧画面确认跳转。暂停定位落在无画面的空档时保留上次确认进度。原生解码与静态解码仍是两条路径。
+- **保存与恢复**。Board 共享文本移除复核选择和快照，Web 确认副本后才发布 Files 回执。私有索引意外丢失与首次使用分开处理。Linux 报告已知的 Secret Service 故障与恢复，未改变凭据存储策略。
+- **运行时与兼容**。Web 启动取消会撤销迟到的输入和回包，原生 JS 命令区分排队与执行时限。`M3-NODE` 修复路径、事件取消、流背压、Buffer 与 TAP 输出等行为。[Node 台账](../../../../../docs/specs/node-api-ledger.md)仍有 54 个模块为 `partial`，18 个明确不支持。[Web 允许导入的 35 个模块名](../../../../../docs/specs/node-compat.md)包含别名，仅说明导入范围。
+
+### 静态检查与未决门禁
+
+- `d176db32` 的 `cargo check --locked --offline` 覆盖 Linux 桌面库及 `cavetto` 入口、Core、Foundation、Feeds、Scene、Rune 渲染器、Gateway 和 Web 的 `static-web` WASM 宿主，均通过。两项 TypeScript 检查、9 个应用、WebDAV、Board、Images 三个 ESM 模块、原生与 Web 两套 Node 引导脚本均编译通过。
+- 固定基线的架构检查 `check --all` 对 `76069d47..d176db32` 报 **1 项 GOV 硬错误、56 条提示**，未豁免。整段同时涉及产品目录，以及 Rune 升级提交对 `tools/rune_web_assets.py` 固定版本和自动生成架构图的更新。分别检查 `76069d47..ff61ef46`、`ff61ef46..6ff523cf`、`6ff523cf..d176db32` 时均无硬错误，依次有 26、5、36 条提示。分段结果只用于定位，整段门禁仍未通过。
+
+### 在前台接续获准的实施组
+
+在已授权、工作树干净的 `tools/hive` 中核对当前提交和主题。以下示例仅在两组已获准且批次名未用过时运行。先登记 `rune.frame`，由同一前台在首批开工前登记 `rune.media`，按现有资源调度接入。
+
+```sh
+export CAVETTO_HIVE_PROVIDER=codex
+./hive flow plan --batches --ready --json
+./hive flow queue frame-first --develop --source-only --topic M1-RUNE --case rune.frame
+./hive flow live frame-first --source-only --follow-develop frame-next=rune.media --board
+./hive flow proposals frame-first --diffs
+./hive flow proposals frame-next --diffs
+```
+
+- 续组须同提交、同架构基线、同主题且不重叠。可重复指定 `--follow-develop`。新登记中任一组校验失败，整批新登记回滚，前台不启动派工。已登记、在途和暂停范围保留。登记后前台中断，按[原接续方式](#继续使用原蜂群)用已有批次名接回，去掉等号和用例列表。
+- 效率监工用 `./hive flow status --json` 和 `./hive flow board` 对照登记、领取、实际调用与交件。先查 `unstarted_development`、`unattached`、`remaining` 和 `unavailable`，区分未接入、依赖等待和源码超限。超过 30,000 字节时按职责拆分并复核边界。主控监工跟踪交件、集成和已推版本。前台收完当前批次会退出，后继要提前登记。源码提案由主控裁决，按语义小步提交和推送。
