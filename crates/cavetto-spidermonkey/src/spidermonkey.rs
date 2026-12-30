@@ -837,7 +837,8 @@ pub(super) fn run(
         }
 
         let name = CString::new("node-web-bootstrap.js").map_err(|e| e.to_string())?;
-        let opts = CompileOptionsWrapper::new(cx, name, 1);
+        let mut opts = CompileOptionsWrapper::new(cx, name, 1);
+        opts.set_no_script_rval(false);
         evaluate_script(
             cx,
             global,

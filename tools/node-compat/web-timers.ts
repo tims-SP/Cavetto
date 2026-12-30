@@ -10,6 +10,8 @@ delete host.__cavettoTimerClock;
 if (typeof clock !== "function") throw new Error("Missing Web timer clock");
 const elapsed = clock;
 const ceil = Math.ceil;
+const isInteger = Number.isInteger;
+const maxDelay = 2147483647;
 export function webElapsed(): number {
   return elapsed();
 }
@@ -19,6 +21,15 @@ const internal = new WeakSet<object>();
 let serial = 0;
 let cutoff = 0;
 let lastId = 0;
+let nextDeadline: number | undefined;
+
+function reschedule(id: number, delay?: number) {
+  if (delay === undefined) deadlines.remove(id);
+  else deadlines.add(id, webElapsed() + delay);
+  // The host reads this after publishing the scene. Never touch user-mutable
+  // Map or Array prototypes during that final read-only query.
+  nextDeadline = deadlines.firstDeadline();
+}
 
 function control(op: "now"): number;
 function control(op: TimerOperation, ...args: (number | boolean)[]): boolean;
@@ -27,16 +38,18 @@ function control(op: TimerOperation | "now", ...args: (number | boolean)[]) {
   const [id, delay, repeat] = args;
   if (typeof id !== "number") return false;
   if (op === "clear") {
-    deadlines.remove(id);
+    reschedule(id);
     return intervals.delete(id);
   }
   // ref/unref affect handle state and active resources. The browser keeps
   // this realm alive until its owner retires it, including during UI idle.
   if (op === "timer_ref") return intervals.has(id);
   if (intervals.size >= 16384) return false;
-  const ms = op === "immediate" ? 0 : Number(delay);
+  const ms = op === "immediate" ? 0 : delay;
+  if (typeof ms !== "number" || !isInteger(ms) || ms > maxDelay ||
+      (op !== "immediate" && ms < 1)) return false;
   intervals.set(id, repeat ? ms : 0);
-  deadlines.add(id, webElapsed() + ms);
+  reschedule(id, ms);
   return true;
 }
 
@@ -52,9 +65,10 @@ export function activeResources() {
 // inside the same turn, even when the clock has not advanced.
 export function drive(first?: boolean): number | boolean {
   if (first === undefined) {
-    const due = deadlines.firstDeadline();
-    if (due === undefined) return -1;
-    const remaining = due - webElapsed();
+    if (nextDeadline === undefined) return -1;
+    const remaining = nextDeadline - webElapsed();
+    // Sub-millisecond precision can round the maximum delay up by one.
+    if (remaining >= maxDelay) return maxDelay;
     return remaining > 0 ? ceil(remaining) : 0;
   }
   if (first) {
@@ -65,9 +79,9 @@ export function drive(first?: boolean): number | boolean {
   if (id === undefined || id > lastId) return false;
   const repeat = intervals.get(id);
   if (repeat) {
-    deadlines.add(id, webElapsed() + repeat);
+    reschedule(id, repeat);
   } else {
-    deadlines.remove(id);
+    reschedule(id);
     intervals.delete(id);
   }
   // Ordered delivery skips the native queue's out-of-order catch-up path.

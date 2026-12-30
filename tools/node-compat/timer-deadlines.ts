@@ -70,6 +70,6 @@ export class TimerDeadlines {
   }
 
   first(): number | undefined {
-    return this.heap[0];
+    return this.heap.length ? this.heap[0] : undefined;
   }
 }
