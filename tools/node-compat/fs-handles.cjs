@@ -1,6 +1,8 @@
 // Node-shaped descriptor operations over opaque native generation-owned IDs.
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
+const {typedBytes,dataBytes}=require('./byte-view.ts');
+const {isDataView}=require('util').types;
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
@@ -231,7 +233,17 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      return p;
    }
    read(buffer=Buffer.alloc(16384),offset,length,position){return this.#run('read',fd=>readA(fd,readArgs(buffer,offset,length,position)))}
-   write(data,offset,length,position){return this.#run('write',fd=>writeA(fd,writeArgs(data,offset,length,position)))}
+   write(data,offset,length,position){
+     return this.#run('write',fd=>{
+       // Empty views need no offset normalization. Still send the zero-byte
+       // operation through the descriptor's normal generation and grant checks.
+       if(ArrayBuffer.isView(data)){
+         const bytes=isDataView(data)?dataBytes(data):typedBytes(data);
+         if(!bytes.byteLength)return writeA(fd,{buffer:data,bytes,position:null});
+       }
+       return writeA(fd,writeArgs(data,offset,length,position));
+     });
+   }
    readv(buffers,p){return this.#run('readv',fd=>readvA(fd,buffers,p))}
    writev(buffers,p){return this.#run('writev',fd=>writevA(fd,buffers,p))}
    chown(uid,gid){return this.#run('fchown',async fd=>{await call('chown',fd,ownership(uid,gid))})}
