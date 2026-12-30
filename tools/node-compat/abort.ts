@@ -35,9 +35,30 @@ function trackAbortListeners(signal: EventTarget) {
     if (recording) current ??= event;
   }
   add("abort", record);
+  let handler: unknown;
+  const wrappedHandler: EventListener = (event: Event) => {
+    if (typeof handler === "function") handler.call(signal, event);
+  };
+  const count = () => ordered.size -
+    (typeof handler !== "function" && entries.get(wrappedHandler)?.has(false) ? 1 : 0);
   Object.defineProperties(signal, {
+    onabort: {
+      configurable: true,
+      enumerable: true,
+      get: () => handler ?? null,
+      set(value: unknown) {
+        const active = typeof handler === "function";
+        handler = value;
+        if (typeof handler !== "function") return;
+        if (!entries.get(wrappedHandler)?.has(false)) {
+          signal.addEventListener("abort", wrappedHandler);
+        } else if (!active) {
+          checkTargetLimit(signal, "abort", count(), "[AbortSignal]");
+        }
+      },
+    },
     listenerCount: {value: (type: string) => type === "abort"
-      ? ordered.size : 0},
+      ? count() : 0},
     listeners: {value: (type: string) => type === "abort"
       ? Array.from(ordered.values()) : []},
     addEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: ResistantOptions | boolean) {
@@ -93,7 +114,7 @@ function trackAbortListeners(signal: EventTarget) {
       if (isResistant) resistant.add(invoke);
       entries.set(fn, group);
       ordered.set(invoke, fn);
-      checkTargetLimit(signal, type, ordered.size, "[AbortSignal]");
+      checkTargetLimit(signal, type, count(), "[AbortSignal]");
     }},
     removeEventListener: {configurable:true, writable:true, value(type: string, fn: Handler | null, opts?: EventListenerOptions | boolean) {
       if (type !== "abort" || !fn) return remove(type, fn, opts);
