@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md. Check the capability for every sample.
 // Poll virtual paths only, keeping no host directory handle between samples.
 import {EventEmitter} from "node:events";
+import {AsyncResource} from "./async-context.cjs";
 import {resolve} from "node:path";
 import {Buffer} from "node:buffer";
 import {taskAsync, taskSync, watchResources, watchTimers} from "./bridge.cjs";
@@ -84,8 +85,41 @@ function validateSignal(signal: unknown) {
   }
 }
 
+class WatchScope {
+  #resource: InstanceType<typeof AsyncResource> | undefined;
+  #depth = 0;
+  #ending = false;
+
+  init(type: "FSEVENTWRAP" | "STATWATCHER") {
+    this.#resource = new AsyncResource(type);
+  }
+  #destroy() {
+    const resource = this.#resource;
+    this.#resource = undefined;
+    resource?.emitDestroy();
+  }
+  hold(fn: () => void) {
+    this.#depth++;
+    try { fn(); }
+    finally {
+      if (--this.#depth === 0 && this.#ending) this.#destroy();
+    }
+  }
+  run(fn: () => void) {
+    const resource = this.#resource;
+    if (!resource) return fn();
+    this.hold(() => resource.runInAsyncScope(fn, undefined));
+  }
+  end() {
+    if (this.#ending) return;
+    this.#ending = true;
+    if (this.#depth === 0) this.#destroy();
+  }
+}
+
 export class FSWatcher extends EventEmitter {
   #closed = false;
+  readonly #scope = new WatchScope();
   #prefix: string;
   #unlinked = new Set<string>();
   readonly #note = (path: string) => {
@@ -147,6 +181,7 @@ export class FSWatcher extends EventEmitter {
       throw error;
     }
     this.#previous = new Map(snapshot);
+    this.#scope.init("FSEVENTWRAP");
     watchers.add(this.#note);
     try {
       this.#setResources();
@@ -159,7 +194,8 @@ export class FSWatcher extends EventEmitter {
     } catch (error) {
       // A failed constructor has no close event or deferred resource count.
       watchResources.delete(this);
-      this.#dispose();
+      try { this.#dispose(); }
+      finally { this.#scope.end(); }
       throw error;
     }
   }
@@ -186,9 +222,13 @@ export class FSWatcher extends EventEmitter {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
           else {
-            if (this.#args[1]) this.close();
-            else this.#dispose();
-            this.emit("error", error);
+            this.#scope.hold(() => {
+              try {
+                if (this.#args[1]) this.close();
+                else this.#dispose();
+                this.#scope.run(() => this.emit("error", error));
+              } finally { this.#scope.end(); }
+            });
           }
         },
       );
@@ -198,6 +238,9 @@ export class FSWatcher extends EventEmitter {
   }
   #diff(current: Map<string, Entry>, removed = false) {
     if (this.#closed) return;
+    this.#scope.hold(() => this.#deliver(current, removed));
+  }
+  #deliver(current: Map<string, Entry>, removed: boolean) {
     const unlinked = this.#unlinked;
     this.#unlinked = new Set();
     const recursive = this.#args[1];
@@ -221,14 +264,14 @@ export class FSWatcher extends EventEmitter {
         if (ignored) continue;
       } catch (error) {
         this.close();
-        this.emit("error", error);
+        this.#scope.run(() => this.emit("error", error));
         return;
       }
       if (this.#closed) return;
       const encoding = this.#encoding;
       const filename = !encoding || encoding === "utf8" ? name :
         encoding === "buffer" ? Buffer.from(name) : Buffer.from(name).toString(encoding as BufferEncoding);
-      this.emit("change", rename ? "rename" : "change", filename);
+      this.#scope.run(() => this.emit("change", rename ? "rename" : "change", filename));
       if (this.#closed) return;
     }
     this.#previous = current;
@@ -251,8 +294,12 @@ export class FSWatcher extends EventEmitter {
   close() {
     if (this.#closed) return;
     this.#dispose();
-    if (this.#args[1]) this.emit("close");
-    else process.nextTick(() => this.emit("close"));
+    const notify = () => {
+      try { this.#scope.run(() => this.emit("close")); }
+      finally { this.#scope.end(); }
+    };
+    if (this.#args[1]) notify();
+    else process.nextTick(notify);
   }
 }
 
@@ -342,6 +389,7 @@ type StatProvider = {
 export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
   class StatWatcher extends EventEmitter {
+    readonly #scope = new WatchScope();
     #timer: ReturnType<typeof setTimeout> | undefined;
     #previous: FileStat | undefined;
     #closed = false;
@@ -356,10 +404,18 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#bigint = !!options.bigint;
       this.#referenced = options.persistent !== false;
       this.#previous = fs.statSync(path,{throwIfNoEntry:false,bigint:this.#bigint});
-      if (!this.#previous) process.nextTick(() => {
-        if (!this.#closed) this.emit("change",this.#copy(),this.#copy());
-      });
-      this.#schedule();
+      this.#scope.init("STATWATCHER");
+      try {
+        if (!this.#previous) process.nextTick(() => {
+          if (!this.#closed) this.#scope.run(() => this.emit("change",this.#copy(),this.#copy()));
+        });
+        this.#schedule();
+      } catch (error) {
+        this.#closed = true;
+        try { if (this.#timer) clearTimeout(this.#timer); }
+        finally { this.#scope.end(); }
+        throw error;
+      }
     }
     #copy(stat?: FileStat) {
       const original = stat ?? missing(this.#bigint);
@@ -373,7 +429,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#update(undefined);
-          else {this.stop(); this.emit("error",error);}
+          else {this.stop(); this.#scope.run(() => this.emit("error",error));}
         });
       },this.#interval);
       if (!this.#referenced) this.#timer.unref();
@@ -384,7 +440,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#previous = next;
       if (next?.ino !== prev?.ino || next?.size !== prev?.size || next?.mtimeMs !== prev?.mtimeMs ||
           next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
-        this.emit("change",this.#copy(next),this.#copy(prev));
+        this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
       this.#schedule();
     }
     ref() {this.#referenced=true; this.#timer?.ref(); return this;}
@@ -394,7 +450,10 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#closed = true;
       files.delete(this.#path);
       if (this.#timer) clearTimeout(this.#timer);
-      process.nextTick(()=>this.emit("stop"));
+      process.nextTick(() => {
+        try { this.#scope.run(() => this.emit("stop")); }
+        finally { this.#scope.end(); }
+      });
     }
   }
   function watchFile(file: string, options: WatchOptions | StatListener = {}, listener?: StatListener) {
