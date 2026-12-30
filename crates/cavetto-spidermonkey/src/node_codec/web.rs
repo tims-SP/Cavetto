@@ -1,8 +1,8 @@
-//! Synchronous, per-Worker ownership. No native task handles, dictionaries,
-//! reset operations or caller-selected encoder settings cross this boundary.
-use super::{Brotli, Budget, Flush, CANCELLED, INVALID};
+//! Synchronous, per-Worker Brotli for Web streams and Node transforms.
+//! No native task handles or dictionaries cross this boundary.
+use super::{Brotli, Budget, Flush, CANCELLED, INVALID, TRAILING};
 use crate::node_binary::{body, empty, TaskResult, MAX_BINARY};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 const FULL: &str = "ENOBUFS: codec stream limit";
@@ -15,8 +15,40 @@ pub(crate) struct WebBrotli {
 
 struct Slot {
     id: u32,
-    codec: Brotli,
+    // A finished member retains only its reset configuration and counters.
+    codec: Option<Brotli>,
+    quality: Option<u32>,
+    settings: Value,
     budget: Budget,
+}
+
+impl Slot {
+    fn open(id: u32, args: &[Value]) -> Result<Self, &'static str> {
+        let [_, decode, level, max, reject, settings] = args else {
+            return Err(INVALID);
+        };
+        let quality = match (decode.as_bool(), level.as_i64()) {
+            (Some(true), Some(-1)) => None,
+            (Some(false), Some(-1)) => Some(4),
+            (Some(false), Some(level @ 0..=4)) => Some(level as u32),
+            _ => return Err(INVALID),
+        };
+        let max = max
+            .as_u64()
+            .filter(|n| (1..=MAX_BINARY as u64).contains(n))
+            .ok_or(INVALID)?;
+        let budget = Budget::new(0, max as usize, reject.as_bool().ok_or(INVALID)?)?;
+        // Validate before retaining the settings. Brotli::new accepts only
+        // bounded integer parameters, and none at all for a decoder.
+        let codec = Brotli::new(quality, Arc::default(), settings)?;
+        Ok(Self {
+            id,
+            codec: Some(codec),
+            quality,
+            settings: settings.clone(),
+            budget,
+        })
+    }
 }
 
 fn stream_id(args: &[Value]) -> Result<u32, &'static str> {
@@ -43,16 +75,11 @@ impl WebBrotli {
     pub(crate) fn call(&mut self, request: &Value, input: &[u8]) -> TaskResult {
         let args = request.as_array().ok_or(INVALID)?;
         match args.first().and_then(Value::as_str) {
-            Some("open") if args.len() == 2 && input.is_empty() => {
-                let decode = args[1].as_bool().ok_or(INVALID)?;
+            Some("open") if input.is_empty() => {
                 let slot = self.slots.iter_mut().find(|s| s.is_none()).ok_or(FULL)?;
                 // Never recycle an ID. A late close cannot cancel another stream.
                 let id = self.next.checked_add(1).ok_or(FULL)?;
-                *slot = Some(Slot {
-                    id,
-                    codec: Brotli::new((!decode).then_some(4), Arc::default(), &Value::Null)?,
-                    budget: Budget::new(0, MAX_BINARY, true)?,
-                });
+                *slot = Some(Slot::open(id, args)?);
                 self.next = id;
                 empty(Value::from(id))
             }
@@ -60,27 +87,50 @@ impl WebBrotli {
                 self.close(stream_id(args)?);
                 empty(Value::Null)
             }
+            Some("consumed") if args.len() == 2 && input.is_empty() => {
+                let stream = self
+                    .slot(stream_id(args)?)
+                    .and_then(|slot| slot.as_ref())
+                    .ok_or(CANCELLED)?;
+                // The JS bridge reserves bare numeric replies for newly opened IDs.
+                empty(json!({"consumed": stream.budget.consumed}))
+            }
             Some("write") => {
                 let slot = self.slot(stream_id(args)?).ok_or(CANCELLED)?;
-                // Take ownership before validation. An invalid write, codec
-                // error or FINISH drops the state and any partial output.
+                // On any failure drop the slot and all partial output.
                 let mut stream = slot.take().ok_or(CANCELLED)?;
-                let [_, _, finish] = args.as_slice() else {
+                let [_, _, flag, restart, keep] = args.as_slice() else {
                     return Err(INVALID.into());
                 };
-                let finish = finish.as_bool().ok_or(INVALID)?;
-                let flush = if finish {
-                    Flush::Finish
-                } else {
-                    Flush::Process
-                };
+                let flush = Flush::try_from(flag)?;
+                let keep = keep.as_bool().ok_or(INVALID)?;
+                if restart.as_bool().ok_or(INVALID)? {
+                    // Reset the member, never its lifetime input/output or
+                    // consumed byte counts.
+                    stream.codec = Some(Brotli::new(
+                        stream.quality,
+                        Arc::default(),
+                        &stream.settings,
+                    )?);
+                }
+                let codec = stream.codec.as_mut().ok_or(INVALID)?;
                 stream.budget.charge(input.len())?;
                 let mut output = Vec::new();
-                stream
-                    .codec
-                    .write(input, flush, &mut stream.budget, &mut output)?;
+                match codec.write(input, flush, &mut stream.budget, &mut output) {
+                    Err(TRAILING) => {
+                        return empty(json!({
+                            "error": TRAILING,
+                            "consumed": stream.budget.consumed,
+                        }))
+                    }
+                    Err(error) => return Err(error.into()),
+                    Ok(()) => {}
+                }
                 let response = body(output)?;
-                if !finish {
+                if flush == Flush::Finish {
+                    stream.codec = None;
+                }
+                if stream.codec.is_some() || keep {
                     *slot = Some(stream);
                 }
                 Ok(response)
