@@ -1496,6 +1496,26 @@ impl NodeIo {
             .recv_timeout(Duration::from_millis(250))
             .map_err(|_| "ERR_TLS_INVALID_STATE: keying material timeout".to_string())?
     }
+    pub fn upgrade_client(&mut self, id: u64, name: &str, protocols: Vec<Vec<u8>>) -> bool {
+        if self.valid(id).is_none() {
+            return false;
+        }
+        // ALPN belongs to this handshake, never to the shared trust store.
+        let trust = self.default_trust.as_ref().unwrap_or(&self.host_trust);
+        let mut config = trust.config.clone();
+        if !protocols.is_empty() {
+            if let Some(cfg) = &mut config {
+                Arc::make_mut(cfg).alpn_protocols = protocols;
+            }
+        }
+        let socket = self.sockets.get_mut(&id).unwrap();
+        let cmd = Command::Upgrade(Upgrade::Client(name.into(), config));
+        if socket.tx.try_send(cmd).is_err() {
+            return false;
+        }
+        socket.read_credit = false;
+        true
+    }
     pub fn command(&mut self, id: u64, op: &str, name: &str) -> bool {
         if op == "close" {
             self.local_udp.remove(&id);
@@ -1525,10 +1545,6 @@ impl NodeIo {
             return false;
         }
         let cmd = match op {
-            "upgrade" => {
-                s.read_credit = false;
-                Command::Upgrade(Upgrade::Client(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone()))
-            }
             "end" => Command::End(name.parse().ok()),
             _ => return false,
         };

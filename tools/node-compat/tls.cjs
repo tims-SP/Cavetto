@@ -308,7 +308,7 @@ function dial(s,o,override){
  const sessionToken=offeredSessions.get(s)??null;
  offeredSessions.delete(s);
  let protocols=null;
- if(o.path===undefined && !o.socket){
+ if(o.socket ? o.ca===undefined : o.path===undefined){
   protocols=o.ALPNProtocols===undefined ? s._alpnWire??null : require('./alpn.ts').alpnWire(o.ALPNProtocols);
  }
  try{
@@ -341,7 +341,7 @@ function dial(s,o,override){
   s._id=old._id;
   old._id=null;
   b.sockets.set(s._id,s);
-  if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');
+  if(!b.rpc('command',s._id,'upgrade',name,protocols))throw Error('TLS upgrade rejected');
   s.once('close',()=>old.emit('close'));
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;

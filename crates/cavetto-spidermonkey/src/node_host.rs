@@ -1081,9 +1081,13 @@ impl NodeHost {
                 Value::Null
             }
             "command" => {
-                json!(self
-                    .io
-                    .command(id, a[1].as_str().unwrap_or(""), a[2].as_str().unwrap_or("")))
+                let op = a[1].as_str().unwrap_or("");
+                let name = a[2].as_str().unwrap_or("");
+                if op == "upgrade" {
+                    json!(self.io.upgrade_client(id, name, alpn::decode(&a[3])?))
+                } else {
+                    json!(self.io.command(id, op, name))
+                }
             }
             "immediate" => json!(self.io.timer(id, 0, false)),
             // SpiderMonkey does not permit Atomics.wait on the application
