@@ -243,10 +243,13 @@ function retirementDelay() {
 function drainTickets() {
   // The native outbox can still hold an older turn. Retire only the
   // admitted prefix, preserving the remaining tickets in their FIFO.
-  if (!retiring.length || count || exiting || retirementDelay() > 0) return;
+  if (!retiring.length || exiting || retirementDelay() > 0) return;
+  // Once deadline retries run out, a callback may send a reply on every
+  // subsequent turn. Use only the remaining frame and byte allowance.
+  if (count && (retries <= retryLimit || count >= outboxLimit)) return;
   let sent = 0;
   try {
-    while (sent < outboxLimit && sent < retiring.length) {
+    while (count < outboxLimit && sent < retiring.length) {
       discardTicket(retiring[sent]!);
       sent++;
     }
