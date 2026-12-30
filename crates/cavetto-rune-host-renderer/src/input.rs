@@ -474,6 +474,7 @@ pub(super) fn tracks_press(view: &RuneView, id: u64, kind: NodeCategory) -> bool
         NodeCategory::Button => "contextmenu",
         NodeCategory::CustomPaint
         | NodeCategory::Image
+        | NodeCategory::Surface
         | NodeCategory::Text
         | NodeCategory::Container
         | NodeCategory::List

@@ -319,6 +319,46 @@ fn standalone_image_clip_checks_pixels_both_press_points_and_cancel() {
     assert_element_clip(rt, clicks, true);
 }
 
+#[test]
+fn media_surface_masks_both_live_texture_updates_and_presses() {
+    let (mut rt, clicks) = build_named("media_surface", json!([]));
+    let source = cavetto_scene_mutation::ui_backend::UiMediaStream::new();
+    let mut scene = rt.state.scene.clone();
+    let rect = |x: u32| json!({"kind":"clip_rect","x":x,"y":0,"width":64,"height":40});
+    scene
+        .apply_batch(&[
+            json!(["attr", 3, "surfaceId", "painting"]),
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+            json!(["motion",3,{"op":"submit_track","track":{
+                "track_id":"texture-clip","identity":{"scene_id":"main","element_id":"painting"},
+                "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+                "from":rect(12),"to":rect(20)
+            }}]),
+        ])
+        .unwrap();
+    publish_ui_host_state(&rt.state.shared, &scene, 1, |host| {
+        assert!(host.bind_media(0, "painting", Some(&source)));
+    });
+    rt.update(|view, tx| {
+        view.refresh(true);
+        view.motion().lock().advance_ms(100.);
+        view.refresh(true);
+        tx.instant();
+    });
+    for color in [[255u8, 0, 0, 255], [0, 0, 255, 255]] {
+        assert!(source.publish(16, 4, color.repeat(64).into()));
+        rt.frame(0.);
+        crate::frame_drawn(&rt);
+        let frame = pixels(&mut rt);
+        assert_eq!(rgb(&frame, 14, 8), [255; 3]);
+        assert_eq!(rgb(&frame, 18, 8), &color[..3]);
+        assert_eq!(rgb(&frame, 82, 8), [255; 3]);
+        assert_paint_press(&mut rt, &clicks, [14., 8.], [18., 8.], &[]);
+        assert_paint_press(&mut rt, &clicks, [18., 8.], [18., 8.], &[3]);
+    }
+}
+
 fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill: bool) {
     let outside = [8., 8.];
     let inside = [24., 8.];
@@ -411,7 +451,17 @@ fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill:
 #[test]
 fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
     let ordinary = [
-        "panel", "row", "column", "button", "checkbox", "switch", "list", "divider", "spacer",
+        "panel",
+        "row",
+        "column",
+        "button",
+        "checkbox",
+        "switch",
+        "list",
+        "divider",
+        "spacer",
+        "surface",
+        "media-surface",
     ];
     let scrolling = ["button", "checkbox", "switch"];
     for (name, scroll) in ordinary

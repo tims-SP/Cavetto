@@ -68,7 +68,7 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 [Motion](../../crates/cavetto-rune-host-renderer/src/motion.rs) 按当前场景中唯一的动画标识绑定目标。每次发布场景时重新检查归属和布局，目标改名、标识重复或布局不再支持裁剪时，撤销对应轨道。
 
-非滚动容器、行、列、普通列表、分隔线、间隔元素、按钮、复选框、开关、画布（含 Chart）、独立图片和独立排版的文本可直接裁剪。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪。[合并到父元素的匿名内联片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs::joined_text)没有独立的命中框，只随父元素裁剪。
+非滚动容器、行、列、普通列表、分隔线、间隔元素、按钮、复选框、开关、画布（含 Chart）、独立图片、媒体表面和独立排版的文本可直接裁剪。[媒体纹理](../../crates/cavetto-rune-host-renderer/src/media.rs)与表面背景使用同一带键元素，解码帧更新保留裁剪。裁剪不复制纹理或改变显示授权。文本元素（`label`、`text`、`span`、`paragraph`、`p`）的裁剪作用于整个绘制子树，子元素保持原有布局和点击归属。非空裸文本独立排版时可单独裁剪。[合并到父元素的匿名内联片段](../../crates/cavetto-rune-host-renderer/src/renderer.rs::joined_text)没有独立的命中框，只随父元素裁剪。
 
 `scroll` 和 `overflow="scroll"` 容器、行、列、普通列表、按钮、复选框和开关支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。动态矩形在外层视口的局部坐标中判断命中，滚动元素的边界和圆角在内层单独检查。未指定高度时，滚动内容、内边距和间距共同决定视口固有高度，再应用外框的尺寸约束。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。
 

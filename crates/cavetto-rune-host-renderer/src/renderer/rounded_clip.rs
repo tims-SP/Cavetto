@@ -85,6 +85,7 @@ pub(crate) fn clip_placement(
                 | NodeCategory::Spacer
                 | NodeCategory::CustomPaint
                 | NodeCategory::Image
+                | NodeCategory::Surface
                 | NodeCategory::Text
         ))
     .then_some(ClipPlacement::Element)
