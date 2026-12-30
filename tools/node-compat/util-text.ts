@@ -99,16 +99,11 @@ function replaceClose(text: string, open: string, close: string, keepClose?: boo
   return out + text.slice(last);
 }
 
-function isNodeStream(stream: unknown): boolean {
-  if (!stream || typeof stream !== "object") return false;
-  const candidate = stream as {write?: unknown; on?: unknown; pipe?: unknown; read?: unknown};
-  if (typeof candidate.write === "function" || typeof candidate.read === "function") return true;
-  return typeof candidate.on === "function" && typeof candidate.pipe === "function";
-}
-function isWebStream(stream: unknown, name: "ReadableStream" | "WritableStream"): boolean {
-  const ctor = (globalThis as Record<string, unknown>)[name];
-  return typeof ctor === "function" && stream instanceof (ctor as new () => object);
-}
+type StreamCheck = (stream: unknown) => boolean;
+const {isNodeStream, isReadableStream, isWritableStream}: {
+  isNodeStream: StreamCheck; isReadableStream: StreamCheck; isWritableStream: StreamCheck;
+} = require("readable-stream/lib/internal/streams/utils.js");
+
 function shouldColorize(stream: {isTTY?: unknown; getColorDepth?: () => unknown}): boolean {
   if (process.env.FORCE_COLOR !== undefined) return WriteStream.prototype.getColorDepth(process.env) > 2;
   if (!stream.isTTY) return false;
@@ -123,10 +118,12 @@ export function styleText(format: string | string[], text: string, options?: Sty
   let skipColorize = false;
   if (validateStream) {
     const stream = (options?.stream ?? process.stdout) as {isTTY?: unknown};
-    if (!isWebStream(stream, "ReadableStream") && !isWebStream(stream, "WritableStream") && !isNodeStream(stream)) {
-      streamError(stream);
+    // The Web bootstrap has no stdout. Keep the default output plain there.
+    if (stream === undefined) skipColorize = true;
+    else {
+      if (!isReadableStream(stream) && !isWritableStream(stream) && !isNodeStream(stream)) streamError(stream);
+      skipColorize = !shouldColorize(stream);
     }
-    skipColorize = !shouldColorize(stream);
   }
   const formats = Array.isArray(format) ? format : [format];
   let openCodes = "";
