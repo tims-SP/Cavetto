@@ -131,7 +131,7 @@ npm run test:node:engine
 - **Web 压缩流**。Linux 与启用 Node 的 Web Preview 均在全局和 `node:stream/web` 提供同一组 `CompressionStream`、`DecompressionStream` 构造器，支持 `gzip`、`deflate`、`deflate-raw` 和 `brotli`。每条流的输入和输出各自累计不超过 8 MiB。写入按顺序执行，读取端背压会暂停后续写入，关闭时完成校验，取消时释放状态。解压要求一个完整成员，拒绝截断和尾随字节。两端均可从模块导入 `ReadableStreamTee`。
 - Linux 通过[异步 Rust 任务](../../tools/node-compat/web-codec.ts)复用编解码状态。Web Preview 的前三种格式沿用 [pako](../../tools/node-compat/web-portable-codec.ts)。[流式压缩适配器](../../tools/node-compat/web-codec-stream.ts)在启动时接管并移除 WASI 私有绑定，缺少绑定时构造器会拒绝 `brotli`。每个 Worker 最多同时处理两条 Brotli 或 Zstd 流，标准流与 `node:zlib` 共用这两个槽位，首次非空写入或空流关闭时才分配状态。超限返回 `ENOBUFS`。Web 标准压缩流的编码质量固定为 4，`lgwin` 固定为 20。完成、取消或出错时释放状态，丢弃流后的垃圾回收可触发清理。
 - **Web 流转接**。`Readable.fromWeb()`、`Writable.fromWeb()` 和 `Duplex.fromWeb()` 共用[流适配器](../../tools/node-compat/stream-from-web.ts)。读取按需拉取，写入遵循写入器的背压。销毁时取消未结束的读取并中止未结束的写入。双向流默认不保留半开连接。
-- **Web 流结束通知**。在 `fromWeb()` 已经取得读取器或写入器的情况下，回调与 Promise 版 `finished()` 复用该端点的 `closed` 通知，支持取消等待且不额外加锁。没有此通知的 Web 流返回 `ENOTSUP`。管道启动前拒绝已锁定或重复的 Web 写入端。
+- **Web 流结束通知**。回调与 Promise 版 `finished()` 可复用 `fromWeb()` 或调用方通过 `getReader()`、BYOB 读取器、`getWriter()` 取得的 `closed`，支持取消等待，不额外加锁。释放仍活动的锁时，若处理通知前已取得新锁，则继续等待新端点。没有可观察端点时返回 `ENOTSUP`。管道启动前拒绝已锁定或重复的 Web 写入端。
 - [字节流对照](../../tools/node-compat/stream-web-bytes-interop.mts) 核对 Readable.toWeb 与 Duplex.toWeb 的 BYOB 读取、剩余字节、结束、取消和源错误。Duplex 的 readableType 与旧别名 type 共用适配器。
 - [双工流对](../../tools/node-compat/stream-adapters.ts)的非空写入等待对端读取，写入结束等待对端的可读侧结束。提前销毁时释放挂起的写入、结束回调和监听器。
 - **异步管道**。Linux、Web 与普通应用 Worker 的 [`stream/promises.pipeline()`](../../tools/node-compat/stream-promises.cjs) 在最后一段为函数时消费其异步输出，保留 Promise 返回值。带选项的管道仍由原有流库处理取消和 `end`。回调版管道返回的可读输出由调用方消费。
@@ -187,7 +187,9 @@ npm run test:node:engine
 - [转移信号](../../tools/node-compat/signal-transfer.ts)须由 `util.transferableAbortController()` 创建或经 `util.transferableAbortSignal()` 标记，并在转移列表中显式列出。克隆后源信号的真实中止会通知接收端。手动派发名为 `abort` 的事件不会中止副本。转移列表还支持可转移的 ArrayBuffer，未实现通用端口转移。
 - [克隆前检查](../../tools/node-compat/clone-policy.ts)沿数据属性收集宿主对象，避免重复调用源对象的 getter。仅由访问器临时产生且没有其他可见引用的嵌套宿主对象可能失去原类型。这里的支持不扩大 Worker 消息允许传递的类型。
 - 在普通对象、数组、Map 和 Set 中，如果已识别的宿主值带有可枚举的扩展属性，[克隆适配器](../../tools/node-compat/clone-projection.ts)以私有状态恢复宿主值，不复制其附加方法。若原生 Error 的 `cause` 是对象，或图中含有 AggregateError，则沿用引擎的克隆路径，以保留原有错误语义和引用。此时附加的不可克隆值仍可能令序列化失败。
-- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 15 个原生专用入口，Web 构建允许导入 39 个模块名（含别名）。原生文件、网络、`worker_threads`、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
+- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。[注册表](../../tools/node-compat/builtin-registry.json)列出 54 个模块名（含别名）。[构建器](../../tools/node-compat/build.cjs)排除 10 个需要原生服务的入口，Web 可导入 44 个。静态导入不可用模块会在构建阶段被拒绝。
+- **受限导出**。Web 的 CommonJS 与 ESM 共享构建器的 `webExports`。其中 `net` 提供地址解析与规则，`http` 提供常量和字段校验，`http2` 提供常量与 SETTINGS 转换，`tls` 提供身份检查与 ALPN 编码。这些接口均不创建网络连接。`worker_threads` 提供本地端口、广播、锁、环境数据和线程信息，不启动原生线程。
+- **仅限原生的入口**。Web 不提供 `fs`、`fs/promises`、`https`、`dns`、`dns/promises`、`dgram`、`node:sqlite`、`child_process`、`cluster` 和 `wasi`。各端已实现的操作与限制见[兼容性台账](node-api-ledger.md)。
 
 ### 回归入口
 
@@ -321,7 +323,8 @@ Web 测试需要 WASI SDK、Playwright 和 Chromium。固定的 142 个上游样
 - **Web Preview 的 `node:zlib`**。[可移植实现](../../tools/node-compat/zlib.cjs)在检测到 WASI 私有编解码绑定后启用 `brotliCompress`、`brotliDecompress`、`zstdCompress`、`zstdDecompress`、对应同步方法、构造器和流工厂。它复用 Linux 的[流和选项处理](../../tools/node-compat/zlib-codecs.cjs)，支持 `info`、`flush`、`reset`、`bytesWritten` 与 `rejectGarbageAfterEnd`。Worker 在本地同步处理每个数据块，应用不能借此提交原生任务。
 - [WASI 编解码器](../../crates/cavetto-spidermonkey/src/node_codec/web.rs)与 Web 标准流共享每个 Worker 的两个槽位。每条流累计输入和输出各限 8 MiB。字典计入输入额度，重置时保留累计计数和字典。Brotli 编码质量默认为 4，可选 0 至 4，`lgwin` 在 10 至 20 之间。[Zstd](../../crates/cavetto-spidermonkey/src/node_codec/zstd_stream.rs) 支持连续帧和 `pledgedSrcSize`，默认压缩等级为 3，等级与搜索策略最高为 4，窗口上限为 8 MiB。超出 Worker 支持范围的调优参数返回 `ENOTSUP`。
 - `node:buffer` 的 `constants` 与旧名称共享数值。Buffer 上限来自 buffer 6，字符串上限来自 SpiderMonkey 的 `JS::MaxStringLength`。额外运行的 `test-buffer-constants.js` 因 V8 与 SpiderMonkey 的 RangeError 文本不同而失败。单独验证上限长度的字符串可创建，增加一个字符即抛出 RangeError。
-- 原生 `node:worker_threads` 支持同一应用实例的 `BroadcastChannel`、`postMessageToThread` 和 `locks`。Rust 队列区分普通消息与内部通知。应用实例负责路由消息和协调锁，工作线程退出时清理订阅和锁。锁支持共享、独占、排队、取消和抢占，`query()` 只显示调用线程的记录。`BroadcastChannel` 与 `postMessageToThread` 使用有界 JSON。主线程和 Linux 普通工作线程均支持定向消息的超时参数。未覆盖嵌套 Worker 和端口转移。双端联测使用预打包的工作线程，未运行要求动态脚本求值的上游文件。
+- **Linux Worker**。普通预打包 Worker 可在应用的资源限制内启动子 Worker。父机退出时先取消所有直接子机，再逐个等待所属子树退出。父线程传给子线程的新端口使用独立的移交路由，`receiveMessageOnPort(parentPort)` 可同步接收队首的移交消息。内部服务帧不作为普通消息返回。
+- 原生 `node:worker_threads` 支持同一应用实例的 `BroadcastChannel`、`postMessageToThread` 和 `locks`。Rust 队列区分普通消息与内部通知。应用实例负责路由消息和协调锁，工作线程退出时清理订阅和锁。锁支持共享、独占、排队、取消和抢占，`query()` 只显示调用线程的记录。`BroadcastChannel` 与 `postMessageToThread` 使用有界 JSON。主线程和 Linux 普通工作线程均支持定向消息的超时参数。此前的联测未覆盖嵌套 Worker 和端口转移。双端联测使用预打包的工作线程，未运行要求动态脚本求值的上游文件。
 - 原生 `node:http` 提供与全局对象相同的 `MessageEvent` 和 `CloseEvent` 构造器。消息端口和广播的回调接收带目标的消息事件。原生 `WebSocket` 使用 Rust 的 tokio-tungstenite 在已授权的 TCP 或 rustls 流上握手。每条消息和待发字节各限 8 MiB，最多排队 4096 项。[回环对照](../../tools/node-compat/websocket-interop.mts) 检查子协议、文本、Blob、跨块二进制及两端发起的关闭。未协商压缩扩展，尚未对照 wss 或自定义 dispatcher。
 - 原生 HTTP 客户端按应用复用响应解析器，`setMaxIdleHTTPParsers` 调整空闲数量上限。`setGlobalProxyFromEnv` 可替换和恢复 HTTP、HTTPS 默认 Agent。代理与目标均须通过相同范围的 TCP 授权。转发请求和 CONNECT 使用已核验的数字地址，保留原 Host 与 TLS 主机名。[代理对照](../../tools/node-compat/http-proxy-interop.mts) 覆盖 HTTP 代理认证、绕过、HTTPS 隧道和还原，未覆盖代理本身使用 TLS 的情况。
 - `node:test` 支持进程内套件、子测试、断言注册、计划计数、条件等待、预期失败和作用域内模拟。快照通过应用文件权限读取，仅按 Node 生成的字面量格式或普通文件内容进行比对，不执行快照源码。可用 `snapshot.setResolveSnapshotPath` 指定路径。文件发现、多进程、模块替换和命令行更新快照尚未接入。
