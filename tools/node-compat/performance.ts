@@ -99,7 +99,7 @@ export class PerformanceMark extends PerformanceEntry {
     super(createEntry,"mark",key,timestamp,0,detail != null ? structuredClone(detail) : null);
   }
   get detail() { return entryValues(this).detail; }
-  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+  override toJSON() { return {...super.toJSON(),detail:entryValues(this).detail}; }
 }
 
 export class PerformanceMeasure extends PerformanceEntry {
@@ -107,7 +107,7 @@ export class PerformanceMeasure extends PerformanceEntry {
     super(token,"measure",name,start,end-start,detail != null ? structuredClone(detail) : null);
   }
   get detail() { return entryValues(this).detail; }
-  override toJSON() { return {...super.toJSON(),detail:this.detail}; }
+  override toJSON() { return {...super.toJSON(),detail:entryValues(this).detail}; }
 }
 
 for (const key of ["name","entryType","startTime","duration","toJSON"]) {
