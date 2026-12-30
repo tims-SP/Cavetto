@@ -94,12 +94,15 @@ module.exports=function install(http){
    if(typeof data==='function'){callback=data;data=undefined}
    if(typeof encoding==='function'){callback=encoding;encoding=undefined}
    if(data!=null)this.write(data,encoding);
-   if(this._connection!==undefined)b.rpc('http_end_connection',this._connection);
+   if(this._connection!==undefined&&!this.destroyed){
+    if(this.id===null)this._endedBeforeRequest=true;
+    b.rpc('http_end_connection',this._connection);
+   }
    if(!this._httpMessage||this._httpMessage.finished)this.writable=false;
    if(callback)process.nextTick(callback);
    return this;
   }
-  destroy(e){if(!this.destroyed){this.destroyed=true;this.writable=this.readable=false;if(this.id!==null)b.rpc('http_abort',this.id);if(e&&this.listenerCount('error'))this.emit('error',e);this.emit('close',!!e)}return this}
+  destroy(e){if(!this.destroyed){this.destroyed=true;this.writable=this.readable=false;if(this.id!==null)b.rpc('http_abort',this.id);else if(this._connection!==undefined)b.rpc('http_destroy_connection',this._connection);if(e&&this.listenerCount('error'))this.emit('error',e);this.emit('close',!!e)}return this}
   setTimeout(ms,callback){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid socket timeout');
    if(this.server)return super.setTimeout(ms,callback);
@@ -727,6 +730,7 @@ module.exports=function install(http){
   _connected(key,info){
    const socket=new RequestSocket(null,info);
    if(!this._http2){
+    socket._connection=key;
     this._incoming.set(key,socket);
     this.#requestsPerConnection.set(key,0);
    }
@@ -757,10 +761,12 @@ module.exports=function install(http){
     url:fields[':path']||'/',body:0,streaming:false,pushed:callback});
   }
   _request(id,m){
-   const req=new (this.options.IncomingMessage||IncomingMessage)();
    const incoming=this._incoming.get(m.connection);
+   if(!this._http2&&(!this.#requestsPerConnection.has(m.connection)||incoming?.destroyed||incoming?._endedBeforeRequest)){
+    b.rpc('http_abort',id);return;
+   }
+   const req=new (this.options.IncomingMessage||IncomingMessage)();
    this._incoming.delete(m.connection);
-   if(incoming?.destroyed){b.rpc('http_abort',id);return}
    req.socket=m.upgrade?new UpgradeSocket(id,m):incoming||new RequestSocket(id,m);
    req.socket.id=id;
    if(!this._http2)req.socket._connection=m.connection;
