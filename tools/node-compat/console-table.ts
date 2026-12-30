@@ -10,12 +10,42 @@ function render(headers:string[],rows:string[][]) {
   const row=(values:string[])=>"│ "+values.map((value,i)=>value+" ".repeat((sizes[i]??0)-width(value))).join(" │ ")+" │";
   return [line("┌","┬","┐"),row(headers),line("├","┼","┤"),...rows.map(row),line("└","┴","┘")].join("\n");
 }
+const typedPrototype=Object.getPrototypeOf(Uint8Array.prototype);
+const typedLength=Object.getOwnPropertyDescriptor(typedPrototype,"length")?.get;
+const typedTag=Object.getOwnPropertyDescriptor(typedPrototype,Symbol.toStringTag)?.get;
+
+function arrayText(items:unknown[],length:number,options:InspectOptions) {
+  if(!length && !options.showHidden) return "[]";
+  const fields=items.map(item=>display(item,options));
+  const more=length-items.length;
+  if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
+  if(options.showHidden) fields.push("[length]: "+display(length,options));
+  if(options.compact===false || options.compact===0) return "[\n  "+fields.join(",\n  ")+"\n]";
+  return "[ "+fields.join(", ")+" ]";
+}
 function inspectCell(value:unknown, readOptions: () => InspectOptions) {
-  const keys=value && typeof value==="object" ? Object.keys(value) : [];
+  const typed=types.isTypedArray(value);
+  const keys=!typed && value && typeof value==="object" ? Object.keys(value) : [];
   const depth=!Array.isArray(value) && keys.length>2 ? -1 : 0;
   const options={depth,breakLength:Infinity,maxArrayLength:3,...readOptions()};
-  if(!Array.isArray(value)) return display(value,options);
+  if(!typed && !Array.isArray(value)) return display(value,options);
   const limit=options.maxArrayLength===null ? Infinity : Math.max(0,options.maxArrayLength ?? 3);
+  if(typed) {
+    // Keep Buffer's hex inspector and custom hooks. Preview plain views by
+    // index without invoking a user iterator or a species constructor.
+    const proto=Object.getPrototypeOf(value);
+    const buffer=proto===Buffer.prototype;
+    if(!typedLength || !typedTag || options.showHidden || (options.depth ?? 0)<0 ||
+        (options.customInspect!==false && (Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value)) ||
+        (!buffer && (!proto || Object.getPrototypeOf(proto)!==typedPrototype))) return display(value,options);
+    const length:number=typedLength.call(value);
+    if(Reflect.ownKeys(value).length!==length) return display(value,options);
+    const tag=typedTag.call(value);
+    const title=buffer ? "Buffer("+length+") ["+tag+"]" : tag+"("+length+")";
+    const items:unknown[]=[];
+    for(let i=0;i<Math.min(length,limit);i++) items.push(value[i]);
+    return title+" "+arrayText(items,length,options);
+  }
   const preview=():unknown[]|undefined=>{
     try {
       if((options.depth ?? 0)<0 || Object.getOwnPropertySymbols(value).length ||
@@ -35,14 +65,7 @@ function inspectCell(value:unknown, readOptions: () => InspectOptions) {
     }
   };
   const items=preview();
-  if(!items) return display(value,options);
-  if(!keys.length && !options.showHidden) return "[]";
-  const fields=items.map(item=>display(item,options));
-  const more=keys.length-items.length;
-  if(more>0) fields.push("... "+more+" more item"+(more===1 ? "" : "s"));
-  if(options.showHidden) fields.push("[length]: "+display(keys.length,options));
-  if(options.compact===false || options.compact===0) return "[\n  "+fields.join(",\n  ")+"\n]";
-  return "[ "+fields.join(", ")+" ]";
+  return items ? arrayText(items,keys.length,options) : display(value,options);
 }
 function record(value:unknown):value is Record<string,unknown> {
   return value!==null && (typeof value==="object" || typeof value==="function");
