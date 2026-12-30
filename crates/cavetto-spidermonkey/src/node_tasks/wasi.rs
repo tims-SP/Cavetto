@@ -170,7 +170,12 @@ pub(super) fn open(files: &FileTable, dir: &Dir, path: &Path, args: &Value) -> T
         .filter(|n| *n <= 31)
         .ok_or("EINVAL: WASI descriptor flags")?;
     let create = flags & 1 != 0;
-    let directory = flags & 2 != 0 || args[0].as_str().is_some_and(|p| p.ends_with('/'));
+    // file_path normalizes both trailing separators and a final dot.
+    // Keep the guest's directory requirement before admitting a regular file.
+    let directory = flags & 2 != 0
+        || args[0]
+            .as_str()
+            .is_some_and(|p| p.ends_with('/') || p.ends_with("/."));
     let exclusive = create && flags & 4 != 0;
     let truncate = flags & 8 != 0;
     let append = fdflags & 1 != 0;
