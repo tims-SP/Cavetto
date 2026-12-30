@@ -2,6 +2,7 @@
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, Readable, Writable } from "node:stream";
+import { readArgs } from "./fs-read-args.cjs";
 import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
@@ -180,26 +181,16 @@ class FileHandle extends EventEmitter {
   sync() { return this.#run(async ticket => { await send(ticket,{op:"sync"}); }); }
   datasync() { return this.#run(async ticket => { await send(ticket,{op:"datasync"}); }); }
 
-  async read(
-    buffer: NodeJS.ArrayBufferView = Buffer.alloc(16384),
-    offset = 0,
-    length = buffer.byteLength - offset,
-    position: number | null = null,
-  ): Promise<{ bytesRead: number; buffer: NodeJS.ArrayBufferView }> {
-    if (!ArrayBuffer.isView(buffer)) throw makeError("ERR_INVALID_ARG_TYPE");
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) ||
-        offset < 0 || length < 0 || offset + length > buffer.byteLength) {
-      throw makeError("ERR_OUT_OF_RANGE", "ERR_OUT_OF_RANGE: read out of bounds");
-    }
-    if (position!==null && position!==-1 && (!Number.isSafeInteger(position) || position<0)) {
-      throw makeError("ERR_OUT_OF_RANGE");
-    }
+  read(buffer:unknown=Buffer.alloc(16384), offset?:unknown, length?:unknown, position?:unknown) {
     return this.#run(async ticket => {
-      if (length === 0) return {bytesRead:0,buffer};
-      const chunk = await readChunk(ticket,length,position===-1?null:position);
-      const bytesRead = Math.min(chunk.length, length);
-      new Uint8Array(buffer.buffer,buffer.byteOffset+offset,bytesRead).set(chunk.subarray(0,bytesRead));
-      return { bytesRead, buffer };
+      // Normalize inside the active lease so options getters cannot hand
+      // the descriptor to another realm while this read is being prepared.
+      const args = readArgs(buffer,offset,length,position);
+      if (!args.length) return {bytesRead:0,buffer:args.buffer};
+      const chunk = await readChunk(ticket,args.length,args.position);
+      if (chunk.length > args.length) throw makeError("EIO","Invalid file read count");
+      args.bytes.set(chunk,args.offset);
+      return {bytesRead:chunk.length,buffer:args.buffer};
     });
   }
 
