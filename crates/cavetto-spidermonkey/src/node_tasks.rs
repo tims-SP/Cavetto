@@ -102,6 +102,18 @@ impl PathSuffix {
         }
     }
 
+    // Removal and rename operate on the entry itself. Never follow a final
+    // symlink to satisfy a slash, or treat "dir/." as permission to move dir.
+    fn check_entry(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
+        if self != Self::None && !meta.is_dir() {
+            return Err("ENOTDIR: directory required".into());
+        }
+        if self == Self::Dot {
+            return Err("EINVAL: cannot remove or rename a final dot".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn regular_error(self, dir: &Dir, path: &Path, create: bool) -> String {
         if create && self == Self::Slash {
             return "EISDIR: cannot create a file with a trailing slash".into();
@@ -704,13 +716,16 @@ impl Authority {
                     let force = args[2].as_bool() == Some(true);
                     // Never traverse a symbolic link supplied as the target.
                     let removal = match dir.symlink_metadata(&p) {
-                        Ok(m) if m.is_dir() && args[1].as_bool() == Some(true) => {
-                            dir.remove_dir_all(&p)
+                        Ok(m) => {
+                            suffix.check_entry(&m)?;
+                            if !m.is_dir() {
+                                dir.remove_file(&p)
+                            } else if args[1].as_bool() == Some(true) {
+                                dir.remove_dir_all(&p)
+                            } else {
+                                return Err("ERR_FS_EISDIR: directory requires recursive".into());
+                            }
                         }
-                        Ok(m) if m.is_dir() => {
-                            return Err("ERR_FS_EISDIR: directory requires recursive".into())
-                        }
-                        Ok(_) => dir.remove_file(&p),
                         Err(error) => Err(error),
                     };
                     if let Err(error) = removal {
@@ -915,6 +930,10 @@ impl Authority {
                     if p == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
+                    if suffix != PathSuffix::None {
+                        suffix.check_entry(&dir.symlink_metadata(&p).map_err(ioerr)?)?;
+                        return Err("EISDIR: cannot unlink a directory".into());
+                    }
                     dir.remove_file(&p).map_err(ioerr)?;
                     empty(Value::Null)
                 }
@@ -924,10 +943,15 @@ impl Authority {
                     }
                     // Recursive rmdir accepts directory targets only. Keep
                     // files and symlinks out of the generic rm path.
-                    if args[1].as_bool() == Some(true) {
-                        if !dir.symlink_metadata(&p).map_err(ioerr)?.is_dir() {
+                    let recursive = args[1].as_bool() == Some(true);
+                    if recursive || suffix != PathSuffix::None {
+                        let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                        suffix.check_entry(&meta)?;
+                        if !meta.is_dir() {
                             return Err("ENOTDIR: not a directory".into());
                         }
+                    }
+                    if recursive {
                         dir.remove_dir_all(&p).map_err(ioerr)?;
                     } else {
                         dir.remove_dir(&p).map_err(ioerr)?;
@@ -935,9 +959,16 @@ impl Authority {
                     empty(Value::Null)
                 }
                 "fs.rename" => {
-                    let (to, _) = file_path(&args[1])?;
+                    let (to, target_suffix) = file_path(&args[1])?;
                     if p == Path::new(".") || to == Path::new(".") {
                         return Err("EACCES: protected root".into());
+                    }
+                    if suffix != PathSuffix::None || target_suffix != PathSuffix::None {
+                        let source = dir.symlink_metadata(&p).map_err(ioerr)?;
+                        suffix.check_entry(&source)?;
+                        // A trailing slash on a new name permits moving an
+                        // existing directory, never a file or a link.
+                        target_suffix.check_entry(&source)?;
                     }
                     dir.rename(&p, target_dir, &to).map_err(ioerr)?;
                     empty(Value::Null)
