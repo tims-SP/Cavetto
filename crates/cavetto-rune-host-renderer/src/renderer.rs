@@ -144,6 +144,13 @@ pub(super) fn project(view: &RuneView, id: u64, mut inherited: Type) -> Option<E
     element(view, id, inherited, 0, true)
 }
 
+fn row_layout(kind: NodeCategory, layout: &LayoutProps) -> bool {
+    layout.direction.map_or(
+        matches!(kind, NodeCategory::Row | NodeCategory::Button),
+        |d| d == DirectionProp::Row,
+    )
+}
+
 fn element(
     view: &RuneView,
     id: u64,
@@ -160,7 +167,11 @@ fn element(
     }
     let (mut layout, mut visual, overlay, recipe) =
         view.scene.parse_node_layout(node, &mut Vec::new());
-    let placement = clip_placement(node, category, &layout);
+    // A presentation proxy never owns an editor binding or layout key.
+    if projecting && node.is_text_field() {
+        return None;
+    }
+    let placement = clip_placement(&view.scene, node, category, &layout);
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
@@ -200,10 +211,7 @@ fn element(
         visual.transform_2d = None;
     }
     let font = inherited.inherit(&visual);
-    let is_row = layout.direction.map_or(
-        matches!(category, NodeCategory::Row | NodeCategory::Button),
-        |d| d == DirectionProp::Row,
-    );
+    let is_row = row_layout(category, &layout);
     let text = || {
         node.attrs
             .get("text")
@@ -306,6 +314,20 @@ fn element(
         el = el.grow(1.);
     }
     el = layout_children(el, &layout);
+    // The laid-out owner, not its full-size editor child, supplies the
+    // default minimum. Explicit flex and min/max can override it as before.
+    let place_node = |mut item: El| {
+        if matches!(category, NodeCategory::Input | NodeCategory::Textarea)
+            && !node.attrs.contains_key("height")
+        {
+            item = item.min_h(if category == NodeCategory::Textarea {
+                80.
+            } else {
+                36.
+            });
+        }
+        place(item, &layout)
+    };
     let frame = if matches!(
         placement,
         Some(ClipPlacement::Viewport | ClipPlacement::Editor)
@@ -316,8 +338,8 @@ fn element(
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
         }
-        frame = place(frame, &layout);
-        if !projecting {
+        frame = place_node(frame);
+        if !projecting && placement == Some(ClipPlacement::Viewport) {
             frame = frame.key(format!("viewport-{}", node_key(view.generation, id)));
         }
         if let Some(transform) = visual.transform_2d.take() {
@@ -336,7 +358,7 @@ fn element(
         }
         Some(frame)
     } else {
-        el = place(el, &layout);
+        el = place_node(el);
         None
     };
     el = decorate(view, el, &visual, &recipe);
@@ -399,7 +421,14 @@ fn element(
     }
     if let Some(frame) = frame {
         if placement == Some(ClipPlacement::Editor) {
-            return Some(rounded_clip::editor(frame, el, &layout, visual.clip_rect));
+            let key = format!("viewport-{}", node_key(view.generation, id));
+            return Some(rounded_clip::editor(
+                frame,
+                el,
+                key,
+                &layout,
+                visual.clip_rect,
+            ));
         }
         el = frame.child(el);
     }

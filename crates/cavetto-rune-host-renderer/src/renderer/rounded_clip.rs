@@ -1,7 +1,7 @@
 //! Keep clipping and command hit tests in the same element or viewport space.
 use super::{
-    activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp, RuneView,
-    SceneNode, Tx,
+    activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp,
+    PositionProp, RuneView, Scene, SceneNode, Tx,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -42,12 +42,14 @@ pub(crate) enum ClipPlacement {
 // Decide from the declared layout, before sampling. Starting or cancelling
 // a clip or a height tween must not reparent a live scroll viewport.
 pub(crate) fn clip_placement(
+    scene: &Scene,
     node: &SceneNode,
     kind: NodeCategory,
     layout: &LayoutProps,
 ) -> Option<ClipPlacement> {
     if node.is_text_field() {
-        return editor_size(layout).map(|_| ClipPlacement::Editor);
+        return (editor_size(layout).is_some() || measured_editor(scene, node, layout))
+            .then_some(ClipPlacement::Editor);
     }
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
@@ -101,12 +103,100 @@ fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
     ])
 }
 
+// Only the parent can resolve a percentage or divide remaining flex space.
+// An auto dimension that needs the editor's intrinsic content would collapse
+// when the editor moves into the absolutely positioned clip window.
+fn independent_axes(layout: &LayoutProps, parent: [bool; 2], main: Option<usize>) -> [bool; 2] {
+    let relative = |v| matches!(v, Some(LengthValue::Full | LengthValue::Percent(_)));
+    let sizes = [
+        (layout.width, layout.min_width, layout.max_width),
+        (layout.height, layout.min_height, layout.max_height),
+    ];
+    std::array::from_fn(|axis| {
+        let (size, min, max) = sizes[axis];
+        let in_flow = layout.position != Some(PositionProp::Absolute) && main == Some(axis);
+        let grows = in_flow && layout.flex_grow.or(layout.flex).unwrap_or_default() > 0.;
+        let shrinks = in_flow && layout.flex_shrink.unwrap_or_default() > 0.;
+        if !parent[axis] && (grows || shrinks || relative(min) || relative(max)) {
+            return false;
+        }
+        match size {
+            Some(LengthValue::Px(_)) => true,
+            Some(LengthValue::Full | LengthValue::Percent(_)) => parent[axis],
+            Some(LengthValue::Auto) | None => grows,
+        }
+    })
+}
+
+fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> bool {
+    let automatic = |v| matches!(v, None | Some(LengthValue::Auto));
+    if (automatic(layout.width) || automatic(layout.height))
+        && layout.flex_grow.or(layout.flex).unwrap_or_default() <= 0.
+    {
+        return false;
+    }
+
+    let mut ancestors = Vec::new();
+    let mut current = node;
+    while let Some(id) = current.parent {
+        let Some(parent) = scene.node(id) else {
+            return false;
+        };
+        let kind = NodeCategory::from_node(&parent.kind, &parent.name);
+        // Virtual rows are materialized separately from the view build.
+        // Portals also leave their declaring parent's layout constraints.
+        if ancestors.len() >= 128
+            || matches!(kind, NodeCategory::VirtualList | NodeCategory::OverlayScope)
+        {
+            return false;
+        }
+        ancestors.push((parent, kind));
+        current = parent;
+    }
+    if scene.root_id() != Some(current.id) {
+        return false;
+    }
+    let mut axes = [true; 2];
+    let mut main = None;
+    for (parent, kind) in ancestors.into_iter().rev() {
+        let (mut outer, _, _, _) = scene.parse_node_layout(parent, &mut Vec::new());
+        if scene.root_id() == Some(parent.id) {
+            outer.width.get_or_insert(LengthValue::Full);
+            outer.height.get_or_insert(LengthValue::Full);
+        }
+        axes = independent_axes(&outer, axes, main);
+        if kind == NodeCategory::Scroll || outer.overflow == Some(OverflowProp::Scroll) {
+            axes[1] = false;
+        }
+        let row = super::row_layout(kind, &outer);
+        main = (outer.flex_wrap != Some(true)).then_some(if row { 0 } else { 1 });
+    }
+    independent_axes(layout, axes, main) == [true; 2]
+}
+
 // Rune's clip_path affects paint only. A plain ancestor with clip_rounded
 // also clips native editor hits. Moving the child back by the same amount
 // preserves the document origin, caret, IME and textarea scroll coordinates.
-pub(super) fn editor(frame: El, field: El, layout: &LayoutProps, rect: Option<[f32; 4]>) -> El {
-    let [width, height] = editor_size(layout).unwrap_or([0.; 2]);
+pub(super) fn editor(
+    frame: El,
+    field: El,
+    key: String,
+    layout: &LayoutProps,
+    rect: Option<[f32; 4]>,
+) -> El {
     let clip = motion_clip(Some(ClipPlacement::Editor), rect);
+    let size = editor_size(layout).or_else(|| clip.and_then(|_| rune::memo::layout_size(&key)));
+    let frame = frame.key(key);
+    if clip.is_none() && size.is_none() {
+        let window = rune::col().absolute(0., 0.).w_full().h_full();
+        return frame.child(window.child(field.absolute(0., 0.).w_full().h_full()));
+    }
+    // Rune registers missing reads too, then settles the keyed outer box
+    // in this commit. The empty first pass cannot reveal an unmasked field
+    // or feed back into the independent outer layout. Zero is a valid size.
+    let [width, height] = size
+        .filter(|size| size.iter().all(|v| v.is_finite() && *v >= 0.))
+        .unwrap_or([0.; 2]);
     let [x, y, w, h] = clip.unwrap_or([0., 0., width, height]);
     let left = x.clamp(0., width);
     let top = y.clamp(0., height);
@@ -172,7 +262,7 @@ fn clip_masks(
             return None;
         }
         let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
-        let placement = clip_placement(node, kind, &layout);
+        let placement = clip_placement(&view.scene, node, kind, &layout);
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
         // A stationary held press can survive an ancestor shrinking.

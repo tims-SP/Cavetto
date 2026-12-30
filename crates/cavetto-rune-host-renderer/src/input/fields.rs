@@ -328,7 +328,7 @@ pub(crate) fn field(
     } else {
         editor = editor.disabled(true);
     }
-    let mut el = if multiline {
+    let el = if multiline {
         // An unconstrained document inside a real scroll viewport lets Rune
         // reveal the caret and map pointer and IME coordinates after a wheel.
         let editor = super::focus_target(view, node, editor)
@@ -345,9 +345,6 @@ pub(crate) fn field(
             binding.access(view).is_none_or(|edit| edit.is_composing())
         })
     };
-    if !node.attrs.contains_key("height") {
-        el = el.min_h(if multiline { 80. } else { 36. });
-    }
     el.radius(4.)
         .border(
             1.,
