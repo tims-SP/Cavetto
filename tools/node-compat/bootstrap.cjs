@@ -133,9 +133,7 @@ Object.assign(util.types,{
   isKeyObject:value=>value instanceof crypto.KeyObject,
   isCryptoKey:value=>value instanceof crypto.CryptoKey,
 });
-const assert = require("./assert-ok.ts").installAssertOk();
-util.isDeepStrictEqual = require("assert/build/internal/util/comparisons.js").isDeepStrictEqual;
-Object.assign(util,require("./assertions.ts").installAssertions(util.isDeepStrictEqual));
+const assert = require("./assert-install.cjs");
 const {createTracing, getEnabledCategories} = require("./trace-events.ts");
 Object.defineProperty(optional.os,"EOL",{value:"\n",configurable:true,enumerable:true,writable:false});
 // The pinned numeric ABI also serves the Web Worker. Looking up constants

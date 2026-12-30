@@ -238,7 +238,25 @@ async function mainBanner(entries, factoryPlugin) {
  * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string, internalLoader?: boolean}} options
  */
 async function workerSource(entry, {plugins = [], define = {}, after = "", internalLoader = false} = {}) {
+  // Bare and node:-prefixed requires, ESM imports and getBuiltinModule
+  // must all observe the same per-realm exports. The loader stays separate.
+  /** @type {Record<string,string>} */
+  const aliases = internalLoader ? {} : {
+    assert: 'require("./assert-install.cjs")',
+    "assert/strict": 'require("./assert-install.cjs").strict',
+  };
   const workerPort = {name: "worker-port", setup(build) {
+    build.onResolve({filter: /^(?:node:)?[a-z_-]+(?:\/[a-z_-]+)?$/}, args => {
+      const id=args.path.replace(/^node:/,"");
+      if (!Object.hasOwn(aliases,id)) return;
+      // Installation patches the original npm module, not its public proxy.
+      if (id==="assert" && path.dirname(args.importer)===here &&
+          /^assert(?:ions|-[a-z]+)\.ts$/.test(path.basename(args.importer))) return;
+      return {path:id, namespace:"worker-builtin"};
+    });
+    build.onLoad({filter:/.*/,namespace:"worker-builtin"}, args => ({
+      contents:"module.exports = "+aliases[args.path]+";", loader:"js", resolveDir:here,
+    }));
     build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
     build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
       if (args.importer === path.join(here, "sqlite.ts")) return {path: path.join(here, "worker-sqlite-provider.ts")};
@@ -271,6 +289,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
     }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
+    if (!__CAVETTO_INTERNAL_LOADER__) require("./assert-install.cjs");
     function setTraceSigInt(enable) {
       throw Object.assign(new TypeError("Calling util.setTraceSigInt is not supported in workers"),
         {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
@@ -294,6 +313,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = "", inter
         if(name==="stream/promises")return require("./stream-promises.cjs");
       }
       switch(name){
+        ${Object.keys(aliases).map(id => `case ${JSON.stringify(id)}:return require(${JSON.stringify(id)});`).join("\n")}
         case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
         case "util":case "sys":return util;
