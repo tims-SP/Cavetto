@@ -103,7 +103,18 @@ module.exports=function install(http){
    if(callback)process.nextTick(callback);
    return this;
   }
-  destroy(e){if(!this.destroyed){this.destroyed=true;this.writable=this.readable=false;if(this.id!==null)b.rpc('http_abort',this.id);else if(this._connection!==undefined)b.rpc('http_destroy_connection',this._connection);if(e&&this.listenerCount('error'))this.emit('error',e);this.emit('close',!!e)}return this}
+  destroy(e){
+   if(this.destroyed)return this;
+   this.destroyed=true;
+   this.writable=this.readable=false;
+   // A response can leave the native request table before JS dispatches
+   // its final write callback. The connection still owns the transport.
+   const aborted=this.id!==null&&b.rpc('http_abort',this.id);
+   if(!aborted&&this._connection!==undefined)b.rpc('http_destroy_connection',this._connection);
+   if(e&&this.listenerCount('error'))this.emit('error',e);
+   this.emit('close',!!e);
+   return this;
+  }
   setTimeout(ms,callback){
    if(!Number.isSafeInteger(ms)||ms<0)throw fail('ERR_OUT_OF_RANGE','Invalid socket timeout');
    if(this.server)return super.setTimeout(ms,callback);
@@ -398,6 +409,7 @@ module.exports=function install(http){
    const connection=responseConnections.get(this);
    if(connection){
     responseConnections.delete(this);
+    if(this.socket===connection)this.socket=null;
     // A later pipelined request may already own the same transport.
     if(connection.id===this._id&&(!connection._httpMessage||connection._httpMessage===this)){
      connection.id=null;
