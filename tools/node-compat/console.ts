@@ -173,5 +173,5 @@ export function createConsole(host: Pick<typeof console,Level>) {
   return Object.assign(new Console(
     {write:text=>host.log(text.slice(0,-1))},
     {write:text=>host.error(text.slice(0,-1))}
-  ),{Console,...host});
+  ),{Console});
 }
