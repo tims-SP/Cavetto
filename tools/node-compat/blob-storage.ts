@@ -15,6 +15,9 @@ export function installBlobClone(cloneHistogram: typeof import("./histogram.ts")
   if (!clone) return;
   const transfer = Reflect.get(ArrayBuffer.prototype,"transfer") as ((this:ArrayBuffer)=>ArrayBuffer) | undefined;
   globalThis.structuredClone = function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
+    if (arguments.length === 0) {
+      throw Object.assign(new TypeError("The value argument must be specified"), {code:"ERR_MISSING_ARGS"});
+    }
     const list = Array.from(options?.transfer ?? []);
     checkTransfer(list);
     const buffers = new Set<ArrayBuffer>();
