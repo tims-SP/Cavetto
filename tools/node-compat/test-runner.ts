@@ -122,6 +122,10 @@ let onlyTopLevel = false;
 let registered = false;
 let failure: {name: string, error: unknown} | undefined;
 
+function cancelledByParent() {
+  return failureFor("test did not finish before its parent and was cancelled", "cancelledByParent");
+}
+
 // Suites collect declarations during their callback. A normal test must
 // instead release available slots immediately so it can await its own child.
 class Subtests {
@@ -148,7 +152,7 @@ class Subtests {
     const done = ready.then(() => {
       if (!this.#closed) return work(output);
       if (this.failure) {
-        const error = failureFor("test did not finish before its parent and was cancelled", "cancelledByParent");
+        const error = cancelledByParent();
         output.write("FAIL " + name, failureText(error));
         throw error;
       }
@@ -382,7 +386,7 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
 // Hooks have their own deadlines. Teardown can still run after cancellation.
 function watch(
   {timeout, signal}: HookOptions, parent: AbortSignal | undefined,
-  stop: (error: unknown) => void, timeoutError?: () => Error,
+  stop: (error: unknown) => void, timeoutError?: () => Error, parentError?: () => Error,
 ) {
   const listeners: ReturnType<typeof watchAbort>[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -418,7 +422,7 @@ function watch(
   try {
     for (const source of new Set([signal, parent])) {
       if (!source) continue;
-      const onAbort = () => cancel(() => abortError(source));
+      const onAbort = () => cancel(source === parent && parentError ? parentError : () => abortError(source));
       const aborted = source.aborted;
       if (!aborted) listeners.push(watchAbort(source, onAbort));
       if (aborted || !notify || source.aborted) {
@@ -455,14 +459,24 @@ async function limited(work: Work, options: HookOptions, parent?: AbortSignal) {
 }
 
 async function runHooks(hooks: Hook[], context: TestContext, teardown = false) {
+  // A test's own cancellation still permits teardown. Its parent's deadline
+  // also bounds the wait for descendants, including an already running hook.
+  const signal = teardown ? context.ancestors.at(-1)?.signal : context.signal;
   for (const {kind, fn, options, running} of hooks) {
     if (running) {
       await running;
       continue;
     }
     try {
-      await limited(() => invoke(fn, context), options, teardown ? undefined : context.signal);
+      if (teardown && signal?.aborted) {
+        // Give cleanup its normal invocation, but an unresolved return value
+        // cannot hold the cancelled parent's queue or produce a late rejection.
+        if (!options.signal?.aborted) void invoke(fn, context).catch(() => {});
+        continue;
+      }
+      await limited(() => invoke(fn, context), options, signal);
     } catch (cause) {
+      if (teardown && signal?.aborted) throw cancelledByParent();
       throw failureFor("failed running " + kind + " hook", "hookFailed", {cause});
     }
   }
@@ -523,7 +537,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       let started = false;
       let each = false;
       try {
-        dispose = watch(options, parent?.signal, cancel);
+        dispose = watch(options, parent?.signal, cancel, undefined, cancelledByParent);
         started = !context.signal.aborted;
         each = started && !suite && !context.skipped;
         if (each) await runEach(context, "beforeEach");
