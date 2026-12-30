@@ -268,6 +268,25 @@ for (const file of [
 }
 console.log("Files actual path filtering, empty/error states and stable selection availability passed (compiled App, no selection-buffer or OS clipboard claim)");
 
+// A held cancel can follow one chooser, never a later one or an active copy.
+{
+  const pending = {files: paths, importCancelId:"first"};
+  await files.load(pending);
+  const cancel = files.node("files-cancel-import")[0];
+  files.queue({...pending, importStatus:"Choosing…"});
+  await files.click("files-cancel-import", {action:"cancel_import", id:"first"}, cancel);
+  files.queue({...pending, importCancelId:"next"});
+  await files.click("files-cancel-import", null, cancel);
+  const next = files.node("files-cancel-import")[0];
+  assert.notEqual(next, cancel);
+  await files.click("files-cancel-import", {action:"cancel_import", id:"next"}, next);
+  files.queue({files: paths, importStatus:"Verifying…"});
+  await files.click("files-cancel-import", null, next);
+  assert.equal(files.has(next), false);
+  await files.load({files: paths, importPending:true});
+  await files.click("files-cancel-import", {action:"cancel_import"});
+}
+
 // Changes can arrive before Solid retires the button held by a user.
 for (const id of ["save-1", 1]) {
   const waiting = {id, revision: 1, phase: "waiting", preparedBytes: 0, totalBytes: 24};

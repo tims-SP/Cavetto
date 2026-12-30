@@ -311,6 +311,74 @@ for (const app of ["reader", "board"]) {
   assert.equal(projection().tasks.length, 3);
 }
 
+// Choosing, reading and hashing are cancellable. A Home write and its
+// verification keep ownership until the actual result arrives.
+{
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  const read = Promise.withResolvers(), hash = Promise.withResolvers();
+  const written = Promise.withResolvers(), writing = Promise.withResolvers();
+  const hashing = Promise.withResolvers();
+  let writes = 0, digests = 0;
+  const host = {
+    crypto, TextEncoder, boardUnavailable:false, closed:false, filesRead:null, filesFrame:null,
+    importTask:null, importStatus:"", importChanged:false, recentImport:null,
+    filesStorage:null, filesStorageError:null, task:null, picker:null, receipt:null, snapshot:null, remote:null,
+    CAPTION_EXTENSIONS:[], importExtensions:["txt"], wake() {},
+    localFiles:{chooseLocalFile:() => ({
+      result:Promise.resolve({file:{name:"book.txt",size:bytes.byteLength,arrayBuffer:() => read.promise}}),
+      cancel() {},
+    })},
+    digest() { digests++; hashing.resolve(); return hash.promise; },
+    library:{
+      list:async () => [], stats:async () => ({}), readHome:async () => bytes,
+      writeHome() { writes++; writing.resolve(); return written.promise; },
+    },
+  };
+  vm.runInNewContext('"use strict";\n' +
+    source.slice(source.indexOf("const IMPORT_LIMIT ="), source.indexOf("const READER_SOURCE =")) +
+    functions("async function providerPayload(", "async function saveHome(") +
+    functions("function cancel(", "async function applyImages("), host);
+  async function start() {
+    await host.apply(3, {action:"import_files"}, () => true);
+    const {importCancelId, canImportFiles} = await host.providerPayload(3);
+    assert.ok(importCancelId);
+    assert.equal(canImportFiles, false);
+    return {id:importCancelId, result:host.importTask.result};
+  }
+  const cancel = id => host.apply(3, {action:"cancel_import",id});
+  const first = await start();
+  await cancel(first.id);
+  assert.equal((await host.providerPayload(3)).canImportFiles, true);
+  const second = await start();
+  await cancel(first.id);
+  assert.equal(host.importTask.cancelId, second.id);
+  read.resolve(bytes);
+  await first.result;
+  await hashing.promise;
+  assert.equal(digests, 1);
+  await cancel(second.id);
+  hash.resolve("digest");
+  await second.result;
+  assert.equal(writes, 0);
+  assert.match(host.importStatus, /cancelled/);
+  // Existing resolved reads can immediately reach the write boundary.
+  const started = host.apply(3, {action:"import_files"}, () => true);
+  const selection = host.importTask;
+  const id = selection.cancelId;
+  assert.ok(id);
+  await started;
+  await writing.promise;
+  await cancel(id);
+  const frame = await host.providerPayload(3);
+  assert.equal(frame.importCancelId, undefined);
+  assert.equal(frame.canImportFiles, false);
+  assert.equal(host.importTask, selection);
+  written.resolve();
+  await selection.result;
+  assert.equal(writes, 1);
+  assert.equal(host.recentImport, "Imports/book.txt");
+}
+
 // Files shares belong to one preview. Blocking prompts is a workspace policy.
 {
   const signal = new AbortController().signal;

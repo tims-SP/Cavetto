@@ -278,6 +278,13 @@ def drive(options, browser, *, host, cli, boots, **_):
         checkpoint = until(lambda: library("checkpoint"), "second article checkpoint", timeout=20)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")
+        # Intercept the native dialog without resolving its selection. A
+        # second real canvas click must get through the serial Worker queue.
+        with canvas.page.expect_file_chooser(timeout=15000) as pending:
+            click("files-import", "files-cancel-import")
+        assert not pending.value.is_multiple()
+        click("files-cancel-import", "files-import-status", "cancelled")
+        assert not canvas.read("files-cancel-import")
         click("files-import", "files-import-status", "Imported", files=file)
         node("file-list", "Imports/笔记.txt")
         click("files-import", "files-import-status", "Already exists", files={**file, "buffer": b"changed"})
