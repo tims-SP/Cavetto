@@ -33,10 +33,21 @@ struct Selection {
     cursor: TaskCursor,
 }
 
-fn save(path: &Path, task: TaskId, watch: &Watch) -> Result<(), String> {
+fn save(path: &Path, task: TaskId, watch: &Watch, previous: Option<&[u8]>) -> Result<(), String> {
     let cursor = watch.cursor().map_err(|_| INVALID)?;
     let data = serde_json::to_vec(&Selection { task, cursor }).map_err(|_| UNAVAILABLE)?;
-    storage::write_private(path, &data).map_err(|_| UNAVAILABLE.into())
+    storage::write_private_checked(path, &data, || {
+        // A resumed notification must not consume a different selection.
+        if let Some(previous) = previous {
+            if storage::read_index(path, MAX_RECORD_BYTES)?.as_deref() != Some(previous) {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+        } else {
+            storage::check_index(path, MAX_RECORD_BYTES)?;
+        }
+        Ok(())
+    })
+    .map_err(|_| UNAVAILABLE.into())
 }
 
 impl Workspace {
@@ -242,12 +253,11 @@ impl Workspace {
             .watch(&self.apps[&FILES].subject, &row.id)
             .map_err(|_| INVALID)?;
         let delivered = watch.take_initial()?.ok_or(INVALID)?;
-        if delivered.revision != revision {
+        if delivered.id != row.id || delivered.revision != revision {
             return Err(INVALID.into());
         }
-        storage::check_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?;
-        save(&path, row.id.clone(), &watch)?;
-        self.reconcile_followed_save(&row, &path);
+        save(&path, row.id, &watch, None)?;
+        self.reconcile_followed_save(&delivered, &path);
         self.dashboard.activity = ActivityWatch {
             selected: Some(label.to_owned()),
             pending: !delivered.is_terminal(),
@@ -280,17 +290,20 @@ impl Workspace {
             .tasks()
             .resume(&self.apps[&FILES].subject, &selected.task, &selected.cursor)
             .map_err(|_| INVALID)?;
-        self.reconcile_followed_save(&row, &path);
-        self.dashboard.activity.selected = Some(label.clone());
-        self.dashboard.activity.pending = !row.is_terminal();
-        let Some(completion) = watch.take_initial()? else {
-            return Ok(None);
-        };
-        if !completion.is_terminal() {
+        // History can predate a completion delivered at the watch boundary.
+        let completion = watch.take_initial()?;
+        let observed = completion.as_ref().unwrap_or(&row);
+        if observed.id != selected.task || (completion.is_some() && !observed.is_terminal()) {
             return Err(INVALID.into());
         }
+        self.reconcile_followed_save(observed, &path);
+        self.dashboard.activity.selected = Some(label.clone());
+        self.dashboard.activity.pending = completion.is_some() || !observed.is_terminal();
+        if completion.is_none() {
+            return Ok(None);
+        }
         // Commit consumption before handing the label to the host.
-        save(&path, selected.task, &watch)?;
+        save(&path, selected.task, &watch, Some(&data))?;
         self.dashboard.activity.pending = false;
         Ok(Some(label))
     }

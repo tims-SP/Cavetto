@@ -214,8 +214,8 @@ impl Pending {
     ) -> Result<TaskId, &'static str> {
         let path = index(core);
         let bytes = serde_json::to_vec(&self.positions).map_err(|_| UNAVAILABLE)?;
-        storage::check_index(&path, LIMIT).map_err(|_| UNAVAILABLE)?;
-        storage::write_private(&path, &bytes).map_err(|_| UNAVAILABLE)?;
+        storage::write_private_checked(&path, &bytes, || storage::check_index(&path, LIMIT))
+            .map_err(|_| UNAVAILABLE)?;
         let task = &self.positions.task;
         let live = authority(core, caller, provider);
         let tasks = core.tasks();
