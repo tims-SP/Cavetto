@@ -355,7 +355,12 @@ class LineReader extends EventEmitter {
   }
   #data = (chunk: string | Buffer, keypress = false) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
-    if (!text) return;
+    if (!text) {
+      if (!this.terminal && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay) {
+        this.#crAt = -Infinity;
+      }
+      return;
+    }
     this.#verticalColumn = undefined;
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
