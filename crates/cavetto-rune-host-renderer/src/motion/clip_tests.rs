@@ -415,52 +415,61 @@ fn a_late_cancel_does_not_remove_the_new_clip_declaration() {
     assert!(!scene.motion_tracks().contains_key("grow"));
 }
 
+fn project_clip_over_width(
+    supported: bool,
+    rebind: bool,
+) -> (Scene, MotionDomain, Stream, Instant) {
+    let mut scene = owners(if supported { "panel" } else { "button" });
+    let mut domain = domain();
+    let mut stream = Stream::default();
+    let epoch = Instant::now();
+    scene.apply_batch(&[submit(2, "grow", "width")]).unwrap();
+    stream.sample(&mut domain, &scene, epoch, true);
+    if !supported {
+        // A scrollable button rejects its own clip before the handoff.
+        scene
+            .apply_batch(&[
+                json!(["attr", 2, "overflow", "scroll"]),
+                submit(2, "grow", "clip_rect"),
+            ])
+            .unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        assert_eq!(
+            domain.tracks["grow"].descriptor.channel,
+            MotionPropertyChannel::Width
+        );
+    }
+    assert_eq!(domain.scene_owner("hero"), Some(2));
+    assert!(domain
+        .resolved_channels
+        .contains_key(&("hero".to_owned(), MotionPropertyChannel::Width)));
+
+    let mut handoff = Vec::new();
+    if rebind {
+        // Preserve the old identity without restarting its width track.
+        // Otherwise the selector change retires the original registration.
+        handoff.push(json!(["motion", 2, {"op": "register_identity",
+            "identity": {"scene_id": "main", "element_id": "hero"}}]));
+    }
+    handoff.extend([
+        submit(3, "grow", "clip_rect"),
+        json!(["attr", 2, "id", "retired"]),
+        json!(["attr", 3, "id", "hero"]),
+    ]);
+    if !supported {
+        handoff.push(json!(["attr", 3, "overflow", "scroll"]));
+    }
+    scene.apply_batch(&handoff).unwrap();
+    // Scene projects the declaration before Rune decides admission.
+    assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
+    stream.sample(&mut domain, &scene, epoch, true);
+    (scene, domain, stream, epoch)
+}
+
 #[test]
 fn a_projected_clip_cannot_control_the_old_width_without_admission() {
     for supported in [false, true] {
-        // Auto-height panels now have a viewport. Scrollable buttons
-        // still reject the clip while retaining their width track.
-        let mut scene = if supported {
-            panels()
-        } else {
-            owners("button")
-        };
-        let mut domain = domain();
-        let mut stream = Stream::default();
-        let epoch = Instant::now();
-        scene.apply_batch(&[submit(2, "grow", "width")]).unwrap();
-        stream.sample(&mut domain, &scene, epoch, true);
-        if !supported {
-            // The current owner also has a rejected clip request. Its
-            // width must remain controllable when the next offer fails.
-            scene
-                .apply_batch(&[
-                    json!(["attr", 2, "overflow", "scroll"]),
-                    submit(2, "grow", "clip_rect"),
-                ])
-                .unwrap();
-            stream.sample(&mut domain, &scene, epoch, true);
-            assert_eq!(
-                domain.tracks["grow"].descriptor.channel,
-                MotionPropertyChannel::Width
-            );
-        }
-        let mut handoff = vec![
-            // Renaming a node retires its public motion name. Keep the old
-            // identity explicitly bound without restarting the width track,
-            // so only an admitted clip can take ownership of this key.
-            json!(["motion", 2, {"op": "register_identity",
-                "identity": {"scene_id": "main", "element_id": "hero"}}]),
-            submit(3, "grow", "clip_rect"),
-            json!(["attr", 2, "id", "retired"]),
-            json!(["attr", 3, "id", "hero"]),
-        ];
-        if !supported {
-            handoff.push(json!(["attr", 3, "overflow", "scroll"]));
-        }
-        scene.apply_batch(&handoff).unwrap();
-        assert_eq!(scene.motion_tracks()["grow"].0, Some(3));
-        stream.sample(&mut domain, &scene, epoch, true);
+        let (mut scene, mut domain, mut stream, epoch) = project_clip_over_width(supported, true);
         let (owner, retired) = if supported { (3, 2) } else { (2, 3) };
         assert_eq!(domain.scene_owner("hero"), Some(owner));
         scene.apply_batch(&[control(retired, "cancel")]).unwrap();
@@ -479,6 +488,27 @@ fn a_projected_clip_cannot_control_the_old_width_without_admission() {
                 domain.tracks["grow"].descriptor.channel,
                 MotionPropertyChannel::Width
             );
+        }
+    }
+}
+
+#[test]
+fn a_rename_without_rebinding_never_leaks_width_to_a_projected_clip() {
+    for supported in [false, true] {
+        let (_, domain, stream, _) = project_clip_over_width(supported, false);
+        let owner = supported.then_some(3u64);
+        assert_eq!(domain.scene_owner("hero"), owner);
+        assert_eq!(stream.clip_owners.get("grow").copied(), owner);
+        assert!(!domain
+            .resolved_channels
+            .contains_key(&("hero".to_owned(), MotionPropertyChannel::Width)));
+        if supported {
+            assert!(matches!(
+                stream.overrides["hero"].as_slice(),
+                [(MotionPropertyChannel::ClipRect, MotionValue::ClipRect(_))]
+            ));
+        } else {
+            assert!(!stream.overrides.contains_key("hero"));
         }
     }
 }
