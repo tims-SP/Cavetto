@@ -6,7 +6,7 @@ use rusqlite::{
     backup::{Backup, StepResult},
     config::DbConfig,
     fallible_streaming_iterator::FallibleStreamingIterator,
-    hooks::{AuthAction, AuthContext, Authorization},
+    hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
     limits::Limit,
     session::{ChangesetIter, ConflictAction, Session},
     types::{Value as SqlValue, ValueRef},
@@ -53,7 +53,7 @@ const LIMITS: [(&str, Limit, i32); 11] = [
 struct Owner {
     db: Connection,
     deadline: Arc<Mutex<Instant>>,
-    applying: Arc<AtomicBool>,
+    apply_owner: Arc<()>,
     authorizing: Arc<AtomicBool>,
     budgeting: Arc<AtomicBool>,
     attempted_attach: Arc<AtomicBool>,
@@ -283,8 +283,8 @@ fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite
         1000,
         Some(move || clock.lock().map_or(true, |end| Instant::now() >= *end)),
     )?;
-    let applying = Arc::new(AtomicBool::new(false));
-    let internal = applying.clone();
+    let apply_owner = Arc::new(());
+    let internal = apply_owner.clone();
     let authorizing = Arc::new(AtomicBool::new(false));
     let enabled = authorizing.clone();
     let budgeting = Arc::new(AtomicBool::new(false));
@@ -303,31 +303,30 @@ fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite
         {
             return Authorization::Allow;
         }
-        if internal.load(Ordering::Relaxed)
-            && matches!(
-                ctx.action,
-                AuthAction::Pragma {
-                    pragma_name: "defer_foreign_keys",
-                    ..
-                }
-            )
-        {
-            return Authorization::Allow;
-        }
         if matches!(ctx.action, AuthAction::Attach { .. }) {
             attached.store(true, Ordering::Relaxed);
             return Authorization::Deny;
         }
-        match authorize(&ctx) {
+        let normal = || match authorize(&ctx) {
             Authorization::Allow if enabled.load(Ordering::Relaxed) => callbacks.authorize(ctx),
             other => other,
+        };
+        if ctx.accessor.is_none() && APPLYING.is_set() {
+            return APPLYING.with(|scope| {
+                if Arc::ptr_eq(&scope.owner, &internal) {
+                    scope.authorize(ctx.action, normal)
+                } else {
+                    normal()
+                }
+            });
         }
+        normal()
     }))?;
     Ok(Database::new(
         Owner {
             db,
             deadline,
-            applying,
+            apply_owner,
             authorizing,
             budgeting,
             attempted_attach,
@@ -467,6 +466,80 @@ fn tables(mut input: &[u8]) -> rusqlite::Result<Value> {
     Ok(json!(names))
 }
 
+// A scoped borrow is restored on every exit, including unwinding. The owner
+// identity and the absence of nested SQL during sqlite.apply keep a user's
+// identically named savepoint outside this internal cleanup path.
+scoped_tls::scoped_thread_local!(static APPLYING: ApplyScope);
+
+struct ApplyScope {
+    owner: Arc<()>,
+    phase: std::cell::Cell<ApplyPhase>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApplyPhase {
+    Starting,
+    Authorized,
+    Open,
+    RollingBack,
+    Closed,
+}
+
+impl ApplyScope {
+    fn authorize(
+        &self,
+        action: AuthAction<'_>,
+        normal: impl Fn() -> Authorization,
+    ) -> Authorization {
+        use ApplyPhase::*;
+        use Authorization::{Allow, Deny};
+        use TransactionOperation::{Begin, Release, Rollback};
+        match action {
+            AuthAction::Pragma {
+                pragma_name: "defer_foreign_keys",
+                pragma_value,
+            } => {
+                // SQLite runs this pragma only after opening its savepoint.
+                // BEGIN approval alone does not prove the savepoint exists.
+                match pragma_value {
+                    Some("1") if self.phase.get() == Authorized => {
+                        self.phase.set(Open);
+                        Allow
+                    }
+                    Some("0") => Allow,
+                    _ => Deny,
+                }
+            }
+            AuthAction::Savepoint {
+                operation,
+                savepoint_name: "changeset_apply",
+            } => {
+                match (self.phase.get(), operation) {
+                    // IGNORE silently skips a savepoint operation. Fail closed
+                    // instead of applying changes without rollback protection.
+                    (Starting, Begin) if normal() == Allow => {
+                        self.phase.set(Authorized);
+                        Allow
+                    }
+                    (Open, Release) if normal() == Allow => Allow,
+                    // Only the engine's failure path can issue this rollback.
+                    // The JS callback may have thrown and cannot be re-entered.
+                    (Open, Rollback) => {
+                        self.phase.set(RollingBack);
+                        Allow
+                    }
+                    (RollingBack, Release) => {
+                        self.phase.set(Closed);
+                        Allow
+                    }
+                    _ => Deny,
+                }
+            }
+            _ => normal(),
+        }
+    }
+}
+
 // Suspend this one changeset operation at each conflict. Reapplying a prefix
 // would repeat triggers and JavaScript functions even after SQLite rolled back.
 fn apply(
@@ -482,24 +555,28 @@ fn apply(
     let failed = Arc::new(AtomicBool::new(false));
     let failure = failed.clone();
     let count = AtomicUsize::new(0);
-    owner.applying.store(true, Ordering::Relaxed);
-    let result = owner.db.apply_strm(
-        &mut input,
-        Some(move |name: &str| !skip.contains(name)),
-        move |kind, _| {
-            if !has_handler {
-                return SQLITE_CHANGESET_ABORT;
-            }
-            if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
-                if let Ok(action) = callbacks.conflict(kind) {
-                    return action;
+    let scope = ApplyScope {
+        owner: owner.apply_owner.clone(),
+        phase: std::cell::Cell::new(ApplyPhase::Starting),
+    };
+    let result = APPLYING.set(&scope, || {
+        owner.db.apply_strm(
+            &mut input,
+            Some(move |name: &str| !skip.contains(name)),
+            move |kind, _| {
+                if !has_handler {
+                    return SQLITE_CHANGESET_ABORT;
                 }
-            }
-            failure.store(true, Ordering::Relaxed);
-            SQLITE_CHANGESET_ABORT
-        },
-    );
-    owner.applying.store(false, Ordering::Relaxed);
+                if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
+                    if let Ok(action) = callbacks.conflict(kind) {
+                        return action;
+                    }
+                }
+                failure.store(true, Ordering::Relaxed);
+                SQLITE_CHANGESET_ABORT
+            },
+        )
+    });
     // Callback exceptions, transport failures and the conflict budget are
     // errors. Only a normal SQLite abort maps to the public false result.
     if failed.load(Ordering::Relaxed) {
