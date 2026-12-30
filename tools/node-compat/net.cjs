@@ -249,8 +249,9 @@ class Socket extends Duplex{
   if(o.autoSelectFamily!=null&&typeof o.autoSelectFamily!=='boolean'){
    throw Object.assign(TypeError('autoSelectFamily must be of type boolean'),{code:'ERR_INVALID_ARG_TYPE'});
   }
-  this._attemptTimeout=o.autoSelectFamilyAttemptTimeout==null?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
+  const nextAttemptTimeout=o.autoSelectFamilyAttemptTimeout==null?attemptTimeout:checkedAttemptTimeout(o.autoSelectFamilyAttemptTimeout);
   if(this.connecting||this._id!==null)throw error('socket already connected','ERR_SOCKET_ALREADY_BOUND');
+  this._attemptTimeout=nextAttemptTimeout;
   if(this.destroyed){
    this._undestroy();
    if(this.write===writeAfterFIN)delete this.write;
@@ -273,7 +274,8 @@ class Socket extends Duplex{
   const current=()=>this.#attempt===attempt&&!this.destroyed;
   const fail=err=>{if(current())this.destroy(err)};
   this.connecting=true;
-  let timeout;
+  let requestedFamily,all,hints;
+  let previousTimer,previousTimeout,previousTimeoutMs,changingTimer=false;
   try{
    if(signal!==undefined){
     const abort=()=>{if(current())fail(abortError(signal))};
@@ -282,9 +284,37 @@ class Socket extends Duplex{
     attempt.unwatch=()=>watch[Symbol.dispose]();
     if(!current()){attempt.unwatch();return this}
    }
-   timeout=o.timeout;
+   const timeout=o.timeout;
+   if(!current())return this;
+   if(timeout){
+    previousTimer=this._timeout;
+    previousTimeout=this.timeout;
+    previousTimeoutMs=this._timeoutMs;
+    if(!current())return this;
+    changingTimer=true;
+    this._timeout=undefined;
+    this.setTimeout(timeout);
+   }
+   if(current()&&!pipe&&!isIP(host)){
+    const requested=o.family;
+    if(!current())return this;
+    requestedFamily=requested==='IPv4'?4:requested==='IPv6'?6:requested;
+    all=!reservation&&(o.autoSelectFamily??selectFamily)&&!requestedFamily&&!localAddress;
+    if(!current())return this;
+    hints=o.hints||(!requestedFamily?ADDRCONFIG:0);
+   }
   }catch(err){
    if(current()){
+    if(changingTimer){
+     changingTimer=false;
+     // Option setters may themselves have caused the setup failure.
+     try{
+      if(this._timeout&&this._timeout!==previousTimer)timers.clearTimeout(this._timeout);
+      this._timeout=previousTimer;
+      this._timeoutMs=previousTimeoutMs;
+      this.timeout=previousTimeout;
+     }catch{/* Still unwind listeners and preserve the setup error. */}
+    }
     this.#attempt=undefined;
     this.connecting=false;
     this.#signal=previousSignal;
@@ -294,9 +324,10 @@ class Socket extends Duplex{
     try{attempt.unwatch?.()}catch{/* Likewise for custom signals. */}
    }
    throw err;
+  }finally{
+   if(changingTimer&&previousTimer&&previousTimer!==this._timeout)timers.clearTimeout(previousTimer);
   }
   if(!current())return this;
-  if(timeout)this.setTimeout(timeout);
   const dial=(...args)=>{
    if(!current())return;
    const id=b.rpc(...args);
@@ -360,10 +391,7 @@ class Socket extends Duplex{
    }
   }else{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
-   const requested=o.family;
-   const family=requested==='IPv4'?4:requested==='IPv6'?6:requested;
-   const all=!reservation&&(o.autoSelectFamily??selectFamily)&&!family&&!localAddress;
-   const hints=o.hints||(!family?ADDRCONFIG:0);
+   const family=requestedFamily;
    // Install the wait before calling user lookup. It may synchronously
    // write, destroy and even start another connection on the same Socket.
    if(!current())return this;
