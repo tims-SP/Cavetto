@@ -2,9 +2,9 @@
 // Cavetto uses virtual descriptors. Only native stdio may enable real fd2.
 import * as cursor from "./cursor.ts";
 import {Writable} from "node:stream";
-import {forcedColorDepth, terminalWrite} from "./tty-output.ts";
+import {forcedColorDepth, terminalOutput, type TerminalOutput} from "./tty-output.ts";
 export function isatty(fd: unknown): boolean {
-  return fd === 2 && terminalWrite !== undefined;
+  return fd === 2 && terminalOutput !== undefined;
 }
 
 function rejectDescriptor(fd: number): never {
@@ -75,10 +75,16 @@ export class ReadStream {
 }
 export class WriteStream extends Writable {
   readonly fd: number;
+  declare columns?: number;
+  declare rows?: number;
+  readonly #readSize: TerminalOutput["size"];
+
   constructor(fd: number) {
-    const output = terminalWrite;
-    if (fd !== 2 || !output) rejectDescriptor(fd);
+    const terminal = terminalOutput;
+    if (fd !== 2 || !terminal) rejectDescriptor(fd);
     super();
+    const output = terminal.write;
+    this.#readSize = terminal.size;
     // Native bootstrap links this class to net.Socket. Its constructor
     // discards Writable's write option. A terminal never uses socket I/O.
     this._write = (chunk: Uint8Array, _encoding, done) => {
@@ -94,8 +100,27 @@ export class WriteStream extends Writable {
     };
     this._final = done => done();
     this.fd = fd;
+    const size = this.#readSize();
+    if (size !== null) {
+      this.columns = size[0];
+      this.rows = size[1];
+    }
   }
-  getWindowSize(this:{columns:number;rows:number}) { return [this.columns,this.rows]; }
+  _refreshSize() {
+    const oldColumns = this.columns;
+    const oldRows = this.rows;
+    const size = this.#readSize();
+    if (size === null) {
+      this.emit("error", Object.assign(new Error("getWindowSize failed"), {syscall: "getWindowSize"}));
+      return;
+    }
+    if (oldColumns !== size[0] || oldRows !== size[1]) {
+      this.columns = size[0];
+      this.rows = size[1];
+      this.emit("resize");
+    }
+  }
+  getWindowSize(this:{columns?:number;rows?:number}) { return [this.columns,this.rows]; }
   getColorDepth(env:Env = process.env) { return colorDepth(env); }
   hasColors(count?: number | Env, env?: Env) {
     if (env === undefined && (count === undefined || (count !== null && typeof count === "object"))) {

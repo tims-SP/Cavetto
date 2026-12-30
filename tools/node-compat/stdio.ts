@@ -40,7 +40,10 @@ export function stdio() {
       offset+=n;
     }
   }
-  if (terminal) attachTerminal(chunk => writeDescriptor(2,chunk));
+  if (terminal) attachTerminal({
+    write: chunk => writeDescriptor(2,chunk),
+    size: () => rpc("entry_tty_size"),
+  });
   function output(fd: 1 | 2, write: (text: string) => void) {
     const decoder = new StringDecoder();
     const stream = new Writable({
