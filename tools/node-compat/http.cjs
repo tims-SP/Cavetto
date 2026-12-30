@@ -490,6 +490,9 @@ class ClientRequest extends OutgoingMessage {
    const pooled=!proxy&&!this.options.createConnection&&this.agent?.addRequest;
    let earlySocketError=false;
    const earlyError=e=>{earlySocketError=true;this.destroy(e)};
+   let earlyClosed=false;
+   const earlyClose=()=>{earlySocketError=true;this.destroy(error('ECONNRESET','socket hang up'))};
+   const earlySocketClose=()=>{earlyClosed=true;earlyClose()};
    let socket;
    if(pooled){
      socket=await new Promise((resolve,reject)=>{
@@ -498,6 +501,8 @@ class ClientRequest extends OutgoingMessage {
          // A failed native connect can report its error in the same turn,
          // before the promise continuation attaches the request parser.
          socket.once('error',earlyError);
+         socket.once('close',earlySocketClose);
+         socket.once('end',earlyClose);
          resolve(socket);
        };
        this.agent.addRequest(this,{...target,host:this.host,_resolvedHost:target.host,socketPath:this.options.socketPath});
@@ -509,12 +514,19 @@ class ClientRequest extends OutgoingMessage {
      });
    }else socket=secure?tls.connect(target):net.createConnection(target);
    if(this.destroyed){
+     if(pooled){
+       socket.removeListener('close',earlySocketClose);
+       socket.removeListener('end',earlyClose);
+     }
      if(pooled&&this.reusedSocket&&!earlySocketError&&!socket.errored&&!socket.destroyed&&socket.writable){
        socket.removeListener('error',earlyError);
        if(this.socket===socket)this.socket=null;
        socket.emit('free');
      }else{
-       if(pooled)socket.once('close',()=>socket.removeListener('error',earlyError));
+       if(pooled){
+         if(earlyClosed)socket.removeListener('error',earlyError);
+         else socket.once('close',()=>socket.removeListener('error',earlyError));
+       }
        socket.destroy();
      }
      return;
@@ -527,12 +539,22 @@ class ClientRequest extends OutgoingMessage {
    const timeout=this.timeoutCb=()=>this.emit('timeout');
    socket.once('timeout',timeout);
    if(this.timeoutMs)socket.setTimeout(this.timeoutMs);
-   const earlyClose=()=>this.destroy(error('ECONNRESET','socket hang up'));
-   if(!pooled)socket.once('error',earlyError);
-   socket.once('close',earlyClose);
-   socket.once('end',earlyClose);
+   // An abort after assignment may bypass start() entirely. Keep the error
+   // handler until the transport has actually reported its close.
+   const beforeStartClose=()=>{
+     socket.removeListener('error',earlyError);
+     socket.removeListener('end',earlyClose);
+     socket.removeListener('timeout',timeout);
+     earlyClose();
+   };
+   if(pooled)socket.removeListener('close',earlySocketClose);
+   else{
+     socket.once('error',earlyError);
+     socket.once('end',earlyClose);
+   }
+   socket.once('close',beforeStartClose);
    if(!pooled)await Promise.resolve();
-   this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,snapshot};
+   this.#connectedState={socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,beforeStartClose,snapshot};
    if(!this.destroyed)this.emit('socket',socket);
    return this.#connectedState;
  }
@@ -540,9 +562,9 @@ class ClientRequest extends OutgoingMessage {
    const state=this.#connectedState??await this.#connection;
    this.#connectedState=undefined;
    if(!state||this.destroyed)return;
-   const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,snapshot}=state;
+   const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,beforeStartClose,snapshot}=state;
    socket.removeListener('error',earlyError);
-   socket.removeListener('close',earlyClose);
+   socket.removeListener('close',beforeStartClose);
    socket.removeListener('end',earlyClose);
    if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
      this.setHeader('Host',this.host+':'+this.port);
