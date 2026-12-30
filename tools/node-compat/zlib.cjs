@@ -36,8 +36,19 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
 }
 module.exports=exportsWithBudgets;
 
-exportsWithBudgets.constants=Object.freeze(Object.fromEntries(
- Object.entries(zlib).filter(([name])=>name.startsWith('Z_'))));
+const constants=Object.fromEntries(Object.entries(zlib).filter(([name])=>name.startsWith('Z_')));
+if(typeof __CAVETTO_WEB__!=='undefined'&&__CAVETTO_WEB__){
+ const {hasBrotli,WebBrotliStream}=require('./web-brotli.ts');
+ if(hasBrotli){
+  // Node exposes Brotli parameters only on zlib.constants. Keep the portable
+  // surface unchanged when the application has no WASI codec binding.
+  for(const [name,value] of Object.entries(require('./linux-constants.json').zlib)){
+   if(name.startsWith('BROTLI_'))constants[name]=value;
+  }
+  require('./zlib-codecs.cjs').installCodecs(exportsWithBudgets,WebBrotliStream);
+ }
+}
+exportsWithBudgets.constants=Object.freeze(constants);
 for(const name of ['Deflate','DeflateRaw']){
  const Base=zlib[name];
  class Compressor extends Base{
