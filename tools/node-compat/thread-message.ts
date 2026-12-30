@@ -38,6 +38,8 @@ const mapSize = Object.getOwnPropertyDescriptor(Map.prototype,"size")!.get!;
 const setSize = Object.getOwnPropertyDescriptor(Set.prototype,"size")!.get!;
 const eachMap = Map.prototype.forEach;
 const eachSet = Set.prototype.forEach;
+const nativeObject = Object;
+const boxes = [Boolean,Number,String,BigInt].map(Type => ({Type,unbox:Type.prototype.valueOf}));
 const nativeDate = Date;
 const dateTime = Date.prototype.getTime;
 const nativeRegExp = RegExp;
@@ -304,7 +306,20 @@ export function prepareWorkerMessage(
       copy = new Array(length);
     } else {
       const prototype = Object.getPrototypeOf(value);
-      if (prototype !== null && prototype !== Object.prototype) unsupported();
+      if (prototype !== null && prototype !== nativeObject.prototype) {
+        // Boxed primitives carry only their internal value. Do not read
+        // expandos or a shadowed valueOf, even on a String subclass.
+        for (const {Type,unbox} of boxes) {
+          if (!(value instanceof Type)) continue;
+          let primitive:unknown;
+          try { primitive = Reflect.apply(unbox,value,[]); }
+          catch { return unsupported(); }
+          const box:object = nativeObject(visit(primitive,depth));
+          seen.set(value,box);
+          return box;
+        }
+        unsupported();
+      }
       copy = {};
     }
     seen.set(value,copy);

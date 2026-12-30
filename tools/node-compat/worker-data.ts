@@ -4,6 +4,7 @@
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkClone} from "./clone-policy";
 import {requireTransfer} from "./signal-transfer.ts";
+const stringPrototype = String.prototype;
 type Codec = {
   id(value: object): number | undefined;
   adopt(descriptor: unknown): object;
@@ -91,7 +92,8 @@ export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[],
       used?.add(replacement);
       return replacement;
     }
-    if (seen.has(value) || ArrayBuffer.isView(value)) return value;
+    // Indexed characters of a boxed string cannot contain ticket markers.
+    if (seen.has(value) || ArrayBuffer.isView(value) || Object.getPrototypeOf(value) === stringPrototype) return value;
     seen.add(value);
     if (value instanceof Map) {
       const entries=[...value];
