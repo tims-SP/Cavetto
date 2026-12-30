@@ -159,6 +159,7 @@ export function installErrorAssertions(equal: Equal): Equal {
           if (error === message) throw error;
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView || b instanceof DataView)) {
+            if (error.operator !== "deepStrictEqual" || !Object.is(error.actual,a) || !Object.is(error.expected,b)) throw error;
             error.message = formatSequenceDiff(a,b) ?? error.message;
           }
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
