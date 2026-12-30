@@ -23,6 +23,30 @@ const errno: Record<string,number> = {
   ENOSPC:51, ENOSYS:NOSYS, ENOTDIR:54, ENOTEMPTY:55, ENOTSUP:NOSYS, EOVERFLOW:OVERFLOW,
   EPERM:63, EROFS:69, EXDEV:75, ENOTCAPABLE:NOTCAPABLE,
 };
+// JS can call these imports directly. Like Node's WASI binding, check arity
+// and integer types before coercion can select another descriptor or pointer.
+type Signature = readonly [arity:number,wide?:number,secondWide?:number];
+const descriptorSignatures: Record<string,Signature> = {
+  fd_advise:[4,1,2], fd_allocate:[3,1,2], fd_close:[1], fd_datasync:[1],
+  fd_fdstat_get:[2], fd_fdstat_set_flags:[2], fd_fdstat_set_rights:[3,1,2],
+  fd_filestat_get:[2], fd_filestat_set_size:[2,1], fd_filestat_set_times:[4,1,2],
+  fd_pread:[5,3], fd_prestat_get:[2], fd_prestat_dir_name:[3], fd_pwrite:[5,3],
+  fd_read:[4], fd_readdir:[5,3], fd_renumber:[2], fd_seek:[4,1],
+  fd_sync:[1], fd_tell:[2], fd_write:[4], poll_oneoff:[4],
+};
+function validArguments(signature:Signature, args:(number|bigint)[]) {
+  const [arity,wide,secondWide] = signature;
+  if (args.length !== arity) return false;
+  for (let i=0;i<arity;i++) {
+    const value = args[i];
+    if (i === wide || i === secondWide) {
+      if (typeof value !== "bigint") return false;
+    } else if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+      return false;
+    }
+  }
+  return true;
+}
 function invalid(name: string, type: string): never {
   const kind = name.includes(".") ? "property" : "argument";
   throw Object.assign(new TypeError('The "' + name + '" ' + kind + ' must be of type ' + type),
@@ -272,7 +296,7 @@ export class WASI {
         return 0;
       },
       fd_prestat_get(view,fd,ptr) {
-        if (!Number.isInteger(ptr) || ptr + 8 > view.byteLength) return OVERFLOW;
+        if (ptr + 8 > view.byteLength) return OVERFLOW;
         const name = dirs.get(fd)?.name;
         if (!name) return files.has(fd) || dirs.has(fd) ? INVAL : BADF;
         // The preview1 tag is one byte. Leave the three padding bytes intact.
@@ -281,8 +305,7 @@ export class WASI {
         return 0;
       },
       fd_prestat_dir_name(view,fd,ptr,len) {
-        if (!Number.isInteger(ptr) || !Number.isInteger(len) ||
-            ptr >= view.byteLength || ptr + len > view.byteLength) return OVERFLOW;
+        if (ptr >= view.byteLength || ptr + len > view.byteLength) return OVERFLOW;
         const name = dirs.get(fd)?.name;
         if (!name) return BADF;
         if (len < name.length) return 42; // ENOBUFS
@@ -343,7 +366,9 @@ export class WASI {
       "proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
     for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
+      const signature = descriptorSignatures[name];
       this.wasiImport[name] = (...args) => {
+        if (signature && !validArguments(signature,args)) return INVAL;
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
         }
