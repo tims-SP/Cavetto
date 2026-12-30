@@ -68,7 +68,7 @@ host.__cavettoThreadService = frame => {
   if(frame.kind==="file") return receiveFile(frame);
   if(frame.kind==="net") return receiveNet(frame);
   if(frame.kind==="cpu") return deliverCpu(frame);
-  if(frame.kind==="bindings") { parentPort.emit("message",unpackTransfer(frame));return; }
+  if(frame.kind==="bindings") { if (!closed) parentPort.emit("message",unpackTransfer(frame));return; }
   if (frame.kind === "stdio") {
     if (frame.channel === "stdin") stdinStream.receive(frame);
     else if ("ack" in frame) {
@@ -121,8 +121,8 @@ if (!input.stdin) stdinStream.finish();
 Object.defineProperty(process, "stdin", {value: stdinStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stdout", {value: stdoutStream, configurable: true, enumerable: true});
 Object.defineProperty(process, "stderr", {value: stderrStream, configurable: true, enumerable: true});
-host.__cavettoThreadReceive = message => { parentPort.emit("message", message); };
-host.__cavettoThreadMessageError = () => { parentPort.emit("messageerror", workerMessageError()); };
+host.__cavettoThreadReceive = message => { if (!closed) parentPort.emit("message", message); };
+host.__cavettoThreadMessageError = () => { if (!closed) parentPort.emit("messageerror", workerMessageError()); };
 let checkingExit = false;
 let exiting = false;
 function outputPending() {
