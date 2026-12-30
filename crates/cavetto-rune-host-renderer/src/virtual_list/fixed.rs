@@ -48,7 +48,10 @@ impl Rows {
         // the track in that case, but keep its key across provider refills.
         let key = format!(
             "{key}-{}-{}-{}-{}",
-            view.lists.root_replacements,
+            view.lists
+                .lists
+                .get(&self.id)
+                .map_or(view.lists.track_epoch, |w| w.track_epoch),
             self.count,
             self.height.to_bits(),
             padding_top.to_bits()
@@ -115,9 +118,9 @@ impl Rows {
         // subscription or row extent can remount the track without moving
         // that viewport, in which case we still need its live position.
         let window = view.lists.lists.get(&self.id);
-        // A replacement root has no old window, but Rune may still have the
-        // viewport's last scroll report. Its new track needs a fresh read.
-        if window.is_none() && view.lists.root_replacements == 0 {
+        // A replacement list has no old window, but Rune may still have
+        // the viewport's last scroll report. Its track needs a fresh read.
+        if window.is_none() && view.lists.track_epoch == 0 {
             return items;
         }
         let pending_jump = view

@@ -30,7 +30,7 @@ const MAX_EXTRA: usize = 64;
 pub(super) struct Windows {
     producer: Option<SceneProducer>,
     generation: u64,
-    root_replacements: u64,
+    track_epoch: u64,
     lists: BTreeMap<u64, Window>,
     // Only changed requests participate in the next draw, never all logical rows.
     pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
@@ -55,6 +55,7 @@ struct Window {
     backwards: bool,
     listener: Option<ListenerRegistration>,
     owner: Option<SceneProducer>,
+    track_epoch: u64,
     subscription: u64,
     notify_listener: bool,
     applied_jump: Option<usize>,
@@ -118,6 +119,14 @@ impl Window {
 }
 
 impl Windows {
+    fn window(&mut self, id: u64) -> &mut Window {
+        let track_epoch = self.track_epoch;
+        self.lists.entry(id).or_insert_with(|| Window {
+            track_epoch,
+            ..Window::default()
+        })
+    }
+
     pub(super) fn setup(&mut self, wake: rune::Waker) {
         self.wake = Some(wake.clone());
         self.dirty = Arc::default();
@@ -157,8 +166,8 @@ impl Windows {
         if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
             // An independent root can reuse the same generation and viewport.
             // Keep its inner track distinct even across multiple publications.
-            self.root_replacements = if self.generation == generation && self.producer.is_some() {
-                self.root_replacements.wrapping_add(1)
+            self.track_epoch = if self.generation == generation && self.producer.is_some() {
+                self.track_epoch.wrapping_add(1)
             } else {
                 0
             };
@@ -172,6 +181,7 @@ impl Windows {
             self.producer = Some(scene.producer());
             return;
         }
+        let previous = self.lists.len();
         self.lists.retain(|id, window| {
             let Some(node) = scene.node(*id) else {
                 return false;
@@ -197,6 +207,11 @@ impl Windows {
             }
             true
         });
+        // A list can disappear and return under the same ID before Rune
+        // sees either change. Only new windows need a fresh track key.
+        if self.lists.len() < previous {
+            self.track_epoch = self.track_epoch.wrapping_add(1);
+        }
     }
 
     pub(super) fn pending_draws(&self) -> PendingDraws {
@@ -389,7 +404,7 @@ impl Rows {
                 tx.scroll_to_y_f64(key, nearest);
                 // This state change removes the mount handler in the same frame.
                 // Later wheel input and resident-slice updates keep their offset.
-                view.lists.lists.entry(id).or_default().applied_jump = Some(index);
+                view.lists.window(id).applied_jump = Some(index);
             });
         })
     }
@@ -415,7 +430,7 @@ impl Rows {
         let Some(node) = view.scene.node(self.id) else {
             return;
         };
-        let window = view.lists.lists.entry(self.id).or_default();
+        let window = view.lists.window(self.id);
         if visible.start != window.visible.start {
             window.backwards = visible.start < window.visible.start;
         }
