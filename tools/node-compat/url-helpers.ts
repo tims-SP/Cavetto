@@ -116,7 +116,7 @@ export function urlToHttpOptions(url: URL): Record<string, unknown> {
     ...url,
   };
   options.protocol = url.protocol;
-  options.hostname = typeof hostname === "string" && hostname.startsWith("[") ? hostname.slice(1, -1) : hostname;
+  options.hostname = hostname && hostname[0] === "[" ? String.prototype.slice.call(hostname, 1, -1) : hostname;
   options.hash = url.hash;
   options.search = search;
   options.pathname = pathname;
