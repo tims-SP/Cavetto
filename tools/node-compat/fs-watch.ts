@@ -188,15 +188,18 @@ export class FSWatcher extends EventEmitter {
       throw error;
     }
     this.#previous = new Map(snapshot);
-    this.#scope.init("FSEVENTWRAP");
+    // Option getters can re-enter watch(). Reserve before running init hooks.
+    if (watchers.size >= maxWatchers) throw Object.assign(Error("watcher limit"), {code: "EMFILE"});
     watchers.add(this.#note);
     try {
+      this.#scope.init("FSEVENTWRAP");
       this.#setResources();
       if (!signal || this.#attachAbort(signal)) this.#schedule();
     } catch (error) {
       // A failed constructor has no close event or deferred resource count.
       watchResources.delete(this);
       try { this.#dispose(); }
+      catch { /* Preserve the constructor error if a custom remover throws. */ }
       finally { this.#scope.end(); }
       throw error;
     }
@@ -206,10 +209,40 @@ export class FSWatcher extends EventEmitter {
       process.nextTick(() => this.close());
       return false;
     }
-    const remove = resistAbort(signal, () => this.close());
-    if (this.#closed) remove();
-    else this.#removeAbort = remove;
-    return !this.#closed;
+    // An override may abort before calling the real addEventListener, or
+    // call the listener and then throw. Publish close only after registration
+    // succeeds, when the disposer exists and the caller can observe the event.
+    let requested = false;
+    let close: (() => void) | undefined;
+    const remove = resistAbort(signal, () => {
+      if (close) close();
+      else requested = true;
+    });
+    this.#removeAbort = () => {
+      close = undefined;
+      remove();
+    };
+    try {
+      const aborted = signal.aborted;
+      if (this.#closed) {
+        this.#detachAbort();
+        return false;
+      }
+      if (aborted || requested) {
+        process.nextTick(() => this.close());
+        return false;
+      }
+      close = () => this.close();
+      return true;
+    } catch (error) {
+      try { this.#detachAbort(); } catch { /* Preserve the registration error. */ }
+      throw error;
+    }
+  }
+  #detachAbort() {
+    const remove = this.#removeAbort;
+    this.#removeAbort = undefined;
+    remove?.();
   }
   #setResources() {
     if (this.#closed || !this.#referenced || !watchers.has(this.#note)) {
@@ -306,12 +339,10 @@ export class FSWatcher extends EventEmitter {
     finally {
       this.#unlinked.clear();
       this.#previous.clear();
-      try { if (this.#timer) clearTimeout(this.#timer); }
-      finally {
-        const remove = this.#removeAbort;
-        this.#removeAbort = undefined;
-        remove?.();
-      }
+      const timer = this.#timer;
+      this.#timer = undefined;
+      try { if (timer) clearTimeout(timer); }
+      finally { this.#detachAbort(); }
     }
   }
   close() {
