@@ -35,7 +35,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -226,8 +229,8 @@ impl MessagePort<'_> {
     /// # Errors
     /// Returns the same execution and reply errors as [`Runtime::message`].
     pub fn message(&mut self, data: &serde_json::Value) -> Result<serde_json::Value, String> {
-        let start = self.0.send_message(data)?;
-        self.0.receive_message(start)
+        let queued = self.0.send_message(data, None)?;
+        self.0.receive_message(queued)
     }
 
     /// Dispatch input for this generation's painted snapshot off the UI thread.
@@ -1472,33 +1475,74 @@ impl Runtime {
         &mut self,
         inputs: [(Target, &serde_json::Value); N],
     ) -> [Result<serde_json::Value, String>; N] {
-        let mut index = 0;
-        let mut pending = inputs.map(|(target, data)| {
-            let i = index;
-            index += 1;
-            let result = if inputs[..i].iter().any(|(other, _)| *other == target) {
-                Err("duplicate target in one turn".to_string())
-            } else {
-                self.lookup_mut(target).and_then(|app| app.send_message(data))
+        // A start on any VM can bring the next deadline forward. One shared
+        // wake-up is enough because every notification causes a fresh scan.
+        let (wake, starts) = (N > 1).then(|| sync_channel(1)).unzip();
+        let mut pending = [None; N];
+        let mut replies: [_; N] = std::array::from_fn(|i| {
+            let (target, data) = inputs[i];
+            if inputs[..i].iter().any(|(other, _)| *other == target) {
+                return Some(Err("duplicate target in one turn".to_string()));
+            }
+            match self
+                .lookup_mut(target)
+                .and_then(|app| app.send_message(data, wake.clone()))
+            {
+                Ok(queued) => {
+                    pending[i] = Some((target, queued));
+                    None
+                }
+                Err(error) => Some(Err(error)),
+            }
+        });
+        drop(wake);
+        while let Some(index) = self.next_message(&pending, starts.as_ref()) {
+            let (target, queued) = pending[index].take().expect("selected pending turn");
+            replies[index] = Some(
+                self.lookup_mut(target)
+                    .and_then(|app| app.receive_message(queued)),
+            );
+        }
+        replies.map(|reply| reply.expect("all submitted turns drained"))
+    }
+
+    fn next_message(
+        &self,
+        pending: &[Option<(Target, Instant)>],
+        mut starts: Option<&Receiver<()>>,
+    ) -> Option<usize> {
+        if let [only] = pending {
+            return only.map(|_| 0);
+        }
+        loop {
+            let now = Instant::now();
+            let mut waiting = false;
+            let (remaining, index) = pending
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    let (target, queued) = (*item)?;
+                    let worker = self
+                        .lookup(target)
+                        .ok()
+                        .and_then(|app| app.worker.as_ref())
+                        .expect("submitted worker is still installed");
+                    let (remaining, in_queue) = worker.pending_limit(queued, now);
+                    waiting |= in_queue;
+                    Some((remaining, i))
+                })
+                .min()?;
+            // Once every VM has picked up its command, the earliest actual
+            // deadline wins. Never block on a queued VM past a running peer.
+            let Some(rx) = starts.filter(|_| waiting && !remaining.is_zero()) else {
+                return Some(index);
             };
-            (i, target, result)
-        });
-        // Drain earlier deadlines first, then restore caller order. Actual
-        // completion times and debugger pauses are still checked by Worker.
-        let now = Instant::now();
-        pending.sort_unstable_by_key(|(_, target, result)| match result {
-            Ok(start) => self
-                .app_turn_budget(*target)
-                .expect("submitted worker is still installed")
-                .saturating_sub(now.saturating_duration_since(*start)),
-            Err(_) => Duration::ZERO,
-        });
-        let mut replies = pending.map(|(i, target, result)| {
-            let reply = result.and_then(|start| self.lookup_mut(target)?.receive_message(start));
-            (i, reply)
-        });
-        replies.sort_unstable_by_key(|(i, _)| *i);
-        replies.map(|(_, result)| result)
+            if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(remaining) {
+                // All senders have dropped. Re-read starts once, including
+                // an exit that produced no start notification.
+                starts = None;
+            }
+        }
     }
 
     /// Trusted host maintenance only; no app-facing capability exposes a GC
@@ -1561,8 +1605,8 @@ impl Runtime {
         self.lookup_mut(target)?.send(payload)
     }
 
-    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
-        self.lookup_mut(target)?.receive(start)
+    fn receive(&mut self, target: Target, queued: Instant) -> Result<String, String> {
+        self.lookup_mut(target)?.receive(queued)
     }
 
     pub fn close(&mut self, target: Target) -> Result<(), String> {
@@ -1593,15 +1637,22 @@ impl Instance {
         })
     }
 
-    fn send_message(&mut self, data: &serde_json::Value) -> Result<Instant, String> {
-        self.send(Input::Call {
-            name: c"__cavettoReceive",
-            argument: data.to_string(),
-        })
+    fn send_message(
+        &mut self,
+        data: &serde_json::Value,
+        batch: Option<SyncSender<()>>,
+    ) -> Result<Instant, String> {
+        self.submit(
+            Input::Call {
+                name: c"__cavettoReceive",
+                argument: data.to_string(),
+            },
+            batch,
+        )
     }
 
-    fn receive_message(&mut self, start: Instant) -> Result<serde_json::Value, String> {
-        let reply = self.receive(start)?;
+    fn receive_message(&mut self, queued: Instant) -> Result<serde_json::Value, String> {
+        let reply = self.receive(queued)?;
         #[cfg(feature = "node-compat")]
         if self.exit_code.is_some() {
             return Err("application exited before replying".into());
@@ -1610,6 +1661,10 @@ impl Instance {
     }
 
     fn send(&mut self, payload: Input) -> Result<Instant, String> {
+        self.submit(payload, None)
+    }
+
+    fn submit(&mut self, payload: Input, batch: Option<SyncSender<()>>) -> Result<Instant, String> {
         #[cfg(feature = "node-compat")]
         if self.exit_code.is_some() {
             return Err("application exited".into());
@@ -1619,7 +1674,7 @@ impl Instance {
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        let result = worker.send(std::mem::take(&mut self.scene), payload);
+        let result = worker.send(std::mem::take(&mut self.scene), payload, batch);
         if result.is_err() {
             self.generation.retire();
             self.worker.take();
@@ -1627,10 +1682,10 @@ impl Instance {
         result
     }
 
-    fn receive(&mut self, start: Instant) -> Result<String, String> {
+    fn receive(&mut self, queued: Instant) -> Result<String, String> {
         // Each send/receive pair holds exclusive access to this instance.
         let worker = self.worker.as_ref().unwrap();
-        match worker.receive(start) {
+        match worker.receive(queued) {
             Ok(completed) => {
                 self.thread_cpu = completed.thread_cpu;
                 self.scene = completed.scene;

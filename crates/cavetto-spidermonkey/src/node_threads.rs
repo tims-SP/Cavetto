@@ -416,13 +416,13 @@ fn run_child(
     let call = |name, argument| -> Result<Turn> {
         #[cfg(target_os = "linux")]
         wait.reset();
-        let started = worker
-            .send(Default::default(), Input::Call { name, argument })
+        let queued = worker
+            .send(Default::default(), Input::Call { name, argument }, None)
             .map_err(anyhow::Error::msg)?;
         #[cfg(target_os = "linux")]
-        let reply = worker.receive_with_wait(started, || wait.elapsed());
+        let reply = worker.receive_with_wait(queued, || wait.elapsed());
         #[cfg(not(target_os = "linux"))]
-        let reply = worker.receive(started);
+        let reply = worker.receive(queued);
         let completed = reply.map_err(anyhow::Error::msg)?;
         if let Some(code) = completed.exit_code {
             return Ok(Turn::Exited(code as u8));

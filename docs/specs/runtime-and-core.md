@@ -25,6 +25,8 @@
 
 原生 [Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) 启动时，创建 VM、执行宿主引导和处理未执行的 Stencil 共用 30 秒总时限。工作线程在即将执行应用脚本时开始计算首轮预算，并取首轮截止时刻与启动总截止时刻中较早者。首轮包括顶层脚本、Promise 任务及首次 Scene 提交。开发宿主采用 3 秒执行预算。原生预打包 Node Worker 的入口以仅驻内存的 Stencil 编译并实例化，沿用启动总时限，执行前启动一秒的首轮预算，不共享应用编译缓存。隔离求值仍从求值 API 调用前计时。超时触发引擎中断并回收 worker，失败的重载不能替换旧代。
 
+首轮之后，[原生命令](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::send)有单独的 5 秒排队上限。工作线程取出命令时记录执行起点。过期命令不进入 JS，调试暂停和同步子任务等待不延长排队上限。执行时限仍按同一代的策略计算，只扣除原有的调试器等待和受限的原生子任务等待。[多应用批次](../../crates/cavetto-spidermonkey/src/native.rs::Runtime::messages)先向独立 VM 分派全部请求，随后按排队或执行的最近期限收取结果。宿主晚取回执时，仍以工作线程记录的开始和完成时刻判定超时，结果按请求顺序返回。
+
 缓存校验或实例化失败时，可以从已验证源码重建一次。进入脚本执行后，应用抛出的错误不得触发二次执行。[原生启动测量方法](../../crates/cavetto-spidermonkey/README.md) 区分编译、缓存读写、解码与求值，首帧和首次交互另在真实窗口测量。
 
 原生单应用 Host 可通过 owner FIFO 的 `JsCmd::ReadLifecycle` 取得当前 Target 与预算快照，再以 `JsCmd::UpdateLifecycle` 提交阶段、Host generation、递增序号、请求时间和显式截止时刻。Target 只在所属 Runtime 内有效，不能跨 owner 队列搬运。owner 与 Runtime 均复核当前实例和代次；过期、乱序、已退役或执行中的更新不改变现态。此入口不自动发现平台前后台事件，Workspace 暂不支持该命令。

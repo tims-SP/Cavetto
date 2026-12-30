@@ -12,7 +12,7 @@ use std::{
     ptr::NonNull,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
@@ -49,8 +49,27 @@ fn first_deadline(init_deadline: Instant, started: Instant, budget: Duration) ->
         .map_or(init_deadline, |end| end.min(init_deadline))
 }
 
+// A thread that never picks up its command must not block the owner forever.
+// This wall-clock cap is separate from the generation's execution policy.
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+const QUEUE_EXPIRED: &str = "SpiderMonkey command queue timeout";
+
+fn queue_left(queued: Instant, now: Instant) -> Duration {
+    QUEUE_TIMEOUT.saturating_sub(now.saturating_duration_since(queued))
+}
+
+struct Command {
+    queued: Instant,
+    scene: Scene,
+    payload: Input,
+    // Coalesced wake-up only. The actual start belongs to this worker.
+    batch: Option<SyncSender<()>>,
+}
+
 pub(crate) struct Worker {
-    commands: Option<SyncSender<(Scene, Input)>>,
+    commands: Option<SyncSender<Command>>,
+    starts: Receiver<Instant>,
+    running: Cell<Option<Instant>>,
     replies: Receiver<(Instant, Reply)>,
     interrupt: Arc<Interrupt>,
     #[cfg(feature = "devtools")]
@@ -181,7 +200,8 @@ impl Worker {
     ) -> Result<(Self, Completed), String> {
         let app_gc_heap_bytes = host.as_ref().map(|app| app.gc_heap_bytes);
         let init_deadline = Instant::now() + INITIALIZATION_TIMEOUT;
-        let (tx, commands) = sync_channel(1);
+        let (tx, commands) = sync_channel::<Command>(1);
+        let (started, starts) = sync_channel(1);
         let (replies, rx) = sync_channel(1);
         let (ready_tx, ready_rx) = sync_channel(1);
         let interrupt = Arc::<Interrupt>::default();
@@ -280,7 +300,22 @@ impl Worker {
                         replies
                             .send((Instant::now(), Ok(scene)))
                             .map_err(|_| "runtime closed")?;
-                        Ok(commands.recv().ok())
+                        let Ok(command) = commands.recv() else {
+                            return Ok(None);
+                        };
+                        // One command is in flight per VM. Publish its actual
+                        // start without waiting for a batched host to collect it.
+                        let start = Instant::now();
+                        started.try_send(start).map_err(|_| "runtime closed")?;
+                        if let Some(batch) = command.batch {
+                            let _ = batch.try_send(());
+                        }
+                        if queue_left(command.queued, start).is_zero()
+                            || state.interrupt.requested.load(Ordering::Acquire)
+                        {
+                            return Ok(None);
+                        }
+                        Ok(Some((command.scene, command.payload)))
                     },
                 ) {
                     #[cfg(feature = "node-compat")]
@@ -299,6 +334,8 @@ impl Worker {
             .map_err(|e| e.to_string())?;
         let worker = Self {
             commands: Some(tx),
+            starts,
+            running: Cell::new(None),
             replies: rx,
             interrupt,
             #[cfg(feature = "devtools")]
@@ -345,17 +382,61 @@ impl Worker {
         }
     }
 
-    pub(crate) fn send(&self, scene: Scene, payload: Input) -> Result<Instant, String> {
+    pub(crate) fn send(
+        &self,
+        scene: Scene,
+        payload: Input,
+        batch: Option<SyncSender<()>>,
+    ) -> Result<Instant, String> {
         #[cfg(feature = "devtools")]
         self.debug.begin_turn();
-        let start = Instant::now();
+        let queued = Instant::now();
         self.commands
             .as_ref()
             .unwrap()
-            .send((scene, payload))
-            .map_err(|_| "JS worker closed")?;
+            .try_send(Command {
+                queued,
+                scene,
+                payload,
+                batch,
+            })
+            .map_err(|error| match error {
+                TrySendError::Full(_) => "JS worker queue full",
+                TrySendError::Disconnected(_) => "JS worker closed",
+            })?;
         self.lifecycle.borrow_mut().dispatched();
-        Ok(start)
+        Ok(queued)
+    }
+
+    // A batch can inspect starts repeatedly while it picks the next deadline.
+    // Only receive consumes the cached start, including on a late host wake.
+    pub(crate) fn pending_limit(&self, queued: Instant, now: Instant) -> (Duration, bool) {
+        let start = match self.running.get() {
+            Some(start) => start,
+            None => match self.starts.try_recv() {
+                Ok(start) => {
+                    self.running.set(Some(start));
+                    start
+                }
+                Err(TryRecvError::Empty) => return (queue_left(queued, now), true),
+                Err(TryRecvError::Disconnected) => return (Duration::ZERO, false),
+            },
+        };
+        if queue_left(queued, start).is_zero() {
+            return (Duration::ZERO, false);
+        }
+        (
+            self.turn_budget()
+                .saturating_sub(self.execution_time(start, now)),
+            false,
+        )
+    }
+
+    fn expire(&self, reason: &str) -> Reply {
+        self.interrupt.request();
+        #[cfg(feature = "devtools")]
+        self.debug.expire_turn();
+        Err(reason.into())
     }
 
     fn execution_time(&self, start: Instant, end: Instant) -> Duration {
@@ -365,15 +446,24 @@ impl Worker {
         end.saturating_duration_since(start)
     }
 
-    pub(crate) fn receive(&self, start: Instant) -> Reply {
-        self.receive_with_wait(start, || Duration::ZERO)
+    pub(crate) fn receive(&self, queued: Instant) -> Reply {
+        self.receive_with_wait(queued, || Duration::ZERO)
     }
 
     pub(crate) fn receive_with_wait(
         &self,
-        start: Instant,
+        queued: Instant,
         native_wait: impl Fn() -> Duration,
     ) -> Reply {
+        let start = self.running.take().map_or_else(
+            || self.starts.recv_timeout(queue_left(queued, Instant::now())),
+            Ok,
+        );
+        let start = match start {
+            Ok(start) if !queue_left(queued, start).is_zero() => start,
+            Err(RecvTimeoutError::Disconnected) => return Err("SpiderMonkey worker exited".into()),
+            Ok(_) | Err(RecvTimeoutError::Timeout) => return self.expire(QUEUE_EXPIRED),
+        };
         // Only the worker's bounded synchronous child wait is credited.
         // It can start after recv_timeout was armed. Recheck on both paths,
         // while the debugger clock continues to charge running JS.
@@ -398,12 +488,7 @@ impl Worker {
                 {
                     continue;
                 }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {
-                    self.interrupt.request();
-                    #[cfg(feature = "devtools")]
-                    self.debug.expire_turn();
-                    return Err(TURN_EXPIRED.into());
-                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => return self.expire(TURN_EXPIRED),
             }
         }
     }
@@ -461,6 +546,74 @@ impl Interrupt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Drive the transport with stamped messages, without depending on OS
+    // scheduling or making the test sleep through the queue allowance.
+    fn in_flight(budget: Duration) -> (Worker, SyncSender<Instant>, SyncSender<(Instant, Reply)>) {
+        let (started, starts) = sync_channel(1);
+        let (finished, replies) = sync_channel(1);
+        let mut lifecycle = crate::lifecycle::Lifecycle::new(budget);
+        lifecycle.dispatched();
+        let worker = Worker {
+            commands: None,
+            starts,
+            running: Cell::new(None),
+            replies,
+            interrupt: Arc::default(),
+            #[cfg(feature = "devtools")]
+            debug: Arc::default(),
+            lifecycle: RefCell::new(lifecycle),
+            app_gc_heap_bytes: None,
+            thread: None,
+        };
+        (worker, started, finished)
+    }
+
+    #[test]
+    fn late_collection_counts_only_the_worker_turn() {
+        let ms = Duration::from_millis;
+        let (worker, started, finished) = in_flight(ms(10));
+        let queued = Instant::now() - QUEUE_TIMEOUT - ms(20);
+        let start = queued + QUEUE_TIMEOUT - ms(1);
+        assert_eq!(worker.pending_limit(queued, start), (ms(1), true));
+        started.try_send(start).unwrap();
+        assert_eq!(worker.pending_limit(queued, start + ms(3)), (ms(7), false));
+        assert_eq!(worker.pending_limit(queued, start + ms(8)), (ms(2), false));
+        let reply = Completed {
+            thread_cpu: None,
+            #[cfg(feature = "node-compat")]
+            exit_code: None,
+            scene: Scene::default(),
+            value: Ok(String::new()),
+        };
+        assert!(finished.try_send((start + ms(9), Ok(reply))).is_ok());
+        assert!(worker.receive(queued).is_ok());
+        assert_eq!(worker.lifecycle().completed_turns, 1);
+        assert!(worker.running.get().is_none());
+    }
+
+    #[test]
+    fn command_and_execution_expire_at_separate_boundaries() {
+        let budget = Duration::from_millis(10);
+        let queued = Instant::now() - QUEUE_TIMEOUT;
+        for acknowledged in [false, true] {
+            let (worker, started, _finished) = in_flight(budget);
+            if acknowledged {
+                started.try_send(queued + QUEUE_TIMEOUT).unwrap();
+            }
+            let result = worker.receive_with_wait(queued, || Duration::MAX);
+            assert_eq!(result.err().as_deref(), Some(QUEUE_EXPIRED));
+            assert!(worker.interrupt.requested.load(Ordering::Acquire));
+        }
+        let (worker, started, finished) = in_flight(budget);
+        let start = queued + budget;
+        started.try_send(start).unwrap();
+        assert!(finished
+            .try_send((start + budget, Err("late".into())))
+            .is_ok());
+        assert_eq!(worker.receive(queued).err().as_deref(), Some(TURN_EXPIRED));
+        assert!(worker.interrupt.requested.load(Ordering::Acquire));
+    }
 
     #[test]
     fn startup_never_stacks_its_allowance_with_the_first_turn() {
