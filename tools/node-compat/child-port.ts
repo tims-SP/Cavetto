@@ -131,7 +131,7 @@ Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
 process.exit=exit;
 connect(threadId,frame=>transmit("service",encodeMessage(frame)),timers?.markInternal);
-setupNet(frame=>transmit("service",encodeMessage(frame)));
+setupNet(frame=>transmit("service",encodeMessage(frame)),ticket=>retire([ticket]));
 setupFiles(frame=>transmit("service",encodeMessage(frame)),ticket=>retire([ticket]));
 descendants?.setup(frame=>transmit("service",encodeMessage(frame)));
 host.__cavettoThreadService = frame => {

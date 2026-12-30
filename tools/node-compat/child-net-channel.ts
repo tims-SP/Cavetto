@@ -10,8 +10,22 @@ let send:(frame:NetRequest)=>void;
 const receivers=new Map<number,{receive:(frame:NetReply)=>void;referenced:boolean}>();
 const held=new WeakMap<BoundSocket,Ticket>();
 const pipes=new WeakSet<BoundSocket>();
-const cleanup=new FinalizationRegistry<number>(id=>send({kind:"net",op:"release",id}));
-export function setupNet(post:typeof send) { send=post; }
+let retire: (ticket:Ticket)=>void;
+function releaseBound(ticket:Ticket, explicit:boolean) {
+  try { send({kind:"net",id:ticket.id,op:"release"}); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOBUFS") throw error;
+    // consume() or finalization already removed the only local owner.
+    // The bounded cleanup queue retries just the unadmitted service frame.
+    retire(ticket);
+    if (explicit) throw error;
+  }
+}
+const cleanup=new FinalizationRegistry<Ticket>(ticket=>releaseBound(ticket,false));
+export function setupNet(post:typeof send, release:typeof retire) {
+  send=post;
+  retire=release;
+}
 export function command(frame:NetRequest) { send(frame); }
 export function route(id:number,receive:(frame:NetReply)=>void) {
   receivers.set(id,{receive,referenced:true});
@@ -38,7 +52,7 @@ export function unpackTransfer(frame:Transfer,retire:(tickets:Transfer["tickets"
     const handle=Object.create(BoundSocket.prototype) as BoundSocket;
     if(typeof ticket.address==="string") pipes.add(handle);
     held.set(handle,ticket);
-    cleanup.register(handle,ticket.id,handle);
+    cleanup.register(handle,ticket,handle);
     return handle;
   });
   const used = new Set<unknown>();
@@ -112,5 +126,5 @@ export class BoundSocket {
   address() {return copy(live(this).address);}
   fd() {return live(this).fd;}
   get isPipe() {return pipes.has(this);}
-  close() {send({kind:"net",id:consume(this).id,op:"release"});}
+  close() {releaseBound(consume(this),true);}
 }
