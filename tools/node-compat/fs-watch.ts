@@ -340,38 +340,42 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
       code: "ERR_INVALID_ARG_TYPE",
     });
   }
-  if (options.persistent !== undefined && typeof options.persistent !== "boolean") {
-    throw Object.assign(new TypeError(`The "options.persistent" property must be of type boolean. Received ${received(options.persistent)}`), {
-      code: "ERR_INVALID_ARG_TYPE",
-    });
+  const {persistent = true, recursive = false, encoding = "utf8", maxQueue = maxPending,
+    overflow = "ignore", signal, ignore} = options;
+  for (const [name, value] of [["persistent", persistent], ["recursive", recursive]] as const) {
+    if (typeof value !== "boolean") {
+      throw Object.assign(new TypeError(`The "options.${name}" property must be of type boolean. Received ${received(value)}`), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    }
   }
-  validateSignal(options.signal);
-  if (options.encoding !== undefined && typeof options.encoding !== "string") {
-    throw Object.assign(new TypeError(`The "options.encoding" property must be of type string. Received ${received(options.encoding)}`), {
+  if (typeof maxQueue !== "number") {
+    throw Object.assign(new TypeError('The "options.maxQueue" property must be of type number. Received '+received(maxQueue)),{code:"ERR_INVALID_ARG_TYPE"});
+  }
+  if (!Number.isSafeInteger(maxQueue)) {
+    throw Object.assign(new RangeError('The value of "options.maxQueue" is out of range. Received '+maxQueue),{code:"ERR_OUT_OF_RANGE"});
+  }
+  if (overflow !== "error" && overflow !== "ignore") {
+    throw Object.assign(new TypeError(`The "options.overflow" property must be "error" or "ignore". Received ${received(overflow)}`), {
       code: "ERR_INVALID_ARG_VALUE",
     });
   }
-  const limit=options.maxQueue ?? maxPending;
-  if (options.maxQueue !== undefined && typeof options.maxQueue !== "number") {
-    throw Object.assign(new TypeError('The "options.maxQueue" property must be of type number. Received '+received(options.maxQueue)),{code:"ERR_INVALID_ARG_TYPE"});
-  }
-  if (!Number.isSafeInteger(limit)) {
-    throw Object.assign(new RangeError('The value of "options.maxQueue" is out of range. Received '+limit),{code:"ERR_OUT_OF_RANGE"});
-  }
-  if (options.overflow !== undefined && options.overflow !== "error" && options.overflow !== "ignore") {
-    throw Object.assign(new TypeError(`The "options.overflow" property must be "error" or "ignore". Received ${received(options.overflow)}`), {
+  validateSignal(signal);
+  if (typeof encoding !== "string") {
+    throw Object.assign(new TypeError(`The "options.encoding" property must be of type string. Received ${received(encoding)}`), {
       code: "ERR_INVALID_ARG_VALUE",
     });
   }
-  const {signal,overflow}=options;
-  const bound = Math.min(limit, maxPending);
+  const bound = Math.min(maxQueue, maxPending);
   const abortError=()=>Object.assign(new Error("The operation was aborted",{cause:signal?.reason}),{name:"AbortError",code:"ABORT_ERR"});
   if (signal?.aborted) throw abortError();
   const queue: Change[] = [];
   let finished = false;
   let failed: {error: unknown} | undefined;
   let wake: (() => void) | undefined;
-  const watcher = new FSWatcher(path, {...options,throwIfNoEntry:true}, (eventType, filename) => {
+  const watcher = new FSWatcher(path, {
+    persistent, recursive, encoding, ignore, ...(signal === undefined ? {} : {signal}), throwIfNoEntry:true,
+  }, (eventType, filename) => {
     // User limits may lower the queue bound, never increase the host cap.
     if (queue.length >= bound && overflow !== "error") {
       process.emitWarning("fs.watch maxQueue exceeded", "Warning");
