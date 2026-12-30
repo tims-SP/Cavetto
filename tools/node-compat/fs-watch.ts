@@ -306,6 +306,7 @@ export async function* changes(resolvePath: () => string, options: ChangeOptions
       return;
     }
     if (queue.length >= maxPending || queue.length >= limit) {
+      if (overflow === "error") queue.length = 0;
       failed = {error: Object.assign(Error("watch queue limit"), {code: "ERR_FS_WATCH_QUEUE_OVERFLOW"})};
       watcher.close();
     } else queue.push({eventType, filename});
