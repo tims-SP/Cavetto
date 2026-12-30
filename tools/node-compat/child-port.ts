@@ -31,6 +31,9 @@ const host = globalThis as typeof globalThis & {
 const input = host.__cavettoThreadInput;
 export const isMainThread = false;
 export const isInternalThread = input.filename==="cavetto:module-hooks";
+declare const __CAVETTO_INTERNAL_LOADER__: boolean;
+const timers: typeof import("./thread-timers.ts") | undefined =
+  __CAVETTO_INTERNAL_LOADER__ || isInternalThread ? undefined : require("./thread-timers.ts");
 export const threadName = input.name ?? "WorkerThread";
 export const threadId = input.id;
 export const resourceLimits: {stackSizeMb?: number} = input.resourceLimits ? {...input.resourceLimits} : {};
@@ -129,6 +132,15 @@ host.__cavettoThreadReceive = message => { if (!closed) parentPort.emit("message
 host.__cavettoThreadMessageError = () => { if (!closed) parentPort.emit("messageerror", workerMessageError()); };
 let checkingExit = false;
 let exiting = false;
+if (timers) {
+  let firing = false;
+  Object.defineProperty(host, "__cavettoThreadTimer", {value() {
+    if (exiting || firing) return;
+    firing = true;
+    try { timers.runOne(); }
+    finally { firing = false; }
+  }});
+}
 function outputPending() {
   return stdoutStream.writableLength > 0 || stderrStream.writableLength > 0;
 }
@@ -136,7 +148,7 @@ host.__cavettoThreadTake = () => {
   count = 0;
   size = 0;
   const idle = !exiting && (closed || !parentPort.listenerCount("message"))
-    && !busy() && !netBusy() && !filesBusy()
+    && !timers?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
     checkingExit = true;
@@ -152,5 +164,9 @@ host.__cavettoThreadTake = () => {
     // writable lengths on the next turn, after those jobs can enqueue bytes.
     return JSON.stringify({done: false, checkpoint: "exit", messages: []});
   }
-  return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: []});
+  // Unreferenced timers can run while another operation keeps the Worker
+  // alive. Exit listeners and final stdio acknowledgements cannot restart it.
+  const delay = !exiting && timers ? timers.delay() : -1;
+  return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: [],
+    timerDelayMs: delay >= 0 ? delay : undefined});
 };

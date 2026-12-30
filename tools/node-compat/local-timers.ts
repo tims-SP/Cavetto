@@ -8,6 +8,14 @@ const ceil = Math.ceil;
 const isInteger = Number.isInteger;
 const maxDelay = 2147483647;
 
+// Install just the six functions before loading timers.promises. Accessing
+// that getter also loads AbortSignal.timeout, which retains its provider.
+export function installTimerGlobals() {
+  const {setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate}
+    = require("./timers.cjs");
+  Object.assign(globalThis, {setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate});
+}
+
 export function createLocalTimers(elapsed: () => number) {
   const deadlines = new TimerDeadlines();
   const entries = new Map<number, {period: number; referenced: boolean}>();

@@ -5,12 +5,7 @@ globalThis.process = __CAVETTO_WEB__ ? require("./pure-process.cjs") : require("
 Object.defineProperty(globalThis,Symbol.toStringTag,{value:"global",configurable:true});
 Object.defineProperty(globalThis.process,Symbol.toStringTag,{value:"process",writable:true});
 if (__CAVETTO_WEB__) {
-  // Install the six real functions before reading timers.promises. It loads
-  // AbortSignal.timeout, which retains the original setTimeout provider.
-  const timers = require("./timers.cjs");
-  for (const api of ["setTimeout","clearTimeout","setInterval","clearInterval","setImmediate","clearImmediate"]) {
-    globalThis[api] = timers[api];
-  }
+  require("./local-timers.ts").installTimerGlobals();
   process.getActiveResourcesInfo = require("./web-timers.ts").activeResources;
 } else Object.assign(globalThis, require("./timers.cjs"));
 const buffer = require("buffer");

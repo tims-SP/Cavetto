@@ -168,7 +168,7 @@ async function buildBootstrap(web = false) {
     // completion value directly, without publishing a callable global.
     ...(web ? {globalName: "cavettoTimerDriver", banner: {js: "(() => {"},
       footer: {js: "return cavettoTimerDriver; })();"}} : {}),
-    define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
+    define: {__CAVETTO_WEB__: String(web), __CAVETTO_CHILD__: "false", __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
 // The loader transform must run inside each factory build as well as the
@@ -218,9 +218,9 @@ async function mainBanner(entries, factoryPlugin) {
 // Worker inputs are compiled separately and covered by the parent bundle digest.
 // They run in isolated SpiderMonkey realms without ambient host callbacks.
 /** @param {string} entry
- * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string}} options
+ * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string, internalLoader?: boolean}} options
  */
-async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
+async function workerSource(entry, {plugins = [], define = {}, after = "", internalLoader = false} = {}) {
   const workerPort = {name: "worker-port", setup(build) {
     build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
     build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
@@ -231,11 +231,16 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
     build.onResolve({filter: /^(node:)?fs$/}, () => ({path: path.join(here, "worker-fs.ts")}));
     build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));
+    build.onResolve({filter: /^(node:)?timers(\/promises)?$/}, args => {
+      if (internalLoader) return {errors: [{text: "Unsupported loader builtin " + args.path}]};
+      return {path: path.join(here, args.path.endsWith("/promises") ? "timer-promises.cjs" : "timers.cjs")};
+    });
     build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
   }};
   const start = `
     globalThis.process=require('./pure-process.cjs');
     globalThis.Buffer=require('buffer').Buffer;
+    if (!__CAVETTO_INTERNAL_LOADER__) require("./thread-timers.ts").install();
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
     function setTraceSigInt(enable) {
@@ -253,7 +258,12 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     process.getBuiltinModule=id=>{
       if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
       if(id==="node:sqlite")return require('node:sqlite');
-      switch(id.replace(/^node:/,"")){
+      const name=id.replace(/^node:/,"");
+      if(!__CAVETTO_INTERNAL_LOADER__){
+        if(name==="timers")return require("./timers.cjs");
+        if(name==="timers/promises")return require("./timer-promises.cjs");
+      }
+      switch(name){
         case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
         case "util":case "sys":return util;
@@ -267,7 +277,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
-    define:{__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",...define},
+    define:{...define,__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",__CAVETTO_INTERNAL_LOADER__:String(internalLoader)},
     plugins: [workerPort,...plugins,makeBoot(true)], minify: true, write: false,
     banner: {js: "globalThis.__cavettoThreadStart = input => { globalThis.__cavettoThreadInput = input;"},
     footer: {js: "};"}});

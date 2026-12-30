@@ -1,5 +1,6 @@
 const {promisify} = require("util");
-const {timer, clear} = __CAVETTO_WEB__ ? require("./web-timers.ts") : require("./bridge.cjs");
+const {timer, clear} = __CAVETTO_CHILD__ ? require("./thread-timers.ts")
+  : __CAVETTO_WEB__ ? require("./web-timers.ts") : require("./bridge.cjs");
 function clearTimeout(handle) { return clear(handle); }
 function clearInterval(handle) { return clear(handle); }
 function clearImmediate(handle) { return clear(handle, true); }
