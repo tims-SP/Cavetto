@@ -136,7 +136,10 @@ pub(super) fn replace(
     stage.file.write_all(&data).map_err(ioerr)?;
     let created = stage.file.metadata().map_err(ioerr)?.mode() & 0o777;
     if created != (original.mode() & 0o777) {
-        edit_metadata(&stage.file, "fs.fd.chmod", &json!([null, created & 0o700]))?;
+        // Match cp to a new file. Creation honors both masks, and a mode
+        // correction restores only the source owner's permission bits.
+        let owner = original.mode() & 0o700;
+        edit_metadata(&stage.file, "fs.fd.chmod", &json!([null, owner]))?;
     }
     if preserve {
         let current = src.metadata().map_err(ioerr)?;
