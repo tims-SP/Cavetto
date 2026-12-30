@@ -2127,6 +2127,83 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       !filesBoard.sender.signal.aborted && !filesBoard.recipient.signal.aborted;
   }
 
+  // Only the displayed release Board owns its copies. The Files grant
+  // controls new delivery, never deletion of the source or its exports.
+  let removalView, removalReview, removalStatus;
+  function retireRemoval(status) {
+    removalView = removalReview = undefined;
+    removalStatus = status;
+  }
+  function removalProjection(previous) {
+    if (!filesBoard.remove || !liveFilesBoard() || filesOperation || filesShare ||
+        document.visibilityState !== "visible") {
+      retireRemoval();
+      return {};
+    }
+    const contents = JSON.stringify(previous);
+    if (!removalView || removalView.owner !== filesBoard || removalView.contents !== contents) {
+      if (removalView) retireRemoval(removalReview ? "changed" : undefined);
+      removalView = {owner:filesBoard, contents, epoch:crypto.randomUUID()};
+    }
+    return {fileSnapshotEpoch:removalView.epoch, fileSnapshotRemoval:removalReview,
+      fileSnapshotRemovalStatus:removalStatus};
+  }
+  async function handleRemoval(request, gesture) {
+    const view = removalView;
+    const current = () => Boolean(view && view === removalView && view.owner === filesBoard &&
+      liveFilesBoard() && document.visibilityState === "visible" && !filesOperation && !filesShare &&
+      section === "home" && (active === 2 || companionFor(active) === 2));
+    const {id, action} = request;
+    if (!current() || typeof id !== "string" || Object.keys(request).length !== 3) return;
+    if (action === "review_shared_text_removal") {
+      if (request.epoch !== view.epoch || !gesture?.()) return;
+      const matches = boardSnapshotRows.filter(row => row.snapshotId === id);
+      if (matches.length !== 1) return retireRemoval("changed");
+      // Publish reads the private document again before exposing the token.
+      removalReview = {id, token:crypto.randomUUID()};
+      removalStatus = undefined;
+      return;
+    }
+    if (!removalReview || removalReview.id !== id || request.token !== removalReview.token || !gesture?.()) return;
+    removalReview = undefined;
+    if (action === "cancel_shared_text_removal") return retireRemoval();
+    try {
+      const previous = JSON.parse(view.contents);
+      const candidate = resources.prepareBoardRemoval(previous, id);
+      if (candidate.status !== "removed") return retireRemoval("changed");
+      // Compare under the existing writer lock or IndexedDB transaction.
+      // Any intervening append, replacement or reordering invalidates review.
+      await library.compareAndStore(BOARD_FILE_SNAPSHOTS, previous, candidate.next, BOARD_FILE_LIMIT, current);
+      const saved = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+      if (current()) retireRemoval(JSON.stringify(saved) === JSON.stringify(candidate.next) ? "removed" : "changed");
+    } catch {
+      if (!current()) return;
+      let status = "failed";
+      try {
+        const latest = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+        if (JSON.stringify(latest) !== view.contents) status = "changed";
+      } catch { /* An unreadable document does not establish removal. */ }
+      if (current()) retireRemoval(status);
+    }
+  }
+
+  async function refreshSharedReceipt() {
+    const receipt = sharedTextReceipt();
+    if (!receipt || !filesBoard.remove || filesShareReceipt?.status !== "received") return;
+    let ordinal;
+    try {
+      const previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+      if (receipt !== sharedTextReceipt()) return;
+      ordinal = resources.sharedTextOrdinal(resources.readBoardFiles(previous), receipt.id, filesPreviewPin.preview.text);
+    } catch { /* An unverified shortcut must not display a stale number. */ }
+    if (receipt !== sharedTextReceipt()) return;
+    if (ordinal) filesShareReceipt = {status:"received", ordinal};
+    else {
+      filesPreviewPin.shared = undefined;
+      filesShareReceipt = undefined;
+    }
+  }
+
   function cancelFilesShare() {
     filesShare?.controller.abort();
     filesShare = undefined;
@@ -2140,6 +2217,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const endpoints = filesBoard;
     const signal = AbortSignal.any([controller.signal, endpoints.sender.signal, endpoints.recipient.signal]);
     const op = {source, endpoints, controller, snapshotId:crypto.randomUUID()};
+    retireRemoval();
     filesShare = op;
     source.shared = undefined;
     filesShareReceipt = undefined;
@@ -2392,6 +2470,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     feedTask?.cancel();
     opmlTask?.cancel();
     readerSite?.close();
+    retireRemoval();
     player?.close();
     vms.forEach(vm => vm.close());
     library.close?.();
@@ -3677,6 +3756,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           try { filesPolicy = fileSharePolicy(await library.read(FILE_SHARE_POLICY, undefined, FILE_SHARE_POLICY_LIMIT)); }
           catch { filesPolicy = undefined; }
         }
+        await refreshSharedReceipt();
         const shared = sharedTextReceipt();
         const result = filesShareReceipt?.status === "received" && !shared ? undefined : filesShareReceipt;
         const sharing = liveFilesBoard() && filesPolicy && {generation:filesPolicy.generation,
@@ -3749,6 +3829,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const companion = companionFor(active, layout);
     const aux = stopped(companion) ? null : companion;
     const mounted = shellOnly ? [] : aux && aux !== active ? [active, aux] : [active];
+    if (!mounted.includes(2) || boardFileFocus || !liveFilesBoard()) retireRemoval();
     if (boardEditing) {
       if (!mounted.includes(2)) boardEditing.retire();
       if (section !== "apps") boardEditing.cancel();
@@ -3777,15 +3858,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (index !== 2) return payload;
       if (liveFilesBoard()) {
         try {
-          if (!filesOperation) boardSnapshotRows = resources.readBoardFiles(
-            await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT));
-          const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows};
+          let previous;
+          if (!filesOperation) {
+            previous = await library.read(BOARD_FILE_SNAPSHOTS, undefined, BOARD_FILE_LIMIT);
+            boardSnapshotRows = resources.readBoardFiles(previous);
+          }
+          const withSnapshots = {...payload, fileSnapshots:boardSnapshotRows, ...removalProjection(previous)};
           // Reserve space for the shortcut before sizing the other Board
           // items. Only the final dispatch can authorize this selection.
           if (boardFileFocus) withSnapshots.fileSnapshotFocus = boardFileFocus.id;
-          payload = vms[2].fitsMailbox({message:stateMessage(withSnapshots)}) ? withSnapshots :
-            {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
+          if (!vms[2].fitsMailbox({message:stateMessage(withSnapshots)})) throw Error("Board mailbox full");
+          payload = withSnapshots;
         } catch {
+          retireRemoval();
           payload = {...payload, fileSnapshotError:"Shared text could not be displayed. Saved snapshots are unchanged."};
         }
       }
@@ -4930,6 +5015,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else clearFilesPreview();
       return publish(skin, {filesPreviewOnly:true});
     }
+    const removalControl = action?.action === "review_shared_text_removal" ? "board-file-remove" :
+      action?.action === "confirm_shared_text_removal" ? "board-file-remove-confirm" :
+      action?.action === "cancel_shared_text_removal" ? "board-file-remove-cancel" : null;
+    if (removalControl) {
+      const event = events[0];
+      if (owner === 2 && events.length === 1 && event.phase === "target" && event.origin_node_id == null &&
+          event.event_type === "click" && event.public_id === removalControl) await handleRemoval(action, gesture);
+      return publish();
+    }
     let boardFileFocus;
     if (action?.action === "open_shared_text") {
       const first = events[0];
@@ -5227,7 +5321,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         const protocol = await message(2, {type:"board_file_text_protocol"});
         if (protocol?.version === 1) filesBoard = Object.freeze({
           sender:vms[3], recipient:vms[2], openShared:protocol.openShared === true,
+          remove:protocol.document === true && protocol.remove === true &&
+            typeof resources.prepareBoardRemoval === "function" && typeof resources.sharedTextOrdinal === "function",
         });
+        if (filesBoard?.remove) document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState !== "visible") retireRemoval();
+          wakeBoardSharing();
+        }, {signal:vms[2].signal});
       } catch { /* Earlier Board releases retain their existing entry points. */ }
     }
     // Only the standard static release fetch plus successful WASI open supplies
