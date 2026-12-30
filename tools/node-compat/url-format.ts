@@ -22,51 +22,58 @@ function encodeAuthPart(value: string): string {
 }
 
 function getSearch(obj: UrlObject): string {
-  if (typeof obj.search === 'string' && obj.search) {
-    return obj.search[0] === '?' ? obj.search : `?${obj.search}`;
-  }
-  if (obj.query && typeof obj.query === "object") {
-    const text = require("./querystring.cjs").stringify(obj.query);
-    if (text) return "?" + text;
-  }
-  return "";
+  // Legacy format serializes the query first, even when search overrides it.
+  const query = obj.query !== null && typeof obj.query === "object"
+    ? require("./querystring.cjs").stringify(obj.query)
+    : "";
+  const explicit = obj.search;
+  const search = typeof explicit === "string" && explicit ? explicit : query;
+  if (!search) return "";
+  return search[0] === "?" ? search : "?" + search;
 }
 
 function formatFromObject(obj: UrlObject): string {
+  const rawAuth = obj.auth;
+  const auth = typeof rawAuth === "string" && rawAuth ? encodeAuthPart(rawAuth) + "@" : "";
   let protocol = obj.protocol ?? '';
   if (protocol && protocol[protocol.length - 1] !== ':') protocol += ':';
-
-  let hostname = obj.hostname ?? '';
-  if (hostname.includes(':') && !(hostname.startsWith('[') && hostname.endsWith(']'))) hostname = '[' + hostname + ']';
-  const port = hostname && obj.port ? `:${obj.port}` : '';
-  const host = obj.host || `${hostname}${port}`;
-
   const pathname = obj.pathname ?? '';
+  const rawHash = obj.hash;
+  let host = "";
+  // An explicit authority wins without consulting hostname or port getters.
+  if (obj.host) {
+    host = auth + obj.host;
+  } else if (obj.hostname) {
+    const name = obj.hostname;
+    const ipv6 = name.includes(":") && !(name.startsWith("[") && name.endsWith("]"));
+    host = auth + (ipv6 ? "[" + name + "]" : name);
+    if (obj.port) host += ":" + obj.port;
+  }
+
   const search = getSearch(obj);
-  const hash = typeof obj.hash === 'string' && obj.hash
-    ? (obj.hash[0] === '#' ? obj.hash : `#${obj.hash}`)
-    : '';
-
-  const auth = typeof obj.auth === 'string' && obj.auth
-    ? `${encodeAuthPart(obj.auth)}@`
-    : '';
-
-  const slashes = obj.slashes || protocol === "file:" || (host && (!protocol || slashedProtocol.has(protocol)));
+  const hash = typeof rawHash === "string" && rawHash
+    ? (rawHash.startsWith("#") ? rawHash : "#" + rawHash) : "";
+  const slashes = obj.slashes || (host && slashedProtocol.has(protocol));
   const prefix = slashes && pathname && !pathname.startsWith("/") ? "/" : "";
   const path = pathname.replaceAll("?","%3F").replaceAll("#","%23");
-  return protocol + (slashes ? "//" : "") + (host ? auth + host : "") + prefix + path + search.replaceAll("#","%23") + hash;
+  const authority = slashes || protocol === "file:" ? "//" + host : host;
+  return protocol + authority + prefix + path + search.replaceAll("#","%23") + hash;
 }
 
 function formatURL(input: URL, options: { auth?: unknown; fragment?: unknown; search?: unknown; unicode?: unknown }): string {
+  const fragment = options.fragment == null || Boolean(options.fragment);
+  const unicode = options.unicode != null && Boolean(options.unicode);
+  const search = options.search == null || Boolean(options.search);
+  const auth = options.auth == null || Boolean(options.auth);
   const u = new URL(input.href);
-  if (options.auth !== undefined && !options.auth) {
+  if (!auth) {
     u.username = '';
     u.password = '';
   }
-  if (options.fragment !== undefined && !options.fragment) u.hash = '';
-  if (options.search !== undefined && !options.search) u.search = '';
+  if (!fragment) u.hash = '';
+  if (!search) u.search = '';
 
-  if (!options.unicode || !u.hostname) return u.href;
+  if (!unicode || !u.hostname) return u.href;
   const authority = u.protocol.length + 2;
   const hasAuth = u.username || u.password;
   const offset = hasAuth ? u.href.indexOf("@", authority) + 1 : authority;
@@ -81,8 +88,8 @@ function invalid(name: string, type: string, value: unknown): never {
 export function format(input: unknown, options?: unknown): string {
   if (typeof input === 'string') return require('url').parse(input).format();
   if (input instanceof URL) {
-    if (options != null && typeof options !== "object") invalid("options","object",options);
-    return formatURL(input, options ?? {});
+    if (options && (typeof options !== "object" || Array.isArray(options))) invalid("options","object",options);
+    return formatURL(input, options || {});
   }
   if (!input || typeof input !== "object") invalid("urlObject", "string or an instance of URL", input);
   return formatFromObject(input);
