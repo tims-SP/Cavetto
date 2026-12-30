@@ -2705,7 +2705,7 @@
       "status": "partial",
       "target_phase": "R10.6",
       "platform_limits": [
-        "Web Preview 的 node:zlib 沿用可移植实现。Brotli 限 Web 标准压缩流，未向 node:zlib 提供 Brotli 或 Zstd。"
+        "Web Preview 的 node:zlib 支持可移植的 DEFLATE 系列和 WASI Brotli 同步、回调及增量接口。Brotli 与 Web 压缩流共享每个 Worker 的两个槽位，累计输入和输出各限 8 MiB，质量上限 4，不支持非空字典或 Zstd。"
       ],
       "restrictions": [
         "原生 flate2 单次压缩和共享 JS 流式子集，单次输出上限 8 MiB，流式上限 64 MiB。支持 level 0 刷新及残缺 gzip 帧重置错误",
@@ -2721,7 +2721,11 @@
         "tools/node-compat/native-codec-stream.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/codec_stream.rs",
         "crates/cavetto-spidermonkey/src/node_codec.rs",
-        "crates/cavetto-spidermonkey/src/node_codec/brotli_stream.rs"
+        "crates/cavetto-spidermonkey/src/node_codec/brotli_stream.rs",
+        "tools/node-compat/zlib-codecs.cjs",
+        "tools/node-compat/web-brotli.ts",
+        "crates/cavetto-spidermonkey/src/node_codec/web.rs",
+        "crates/cavetto-spidermonkey/src/spidermonkey/web_brotli.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
