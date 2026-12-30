@@ -1,6 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
-const {Dir,dirOptions,assertEncoding}=require('./fs-directory.ts');
+const {Dir,directoryOptions,readdirOptions,dirOptions,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
 const {received}=require('./argument-errors.ts');
@@ -376,7 +376,12 @@ const fs={
  statSync(p,o){return statOptions(()=>s('stat',p,o?.bigint===true),o)},
  lstatSync(p,o){return statOptions(()=>s('lstat',p,o?.bigint===true),o)},
  mkdirSync(p,o){return s('mkdir',p,...mkdirOptions(o))??undefined},
- readdirSync(p,o){assertEncoding(o);if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,false);return listing(name(p),s('readdir',p,o?.recursive===true),o)},
+ readdirSync(p,o){
+  const options=directoryOptions(o),base=name(p);
+  const opts=readdirOptions(options);
+  if(opts.withFileTypes&&!opts.recursive)return typedListing(p,opts,false);
+  return listing(base,namedSync('readdir',base,opts.recursive),opts);
+ },
  opendirSync(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),s('readdir',p,opts.recursive===true),opts)},
  realpathSync(p,o){assertEncoding(o);return encoded(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
@@ -410,7 +415,10 @@ const promises={
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag??'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
- async readdir(p,o){assertEncoding(o);if(o&&typeof o==='object')o={...o};if(o?.withFileTypes&&!o.recursive)return typedListing(p,o,true);return listing(name(p),await a('readdir',p,o?.recursive===true),o)},
+ async readdir(p,o){
+  const opts=readdirOptions({...directoryOptions(o)},true);
+  return readDirectory(p,name(p),opts);
+ },
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
@@ -435,6 +443,11 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
      return wrap(()=>a('mkdir',path,...options).then(value=>value??undefined),cb);
    }
    if(k==='rmdir')args[1]=validateRmdirOptions(args[1]);
+   if(k==='opendir'){
+     name(args[0]);
+     const options={...directoryOptions(args[1])};
+     return wrap(()=>promises.opendir(args[0],options),cb);
+   }
    if(k==='mkdtemp')args[0]=tempPrefix(args[0],args[1]);
    else name(args[0]);
   }
@@ -448,13 +461,19 @@ for(const k of Object.keys(promises))fs[k]=(...args)=>{const cb=args.pop();if(['
    lengthOption(len);
    name(args[0]);
   }
-  if(k==='readdir'||k==='realpath')assertEncoding(args[1]);
+  if(k==='readdir'){
+    if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
+    const options=directoryOptions(args[1]),base=name(args[0]);
+    const opts=readdirOptions(options);
+    return wrap(()=>readDirectory(args[0],base,opts),cb);
+  }
+  if(k==='realpath')assertEncoding(args[1]);
   if(['chmod','utimes','lutimes','realpath'].includes(k))name(args[0]);
   if(k==='copyFile'){
     const params=copyArgs(...args);
     return wrap(()=>copyAsync(...params),cb,true);
   }
-  if(k==='readdir'||k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','truncate','unlink','rmdir','rename','access'].includes(k))};
+  if(k==='statfs'||k==='stat'||k==='lstat')name(args[0]);wrap(()=>promises[k](...args),cb,['utimes','lutimes','chmod','writeFile','appendFile','copyFile','truncate','unlink','rmdir','rename','access'].includes(k))};
 // The Linux reference exposes undefined callback/sync lchmod properties.
 promises.lchmod=async()=>{throw Object.assign(Error('The lchmod() method is not implemented'),{code:'ERR_METHOD_NOT_IMPLEMENTED'})};
 for(const op of ['chown','lchown'])fs[op]=(path,uid,gid,cb)=>{
@@ -560,6 +579,10 @@ binding.readdir=function(path,enc,withTypes,req){
  if(!req)return pack(s('readdir',path,false));
  a('readdir',path,false).then(pack).then(value=>req.oncomplete(null,value),error=>req.oncomplete(error));
 };
+async function readDirectory(path,base,options){
+ if(options.withFileTypes&&!options.recursive)return typedListing(path,options,true);
+ return listing(base,await namedAsync('readdir',base,options.recursive),options);
+}
 function typedListing(path,options,asyncMode){
  const base=name(path),enc=encoding(options);
  const parent=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;

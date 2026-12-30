@@ -2,7 +2,8 @@
 import {posix} from "node:path";
 import {Buffer} from "node:buffer";
 import {inspect} from "node:util";
-import {invalidType} from "./module-errors.ts";
+import {invalidType, moduleError} from "./module-errors.ts";
+import {received} from "./argument-errors.ts";
 type Callback<T> = (error: unknown, value?: T) => void;
 function closed() {
   return Object.assign(Error("Directory handle was closed"), {code:"ERR_DIR_CLOSED"});
@@ -13,15 +14,46 @@ export function assertEncoding(options:unknown) {
     throw Object.assign(new TypeError("The argument 'encoding' is invalid encoding. Received " + inspect(enc)), {code:"ERR_INVALID_ARG_VALUE"});
   }
 }
-export function dirOptions(options:{bufferSize?:number;encoding?:string}|string = {}) {
+type Options = {
+  encoding?: string;
+  signal?: AbortSignal;
+  bufferSize?: number;
+  recursive?: boolean;
+  withFileTypes?: boolean;
+};
+type Input = Options | string | null | undefined;
+
+export function directoryOptions(input: Input): Options {
+  if (input == null || typeof input === "function") return {};
+  const options: Options = typeof input === "string" ? {encoding: input} : input;
+  if (typeof options !== "object") throw invalidType("options", "string or an instance of Object", input);
   assertEncoding(options);
-  if (typeof options === "string") return {encoding:options,withFileTypes:true};
+  const {signal} = options;
+  if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
+    throw moduleError("ERR_INVALID_ARG_TYPE",
+      'The "options.signal" property must be an instance of AbortSignal. Received ' + received(signal));
+  }
+  return options;
+}
+
+export function readdirOptions(options: Options, promise = false) {
+  const {recursive} = options;
+  // fs.readdir and readdirSync validate this flag. The promise interface
+  // copies its options and uses the flag's truth value.
+  if (!promise && recursive != null && typeof recursive !== "boolean") {
+    throw invalidType("options.recursive", "boolean", recursive);
+  }
+  return {encoding: options.encoding, withFileTypes: !!options.withFileTypes, recursive: !!recursive};
+}
+
+export function dirOptions(input: Input = {}) {
+  const options = directoryOptions(input);
   const {bufferSize = 32} = options;
   if (typeof bufferSize !== "number") throw invalidType("options.bufferSize","number",bufferSize);
   if (!Number.isInteger(bufferSize) || bufferSize < 1 || bufferSize > 0xffff_ffff) {
     throw Object.assign(new RangeError("Invalid options.bufferSize"), {code:"ERR_OUT_OF_RANGE"});
   }
-  return {...options, withFileTypes:true};
+  return {...options, recursive: !!options.recursive, withFileTypes:true};
 }
 
 type Entry={name:string|Uint8Array;prefix:string;file:boolean;directory:boolean;symlink:boolean;socket:boolean};
