@@ -185,24 +185,7 @@ fn project(
     })
 }
 
-pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
-    layers.clear();
-    let mut sessions = domain
-        .sessions
-        .values()
-        .filter(|session| {
-            matches!(
-                session.status,
-                SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling
-            ) && session
-                .proxy
-                .as_ref()
-                .is_some_and(|p| p.kind == ProxyKind::LiveProxy)
-        })
-        .peekable();
-    if sessions.peek().is_none() {
-        return;
-    }
+fn root_ids(scene: &Scene) -> BTreeMap<String, Option<u64>> {
     let mut ids = BTreeMap::new();
     for (&id, node) in scene.nodes().range(..=u64::from(u32::MAX)) {
         if let Some(name) = extract_public_id(&node.attrs) {
@@ -211,10 +194,43 @@ pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<
                 .or_insert(Some(id));
         }
     }
+    ids
+}
+
+pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
+    layers.clear();
+    let mut ids = None;
     let mut covered = BTreeSet::new();
     let mut rejected = Vec::new();
-    for session in sessions {
-        match project(scene, session, &ids, &mut covered) {
+    for session in domain.sessions.values().filter(|session| {
+        matches!(
+            session.status,
+            SessionStatus::PendingCapture
+                | SessionStatus::Active
+                | SessionStatus::Interrupting
+                | SessionStatus::Settling
+        ) && session
+            .proxy
+            .as_ref()
+            .is_some_and(|p| p.kind == ProxyKind::LiveProxy)
+    }) {
+        // Scene handoff retires the old numeric owner's layout before the
+        // replacement can be drawn. A matching public name and sharedId
+        // alone must not transfer a capture to a different live endpoint.
+        let retired = session
+            .source_snapshot
+            .iter()
+            .chain(&session.target_snapshot)
+            .any(|snap| !domain.layout_snapshots.contains_key(&snap.element_id));
+        if retired {
+            rejected.push((session.session_id.clone(), "live proxy endpoint retired"));
+            continue;
+        }
+        if session.status == SessionStatus::PendingCapture {
+            continue;
+        }
+        let ids = ids.get_or_insert_with(|| root_ids(scene));
+        match project(scene, session, ids, &mut covered) {
             Ok(layer) => layers.push(layer),
             Err(reason) => rejected.push((session.session_id.clone(), reason)),
         }

@@ -463,6 +463,40 @@ fn replacing_a_provider_card_cannot_reuse_its_layout_or_retire_the_shell_card() 
 }
 
 #[test]
+fn replacing_either_endpoint_by_name_cannot_inherit_a_live_capture() {
+    for (id, name) in [(3, "thumb"), (4, "detail")] {
+        let (mut rt, _) = build();
+        draw(&mut rt, 60., &[transition("thumb", "detail")]);
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+        draw(
+            &mut rt,
+            0.,
+            &[
+                json!(["remove", 2, id]),
+                json!(["create", 6, "element", "panel", ""]),
+                json!(["insert", 2, 6, null]),
+                json!(["attr", 6, "id", name]),
+                json!(["attr", 6, "sharedId", "hero"]),
+                json!(["attr", 6, "width", 32]),
+                json!(["attr", 6, "height", 24]),
+            ],
+        );
+        assert_eq!(rt.state.drawn_live_proxies(), 0);
+        {
+            let motion = rt.state.motion();
+            let domain = motion.lock();
+            assert_eq!(domain.sessions["move"].status, SessionStatus::Evicted);
+            assert_eq!(domain.diagnostics.len(), 1);
+            assert_eq!(domain.diagnostics[0].code, "MOTION_PROXY_UNSUPPORTED");
+            assert_eq!(domain.layout_snapshots[name].rect.width, 32.);
+        }
+        // A fresh explicit request may use the replacement's own layout.
+        draw(&mut rt, 0., &[transition("thumb", "detail")]);
+        assert_eq!(rt.state.drawn_live_proxies(), 1);
+    }
+}
+
+#[test]
 fn removing_the_source_evicts_the_visible_layer_without_a_late_repaint() {
     let (mut rt, _) = build();
     draw(&mut rt, 60., &[transition("thumb", "detail")]);
