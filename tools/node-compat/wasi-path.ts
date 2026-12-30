@@ -81,9 +81,13 @@ export function writeStat(view: DataView, out: number, stat: BigIntStats) {
   return 0;
 }
 
+export function directoryMetadata(dir: Directory, name=".", follow=true) {
+  return taskSync("fs.wasi.stat",[...target(dir,name),follow]);
+}
+
 export function directoryStat(view: DataView, dir: Directory, out: number, name=".", follow=true) {
   if (out + 64 > view.byteLength) return OVERFLOW;
-  const metadata = taskSync("fs.wasi.stat",[...target(dir,name),follow]);
+  const metadata = directoryMetadata(dir,name,follow);
   const {Stats} = require("./fs-stats.cjs");
   return writeStat(view,out,Stats.fromMetadata(metadata,{bigint:true}));
 }

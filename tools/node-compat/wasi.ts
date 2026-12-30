@@ -5,7 +5,7 @@ import {rpc, taskSync} from "./bridge.cjs";
 import {standardReadiness} from "./stdio.ts";
 import {clockNow, clockResolution, pollOneoff, POLL_FD_READWRITE} from "./wasi-poll.ts";
 import {
-  directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
+  directoryEntries, directoryMetadata, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
   syncDirectory, uint64, validTimeFlags, type Directory, type Rights,
 } from "./wasi-path.ts";
 
@@ -208,6 +208,8 @@ export class WASI {
       if ((base & ~current.base) !== 0n || (inheriting & ~current.inheriting) !== 0n) return NOTCAPABLE;
       const file = files.get(fd);
       if (file !== undefined && file >= 3) taskSync("fs.fd.stat",[file,false]);
+      const dir = dirs.get(fd);
+      if (dir) directoryMetadata(dir);
       reduced.set(fd, {base, inheriting});
       return 0;
     }
@@ -216,6 +218,10 @@ export class WASI {
       const current = rights(fd);
       if (!current) return BADF;
       const file = files.get(fd);
+      // Directory descriptors store identities, not pinned handles. Check
+      // the grant and both identities before publishing any guest bytes.
+      const dir = dirs.get(fd);
+      if (dir) directoryMetadata(dir);
       // An embedded stream is not a regular file or a host TTY. Expose
       // the virtual endpoint's actual rights with UNKNOWN type and no flags.
       const type = file === undefined ? 3 : file < 3 ? 0 : 4;
@@ -366,19 +372,21 @@ export class WASI {
       },
       fd_prestat_get(view,fd,ptr) {
         if (ptr + 8 > view.byteLength) return OVERFLOW;
-        const name = dirs.get(fd)?.name;
-        if (!name) return files.has(fd) || dirs.has(fd) ? INVAL : BADF;
+        const dir = dirs.get(fd);
+        if (!dir?.name) return files.has(fd) || dir ? INVAL : BADF;
+        directoryMetadata(dir);
         // The preview1 tag is one byte. Leave the three padding bytes intact.
         view.setUint8(ptr,0);
-        view.setUint32(ptr+4,name.length,true);
+        view.setUint32(ptr+4,dir.name.length,true);
         return 0;
       },
       fd_prestat_dir_name(view,fd,ptr,len) {
         if (ptr >= view.byteLength || ptr + len > view.byteLength) return OVERFLOW;
-        const name = dirs.get(fd)?.name;
-        if (!name) return BADF;
-        if (len < name.length) return 42; // ENOBUFS
-        new Uint8Array(view.buffer,ptr,name.length).set(name);
+        const dir = dirs.get(fd);
+        if (!dir?.name) return BADF;
+        if (len < dir.name.length) return 42; // ENOBUFS
+        directoryMetadata(dir);
+        new Uint8Array(view.buffer,ptr,dir.name.length).set(dir.name);
         return 0;
       },
       fd_close(_view,fd) {
