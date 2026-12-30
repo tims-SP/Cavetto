@@ -255,6 +255,7 @@ class LineReader extends EventEmitter {
 
   protected [editKey](key: EditKey, repeatTab = true): boolean {
     const {name} = key;
+    if (!key.meta || name !== "y") this.#editor.cancelYank();
     const previousTab = this.#lastWasTab;
     this.#lastWasTab = name === "tab";
     if (name !== "enter") this.#crAt = -Infinity;
@@ -317,6 +318,7 @@ class LineReader extends EventEmitter {
 
   #keypress = (text: string | undefined, key?: EditKey) => {
     if (!key) this.#lastWasTab = false;
+    if ((!key || this.#dumb) && !(key?.meta && key.name === "y")) this.#editor.cancelYank();
     if (!this.#dumb && key && this[editKey](key)) return;
     if (text) this.#data(text, true);
   };
@@ -615,7 +617,10 @@ class LineReader extends EventEmitter {
   write(data: string | Buffer | null, key?: EditKey) {
     this.resume();
     if (this.terminal) {
-      if (!key) this.#lastWasTab = false;
+      if (!key) {
+        this.#lastWasTab = false;
+        this.#editor.cancelYank();
+      }
       if (key && this[editKey](key)) return;
       if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r", true);
       this.#prefix = undefined;

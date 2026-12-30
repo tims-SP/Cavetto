@@ -25,6 +25,7 @@ export class TerminalEditor {
   #yankStart = -1;
   #yankEnd = -1;
   #yankIndex = -1;
+  cancelYank() { this.#resetYank(); }
   get cursor() { return this.#cursor; }
   set cursor(value: number) {
     const max = this.line.length;
@@ -35,9 +36,7 @@ export class TerminalEditor {
     this.#cursor = line.length;
     this.#undo.length = 0;
     this.#redo.length = 0;
-    this.#yankStart = -1;
-    this.#yankEnd = -1;
-    this.#yankIndex = -1;
+    this.#resetYank();
   }
   #snapshot() {
     return { line: this.line, cursor: this.#cursor };
@@ -96,6 +95,7 @@ export class TerminalEditor {
     if (!text.length || text === this.#kill.at(-1)) return;
     this.#kill.push(text);
     if (this.#kill.length > 32) this.#kill.shift();
+    this.#yankIndex = this.#kill.length - 1;
   }
   #delete(a: number, b: number, kill = false) {
     if (a === b) return;
@@ -104,9 +104,7 @@ export class TerminalEditor {
     if (kill) this.#pushKill(removed);
     this.line = this.line.slice(0, a) + this.line.slice(b);
     this.#cursor = a;
-    this.#yankStart = -1;
-    this.#yankEnd = -1;
-    this.#yankIndex = -1;
+    this.#resetYank();
   }
   #move(fn: () => void) {
     fn();
@@ -115,10 +113,9 @@ export class TerminalEditor {
   #resetYank() {
     this.#yankStart = -1;
     this.#yankEnd = -1;
-    this.#yankIndex = -1;
   }
   #yank() {
-    const text = this.#kill[this.#kill.length - 1];
+    const text = this.#kill[this.#yankIndex];
     if (!text) return false;
     this.record();
     const at = this.#cursor;
@@ -126,7 +123,6 @@ export class TerminalEditor {
     this.#cursor = at + text.length;
     this.#yankStart = at;
     this.#yankEnd = this.#cursor;
-    this.#yankIndex = this.#kill.length - 1;
     return true;
   }
   #yankPop() {
