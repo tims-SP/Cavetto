@@ -44,7 +44,6 @@ export function pollOneoff(
   const alarms = new Map<number, Alarm>();
   const ready: Event[] = [];
   const modes = new Map<number, number>();
-  let pendingStdio = false;
   for (let i = 0, p = input; i < count; i++, p += SUBSCRIPTION_SIZE) {
     const user = view.getBigUint64(p, true);
     const type = view.getUint8(p + 8);
@@ -71,10 +70,7 @@ export function pollOneoff(
     if (file === undefined) return NOTCAPABLE;
     // No synchronous readiness source for standard streams. Keep checking
     // the remaining subscriptions and publish only known descriptor events.
-    if (file < 3) {
-      pendingStdio = true;
-      continue;
-    }
+    if (file < 3) continue;
     let mode = modes.get(file);
     if (mode === undefined) {
       // The Linux provider rechecks the grant, requires a regular file and
@@ -90,24 +86,21 @@ export function pollOneoff(
 
   // Match uvwasi's preference for descriptor events, then the earliest timer.
   if (!ready.length) {
-    if (pendingStdio) return NOSYS;
     let due: Alarm | undefined;
     let wait: bigint | undefined;
-    let pendingCpu = false;
     for (const [id, alarm] of alarms) {
       const remaining = alarm.delay - (clockNow(id) - alarm.start);
       if (remaining <= 0n) {
         if (earlier(alarm, due)) due = alarm;
-      } else if (id >= 2) {
-        pendingCpu = true;
-      } else if (wait === undefined || remaining < wait) {
+      } else if (id < 2 && (wait === undefined || remaining < wait)) {
         wait = remaining;
       }
     }
     if (!due) {
-      if (pendingCpu || wait === undefined || wait > BigInt(Number.MAX_SAFE_INTEGER)) return NOSYS;
-      // Wait at most once. A cancelled or out-of-budget wait cannot
-      // publish an event. Recheck the original clocks after waking.
+      // A pending stream or CPU clock must not hide an eligible timer.
+      // Only a wall or monotonic delay can drive the interruptible wait.
+      // Recheck every clock after waking, never infer CPU time from sleep.
+      if (wait === undefined || wait > BigInt(Number.MAX_SAFE_INTEGER)) return NOSYS;
       if (rpc("wasi_clock_wait", Number(wait)) !== true) return NOSYS;
       for (const [id, alarm] of alarms) {
         if (clockNow(id) - alarm.start >= alarm.delay && earlier(alarm, due)) due = alarm;
