@@ -3,10 +3,11 @@ import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { Stats } from "./fs-stats.cjs";
+import { writeStreamChunks } from "./fs-stream-write.ts";
 import { destination, readArgs, readOptions } from "./fs-read-args.cjs";
 import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
 import {
-  MAX, checkStreamWrite, fail, gatherBytes, pos, readvBuf, scatter, streamDestroyed, toBytes, writeArgs,
+  MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs,
 } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
@@ -477,7 +478,6 @@ export function createReadStream(path:unknown, options?:CreateReadStreamOptions)
 // nor an integer descriptor can select a file from the worker realm.
 export class WriteStream extends Writable {
   readonly #handle: FileHandle;
-  readonly #flush: boolean;
   readonly #retire = () => {
     if (this.destroyed) return;
     if (this.writableFinished || this.errored) this.destroy();
@@ -489,8 +489,11 @@ export class WriteStream extends Writable {
     }
   };
   #pending: Promise<void> | undefined;
-  #position: number | null;
-  #written = 0;
+  readonly start: number | undefined;
+  pos: number | undefined;
+  position: number | null;
+  flush: boolean;
+  bytesWritten = 0;
   fd: number | null;
 
   constructor(_path: unknown, options:CreateWriteStreamOptions={}) {
@@ -505,46 +508,48 @@ export class WriteStream extends Writable {
     const lease = leases.get(fd);
     if (!lease) throw makeError("EBADF");
     this.#handle = fd;
-    this.#flush = flush === true;
-    this.#position = start ?? null;
+    this.flush = flush === true;
+    this.start = this.pos = start;
+    this.position = start ?? null;
     this.fd = lease.ticket.fd;
     registerStream(fd,this,this.#retire,signal);
   }
 
   get pending() { return this.fd === null; }
-  get bytesWritten() { return this.#written; }
   // Use the same Writable state as the parent FileHandle stream.
   declare readonly _writableState: {autoDestroy:boolean};
   get autoClose() { return this._writableState.autoDestroy; }
   set autoClose(value:boolean) { this._writableState.autoDestroy = !!value; }
 
-  async #write(chunk:Buffer) {
-    const length = chunk.length;
-    let offset = 0, retries = 0;
-    while (offset < length) {
-      if (this.destroyed) throw streamDestroyed("write");
-      const count = Math.min(fileChunk,length-offset);
-      let bytesWritten = 0;
-      try {
-        ({bytesWritten} = await this.#handle.write(chunk,offset,count,this.#position));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException)?.code !== "EAGAIN") throw error;
-      }
-      retries = checkStreamWrite("write",this.destroyed,bytesWritten,count,retries);
-      if (!bytesWritten) continue;
-      offset += bytesWritten;
-      this.#written += bytesWritten;
-      if (this.#position !== null) this.#position += bytesWritten;
-    }
+  async #writeVector(batch:readonly {chunk:Buffer}[]) {
+    return writeStreamChunks(this,batch.map(entry=>entry.chunk),fileChunk,()=>({
+      method:"writev",
+      write:async (views,position)=>(await this.#handle.writev(views,position)).bytesWritten,
+    }));
+  }
+  #begin(pending:Promise<void>, callback:(error?:Error|null)=>void) {
+    this.#pending = pending;
+    pending.then(()=>{
+      this.#pending = undefined;
+      callback();
+    },error=>{
+      this.#pending = undefined;
+      callback(error);
+    });
   }
   override _write(chunk:Buffer,_encoding:BufferEncoding,callback:(error?:Error|null)=>void) {
-    this.#pending = this.#write(chunk);
-    this.#pending.then(()=>callback(),callback);
+    this.#begin(writeStreamChunks(this,[chunk],fileChunk,()=>({
+      method:"write",
+      write:async (bytes,position)=>(await this.#handle.write(bytes,0,bytes.length,position)).bytesWritten,
+    })),callback);
+  }
+  override _writev(batch:readonly {chunk:Buffer}[],callback:(error?:Error|null)=>void) {
+    this.#begin(this.#writeVector(batch),callback);
   }
   async #finish() {
     try {
-      await this.#pending;
-      if (this.#flush && this.#handle.fd !== -1) await this.#handle.sync();
+      try { await this.#pending; }
+      finally { if (this.flush) await this.#handle.sync(); }
     } finally {
       this.fd = null;
       releaseStream(this.#handle,this.#retire);
