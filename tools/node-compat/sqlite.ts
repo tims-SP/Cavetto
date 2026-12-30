@@ -14,7 +14,7 @@ type Encoded = string | number | null | { real: string } | { int: string } | { b
 type Rows = {names: string[], rows: Encoded[][]};
 type Execute = (method: string, sql: string, bindings?: Encoded[]) => unknown;
 const queries = channel("sqlite.db.query");
-const tagParameters = Symbol("tag parameters");
+const taggedStatements = new WeakSet<StatementSync>();
 const construct = Symbol("database.prepare");
 
 function invalid(message: string, code = "ERR_INVALID_ARG_TYPE") {
@@ -131,7 +131,6 @@ export class StatementSync {
     if (this.#busy) throw invalid("statement is already being executed", "ERR_INVALID_STATE");
     if (this.#closed || !this.#valid()) throw invalid("statement has been finalized", "ERR_INVALID_STATE");
   }
-  [tagParameters]() { return this.#names.length; }
   get sourceSQL() { this.#check(); return this.#sql; }
   get expandedSQL() { return this.#execute("expanded", this.#sql, this.#last) as string; }
   columns() {
@@ -147,36 +146,55 @@ export class StatementSync {
 
   #bindings(args: Arguments) {
     this.#check();
-    const first = args[0];
-    const named = first && typeof first === "object" && !ArrayBuffer.isView(first) && !rawBuffer(first) ? first : undefined;
-    const unused = new Set(Object.keys(named ?? {}));
-    let position = named ? 1 : 0;
-    const aliases = new Map<string, string>();
-    const values = this.#names.map((name, index) => {
-      if (!name) {
-        if (position >= args.length) return null;
-        return encode(args[position++] as Parameter, index + 1);
+    if (taggedStatements.has(this)) {
+      if (args.length !== this.#names.length) {
+        throw invalid("SQLite parameters must be bound using template literal placeholders.", "ERR_INVALID_ARG_VALUE");
       }
-      if (!named) return null;
-      if (this.#bare) {
+      return args.map((value, index) => encode(value as Parameter, index + 1));
+    }
+    const values: Encoded[] = this.#names.map(() => null);
+    const first = args[0];
+    const named = first && (typeof first === "object" || typeof first === "function") && !ArrayBuffer.isView(first) && !rawBuffer(first) ? first : undefined;
+    if (named) {
+      const keys = Object.keys(named);
+      const indices = new Map<string, number>();
+      const aliases = new Map<string, string>();
+      for (const [index, name] of this.#names.entries()) {
+        if (name === null) continue;
+        indices.set(name, index);
+        if (!this.#bare) continue;
         const bare = name.slice(1);
         const other = aliases.get(bare);
-        if (other && other !== name) {
+        if (other !== undefined && other !== name) {
           throw invalid("Cannot create bare named parameter '" + bare + "' because of conflicting names '" +
             other + "' and '" + name + "'.", "ERR_INVALID_STATE");
         }
         aliases.set(bare, name);
       }
-      const key = this.#bare && !Object.hasOwn(named, name) ? name.slice(1) : name;
-      if (!Object.hasOwn(named, key)) return null;
-      unused.delete(key);
-      return encode(named[key] as Parameter, index + 1);
-    });
-    if (!this.#unknown && unused.size) {
-      throw invalid("Unknown named parameter '" + unused.values().next().value + "'", "ERR_INVALID_STATE");
+      for (const key of keys) {
+        let index = indices.get(key);
+        if (index === undefined && this.#bare) {
+          const full = aliases.get(key);
+          if (full !== undefined) index = indices.get(full);
+        }
+        if (index === undefined) {
+          if (this.#unknown) continue;
+          throw invalid("Unknown named parameter '" + key + "'", "ERR_INVALID_STATE");
+        }
+        values[index] = encode(named[key] as Parameter, index + 1);
+      }
     }
-    if (position < args.length) {
-      throw invalid("unrecognized parameter", "ERR_INVALID_STATE");
+    let index = 0;
+    for (let position = named ? 1 : 0; position < args.length; position++) {
+      while (index < this.#names.length) {
+        const name = this.#names[index];
+        if (name === null || name?.startsWith("?")) break;
+        index++;
+      }
+      const value = encode(args[position] as Parameter, index + 1);
+      if (index >= this.#names.length) throw invalid("unrecognized parameter", "ERR_INVALID_STATE");
+      values[index] = value;
+      index++;
     }
     return values;
   }
@@ -289,15 +307,13 @@ class SQLTagStore {
     }
     this.#check();
     const entry = this.#entries.get(sql) ?? this.#db.prepare(sql);
-    if (entry[tagParameters]() !== length - 1) {
-      throw invalid("SQL parameters must be bound using template literal placeholders", "ERR_INVALID_ARG_VALUE");
-    }
     this.#entries.delete(sql);
     if (this.#entries.size >= this.#capacity) {
       const oldest = this.#entries.keys().next();
       if (!oldest.done) this.#entries.delete(oldest.value);
     }
     this.#entries.set(sql, entry);
+    taggedStatements.add(entry);
     return entry;
   }
   get(sql: TemplateStringsArray, ...args: Parameter[]) { return this.#statement(sql).get(...args); }
