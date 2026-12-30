@@ -344,6 +344,9 @@ impl Rows {
     }
 
     fn position(self, view: &RuneView, viewport: El, index: usize, padding_top: f32) -> El {
+        fn usable_height(height: f32) -> bool {
+            height.is_finite() && height > 0.
+        }
         let id = self.id;
         if view
             .lists
@@ -353,21 +356,29 @@ impl Rows {
         {
             return viewport;
         }
+        // A collapsed viewport cannot reveal a row. Track the size transition
+        // so expanding it arms the pending jump even without a new Scene.
+        let generation = view.generation;
+        let key = super::node_key(generation, id);
+        if rune::memo::layout_with(&key, |rect| usable_height(rect[3])) != Some(true) {
+            return viewport;
+        }
         // Use the same logical row positions for placement and mounting.
         // A distant row need not be mounted when the command arrives.
         let height = f64::from(self.height);
         let top = f64::from(padding_top) + self.row_y(index);
-        let generation = view.generation;
         let source = view.scene.clone();
         viewport.on_mount_any(move |tx| {
             tx.live_only();
-            let key = super::node_key(generation, id);
+            let key = key.clone();
             let source = source.clone();
             tx.read_scroll_offset(key.clone(), move |view: &mut RuneView, pos, tx| {
                 // The immutable snapshot owns both the target and its row height.
-                let Some(pos) = pos
-                    .filter(|_| view.generation == generation && source.same_snapshot(&view.scene))
-                else {
+                let Some(pos) = pos.filter(|pos| {
+                    usable_height(pos.viewport[1])
+                        && view.generation == generation
+                        && source.same_snapshot(&view.scene)
+                }) else {
                     tx.live_only();
                     return;
                 };
