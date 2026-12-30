@@ -110,6 +110,7 @@ export class BroadcastChannel extends EventTarget {
     if(!arguments.length) throw Object.assign(new TypeError('The "message" argument must be specified'),{code:"ERR_MISSING_ARGS"});
     if(!s.active) throw new DomError("BroadcastChannel is closed.","InvalidStateError");
     const copied=clone(value);
+    if(!s.active) throw new DomError("Message could not be posted.","Error");
     send({kind:"broadcast",name:s.name,value:copied});
     for (const [id,channel] of channels) {
       if (channel!==this && state(channel).name===s.name) enqueueBroadcast(id,clone(copied));
