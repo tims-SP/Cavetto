@@ -71,7 +71,14 @@ function releaseResources(watcher: FSWatcher) {
   const pending = watchResources.get(closing) ?? 0;
   watchResources.set(closing, pending + count);
   if (!pending) {
-    const cleanup = setImmediate(() => watchResources.delete(closing));
+    let cleanup: ReturnType<typeof setImmediate>;
+    try {
+      cleanup = setImmediate(() => watchResources.delete(closing));
+    } catch (error) {
+      watchResources.delete(closing);
+      if (error instanceof Error && "code" in error && error.code === "ENOBUFS") return;
+      throw error;
+    }
     watchTimers.add(cleanup);
     cleanup.unref();
   }
@@ -290,21 +297,33 @@ export class FSWatcher extends EventEmitter {
   #dispose() {
     this.#closed = true;
     watchers.delete(this.#note);
-    releaseResources(this);
-    this.#unlinked.clear();
-    this.#previous.clear();
-    if (this.#timer) clearTimeout(this.#timer);
-    this.#signal?.removeEventListener("abort", this.#abort);
+    try { releaseResources(this); }
+    finally {
+      this.#unlinked.clear();
+      this.#previous.clear();
+      try { if (this.#timer) clearTimeout(this.#timer); }
+      finally { this.#signal?.removeEventListener("abort", this.#abort); }
+    }
   }
   close() {
     if (this.#closed) return;
-    this.#dispose();
+    try { this.#dispose(); }
+    catch (error) {
+      this.#scope.end();
+      throw error;
+    }
     const notify = () => {
       try { this.#scope.run(() => this.emit("close")); }
       finally { this.#scope.end(); }
     };
     if (this.#args[1]) notify();
-    else process.nextTick(notify);
+    else {
+      try { process.nextTick(notify); }
+      catch (error) {
+        this.#scope.end();
+        throw error;
+      }
+    }
   }
 }
 
@@ -459,11 +478,17 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       if (this.#closed) return;
       this.#closed = true;
       files.delete(this.#path);
-      if (this.#timer) clearTimeout(this.#timer);
-      process.nextTick(() => {
+      const notify = () => {
         try { this.#scope.run(() => this.emit("stop")); }
         finally { this.#scope.end(); }
-      });
+      };
+      try {
+        if (this.#timer) clearTimeout(this.#timer);
+        process.nextTick(notify);
+      } catch (error) {
+        this.#scope.end();
+        throw error;
+      }
     }
   }
   function watchFile(file: string, options: WatchOptions | StatListener = {}, listener?: StatListener) {
