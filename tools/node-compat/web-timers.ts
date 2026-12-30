@@ -14,7 +14,27 @@ export function webElapsed(): number {
 const local = createLocalTimers(webElapsed);
 export const {timer, clear, activeResources} = local;
 
-// No arguments queries the next delay. Each explicit wake handles one callback.
-export function drive(first?: boolean): number | boolean {
-  return first === undefined ? local.delay() : local.fire(first);
+const ticks: Array<() => void> = [];
+let draining = false;
+export function enqueueTick(callback: () => void): void {
+  ticks.push(callback);
+}
+
+// No arguments queries the next delay. A boolean wake handles one callback.
+// Null drains nextTick callbacks at the Promise queue checkpoints.
+export function drive(first?: boolean | null): number | boolean {
+  if (first !== null) return first === undefined ? local.delay() : local.fire(first);
+  if (draining || !ticks.length) return false;
+  draining = true;
+  let i = 0;
+  try {
+    while (i < ticks.length) {
+      const callback = ticks[i++]!;
+      callback();
+    }
+  } finally {
+    ticks.splice(0, i);
+    draining = false;
+  }
+  return true;
 }

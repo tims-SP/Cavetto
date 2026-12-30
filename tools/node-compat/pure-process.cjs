@@ -6,7 +6,7 @@ function nextTick(callback, ...args) {
     throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
   }
   if (__CAVETTO_WEB__) {
-    return require("./async-context.cjs").enqueueWithResource("TickObject", callback, args);
+    return require("./async-context.cjs").enqueueWithResource("TickObject", callback, args, require("./web-timers.ts").enqueueTick);
   }
   queueMicrotask(() => callback(...args));
 }

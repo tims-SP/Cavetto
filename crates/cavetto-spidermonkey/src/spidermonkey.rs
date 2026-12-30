@@ -931,13 +931,22 @@ pub(super) fn run(
         all(feature = "node-compat-web", target_os = "wasi")
     ))]
     let mut last_key_gc = 0usize;
+    let checkpoint = |cx: &mut JSContext| {
+        drain_jobs(
+            cx,
+            global,
+            state,
+            #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+            web_driver.handle(),
+        )
+    };
     loop {
         // Drain real engine jobs, then let Solid publish any pending work.
         // SAFETY: Every call uses the live `cx` and rooted `global` on the
         // owning thread. GC/job draining happen only at this host checkpoint
         // outside native callbacks, and all handles used here are live roots.
         unsafe {
-            drain_jobs(cx, global, state)?;
+            checkpoint(cx)?;
             if let Some(error) = state.error.take() {
                 return Err(error);
             }
@@ -964,7 +973,7 @@ pub(super) fn run(
                     } else if live >= last_key_gc.saturating_add(512) {
                         metrics.crypto_pressure_gc.fetch_add(1, Ordering::Relaxed);
                         api::JS_GC(cx, js::GCReason::API);
-                        drain_jobs(cx, global, state)?;
+                        checkpoint(cx)?;
                         last_key_gc = metrics.active_crypto_keys.load(Ordering::Relaxed);
                         if let Some(error) = state.error.take() {
                             return Err(error);
@@ -985,7 +994,7 @@ pub(super) fn run(
             ) {
                 return Err(exception(cx));
             }
-            drain_jobs(cx, global, state)?;
+            checkpoint(cx)?;
         }
         #[cfg(all(target_os = "wasi", feature = "devtools"))]
         if !state.isolated() {
@@ -1202,7 +1211,7 @@ pub(super) fn run(
                         && result.get().is_boolean()
                         && result.get().to_boolean()
                     {
-                        drain_jobs(cx, global, state)?;
+                        checkpoint(cx)?;
                         call(cx, global, name, &argument, result.handle_mut())?;
                     }
                     value_string(cx, result.handle())
@@ -1221,7 +1230,24 @@ fn drain_jobs(
     cx: &mut JSContext,
     _global: mozjs::rust::HandleObject,
     _state: &State,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    web_driver: mozjs::rust::HandleValue,
 ) -> Result<(), String> {
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    if _state.web_clock.is_some() {
+        // Only the Node Web bootstrap returns a private timer and tick driver.
+        web_timers::ticks(cx, _global, web_driver)?;
+        loop {
+            // SAFETY: This checkpoint owns the live context and has no native borrows.
+            unsafe { api::RunJobs(cx) };
+            if let Some(error) = _state.error.take() {
+                return Err(error);
+            }
+            if !web_timers::ticks(cx, _global, web_driver)? {
+                return Ok(());
+            }
+        }
+    }
     #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
     if _state.exit_code.get().is_some() {
         return Err("application exited".into());

@@ -4,7 +4,7 @@ use super::{
     RawJSContext, State, Value,
 };
 use mozjs::{
-    jsval::{BooleanValue, DoubleValue, UndefinedValue},
+    jsval::{BooleanValue, DoubleValue, NullValue, UndefinedValue},
     rust::{HandleObject, HandleValue, MutableHandleValue},
 };
 
@@ -24,12 +24,12 @@ fn invoke(
     cx: &mut JSContext,
     global: HandleObject,
     driver: HandleValue,
-    first: Option<bool>,
+    argument: Option<Value>,
     result: MutableHandleValue,
 ) -> Result<(), String> {
-    rooted!(&in(cx) let flag = BooleanValue(first.unwrap_or(false)));
+    rooted!(&in(cx) let flag = argument.unwrap_or_else(UndefinedValue));
     let args = HandleValueArray {
-        length_: if first.is_some() { 1 } else { 0 },
+        length_: if argument.is_some() { 1 } else { 0 },
         elements_: flag.as_ptr(),
     };
     // SAFETY: The bootstrap function, global, argument and output are all
@@ -38,6 +38,19 @@ fn invoke(
         return Err(exception(cx));
     }
     Ok(())
+}
+
+pub(super) fn ticks(
+    cx: &mut JSContext,
+    global: HandleObject,
+    driver: HandleValue,
+) -> Result<bool, String> {
+    rooted!(&in(cx) let mut result = UndefinedValue());
+    invoke(cx, global, driver, Some(NullValue()), result.handle_mut())?;
+    if !result.get().is_boolean() {
+        return Err("invalid Web timer ticks result".into());
+    }
+    Ok(result.get().to_boolean())
 }
 
 pub(super) fn delay(
@@ -70,14 +83,20 @@ pub(super) fn wake(
     // remaining deadline to the browser through the ordinary scene response.
     rooted!(&in(cx) let mut result = UndefinedValue());
     for index in 0..64 {
-        invoke(cx, global, driver, Some(index == 0), result.handle_mut())?;
+        invoke(
+            cx,
+            global,
+            driver,
+            Some(BooleanValue(index == 0)),
+            result.handle_mut(),
+        )?;
         if !result.get().is_boolean() {
             return Err("invalid Web timer wake result".into());
         }
         if !result.get().to_boolean() {
             break;
         }
-        drain_jobs(cx, global, state)?;
+        drain_jobs(cx, global, state, driver)?;
         if let Some(error) = state.error.take() {
             return Err(error);
         }

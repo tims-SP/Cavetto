@@ -215,11 +215,11 @@ class AsyncResource {
 }
 // The bootstrap owns the single Promise job and the exception checkpoint.
 // Attach lifecycle events to that same job, including on callback failure.
-function enqueueWithResource(type, callback, args = []) {
+function enqueueWithResource(type, callback, args = [], enqueue = enqueueMicrotask) {
   const resource = new AsyncResource(type, {__proto__: null, requireManualDestroy: true});
   resource.callback = callback;
   try {
-    enqueueMicrotask(() => {
+    enqueue(() => {
       try { resource.runInAsyncScope(resource.callback, undefined, ...args); }
       finally { resource.emitDestroy(); }
     });
