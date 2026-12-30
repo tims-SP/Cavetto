@@ -2,13 +2,20 @@
 const context=require("./async-context.cjs");
 const control=globalThis.__cavettoNodeControl,write=globalThis.__cavettoNodeWrite,read=globalThis.__cavettoNodeRead,task=globalThis.__cavettoNodeTask,crypto=globalThis.__cavettoNodeCrypto;
 delete globalThis.__cavettoNodeControl;delete globalThis.__cavettoNodeWrite;delete globalThis.__cavettoNodeRead;delete globalThis.__cavettoNodeTask;delete globalThis.__cavettoNodeCrypto;
-function result(r){if(r.error){const e=new Error(r.error);e.code=/^([A-Z0-9_]+):/.exec(r.error)?.[1]||'EIO';throw e;}return r.ok}
-const rpc=(op,...args)=>result(control(JSON.stringify([op,args])));
+const {result,createWorkerBridge}=require("./worker-bridge.cjs");
+const {rpc,workerEvents,startWorker,postWorkerMessage,receiveWorkerPort,stageWorkers,emitWorker}=createWorkerBridge(control);
 const tasks=new Map();
-function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
-function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
+function decodeTask(id,r,op){
+ const v=result(r);
+ if(v.bytes===null)return v.value;
+ const data=read(id,v.bytes,true);
+ if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});
+ if(op==='zlib.stream.write'&&typeof v.value==='number')return {bytes:data,consumed:v.value};
+ return data;
+}
+function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()),op);}
 const fileQueue=new (require("./file-queue.ts").FileQueue)();
-function taskAsync(op,args,input,beforeStart){
+function taskAsync(op,args,input,beforeStart,onCloseAccepted){
  const id=next++;
  return new Promise((resolve,reject)=>{
   const header=JSON.stringify({id,op,args,async:true});
@@ -17,10 +24,11 @@ function taskAsync(op,args,input,beforeStart){
     beforeStart?.();
     result(task(header,bytes));
     tasks.set(id,{resolve,reject,op});
+    onCloseAccepted?.();
   }
   if (op === "fs.fd.writeFile" && typeof input === "function") {
     fileQueue.prepareWrite({id,op,fd:args[0],header,start,reject}, input).catch(reject);
-  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject});
+  } else if(op.startsWith("fs."))fileQueue.submit({id,op,fd:op.startsWith("fs.fd.")?args[0]:undefined,header,bytes,start,reject,release:onCloseAccepted!==undefined});
   else start(header,bytes);
  });
 }
@@ -32,7 +40,6 @@ function cryptoKeyAsync(key,usage,op,args=[],a=zero,b=zero,c=zero,d=zero,derive=
 
 const sockets=new Map(),servers=new Map(),responses=new Map();let next=1000000;
 const {timer, clear, fire, activeTimers, flushDue}=require("./timer-handles.ts").createTimers(rpc, () => next++);
-const workerEvents = new Map();
 const clusterEvents=new Map();
 const childEvents=new Map();
 const iterations=new Set();
@@ -52,6 +59,7 @@ function pump(standalone){
 function* dispatchBatch(standalone){
  for(const sample of iterations)sample();
  const events=rpc('poll');
+ stageWorkers(events);
  let timerPhase=false;
  // Preserve pending unref notifications if beforeExit schedules new work.
  // A last I/O completion can be ready even when the reference count is zero.
@@ -71,8 +79,8 @@ function* dispatchBatch(standalone){
  try {
  if(kind==='cluster'){clusterEvents.get(id)?.(value);continue}
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
- if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
- if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
+ if(kind==='worker'){emitWorker(id,value);continue}
+ if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value,t.op))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){
    // Freeze the cutoff once per poll. Nested timers belong to the next turn.
    if(!timerPhase){timerPhase=true;yield* flushDue();}
@@ -90,6 +98,7 @@ function* dispatchBatch(standalone){
  if(kind==='tls_hello'){const server=servers.get(id);if(server)server._tlsHello(value);else rpc("tls_hello_reply",value.token,-1,null);continue}
  if(kind==='tls_hello_failed'){servers.get(id)?._tlsHelloFailed(value);continue}
  if(kind==='http_connection'){servers.get(id)?._connected(...value);continue}
+ if(kind==='http2_control'){servers.get(id)?._http2Control(...value);continue}
  if(kind==='http_disconnected'){servers.get(id)?._disconnected(value);continue}
  if(kind==='http_request'){const server=servers.get(value.server);if(server)server._request(id,value);else rpc('http_abort',id);continue}
  if(kind==='http_trailers'){
@@ -98,15 +107,21 @@ function* dispatchBatch(standalone){
    continue
  }
  if(kind==='http_data'){
-  const req=responses.get(id)?.req;
+  const res=responses.get(id),req=res?.req;
   if(!req||req.destroyed)continue;
   if(!value){req.complete=true;req.push(null);continue}
   const data=read(id,value);
   if(!data){req.destroy();continue}
+  if(res._nativeContinue&&data.byteLength>0)res._nativeBodyReceived=true;
   req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));continue
  }
  if(kind==='http_write'){const res=responses.get(id),cb=res?._pending.get(value);if(cb){res._pending.delete(value);cb()}continue}
- if(kind==='http_done'){const res=responses.get(id);responses.delete(id);res?._complete(value);continue}
+ if(kind==='http_done'){
+  const res=responses.get(id);responses.delete(id);
+  if(res)res._complete(value);
+  else sockets.get(id)?._httpDone?.();
+  continue
+ }
  if(kind==='listener_closed'){const server=servers.get(id);servers.delete(id);server?._closed();continue}
  const s=sockets.get(id);if(!s)continue;
  const handle=()=>{
@@ -132,9 +147,6 @@ function* dispatchBatch(standalone){
  } catch (error) { dispatchUncaught(error); }
  }}
 Object.defineProperty(globalThis,'__cavettoNodePump',{value:pump,writable:false,configurable:false});
-function startWorker(id,filename,input,ids,buffers,shareEnv){
- return result(control(JSON.stringify(['worker_start',[id,filename,input,ids,shareEnv]]),buffers));
-}
 const watchResources=new Map(), watchTimers=new WeakSet();
 function activeResources() {
  const active=Array(fileQueue.pending).fill('FSReqCallback');
@@ -150,4 +162,4 @@ function activeResources() {
  for(const count of watchResources.values())for(let i=0;i<count;i++)active.push('FSEventWrap');
  return active.concat(activeTimers(watchTimers));
 }
-module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};
+module.exports={iterations,activeResources,watchResources,watchTimers,childEvents,clusterEvents,workerEvents,startWorker,postWorkerMessage,receiveWorkerPort,rpc,write,read,timer,clear,sockets,servers,responses,taskSync,taskAsync,cryptoSync,cryptoAsync,cryptoKeyAsync,nextId:()=>next++};

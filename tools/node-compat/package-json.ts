@@ -20,11 +20,40 @@ function nearest(fs:Files, file:string) {
     const text = fs.readFileSync(manifest, "utf8");
     try {
       const data:unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+      // A manifest without a usable map still ends the package scope.
       if (data && typeof data === "object") return {manifest, data};
+      return;
     } catch {
       throw moduleError("ERR_INVALID_PACKAGE_CONFIG", "Invalid package config "+manifest+".");
     }
   }
+}
+
+// Internal names use the actual caller's nearest package, never lookup
+// roots supplied to require.resolve() or an enclosing dependency's map.
+export function packageImports(fs: Files, file: string, id: string) {
+  if (!path.isAbsolute(file)) return;
+  const scope = nearest(fs, file);
+  if (!scope) return;
+  const data = scope.data as Record<string, unknown>;
+  if (!Object.hasOwn(data, "imports") || data.imports == null) return;
+  if (id === "#" || id.endsWith("/")) {
+    throw moduleError("ERR_INVALID_MODULE_SPECIFIER",
+      'Invalid module "' + id + '" is not a valid internal imports specifier name imported from ' + file);
+  }
+  return {manifest: scope.manifest, map: data.imports};
+}
+
+// A caller can reference its own named package only through the nearest
+// package scope. Never walk beyond a node_modules boundary for this lookup.
+export function packageSelf(fs: Files, file: string, name: string) {
+  if (!name || !path.isAbsolute(file)) return;
+  const scope = nearest(fs, file);
+  if (!scope) return;
+  const data = scope.data as Record<string, unknown>;
+  if (!Object.hasOwn(data, "name") || data.name !== name ||
+      !Object.hasOwn(data, "exports") || data.exports == null) return;
+  return {manifest: scope.manifest, map: data.exports};
 }
 
 function barePackage(fs:Files, id:string, base:URL) {
@@ -37,9 +66,8 @@ function barePackage(fs:Files, id:string, base:URL) {
     throw moduleError("ERR_INVALID_MODULE_SPECIFIER",
       'Invalid module "' + id + '" is not a valid package name imported from ' + from);
   }
-  const local = nearest(fs, from);
-  if (local && "name" in local.data && local.data.name === name &&
-      "exports" in local.data && local.data.exports != null) return local.manifest;
+  const local = packageSelf(fs, from, name);
+  if (local) return local.manifest;
   for (const dir of ancestors(from)) {
     if (!name) break;
     const target = path.join(dir, "node_modules", name);
@@ -60,8 +88,9 @@ export function findPackageJSON(specifier:unknown, base:unknown = "data:") {
   catch {throw moduleError("ERR_INVALID_URL", "Invalid URL");}
   const fs = process.getBuiltinModule("fs");
   if (!fs) throw moduleError("ERR_MODULE_NOT_FOUND", "No application filesystem");
-  if (!id.startsWith("/") && !/^\.{1,2}(?:\/|$)/.test(id) && !/^[a-z][\w+.\-]*:/i.test(id)) {
-    return barePackage(fs, id, parent);
+  if (!id.startsWith("/") && !/^\.{1,2}(?:\/|$)/.test(id)) {
+    try {new URL(id);}
+    catch {return barePackage(fs, id, parent);}
   }
   let url:URL;
   try {url = new URL(id, parent);}

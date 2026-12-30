@@ -3,7 +3,7 @@ import { resolveButtonRecipe, resolveCardRecipe, resolveTheme, themes, scales } 
 import type { ButtonSize, ButtonVariant } from "../tokens.js";
 import { emitMotion } from "../../../shared/scene.js";
 import type { SceneNode } from "../../../shared/scene.js";
-import type { ControlProps } from "./control";
+import { contentName, controlName, hasContent, liveChoice, type ControlProps } from "./control";
 
 interface BaseProps { id?: string | undefined; children?: unknown; }
 interface ButtonProps extends BaseProps, ControlProps {
@@ -29,10 +29,10 @@ interface BreadcrumbProps extends BaseProps { items?: Array<string | BreadcrumbI
 interface EmptyProps extends BaseProps { title?: unknown; description?: unknown; }
 interface ItemProps extends BaseProps { label?: unknown; onClick?: (ev?: unknown) => void; }
 interface MarkerProps extends BaseProps { color?: string; }
-interface ProgressProps extends BaseProps { value?: number | string; width?: number; }
+interface ProgressProps extends BaseProps { name?: string | undefined; value?: number | string | undefined; width?: number; }
 interface SkeletonProps extends BaseProps { animated?: boolean; repeatCount?: number; width?: number | string; height?: number; }
 interface SpinnerProps extends BaseProps { theme?: string; repeatCount?: number; label?: unknown; }
-interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: "h1" | "h2" | "h3" | "p" | "muted"; }
+interface TypographyProps extends BaseProps { selectable?: boolean | undefined; variant?: keyof typeof TYPOGRAPHY; }
 interface DirectionProps extends BaseProps { dir?: "row" | "column"; }
 
 /** UI Kit primitive for the `Button` component. */
@@ -40,6 +40,10 @@ export function Button(props: ButtonProps) {
   const recipe = createMemo(() =>
     resolveButtonRecipe({ variant: props.variant, size: props.size, theme: props.theme })
   );
+  const active = liveChoice(() => !props.disabled && !props.loading);
+  const contextMenu: ButtonProps["onContextMenu"] = event => {
+    if (active(event)) props.onContextMenu?.(event);
+  };
   return (
     <button
       id={props.id}
@@ -51,7 +55,7 @@ export function Button(props: ButtonProps) {
       minWidth={24}
       minHeight={24}
       label={props.label}
-      name={props.name}
+      name={controlName(props.name)}
       theme={props.theme}
       description={props.description}
       autoFocus={props.autoFocus}
@@ -69,8 +73,8 @@ export function Button(props: ButtonProps) {
       fontSize={recipe().fontSize}
       radius={recipe().radius}
       stateRecipes={recipe().stateRecipes}
-      onContextMenu={props.disabled || props.loading ? undefined : props.onContextMenu}
-      onClick={(ev: unknown) => !props.disabled && !props.loading && props.onClick?.(ev)}
+      onContextMenu={props.disabled || props.loading || !props.onContextMenu ? undefined : contextMenu}
+      onClick={(event: unknown) => { if (active(event)) props.onClick?.(event); }}
     >
       {props.loading && props.loadingLabel ? props.loadingLabel : props.children ?? props.label ?? "Button"}
     </button>
@@ -78,9 +82,9 @@ export function Button(props: ButtonProps) {
 }
 
 /** UI Kit primitive for the `ButtonGroup` component. */
-export function ButtonGroup(props: BaseProps) {
+export function ButtonGroup(props: BaseProps & { name?: string | undefined }) {
   return (
-    <row id={props.id} role="group" gap={2}>
+    <row id={props.id} role="group" name={controlName(props.name)} gap={2}>
       {props.children}
     </row>
   );
@@ -103,10 +107,14 @@ export function Badge(props: BadgeProps) {
 export function Card(props: CardProps) {
   const r = createMemo(() => resolveCardRecipe(props.theme));
   const t = createMemo(() => resolveTheme(props.theme));
+  const title = createMemo(() => props.title);
+  const name = () => contentName(title());
   return (
-    <column id={props.id} role="region" background={r().background} color={r().color} borderColor={r().borderColor} borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
-      <Show when={props.title}>
-        <label fontSize={scales.fontSize.lg} fontWeight="semibold">{props.title}</label>
+    <column id={props.id} role={name() ? "region" : undefined} name={name()}
+      background={r().background} color={r().color} borderColor={r().borderColor}
+      borderWidth={r().borderWidth} radius={r().radius} padding={r().padding} gap={r().gap}>
+      <Show when={hasContent(title())}>
+        <label fontSize={scales.fontSize.lg} fontWeight="semibold">{title()}</label>
       </Show>
       <Show when={props.description}>
         <label fontSize={scales.fontSize.xs} color={t().mutedForeground}>{props.description}</label>
@@ -184,8 +192,10 @@ export function Empty(props: EmptyProps) {
 
 /** UI Kit primitive for the `Item` component. */
 export function Item(props: ItemProps) {
+  const current = liveChoice(() => props.onClick);
+  const click = (event: unknown) => current(event)?.(event);
   return (
-    <row id={props.id} padding={8} gap={8} onClick={props.onClick}>
+    <row id={props.id} padding={8} gap={8} onClick={props.onClick ? click : undefined}>
       {props.children ?? <label>{props.label}</label>}
     </row>
   );
@@ -209,10 +219,16 @@ export function Marker(props: MarkerProps) {
 
 /** UI Kit primitive for the `Progress` component. */
 export function Progress(props: ProgressProps) {
-  const pct = createMemo(() => Math.max(0, Math.min(100, Number(props.value || 0))));
+  const pct = createMemo(() => {
+    const raw = props.value;
+    if (raw == null || (typeof raw === "string" && !raw.trim())) return undefined;
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : undefined;
+  });
   return (
-    <panel id={props.id} role="progressbar" value={pct()} width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
-      <panel width={`${pct()}%`} height={8} radius={4} background={themes.dark.primary} />
+    <panel id={props.id} role="progressbar" name={controlName(props.name)} value={pct()}
+      width={props.width || 200} height={8} radius={4} background={themes.dark.secondary}>
+      <panel width={`${pct() ?? 0}%`} height={8} radius={4} background={themes.dark.primary} />
     </panel>
   );
 }
@@ -227,9 +243,10 @@ export function Skeleton(props: SkeletonProps) {
   let panelRef: SceneNode | null = null;
   onSettled(() => {
     if (panelRef && props.animated !== false) {
+      // Let emitMotion scope an anonymous target and track to this node.
       emitMotion(panelRef, {
-        trackId: `${props.id || "skeleton"}-shimmer`,
-        elementId: props.id || "skeleton",
+        trackId: props.id ? `${props.id}-shimmer` : undefined,
+        elementId: props.id,
         channel: "opacity",
         from: 0.35,
         to: 0.9,
@@ -262,8 +279,8 @@ export function Spinner(props: SpinnerProps) {
   onSettled(() => {
     if (dotRef) {
       emitMotion(dotRef, {
-        trackId: `${props.id || "spinner"}-pulse`,
-        elementId: props.id || "spinner",
+        trackId: props.id ? `${props.id}-pulse` : undefined,
+        elementId: props.id,
         channel: "opacity",
         from: 0.35,
         to: 1.0,
@@ -292,12 +309,23 @@ export function Spinner(props: SpinnerProps) {
   );
 }
 
-const TYPOGRAPHY_SIZES = { h1: 24, h2: 20, h3: 16, p: 14, muted: 12 };
+const TYPOGRAPHY = {
+  h1: { size: 24, role: "heading", level: 1 },
+  h2: { size: 20, role: "heading", level: 2 },
+  h3: { size: 16, role: "heading", level: 3 },
+  p: { size: 14, role: "paragraph", level: undefined },
+  muted: { size: 12, role: undefined, level: undefined },
+} as const;
 
 /** UI Kit primitive for the `Typography` component. */
 export function Typography(props: TypographyProps) {
-  const fs = () => TYPOGRAPHY_SIZES[props.variant || "p"] || 14;
-  return <label id={props.id} selectable={props.selectable} fontSize={fs()} fontWeight={props.variant?.startsWith("h") ? "bold" : "normal"}>{props.children}</label>;
+  const style = () => TYPOGRAPHY[props.variant ?? "p"] ?? TYPOGRAPHY.p;
+  return (
+    <label id={props.id} selectable={props.selectable} role={style().role} aria-level={style().level}
+      fontSize={style().size} fontWeight={style().level ? "bold" : "normal"}>
+      {props.children}
+    </label>
+  );
 }
 
 /** UI Kit primitive for the `Direction` component. */

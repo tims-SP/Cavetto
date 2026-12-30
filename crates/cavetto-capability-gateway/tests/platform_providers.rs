@@ -268,3 +268,57 @@ fn six_target_domain_providers_compose_permissions_and_preserve_honest_support()
     assert!(backend.invoke(&ctx, cap, "select", &selection).is_err());
     assert_eq!(backend.file_dialog_report(), routes);
 }
+
+#[cfg(all(target_os = "linux", feature = "linux-file-portal"))]
+#[test]
+fn linux_chooser_distinguishes_preconnected_and_named_displays() {
+    use cavetto_capability_gateway::FileDialog;
+    use std::{env, process::Command};
+
+    const CASE: &str = "CAVETTO_TEST_DIALOG_ROUTE";
+    if let Ok(route) = env::var(CASE) {
+        let expected = match route.as_str() {
+            "chooser" => (true, false),
+            "desktop" => (true, true),
+            "none" => (false, false),
+            _ => panic!("unknown dialog route"),
+        };
+        let support = FileDialog::system_support();
+        assert_eq!((support.select_file, support.open_folder), expected);
+        assert_eq!(FileDialog::can_select_for_installation(), expected.0);
+        return;
+    }
+
+    // Each probe gets a fresh process. No live display, descriptor or bus
+    // is needed to query configuration, and other tests keep their environment.
+    let root = TempDir::new().unwrap();
+    let absent_bus = format!("unix:path={}/unused", root.path().display());
+    let probe = |key: &str, value: &str, bus: bool, expected: &str| {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "linux_chooser_distinguishes_preconnected_and_named_displays",
+            ])
+            .env_clear()
+            .env(CASE, expected)
+            .env(key, value);
+        if bus {
+            command.env("DBUS_SESSION_BUS_ADDRESS", &absent_bus);
+        }
+        let output = command.output().unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && log.contains("1 passed"),
+            "{key}={value:?}, bus={bus}: {log}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    probe("WAYLAND_SOCKET", "7", true, "chooser");
+    probe("WAYLAND_SOCKET", "7", false, "none");
+    for fd in ["", "-1", "+3", "2 ", "3.0", "2147483648"] {
+        probe("WAYLAND_SOCKET", fd, true, "none");
+    }
+    probe("DISPLAY", ":1", true, "desktop");
+    probe("WAYLAND_DISPLAY", "wayland-test", true, "desktop");
+}

@@ -20,7 +20,7 @@ function emit(state){
 }
 
 async function run(){
-  const {Readable,Duplex}=require("stream");
+  const {Readable,Duplex,Writable}=require("stream");
   const state={};
 
   try{Readable.toWeb(new Readable({read(){this.push(null);}}),{type:"wrong type"});}
@@ -97,6 +97,16 @@ async function run(){
   const reasonReader=Readable.toWeb(reasonStream,{type:"bytes"}).getReader({mode:"byob"});
   await reasonReader.cancel(reasonErr);
   state.cancelIdentity={same:reasonStream.errored===reasonErr};
+  {
+    const failure=new Error("deferred destroy");
+    const source=new Readable({read(){},destroy(error,done){setImmediate(()=>done(error));}});
+    const closed=new Promise(resolve=>source.once("close",resolve));
+    const reader=Readable.toWeb(source).getReader();
+    source.destroy(failure);
+    await reader.cancel();
+    await closed;
+    state.cancelDuringDestroy=[source.errored===failure,source.emit("error",new Error("late"))];
+  }
 
   const plainStream=new Readable({read(){}});
   plainStream.push(Buffer.from([7,8,9]));
@@ -119,6 +129,8 @@ async function run(){
   const invalidArg=(fn)=>{try{fn();return null;}catch(err){return {name:err.name,code:err.code};}};
   state.invalidArgs={
     streamNull:invalidArg(()=>Readable.toWeb(null)),
+    writableNull:invalidArg(()=>Writable.toWeb(null)),
+    invalidSink:invalidArg(()=>Writable.toWeb({write(){}})),
     optionsNull:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),null)),
     optionsArray:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),[])),
     strategyBad:invalidArg(()=>Readable.toWeb(new Readable({read(){this.push(null);}}),{strategy:1})),
@@ -147,6 +159,77 @@ async function run(){
   await duAliasWeb.writable.getWriter().close();
   state.invalidArgs.duplex=invalidArg(()=>Duplex.toWeb({}));
   state.invalidArgs.duplexOptions=invalidArg(()=>Duplex.toWeb(new Duplex({read(){}}),null));
+  state.writerModes=[];
+  for(const objectMode of [false,true]){
+    const chunks=[];
+    const sink=new Writable({objectMode,highWaterMark:8,write(chunk,_enc,done){
+      chunks.push(objectMode ? chunk : Array.from(chunk));
+      done();
+    }});
+    const writer=Writable.toWeb(sink).getWriter();
+    const initial=writer.desiredSize;
+    const writing=writer.write(objectMode ? {id:1} : new Uint8Array([1,2,3]).buffer);
+    const remaining=writer.desiredSize;
+    await writing;
+    await writer.close();
+    state.writerModes.push({initial,remaining,chunks});
+  }
+  {
+    const failure=new Error("stalled write");
+    let started;
+    const writing=new Promise(resolve=>{started=resolve;});
+    const sink=new Writable({highWaterMark:1,write(){started();}});
+    const writer=Writable.toWeb(sink).getWriter();
+    const written=writer.write(new Uint8Array([1])).catch(err=>err===failure);
+    const closed=writer.closed.catch(err=>err===failure);
+    await writing;
+    sink.destroy(failure);
+    state.failedWrite=await Promise.all([written,closed]);
+  }
+  {
+    const sink=new Writable({write(_c,_enc,done){done();}});
+    const writer=Writable.toWeb(sink).getWriter();
+    const failure=new Error("first failure");
+    const closed=writer.closed.catch(err=>err===failure);
+    sink.emit("error",failure);
+    sink.emit("error",new Error("late failure"));
+    state.lateError=await closed;
+    sink.destroy();
+  }
+  {
+    const failure=new Error("synchronous sink error");
+    const sink=new Writable({highWaterMark:1,write(_c,_enc,done){
+      this.emit("error",failure);
+      setImmediate(done);
+    }});
+    const writer=Writable.toWeb(sink).getWriter();
+    const closed=writer.closed.catch(err=>err===failure);
+    const written=writer.write(new Uint8Array([1])).then(()=>"drained",err=>err===failure);
+    state.syncError=await Promise.all([written,closed]);
+    sink.destroy();
+  }
+  {
+    const failure=new Error("drain listener error");
+    const sink=new Writable({highWaterMark:1,write(_chunk,_encoding,done){setImmediate(done);}});
+    const writer=Writable.toWeb(sink).getWriter();
+    sink.on("drain",()=>sink.emit("error",failure));
+    const closed=writer.closed.catch(err=>err===failure);
+    const written=writer.write(new Uint8Array([1])).then(()=>"drained",err=>err===failure);
+    state.drainError=await Promise.all([written,closed]);
+    sink.destroy();
+  }
+  state.closedWriters=[];
+  for(const mode of ["destroyed","ended","disabled"]){
+    const stream = mode === "disabled"
+      ? new Duplex({writable:false,read(){this.push(null);}})
+      : new Writable({write(_c,_e,done){done();}});
+    if(mode==="destroyed")stream.destroy();
+    if(mode==="ended")stream.end();
+    const writer=Writable.toWeb(stream).getWriter();
+    await writer.closed;
+    state.closedWriters.push([mode,writer.desiredSize]);
+    writer.releaseLock();
+  }
   state.closedSides=[];
   for(const mode of ["destroyed","readableDisabled","writableDisabled"]){
     const pair=new Duplex({readable:mode!=="readableDisabled",writable:mode!=="writableDisabled",
@@ -182,6 +265,13 @@ try{
   assert.equal(ref.eofEmpty.done,true);
   assert.equal(ref.eofNonEmpty.r2.done,true);
   assert.equal(ref.sourceError.same,true);
+  assert.deepEqual(ref.writerModes,[
+    {initial:8,remaining:5,chunks:[[1,2,3]]},
+    {initial:8,remaining:7,chunks:[{id:1}]},
+  ]);
+  assert.deepEqual(ref.failedWrite,[true,true]);
+  assert.equal(ref.lateError,true);
+  assert.deepEqual(ref.drainError,["drained",true]);
   assert.equal(ref.closedSides.length,3);
   assert.ok(ref.closedSides.every((side:[string,boolean])=>side[1]));
   assert.deepEqual(actual,ref);

@@ -7,6 +7,57 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod snapshot;
+pub(super) use snapshot::PrivateSnapshot;
+#[cfg(target_os = "linux")]
+pub(super) use snapshot::{
+    lock_private_directory, private_revision, verify_private_directory, PrivateRevision,
+};
+
+// A concurrent fork can retain the open file description until exec. Release
+// the lock when the host operation ends even if this is not the last handle.
+#[cfg(target_os = "linux")]
+pub(super) struct LockedFile {
+    file: File,
+    held: bool,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) type LockedFile = File;
+
+#[cfg(target_os = "linux")]
+impl LockedFile {
+    // Take ownership only after a shared or exclusive lock succeeded.
+    pub(super) fn acquired(file: File) -> Self {
+        Self { file, held: true }
+    }
+
+    pub(super) fn file(&self) -> &File {
+        &self.file
+    }
+
+    // A displayed index keeps the original descriptor pinned between gestures.
+    pub(super) fn release(&mut self) -> io::Result<()> {
+        if self.held {
+            self.file.unlock()?;
+            self.held = false;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        while let Err(error) = self.release() {
+            if error.kind() != io::ErrorKind::Interrupted {
+                // File::drop still closes the descriptor if explicit unlock fails.
+                break;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Article {
     pub id: String,
@@ -97,7 +148,18 @@ fn validate_file(meta: &fs::Metadata, limit: u64, private: bool) -> io::Result<(
 // Private indexes are never shared through filesystem links. The public
 // media library can contain several regular names for a user's original.
 pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result<File> {
-    let meta = fs::symlink_metadata(path)?;
+    open_observed(path, fs::symlink_metadata(path)?, limit, private)
+}
+
+fn open_index(path: &Path, limit: u64) -> io::Result<Option<File>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => open_observed(path, meta, limit, true).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn open_observed(path: &Path, meta: fs::Metadata, limit: u64, private: bool) -> io::Result<File> {
     validate_file(&meta, limit, private)?;
     let file = File::open(path)?;
     let opened = file.metadata()?;
@@ -113,10 +175,12 @@ pub(super) fn open_regular(path: &Path, limit: u64, private: bool) -> io::Result
 }
 
 pub(super) fn read_bounded(path: &Path, limit: u64, private: bool) -> io::Result<Vec<u8>> {
+    read_opened(open_regular(path, limit, private)?, limit)
+}
+
+fn read_opened(file: File, limit: u64) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
-    open_regular(path, limit, private)?
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut data)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut data)?;
     if data.len() as u64 > limit {
         return Err(io::Error::other("file size limit reached"));
     }
@@ -132,21 +196,120 @@ pub(super) fn check_index(path: &Path, limit: u64) -> io::Result<()> {
 }
 
 pub(super) fn read_index(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
-    match read_bounded(path, limit, true) {
-        Ok(data) => Ok(Some(data)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
+    open_index(path, limit)?
+        .map(|file| read_opened(file, limit))
+        .transpose()
 }
 
 pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    publish_private(path, data, || Ok(())).map(drop)
+}
+
+// A checked commit is acknowledged only for the bytes visible at the
+// destination. The caller's snapshot and lease checks run after staging.
+pub(super) fn write_private_checked(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    write_private_checked_file(path, data, check).map(drop)
+}
+
+// Preserve the original committed handle across sync and read-back. A
+// content-only check cannot distinguish an identical later publication.
+pub(super) fn write_private_checked_file(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<File> {
+    let published = publish_private(path, data, check)?;
+    if read_index(path, data.len() as u64)?.as_deref() != Some(data) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    Ok(published)
+}
+
+// Keep the index readable for export authorization. Obstruct only the
+// matched atomic replacement on the test thread, after the last check.
+#[cfg(test)]
+enum Obstruction {
+    ReplaceIndex,
+    #[cfg(target_os = "linux")]
+    DenyRename,
+}
+
+#[cfg(test)]
+thread_local! {
+    static BLOCK_REPLACE: std::cell::RefCell<Option<(PathBuf, Obstruction)>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn block_next_replace(path: &Path) {
+    BLOCK_REPLACE.with(|slot| {
+        assert!(slot.replace(Some((path.to_owned(), Obstruction::ReplaceIndex))).is_none());
+    });
+}
+
+// A failed rename can leave the authorized index exactly where it was.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn reject_next_replace(path: &Path) {
+    BLOCK_REPLACE.with(|slot| {
+        assert!(slot.replace(Some((path.to_owned(), Obstruction::DenyRename))).is_none());
+    });
+}
+
+#[cfg(test)]
+fn obstruct_replace(path: &Path) -> io::Result<()> {
+    BLOCK_REPLACE.with(|slot| {
+        if slot.borrow().as_ref().is_some_and(|(target, obstruction)| {
+            if target == path {
+                return true;
+            }
+            match obstruction {
+                Obstruction::ReplaceIndex => false,
+                #[cfg(target_os = "linux")]
+                Obstruction::DenyRename => {
+                    use std::os::unix::fs::MetadataExt;
+                    let parent_id = |p: &Path| {
+                        let meta = p.parent()?.metadata().ok()?;
+                        Some((meta.dev(), meta.ino()))
+                    };
+                    path.file_name()
+                        .is_some_and(|name| target.file_name() == Some(name))
+                        && parent_id(target)
+                            .zip(parent_id(path))
+                            .is_some_and(|(a, b)| a == b)
+                }
+            }
+        }) {
+            match slot.take().unwrap().1 {
+                Obstruction::ReplaceIndex => {
+                    fs::rename(path, path.with_extension("backup")).unwrap();
+                    fs::create_dir(path).unwrap();
+                }
+                #[cfg(target_os = "linux")]
+                Obstruction::DenyRename => return Err(io::ErrorKind::PermissionDenied.into()),
+            }
+        }
+        Ok(())
+    })
+}
+
+fn publish_private(
+    path: &Path,
+    data: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<File> {
     let mut tmp = NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)?;
+    check()?;
+    #[cfg(test)]
+    obstruct_replace(path)?;
+    let published = tmp.persist(path)?;
     #[cfg(unix)]
     File::open(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?.sync_all()?;
-    Ok(())
+    Ok(published)
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -209,6 +372,18 @@ fn export_name(name: &str, prefix: &str, suffix: &str, width: usize) -> bool {
         })
 }
 
+fn text_export_name(name: &str) -> bool {
+    export_name(name, "article-", ".txt", 16)
+        || (cfg!(target_os = "linux") && export_name(name, "excerpt-", ".txt", 16))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn home_text_export(relative: &str) -> bool {
+    relative.split_once('/').is_some_and(|(dir, name)| {
+        matches!(dir, "Documents" | "Archive") && text_export_name(name)
+    })
+}
+
 fn import_name(name: &str) -> bool {
     !name.starts_with('.')
         && !name.contains('\\')
@@ -251,7 +426,7 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
             };
             let valid_name = match folder {
                 "Imports" => import_name(&name),
-                "Documents" | "Archive" => export_name(&name, "article-", ".txt", 16),
+                "Documents" | "Archive" => text_export_name(&name),
                 "Documents/images" => export_name(&name, "image-", ".png", 16),
                 "Documents/books" => export_name(&name, "excerpt-", ".md", 12),
                 _ => false,
@@ -271,6 +446,35 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reject_next_replace_matches_pinned_directory_once() -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+
+        let root = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let path = root.path().join("books.json");
+        let unrelated = other.path().join("books.json");
+        let directory = File::open(root.path())?;
+        let pinned =
+            PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join("books.json");
+        write_private(&path, b"original")?;
+
+        reject_next_replace(&path);
+        write_private(&unrelated, b"other")?;
+        assert_eq!(fs::read(&unrelated)?, b"other");
+        assert_eq!(
+            write_private_checked(&pinned, b"rejected", || Ok(()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(fs::read(&path)?, b"original");
+        write_private_checked(&pinned, b"accepted", || Ok(()))?;
+        assert_eq!(fs::read(&path)?, b"accepted");
+        Ok(())
+    }
 
     #[test]
     fn lists_only_exact_permitted_public_names() {

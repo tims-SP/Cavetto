@@ -1,6 +1,7 @@
 import { type Element, For, Show } from "solid-js";
 import { resolveTheme, scales } from "../tokens.js";
 import { Button } from "./base.jsx";
+import { liveChoice } from "./control";
 
 interface DismissProps {
   theme?: string | undefined;
@@ -83,6 +84,7 @@ interface ToastProps {
 }
 
 function OverlaySurface(props: OverlaySurfaceProps) {
+  const dismiss = liveChoice(() => props.open ? props.onOpenChange : undefined);
   const colors = () => resolveTheme(props.theme);
   return (
     <Show when={props.open}>
@@ -104,7 +106,7 @@ function OverlaySurface(props: OverlaySurfaceProps) {
         modal={!!props.modal}
         open={true}
         anchorRef={props.anchorRef}
-        onDismiss={() => props.onOpenChange?.(false)}
+        onDismiss={(event: unknown) => dismiss(event)?.(false)}
       >
         {props.children}
       </overlay_scope>
@@ -182,6 +184,7 @@ export function Tooltip(props: TooltipProps) {
 /** UI Kit primitive for the `DropdownMenu` component. */
 export function DropdownMenu(props: DropdownMenuProps) {
   const items = () => props.items || [];
+  const dismiss = liveChoice(() => props.open ? props.onOpenChange : undefined);
   return (
     <column>
       {props.trigger}
@@ -192,25 +195,37 @@ export function DropdownMenu(props: DropdownMenuProps) {
         dismissOnEscape={props.dismissOnEscape} dismissOnOutside={props.dismissOnOutside}
       >
         <column gap={4} padding={6}>
-          <For each={items()}>
-            {(it: MenuItem) => (
-              <Button
-                id={it.id}
-                role="menuitem"
-                label={it.label}
-                disabled={!!it.disabled}
-                variant="ghost"
-                theme={props.theme}
-                onClick={() => {
-                  if (it.disabled) return;
-                  it.onSelect?.();
-                  props.onOpenChange?.(false);
-                }}
-              >
-                {it.label}
-              </Button>
-            )}
-          </For>
+          {/* Action IDs belong to one panel. Keep anonymous panels mounted across item updates. */}
+          <Show when={props.id || true} keyed>
+            {_owner => <For each={items()} keyed={item => item.id ?? item}>
+              {item => {
+                const current = liveChoice(item);
+                function select(event: unknown) {
+                  const option = current(event);
+                  if (!option || option.disabled) return;
+                  // The original owner may dismiss even after its item is
+                  // removed. Never close a replacement via a shared handler.
+                  const owner = props.id;
+                  const onOpenChange = props.onOpenChange;
+                  option.onSelect?.();
+                  if (!onOpenChange) return;
+                  const active = dismiss();
+                  if (active && (owner === props.id || active !== onOpenChange)) onOpenChange(false);
+                }
+                return <Button
+                  id={item().id}
+                  role={props.role === "listbox" ? "option" : "menuitem"}
+                  label={item().label}
+                  disabled={!!item().disabled}
+                  variant="ghost"
+                  theme={props.theme}
+                  onClick={select}
+                >
+                  {item().label}
+                </Button>;
+              }}
+            </For>}
+          </Show>
           {props.children}
         </column>
       </OverlaySurface>
@@ -252,8 +267,9 @@ export function Drawer(props: Readonly<DrawerProps>): Element {
   const label = () => props.dragLabel?.trim() || "Slide left to close";
   // The host slider owns capture, snapping and cancellation. Only a committed
   // change to the closed stop may dismiss. Never listen at the screen edge.
+  const fromHandle = liveChoice(() => props.open && draggable() ? props.onOpenChange : undefined);
   function commit(event: { value?: unknown }): void {
-    if (event.value === 0 && props.open && draggable()) props.onOpenChange?.(false);
+    if (event.value === 0) fromHandle(event)?.(false);
   }
   return (
     <OverlaySurface

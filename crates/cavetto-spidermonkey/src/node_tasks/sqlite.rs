@@ -1,12 +1,14 @@
 //! Instance-owned, memory-only SQLite. No filenames reach the SQLite VFS.
 mod callbacks;
+mod cursor;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use callbacks::{Callbacks, Frame, Reply, CURRENT};
+use cursor::Cursor;
 use rusqlite::{
     backup::{Backup, StepResult},
     config::DbConfig,
     fallible_streaming_iterator::FallibleStreamingIterator,
-    hooks::{AuthAction, AuthContext, Authorization},
+    hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
     limits::Limit,
     session::{ChangesetIter, ConflictAction, Session},
     types::{Value as SqlValue, ValueRef},
@@ -15,11 +17,11 @@ use rusqlite::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::{self, Write},
     sync::mpsc::{sync_channel, Receiver, SyncSender},
     sync::{
-        atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
     },
     thread,
@@ -53,7 +55,7 @@ const LIMITS: [(&str, Limit, i32); 11] = [
 struct Owner {
     db: Connection,
     deadline: Arc<Mutex<Instant>>,
-    applying: Arc<AtomicBool>,
+    apply_owner: Arc<()>,
     authorizing: Arc<AtomicBool>,
     budgeting: Arc<AtomicBool>,
     attempted_attach: Arc<AtomicBool>,
@@ -63,12 +65,16 @@ struct Owner {
 
 // Sessions borrow SQLite's pre-update hook from creation until close. Drop
 // them before their connection, including on application teardown.
-type Sessions<'a> = HashMap<u32, Session<'a>>;
+#[derive(Default)]
+struct BorrowedState<'db> {
+    cursors: HashMap<u32, Cursor<'db>>,
+    sessions: HashMap<u32, Session<'db>>,
+}
 self_cell::self_cell! {
     struct Database {
         owner: Owner,
         #[not_covariant]
-        dependent: Sessions,
+        dependent: BorrowedState,
     }
 }
 
@@ -150,7 +156,13 @@ impl Databases {
         } else {
             worker.active_id = if matches!(
                 op.as_str(),
-                "sqlite.run" | "sqlite.get" | "sqlite.all" | "sqlite.exec"
+                "sqlite.run"
+                    | "sqlite.get"
+                    | "sqlite.all"
+                    | "sqlite.exec"
+                    | "sqlite.iterate"
+                    | "sqlite.next"
+                    | "sqlite.return"
             ) {
                 handle(&args[0]).ok()
             } else {
@@ -283,8 +295,8 @@ fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite
         1000,
         Some(move || clock.lock().map_or(true, |end| Instant::now() >= *end)),
     )?;
-    let applying = Arc::new(AtomicBool::new(false));
-    let internal = applying.clone();
+    let apply_owner = Arc::new(());
+    let internal = apply_owner.clone();
     let authorizing = Arc::new(AtomicBool::new(false));
     let enabled = authorizing.clone();
     let budgeting = Arc::new(AtomicBool::new(false));
@@ -303,38 +315,37 @@ fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite
         {
             return Authorization::Allow;
         }
-        if internal.load(Ordering::Relaxed)
-            && matches!(
-                ctx.action,
-                AuthAction::Pragma {
-                    pragma_name: "defer_foreign_keys",
-                    ..
-                }
-            )
-        {
-            return Authorization::Allow;
-        }
         if matches!(ctx.action, AuthAction::Attach { .. }) {
             attached.store(true, Ordering::Relaxed);
             return Authorization::Deny;
         }
-        match authorize(&ctx) {
+        let normal = || match authorize(&ctx) {
             Authorization::Allow if enabled.load(Ordering::Relaxed) => callbacks.authorize(ctx),
             other => other,
+        };
+        if ctx.accessor.is_none() && APPLYING.is_set() {
+            return APPLYING.with(|scope| {
+                if Arc::ptr_eq(&scope.owner, &internal) {
+                    scope.authorize(ctx.action, normal)
+                } else {
+                    normal()
+                }
+            });
         }
+        normal()
     }))?;
     Ok(Database::new(
         Owner {
             db,
             deadline,
-            applying,
+            apply_owner,
             authorizing,
             budgeting,
             attempted_attach,
             page_size,
             bytes: std::cell::Cell::new(image.map_or(page_size, <[u8]>::len)),
         },
-        |_| HashMap::new(),
+        |_| BorrowedState::default(),
     ))
 }
 
@@ -373,11 +384,42 @@ fn sql_value(value: ValueRef<'_>) -> Value {
     }
 }
 
-fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
-    let sql = args[1]
+fn query_sql(args: &Value) -> rusqlite::Result<&str> {
+    args[1]
         .as_str()
         .filter(|s| s.len() <= MAX_SQL && !s.contains('\0'))
-        .ok_or(rusqlite::Error::InvalidQuery)?;
+        .ok_or(InvalidQuery)
+}
+
+fn bind_query(stmt: &mut rusqlite::Statement<'_>, args: &Value) -> rusqlite::Result<()> {
+    let params = args[2].as_array().ok_or(InvalidQuery)?;
+    if params.len() != stmt.parameter_count() || args[2].to_string().len() > MAX_RESULT {
+        return Err(InvalidQuery);
+    }
+    for (index, v) in params.iter().enumerate() {
+        stmt.raw_bind_parameter(index + 1, parameter(v)?)?;
+    }
+    Ok(())
+}
+
+fn encode_row(
+    row: &rusqlite::Row<'_>,
+    columns: usize,
+    budget: &mut usize,
+) -> rusqlite::Result<Vec<Value>> {
+    let mut values = Vec::with_capacity(columns);
+    for i in 0..columns {
+        let v = sql_value(row.get_ref(i)?);
+        *budget = budget
+            .checked_sub(v.to_string().len() + 1)
+            .ok_or(InvalidQuery)?;
+        values.push(v);
+    }
+    Ok(values)
+}
+
+fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
+    let sql = query_sql(args)?;
 
     if op == "sqlite.exec" {
         db.execute_batch(sql)?;
@@ -397,13 +439,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
             .collect();
         return Ok(json!(names));
     }
-    let params = args[2].as_array().ok_or(rusqlite::Error::InvalidQuery)?;
-    if params.len() != stmt.parameter_count() || args[2].to_string().len() > MAX_RESULT {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    for (index, v) in params.iter().enumerate() {
-        stmt.raw_bind_parameter(index + 1, parameter(v)?)?;
-    }
+    bind_query(&mut stmt, args)?;
     if op == "sqlite.expanded" {
         return Ok(json!(stmt.expanded_sql()));
     }
@@ -418,14 +454,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
     let mut results = Vec::new();
     let mut budget = MAX_RESULT;
     while let Some(row) = rows.next()? {
-        let mut values = Vec::new();
-        for i in 0..names.len() {
-            let v = sql_value(row.get_ref(i)?);
-            budget = budget
-                .checked_sub(v.to_string().len() + 1)
-                .ok_or(rusqlite::Error::InvalidQuery)?;
-            values.push(v);
-        }
+        let values = encode_row(row, names.len(), &mut budget)?;
         if results.len() >= MAX_ROWS {
             return Err(rusqlite::Error::InvalidQuery);
         }
@@ -451,55 +480,205 @@ impl Write for Output {
     }
 }
 
-fn tables(mut input: &[u8]) -> rusqlite::Result<Value> {
+// The rusqlite filter trampoline treats an invalid UTF-8 table name as a
+// skipped table. Validate the immutable input and its table budget first,
+// without calling JS or applying any changes. Keep only the previous name.
+fn validate_filter_tables(mut input: &[u8], scope: &ApplyScope) -> rusqlite::Result<()> {
     let reader: &mut dyn io::Read = &mut input;
     let mut iter = ChangesetIter::start_strm(&reader)?;
-    let mut names = Vec::new();
+    let mut previous = String::new();
+    let mut count = 0;
     while let Some(item) = iter.next()? {
+        scope.remaining()?;
         let op = item.op()?;
-        if names.last().map(String::as_str) != Some(op.table_name()) {
-            if names.len() >= MAX_ROWS {
+        if count == 0 || previous != op.table_name() {
+            if count >= MAX_ROWS {
                 return Err(InvalidQuery);
             }
-            names.push(op.table_name().to_owned());
+            count += 1;
+            previous.clear();
+            previous.push_str(op.table_name());
         }
     }
-    Ok(json!(names))
+    Ok(())
 }
 
-// SQLite rolls back the whole apply on ABORT. Ask JS for one missing
-// decision at a time, replaying prior decisions without repeating callbacks.
-fn apply(owner: &Owner, args: &Value, mut input: &[u8]) -> rusqlite::Result<Value> {
-    use ConflictAction::*;
-    let skip: HashSet<String> =
-        serde_json::from_value(args[1].clone()).map_err(|_| InvalidQuery)?;
-    let decisions: Vec<i32> = serde_json::from_value(args[2].clone()).map_err(|_| InvalidQuery)?;
-    if decisions.len() > MAX_ROWS {
+// A scoped borrow is restored on every exit, including unwinding. The owner
+// identity and the absence of nested SQL during sqlite.apply keep a user's
+// identically named savepoint outside this internal cleanup path.
+scoped_tls::scoped_thread_local!(static APPLYING: ApplyScope);
+
+struct ApplyScope {
+    owner: Arc<()>,
+    phase: std::cell::Cell<ApplyPhase>,
+    deadline: Instant,
+    failed: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApplyPhase {
+    Starting,
+    Authorized,
+    Open,
+    RollingBack,
+    Closed,
+}
+
+impl ApplyScope {
+    fn remaining(&self) -> rusqlite::Result<Duration> {
+        if self.failed.load(Ordering::Relaxed) {
+            return Err(InvalidQuery);
+        }
+        let wait = self.deadline.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            self.failed.store(true, Ordering::Relaxed);
+            return Err(InvalidQuery);
+        }
+        Ok(wait)
+    }
+
+    fn authorize(
+        &self,
+        action: AuthAction<'_>,
+        normal: impl Fn() -> Authorization,
+    ) -> Authorization {
+        use ApplyPhase::*;
+        use Authorization::{Allow, Deny};
+        use TransactionOperation::{Begin, Release, Rollback};
+        match action {
+            AuthAction::Pragma {
+                pragma_name: "defer_foreign_keys",
+                pragma_value,
+            } => {
+                // SQLite runs this pragma only after opening its savepoint.
+                // BEGIN approval alone does not prove the savepoint exists.
+                match pragma_value {
+                    Some("1") if self.phase.get() == Authorized => {
+                        self.phase.set(Open);
+                        Allow
+                    }
+                    Some("0") if self.phase.get() == Open => Allow,
+                    _ => Deny,
+                }
+            }
+            AuthAction::Savepoint {
+                operation,
+                savepoint_name: "changeset_apply",
+            } => {
+                match (self.phase.get(), operation) {
+                    // IGNORE silently skips a savepoint operation. Fail closed
+                    // instead of applying changes without rollback protection.
+                    (Starting, Begin) if normal() == Allow => {
+                        self.phase.set(Authorized);
+                        Allow
+                    }
+                    // The bundled sqlite3changeset_apply_strm checks the
+                    // RELEASE result and runs its own rollback on failure.
+                    // Never retry by name outside this scope: an outer user
+                    // savepoint can have the very same name.
+                    (Open, Release) if self.remaining().is_ok() && normal() == Allow => Allow,
+                    // Only the engine's failure path can issue this rollback.
+                    // The JS callback may have thrown and cannot be re-entered.
+                    (Open, Rollback) => {
+                        self.phase.set(RollingBack);
+                        Allow
+                    }
+                    (RollingBack, Release) => {
+                        self.phase.set(Closed);
+                        Allow
+                    }
+                    _ => Deny,
+                }
+            }
+            _ => normal(),
+        }
+    }
+}
+
+// Suspend this one changeset operation at each conflict. Reapplying a prefix
+// would repeat triggers and JavaScript functions even after SQLite rolled back.
+fn apply(
+    owner: &Owner,
+    args: &Value,
+    mut input: &[u8],
+    callbacks: Callbacks,
+) -> rusqlite::Result<Value> {
+    use ConflictAction::SQLITE_CHANGESET_ABORT;
+    let has_filter = args[1].as_bool().ok_or(InvalidQuery)?;
+    let has_handler = args[2].as_bool().ok_or(InvalidQuery)?;
+    let failed = Arc::new(AtomicBool::new(false));
+    let failure = failed.clone();
+    let count = AtomicUsize::new(0);
+    let scope = ApplyScope {
+        owner: owner.apply_owner.clone(),
+        phase: std::cell::Cell::new(ApplyPhase::Starting),
+        deadline: *owner.deadline.lock().map_err(|_| InvalidQuery)?,
+        failed: failed.clone(),
+    };
+    let filter = if has_filter {
+        validate_filter_tables(input, &scope)?;
+        let handler = callbacks.clone();
+        let failed = failed.clone();
+        Some(move |name: &str| {
+            if failed.load(Ordering::Relaxed) {
+                return false;
+            }
+            match handler.filter(name) {
+                Ok(include) => include,
+                Err(_) => {
+                    // xFilter can only skip the table. Make final RELEASE fail
+                    // so SQLite also rolls back earlier tables in this apply.
+                    failed.store(true, Ordering::Relaxed);
+                    false
+                }
+            }
+        })
+    } else {
+        None
+    };
+    scope.remaining()?;
+    let result = APPLYING.set(&scope, || {
+        // With journal_mode=OFF SQLite accepts SAVEPOINT but has no journal
+        // to replay if a later table or callback fails. Check the actual
+        // mode, even if defensive mode was re-enabled after disabling it.
+        // This read shares the apply deadline and normal authorizer.
+        let mode: String = owner
+            .db
+            .query_row("PRAGMA main.journal_mode", [], |row| row.get(0))?;
+        scope.remaining()?;
+        if mode.eq_ignore_ascii_case("off") {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+                Some("applyChangeset requires rollback journaling".into()),
+            ));
+        }
+        owner.db.apply_strm(&mut input, filter, move |kind, _| {
+            if !has_handler {
+                return SQLITE_CHANGESET_ABORT;
+            }
+            if count.fetch_add(1, Ordering::Relaxed) < MAX_ROWS {
+                if let Ok(action) = callbacks.conflict(kind) {
+                    return action;
+                }
+            }
+            failure.store(true, Ordering::Relaxed);
+            SQLITE_CHANGESET_ABORT
+        })
+    });
+    // Callback exceptions, transport failures and the conflict budget are
+    // errors. Only a normal SQLite abort maps to the public false result.
+    if failed.load(Ordering::Relaxed) {
         return Err(InvalidQuery);
     }
-    let pending = Arc::new(AtomicI32::new(0));
-    let signal = pending.clone();
-    let cursor = AtomicUsize::new(0);
-    owner.applying.store(true, Ordering::Relaxed);
-    let result = owner.db.apply_strm(
-        &mut input,
-        Some(move |name: &str| !skip.contains(name)),
-        move |kind, _| match decisions.get(cursor.fetch_add(1, Ordering::Relaxed)) {
-            Some(0) => SQLITE_CHANGESET_OMIT,
-            Some(1) => SQLITE_CHANGESET_REPLACE,
-            _ => {
-                signal.store(kind as i32, Ordering::Relaxed);
-                SQLITE_CHANGESET_ABORT
-            }
-        },
-    );
-    owner.applying.store(false, Ordering::Relaxed);
-    let kind = pending.load(Ordering::Relaxed);
-    if kind != 0 {
-        return Ok(json!(kind));
+    match result {
+        Ok(()) => Ok(json!(true)),
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.code == rusqlite::ErrorCode::OperationAborted =>
+        {
+            Ok(json!(false))
+        }
+        Err(error) => Err(error),
     }
-    result?;
-    Ok(json!(0))
 }
 
 fn handle(value: &Value) -> rusqlite::Result<u32> {
@@ -527,7 +706,14 @@ impl State {
         }
         let writes = matches!(
             op,
-            "sqlite.exec" | "sqlite.run" | "sqlite.all" | "sqlite.get" | "sqlite.apply"
+            "sqlite.exec"
+                | "sqlite.run"
+                | "sqlite.all"
+                | "sqlite.get"
+                | "sqlite.apply"
+                | "sqlite.iterate"
+                | "sqlite.next"
+                | "sqlite.return"
         );
         if writes {
             if let Some(base) = id.and_then(|key| self.open.get(&key)) {
@@ -602,8 +788,23 @@ impl State {
         }
         let id = handle(&args[0])?;
         if op == "sqlite.close" {
-            self.open.remove(&id).ok_or(InvalidQuery)?;
+            let mut base = self.open.remove(&id).ok_or(InvalidQuery)?;
+            base.with_dependent_mut(|owner, state| {
+                CURRENT.set(&owner.db, || state.cursors.clear());
+            });
             return Ok(Value::Null);
+        }
+        if op == "sqlite.iterate" {
+            // Bound all retained statements across this instance, including queries
+            // that applications abandon without explicitly returning the iterator.
+            let active: usize = self
+                .open
+                .values()
+                .map(|db| db.with_dependent(|_, state| state.cursors.len()))
+                .sum();
+            if active >= MAX_CONNECTIONS {
+                return Err(InvalidQuery);
+            }
         }
         let base = self.open.get_mut(&id).ok_or(InvalidQuery)?;
         let owner = base.borrow_owner();
@@ -622,10 +823,48 @@ impl State {
                 }
                 Ok(json!(db.limit(*limit)?))
             }
-            "sqlite.authorizer" => {
-                db.flush_prepared_statement_cache();
+            "sqlite.authorizer" => base.with_dependent_mut(|owner, state| {
+                CURRENT.set(&owner.db, || state.cursors.clear());
+                owner.db.flush_prepared_statement_cache();
                 owner.authorizing.store(args[1] == true, Ordering::Relaxed);
                 Ok(Value::Null)
+            }),
+            "sqlite.iterate" => {
+                self.next = self.next.checked_add(1).ok_or(InvalidQuery)?;
+                let key = self.next;
+                base.with_dependent_mut(|owner, state| {
+                    CURRENT.set(&owner.db, || {
+                        if owner.authorizing.load(Ordering::Relaxed) {
+                            owner.db.flush_prepared_statement_cache();
+                        }
+                        let (mut cursor, names) = Cursor::new(owner, args)?;
+                        let row = cursor.next()?;
+                        if row.is_some() {
+                            state.cursors.insert(key, cursor);
+                        }
+                        Ok(json!({"cursor": key, "names": names, "row": row}))
+                    })
+                })
+            }
+            "sqlite.next" | "sqlite.return" => {
+                let key = handle(&args[1])?;
+                base.with_dependent_mut(|owner, state| {
+                    CURRENT.set(&owner.db, || {
+                        if op == "sqlite.return" {
+                            // Closing or replacing the authorizer may already have released it.
+                            state.cursors.remove(&key);
+                            return Ok(Value::Null);
+                        }
+                        let mut cursor = state.cursors.remove(&key).ok_or(InvalidQuery)?;
+                        match cursor.next()? {
+                            Some(row) => {
+                                state.cursors.insert(key, cursor);
+                                Ok(row)
+                            }
+                            None => Ok(Value::Null),
+                        }
+                    })
+                })
             }
             "sqlite.register" => {
                 self.callbacks.register(db, args)?;
@@ -651,7 +890,11 @@ impl State {
                 Ok(Value::Null)
             }
             "sqlite.deserialize" => {
-                if !db.is_autocommit() || !base.with_dependent(|_, sessions| sessions.is_empty()) {
+                if !db.is_autocommit()
+                    || !base.with_dependent(|_, state| {
+                        state.sessions.is_empty() && state.cursors.is_empty()
+                    })
+                {
                     return Err(InvalidQuery);
                 }
                 let restored = open(Some(input), &args[1], self.callbacks.clone())?;
@@ -667,19 +910,21 @@ impl State {
             }
             "sqlite.session" => {
                 self.next = self.next.checked_add(1).ok_or(InvalidQuery)?;
-                base.with_dependent_mut(|owner, sessions| {
+                base.with_dependent_mut(|owner, state| {
+                    let sessions = &mut state.sessions;
                     if sessions.len() >= 64 {
                         return Err(InvalidQuery);
                     }
                     let mut session =
                         Session::new_with_name(&owner.db, args[1].as_str().unwrap_or("main"))?;
-                    session.attach(args[2].as_str())?;
+                    session.attach(args[2].as_str().filter(|table| !table.is_empty()))?;
                     sessions.insert(self.next, session);
                     Ok(json!(self.next))
                 })
             }
             "sqlite.changeset" | "sqlite.patchset" | "sqlite.endSession" => base
-                .with_dependent_mut(|_, sessions| {
+                .with_dependent_mut(|_, state| {
+                    let sessions = &mut state.sessions;
                     let key = handle(&args[1])?;
                     if op == "sqlite.endSession" {
                         sessions.remove(&key).ok_or(InvalidQuery)?;
@@ -693,9 +938,8 @@ impl State {
                     }
                     Ok(Value::Null)
                 }),
-            "sqlite.tables" => tables(input),
-            "sqlite.apply" => apply(owner, args, input),
-            _ => CURRENT.set(db, || execute(db, op, args)),
+            "sqlite.apply" => apply(owner, args, input, self.callbacks.clone()),
+            _ => CURRENT.set(db, || self.callbacks.execute(db, op, args)),
         }
     }
 }

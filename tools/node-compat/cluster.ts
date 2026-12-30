@@ -30,23 +30,29 @@ class ClusterWorker extends EventEmitter {
   isConnected(){return this.process.connected;}
   send(...args:unknown[]){return this.process.send(...args);}
   disconnect(){
-    this.exitedAfterDisconnect=true;
     if(this.isConnected()) disconnectWorker(this.process);
+    this.exitedAfterDisconnect=true;
     if(cluster.isPrimary && cluster.workers[this.id]===this) delete cluster.workers[this.id];
     return this;
+  }
+  #disconnectThen(finish:()=>void) {
+    this.process.once("disconnect",finish);
+    try { this.disconnect(); }
+    catch(error) {
+      this.process.removeListener("disconnect",finish);
+      throw error;
+    }
   }
   destroy(signal="SIGTERM"){
     if(cluster.isPrimary && cluster.workers[this.id]===this) {this.process.kill(signal);return;}
     if(cluster.isWorker && this.process===process as unknown as Channel) {
       if(!this.isConnected()){process.exit(0);return;}
-      this.process.once("disconnect",()=>process.exit(0));
-      this.disconnect();
+      this.#disconnectThen(()=>process.exit(0));
       return;
     }
     if(this.isDead()) return;
     if(!this.isConnected()) {this.process.kill(signal);return;}
-    this.process.once("disconnect",()=>this.process.kill(signal));
-    this.disconnect();
+    this.#disconnectThen(()=>this.process.kill(signal));
   }
   kill(signal?:string){this.destroy(signal);}
 }
@@ -87,31 +93,48 @@ function fork(env?:NodeJS.ProcessEnv) {
     cluster.emit("listening",worker,address);
   });
   child.on("online",()=>{worker.state="online";worker.emit("online");cluster.emit("online",worker);});
-  worker.on("message",(...args:unknown[])=>{cluster.emit("message",worker,...args);});
-  child.on("disconnect",()=>{worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;worker.state="disconnected";worker.emit("disconnect");cluster.emit("disconnect",worker);});
+  worker.on("message",(message:unknown,handle:unknown)=>{cluster.emit("message",worker,message,handle);});
+  child.once("disconnect",()=>{
+    if(worker.isDead() && cluster.workers[id]===worker) delete cluster.workers[id];
+    worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;
+    worker.state="disconnected";
+    worker.emit("disconnect");
+    cluster.emit("disconnect",worker);
+  });
   child.prependListener("error",()=>{if(!child.connected)delete cluster.workers[id];});
-  child.on("exit",(code:number|null,signal:string|null)=>{
+  child.once("exit",(code:number|null,signal:string|null)=>{
+    if(!worker.isConnected() && cluster.workers[id]===worker) delete cluster.workers[id];
     worker.exitedAfterDisconnect=!!worker.exitedAfterDisconnect;
     worker.state="dead";
-    delete cluster.workers[String(id)];
     worker.emit("exit",code,signal);
     cluster.emit("exit",worker,code,signal);
   });
   return worker;
 }
+// A successful request removes the worker from the public registry before
+// the peer has drained its servers. Retries must still await those peers.
+const disconnecting = new Set<ClusterWorker>();
 function disconnect(callback?:()=>void) {
-  const workers=Object.values(cluster.workers);
-  if(!workers.length) {
-    if(callback) process.nextTick(callback);
-    return;
+  for (const worker of Object.values(cluster.workers)) {
+    if (disconnecting.has(worker) || !worker.isConnected()) continue;
+    const closed = () => { disconnecting.delete(worker); };
+    disconnecting.add(worker);
+    try {
+      worker.once("disconnect",closed);
+      worker.disconnect();
+    } catch (error) {
+      disconnecting.delete(worker);
+      worker.removeListener("disconnect",closed);
+      throw error;
+    }
   }
-  let remaining=workers.length;
-  const finished=()=>{if(!--remaining && callback) process.nextTick(callback);};
-  for(const worker of workers) {
-    if(!worker.isConnected()) {finished();continue;}
-    worker.once("disconnect",finished);
-    worker.disconnect();
-  }
+  // Do not attach this call's callback until all sends have succeeded.
+  if (!callback) return;
+  const pending = Array.from(disconnecting);
+  let remaining = pending.length;
+  if (!remaining) return process.nextTick(callback);
+  const complete = () => { if (!--remaining) process.nextTick(callback); };
+  for (const worker of pending) worker.once("disconnect",complete);
 }
 
 const childId=installClusterChild();

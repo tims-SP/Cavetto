@@ -47,6 +47,46 @@ def until(check, timeout=10):
     raise TimeoutError(f"Condition not satisfied: {check}")
 
 
+def reveal_cleanup(cli, query, before_y):
+    """Expose a fully clipped Files action without treating an absent control as clipped."""
+    button = until(lambda: query("storage-cleanup-caches"))
+    if button.get("bounds"):
+        return None
+    # The center belongs to the mounted app. The left padding belongs to
+    # Shell's scroll viewport, which must handle the input and paint a frame.
+    result = cli("act", "app-surface", "--anchor", "left", "--action", "scroll",
+                 "--value", "[0,-180]")["outcome"]
+    assert result["requestedTarget"] == result["routedPublicId"] == "app-surface", result
+    assert result["route"] == "host_input" and result["eventDispatched"] is True, result
+    assert result["frameChanged"] is True, result
+    bounds = until(lambda: (query("storage-sync-status") or {}).get("bounds"))
+    assert bounds["y"] < before_y, (before_y, bounds)
+    return {"before_y": before_y, "after_y": bounds["y"]}
+
+
+def verify_storage_rejections(cli, read_file, *, preview, document, archive):
+    """Check the runtime's refusal and both saved files after each request."""
+    commands = {"sync-status": ("sync-status",)}
+    if preview:
+        # These scopes can delete retained data on a native host.
+        for scope in ("retained", "retained_app_sandbox"):
+            commands[scope] = ("cleanup", "--scope", scope, "--app", "images")
+    checked = {}
+    for name, command in commands.items():
+        try:
+            cli("storage", *command)
+        except RuntimeError as error:
+            if getattr(error, "storage_unsupported", False) is not True:
+                raise
+        else:
+            raise AssertionError(f"Expected UNSUPPORTED_CAPABILITY for storage {name}")
+        for folder, (path, expected) in (("Documents", document), ("Archive", archive)):
+            if read_file(path) != expected:
+                raise AssertionError(f"{folder} article changed after storage {name}")
+        checked[name] = "UNSUPPORTED_CAPABILITY"
+    return checked
+
+
 def verify(args, env, root, browser=None, *, driver=None):
     env = control_env(base=env)
     web_listen = "127.0.0.1:0"
@@ -99,14 +139,18 @@ def verify(args, env, root, browser=None, *, driver=None):
     boots = []
     indicators = {}
     blank_frames = {}
+    storage_rejections = None
 
     def cli(*command):
         options = (["--endpoint", endpoint] if device
                    else ["--ready-file", ready])
         if epoch:
             options.extend(["--lease-epoch", str(epoch)])
+        timeout = 45 if command == ("app", "reload") else 30
+        if command == ("storage", "sync-status"):
+            timeout = 15
         proc = subprocess.run([args.cli, *options, *command], text=True,
-                              capture_output=True, timeout=45 if command == ("app", "reload") else 30,
+                              capture_output=True, timeout=timeout,
                               env=control_env(device.token, base=env) if device else env)
         if proc.returncode:
             raise control_failure(command[0], proc)
@@ -154,15 +198,20 @@ def verify(args, env, root, browser=None, *, driver=None):
                 return hit["bounds"]["width"]
         indicators[name] = until(settled)
 
-    def click(name):
-        bounds = node(name)["bounds"]
+    def dispatch_click(name, control, *, point=None):
+        bounds = control["bounds"]
         assert bounds["y"] >= 0 and bounds["y"] + bounds["height"] <= args.height, (name, bounds)
         started = time.monotonic()
-        result = cli("act", name, "--action", "click")["outcome"]
+        locator = [name] if point is None else ["--point", f"{point[0]},{point[1]}"]
+        result = cli("act", *locator, "--action", "click")["outcome"]
         input_times.append(round(1000 * (time.monotonic() - started), 2))
+        trace.append([name, result["sceneRevision"]])
+        return result
+
+    def click(name):
+        result = dispatch_click(name, node(name))
         assert result["routedPublicId"] == name and result["route"] == "host_input", result
         assert result["listenerInvoked"] and result["sceneCommitted"], result
-        trace.append([name, result["sceneRevision"]])
         if session:
             session.routed(result, input_times[-1])
         return result
@@ -369,22 +418,10 @@ def verify(args, env, root, browser=None, *, driver=None):
           await stream.close();
         }""", [library, path.parent.name, path.name, content.decode()])
 
-    def interrupt_result():
-        # Remove only the completion field from this test library after an
-        # actual save. Native process-exit tests also cover both commit edges.
+    def interrupt_web_result():
+        # The Web journal stores the destination directly in OPFS or IndexedDB.
         key = "last-save.json"
-        if not browser:
-            path = storage / key
-            if not path.exists():
-                sandboxes = storage.parents[1] / "sandboxes"
-                matches = sorted(sandboxes.rglob(key))
-                assert len(matches) == 1, (key, matches)
-                path = matches[0]
-            record = json.loads(path.read_text())
-            assert record["result"] == saved
-            record["result"] = None
-            path.write_text(json.dumps(record))
-        elif boots[-1]["storage"] == "IndexedDB":
+        if boots[-1]["storage"] == "IndexedDB":
             page.evaluate("""async ([library, key]) => {
               const db = await new Promise((resolve, reject) => {
                 const req = indexedDB.open(library);
@@ -457,7 +494,8 @@ def verify(args, env, root, browser=None, *, driver=None):
             invalid_selection(page, library, storage, boots[-1]["storage"] if browser else None)
 
         references = verify_references(checked_host, args.feed, storage, click, node, query,
-                                       capture, read_file, receipt, until, no_files, damage_skin)
+                                       capture, read_file, receipt, until, no_files, damage_skin,
+                                       dispatch_click, native=not browser)
         assert len(targets) == 3 and all(t == targets[0] for t in targets)
         assert targets[0]["framework"] == "foundation"
         report = {"engine":"spidermonkey", "engine_checks":engine_checks, "platform":platform, "actions":trace,
@@ -615,9 +653,17 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert contents.decode().startswith(title + "\n") and first_page in contents.decode()
         capture("05-saved")
         if install:
-            interrupt_result()
+            if browser:
+                interrupt_web_result()
+            else:
+                from foundation_task import (
+                    interrupt_native_publication, snapshot_conflict, verify_native_recovery, verify_restarted_task,
+                )
+                interruption = interrupt_native_publication(storage, saved, click, node, receipt, until)
             assert cli("app", "reload")["new_generation"] == "gen-2"
             click("nav-files")
+            if not browser:
+                verify_native_recovery(interruption, saved, click, node, receipt, until)
             assert until(receipt) == dict(saved, status="recovered")
             assert read_file(file) == contents
             capture("08-recovered")
@@ -636,13 +682,17 @@ def verify(args, env, root, browser=None, *, driver=None):
         click("nav-board")
         click("save-as")
         click("save-documents")
-        assert until(receipt)["status"] == "conflict"
+        conflict = until(receipt)
+        assert conflict["status"] == "conflict"
         assert read_file(file) == preserved
         expected = "gen-4" if install else ("gen-2" if device else "gen-3")
         assert cli("app", "reload")["new_generation"] == expected
         assert node("skin-switch")["name"] == ("Top tabs v1" if install else "Top tabs")
         click("nav-board")
         assert node("board-title")["name"] == title
+        if install and not browser:
+            before_restart = snapshot_conflict(interruption, conflict)
+
     def save_archive():
         click("save-as")
         click("save-archive")
@@ -670,6 +720,8 @@ def verify(args, env, root, browser=None, *, driver=None):
         assert install.status()["active"]["version"] == 1
         with host():
             assert install.confirmed(1)["recovery"]
+            if not browser:
+                native_recovery = verify_restarted_task(interruption, before_restart)
             click("nav-files")
             assert until(receipt)["status"] == "conflict"
             assert node("skin-switch")["name"] == "Top tabs v1"
@@ -739,11 +791,13 @@ def verify(args, env, root, browser=None, *, driver=None):
             storage_summary_node = until(lambda: query("storage-spaces-summary"))
             storage_payload = json.loads(storage_summary_node["value"])
             assert storage_payload["host_directory_sync_supported"] is False, storage_payload
-            assert "Unsupported" in node("storage-sync-status")["name"]
+            sync_status = node("storage-sync-status")
+            assert "Unsupported" in sync_status["name"]
             if not browser:
                 rpc_usage = cli("storage", "usage")
                 assert rpc_usage["host_directory_sync_supported"] is False, rpc_usage
                 assert rpc_usage["cavetto_home"]["file_count"] >= 2, rpc_usage
+                cache_scroll = reveal_cleanup(cli, query, sync_status["bounds"]["y"])
                 cleanup_btn = node("storage-cleanup-caches")
                 if cleanup_btn["bounds"]["y"] + cleanup_btn["bounds"]["height"] <= args.height:
                     click("storage-cleanup-caches")
@@ -754,6 +808,14 @@ def verify(args, env, root, browser=None, *, driver=None):
                     cleaned = cli("storage", "cleanup", "--scope", "all_caches")
                     assert cleaned["cavetto_home_untouched"] is True, cleaned
                     cache_cleanup = "cli"
+                assert read_file(file) == preserved
+                assert read_file(storage / archive["file"]) == contents
+            if browser or sys.platform.startswith("linux"):
+                storage_rejections = verify_storage_rejections(
+                    cli, read_file, preview=bool(browser), document=(file, preserved),
+                    archive=(storage / archive["file"], contents),
+                )
+            else:
                 sync_proc = subprocess.run(
                     [args.cli, "--ready-file", ready, "storage", "sync-status"],
                     text=True, capture_output=True, timeout=15, env=env,
@@ -779,10 +841,15 @@ def verify(args, env, root, browser=None, *, driver=None):
                   reader_pixels=ink)
     if selected:
         report["node_selection"] = selected[0].split(",")
+    if storage_rejections is not None:
+        report["storage_rejections"] = storage_rejections
     if not device and not browser:
         report["cache_cleanup"] = cache_cleanup
+        if cache_scroll:
+            report["cache_scroll"] = cache_scroll
     if access:
         report["provider_access"] = access
+        report["native_recovery"] = native_recovery
     if task_watch:
         report["task_watch"] = task_watch
     if navigation:

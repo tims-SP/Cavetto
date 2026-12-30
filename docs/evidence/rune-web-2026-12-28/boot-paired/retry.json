@@ -1,0 +1,358 @@
+{
+  "revision": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "browser": "156.0.8078.79",
+  "before": {
+    "packageFiles": 47,
+    "allFiles": 49,
+    "stagedDigest": "62bcb4f4b3de4089cf87fe8300a6eec2696f43affa4a1fa7858f70f4e44cbad6",
+    "inputDigest": "974c62ac56dd06a46bc0242fffad33312a8c9325cc3c09798bdb8dead78989b5",
+    "scripts": "151696216e2fa6bfb1104026dbe2b5203a33ad2afaab5fc7c4db6fe400a6016e"
+  },
+  "failures": [
+    {
+      "fault": "local-module",
+      "expectedHint": "JavaScript modules",
+      "requestsBlocked": 1,
+      "retryVisible": true,
+      "frame": 0,
+      "workers": 0,
+      "hudInert": true
+    },
+    {
+      "fault": "state",
+      "expectedHint": "local preview host",
+      "requestsBlocked": 1,
+      "retryVisible": true,
+      "frame": 0,
+      "workers": 0,
+      "hudInert": true
+    },
+    {
+      "fault": "wasm",
+      "expectedHint": "SpiderMonkey WebAssembly",
+      "requestsBlocked": 1,
+      "retryVisible": true,
+      "frame": 0,
+      "workers": 0,
+      "hudInert": true
+    }
+  ],
+  "telemetry": {
+    "status": 503,
+    "guidanceBeforeReply": true
+  },
+  "attempts": [
+    {
+      "report": "8d1d102e513e12a1bcca8bf60b8e520fc0dac3c905c8bb94522bf2fe983bacb3",
+      "observation": "aa702e8d5e21fd3289a512490c4cf7dba1754f57269047c9e96c7c9d377235e4",
+      "wrapper": "3d523b5f5c21f35155aae4306d85c41c0079022bf1f0201e19600e722c63cbc9",
+      "images": {
+        "01-local-module": "622d839cf6ca1224a7200bcddb666f12dec2bf46df87bbb786ea3876a19b4b9e",
+        "02-state": "4bceaaf810f1471210cd1d1cfb064d0ed30326c0b74185e3aed05b41cad75b64",
+        "03-wasm": "cc287e1fa72e5c216caf02e08cc4f179395b9fde9f266bf14f397e933a3faa8b",
+        "failure": "622d839cf6ca1224a7200bcddb666f12dec2bf46df87bbb786ea3876a19b4b9e"
+      },
+      "consoleErrors": 8,
+      "failure": {
+        "type": "TimeoutError",
+        "stage": "recovered frame and worker"
+      }
+    },
+    {
+      "report": "2e9229a61b2f004dbb49c39f8e52d5e12aa864a021172052f67253f36a99e0fa",
+      "observation": "b47cc6a49c398109ab4ec094ff6db0832cb1e15c688f6d9acccce8a38f90d96d",
+      "wrapper": "23c67211bc4bcd885f73ec49dfb57ade8da0123064fe40af9d1ffcb85ac672e8",
+      "images": {
+        "01-local-module": "622d839cf6ca1224a7200bcddb666f12dec2bf46df87bbb786ea3876a19b4b9e",
+        "02-state": "4bceaaf810f1471210cd1d1cfb064d0ed30326c0b74185e3aed05b41cad75b64",
+        "03-wasm": "cc287e1fa72e5c216caf02e08cc4f179395b9fde9f266bf14f397e933a3faa8b",
+        "04-ready": "afbfc08b00e9247fbe5b99e90dc45a690fe7c22583401947c7452442123c9728",
+        "05-collections": "3067a7cf8f5893e01af5dba91e821948fb70c6addbd31d46fa35e3178a7fea28",
+        "06-hud": "1633a35778e3e87d85742012386a63f94e9eb8979b1dde318fae2522f45d4adb"
+      },
+      "consoleErrors": 7,
+      "page": {
+        "firstFrame": 3,
+        "firstFrameMs": 3165.745,
+        "interactiveMs": 3196.935,
+        "workerBootMs": 1531.2,
+        "offset": 0,
+        "actions": [
+          [
+            2,
+            24,
+            24,
+            24,
+            24,
+            [],
+            78.43,
+            1.75,
+            28.16,
+            106.255,
+            210.33,
+            0.07
+          ],
+          [
+            3,
+            27,
+            27,
+            27,
+            27,
+            [],
+            228.96,
+            0.17,
+            31.07,
+            260.59,
+            377.19,
+            0.18
+          ],
+          [
+            4,
+            29,
+            29,
+            29,
+            29,
+            [],
+            65.805,
+            0.205,
+            10.245,
+            74.62,
+            201.18,
+            0.02
+          ],
+          [
+            5,
+            31,
+            31,
+            31,
+            31,
+            [],
+            13.28,
+            0.335,
+            11.73,
+            27.09,
+            153.67,
+            0.01
+          ],
+          [
+            6,
+            33,
+            33,
+            33,
+            33,
+            [],
+            298.635,
+            7.805,
+            156.645,
+            449.955,
+            562.02,
+            0.05
+          ]
+        ]
+      },
+      "overlapMs": 26.92,
+      "recovered": {
+        "frame": 6,
+        "generation": 1,
+        "revision": 1,
+        "workers": 1,
+        "hudInert": false,
+        "overlayHidden": true,
+        "nodeCount": 184,
+        "renderer": "cpu",
+        "backend": "rune",
+        "workerBooted": true
+      },
+      "after": {
+        "frame": 33,
+        "generation": 1,
+        "revision": 6,
+        "workers": 1,
+        "hudInert": false,
+        "overlayHidden": true,
+        "nodeCount": 423,
+        "renderer": "cpu",
+        "backend": "rune",
+        "workerBooted": true
+      },
+      "actions": {
+        "steps": 5,
+        "complete": true,
+        "initialSlider": 65,
+        "finalSlider": 70,
+        "finalRevision": 6,
+        "lastHostFrame": 33,
+        "extraConfirmations": 0,
+        "returnedBeyondAck": 0,
+        "confirmedGap": 0
+      },
+      "hud": {
+        "opened": true,
+        "closedByEscape": true,
+        "revision": 6,
+        "pageFrame": 33
+      },
+      "pixels": {
+        "crop": [
+          0,
+          80,
+          1280,
+          1600
+        ],
+        "changedLumaPixels": 859867,
+        "uniqueRGB": [
+          1464,
+          1259
+        ]
+      }
+    },
+    {
+      "report": "f69c65177975525f9b83926a40caadbc8ca5d301cb8aeb753595ef284f3bceac",
+      "observation": "7c94a83acba4e4b4d5ec1e905a159463a8c3a279058cf8fcac0ff7f372f1ef4d",
+      "wrapper": "23c67211bc4bcd885f73ec49dfb57ade8da0123064fe40af9d1ffcb85ac672e8",
+      "images": {
+        "01-local-module": "622d839cf6ca1224a7200bcddb666f12dec2bf46df87bbb786ea3876a19b4b9e",
+        "02-state": "4bceaaf810f1471210cd1d1cfb064d0ed30326c0b74185e3aed05b41cad75b64",
+        "03-wasm": "cc287e1fa72e5c216caf02e08cc4f179395b9fde9f266bf14f397e933a3faa8b",
+        "04-ready": "d8b36a8b725fc3dc13a947f7d7c02504d4b0350a6b52f0e9c66116cd1206455d",
+        "05-collections": "fe9fa03b3f7694a16507620971c4e6c9d96ad4e072b0edf6800c20d1b1677612",
+        "06-hud": "29ab1ef29d81a5d2b4682270e789c981400b94ee198b754988460c328185e659"
+      },
+      "consoleErrors": 7,
+      "page": {
+        "firstFrame": 3,
+        "firstFrameMs": 7322.74,
+        "interactiveMs": 7400.16,
+        "workerBootMs": 3308.365,
+        "offset": 0,
+        "actions": [
+          [
+            2,
+            11,
+            11,
+            11,
+            11,
+            [],
+            319.1,
+            1.885,
+            195.8,
+            488.955,
+            826.93,
+            0.09
+          ],
+          [
+            3,
+            14,
+            14,
+            14,
+            14,
+            [],
+            451.35,
+            0.255,
+            39.4,
+            491.925,
+            697.43,
+            8.36
+          ],
+          [
+            4,
+            17,
+            17,
+            17,
+            17,
+            [],
+            84.88,
+            0.195,
+            9.96,
+            95.615,
+            395.24,
+            0.01
+          ],
+          [
+            5,
+            19,
+            19,
+            19,
+            19,
+            [],
+            41.11,
+            0.135,
+            18.465,
+            60.385,
+            227.69,
+            0.01
+          ],
+          [
+            6,
+            21,
+            21,
+            21,
+            21,
+            [],
+            386.67,
+            7.195,
+            190.42,
+            565.83,
+            800.85,
+            0.01
+          ]
+        ]
+      },
+      "overlapMs": 1543.73,
+      "recovered": {
+        "frame": 6,
+        "generation": 1,
+        "revision": 1,
+        "workers": 1,
+        "hudInert": false,
+        "overlayHidden": true,
+        "nodeCount": 184,
+        "renderer": "cpu",
+        "backend": "rune",
+        "workerBooted": true
+      },
+      "after": {
+        "frame": 21,
+        "generation": 1,
+        "revision": 6,
+        "workers": 1,
+        "hudInert": false,
+        "overlayHidden": true,
+        "nodeCount": 423,
+        "renderer": "cpu",
+        "backend": "rune",
+        "workerBooted": true
+      },
+      "actions": {
+        "steps": 5,
+        "complete": true,
+        "initialSlider": 65,
+        "finalSlider": 70,
+        "finalRevision": 6,
+        "lastHostFrame": 21,
+        "extraConfirmations": 0,
+        "returnedBeyondAck": 0,
+        "confirmedGap": 0
+      },
+      "hud": {
+        "opened": true,
+        "closedByEscape": true,
+        "revision": 6,
+        "pageFrame": 21
+      },
+      "pixels": {
+        "crop": [
+          0,
+          80,
+          1280,
+          1600
+        ],
+        "changedLumaPixels": 859867,
+        "uniqueRGB": [
+          1464,
+          1259
+        ]
+      }
+    }
+  ]
+}

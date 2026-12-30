@@ -10,7 +10,8 @@ use rune::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
@@ -30,9 +31,20 @@ struct Raster {
     size: [u32; 2],
 }
 
+impl Raster {
+    fn pixels(&self) -> u64 {
+        u64::from(self.size[0]) * u64::from(self.size[1])
+    }
+}
+
 fn decode_uri(uri: &str) -> Option<Raster> {
+    decode_with_budget(uri, MAX_BYTES)
+}
+
+fn decode_with_budget(uri: &str, bytes: usize) -> Option<Raster> {
     let (meta, body) = uri.trim().strip_prefix("data:image/")?.split_once(',')?;
-    if body.len() > MAX_BYTES.div_ceil(3) * 4 {
+    let limit = MAX_BYTES.min(bytes);
+    if body.len() > limit.div_ceil(3) * 4 {
         return None;
     }
     let expected = match meta {
@@ -45,6 +57,9 @@ fn decode_uri(uri: &str) -> Option<Raster> {
         _ => return None,
     };
     let encoded = STANDARD.decode(body).ok()?;
+    if encoded.len() > limit {
+        return None;
+    }
     let (info, format) = probe_raster_with_format(&encoded, LIMITS).ok()?;
     (format == expected).then_some(Raster {
         encoded,
@@ -59,12 +74,68 @@ fn source(node: &SceneNode) -> &str {
         .unwrap_or_default()
 }
 
+fn is_image(scene: &Scene, id: u64) -> bool {
+    scene
+        .node(id)
+        .is_some_and(|node| NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::Image)
+}
+
 struct Entry {
     node: Arc<SceneNode>,
+    source_hash: Option<u64>,
     bytes: usize,
     pixels: u64,
     raster: Option<(Image, [u32; 2])>,
     pending: bool,
+}
+
+// After an asynchronous failure the next raster can displace its negative
+// entry. Remember how far this layout got, not an unbounded list of failures.
+#[derive(Clone, Copy, Default)]
+struct Recovery {
+    order: Option<u64>,
+    layout: u64,
+    next: usize,
+}
+
+impl Recovery {
+    fn update(
+        &mut self,
+        scene: &Scene,
+        entries: &mut BTreeMap<u64, Entry>,
+        rows: impl Iterator<Item = u64> + Clone,
+    ) -> bool {
+        let mut layout = DefaultHasher::new();
+        for id in rows.clone() {
+            id.hash(&mut layout);
+        }
+        // A repaint without a new publication or scroll reuses every source.
+        let order = layout.finish();
+        if self.order.replace(order) == Some(order) {
+            return false;
+        }
+        // A label change replaces a Scene node just like a source change.
+        // Compare the actual sources, reusing hashes sync already validated.
+        for id in rows {
+            let fingerprint = || {
+                let mut hash = DefaultHasher::new();
+                source(&scene.nodes()[&id]).hash(&mut hash);
+                hash.finish()
+            };
+            let value = match entries.get_mut(&id) {
+                Some(entry) => *entry.source_hash.get_or_insert_with(fingerprint),
+                None => fingerprint(),
+            };
+            value.hash(&mut layout);
+        }
+        let previous = self.layout;
+        self.layout = layout.finish();
+        if self.layout == previous {
+            return false;
+        }
+        self.next = 0;
+        true
+    }
 }
 
 /// Only retain sources encountered while rendering, never scan a virtual
@@ -74,6 +145,7 @@ pub(super) struct Images {
     wake: Waker,
     constrained: Cell<bool>,
     priority: RefCell<BTreeSet<u64>>,
+    recovery: Cell<Option<Recovery>>,
     retry: Cell<bool>,
     entries: RefCell<BTreeMap<u64, Entry>>,
 }
@@ -85,6 +157,7 @@ impl Images {
             wake,
             constrained: Cell::new(false),
             priority: RefCell::default(),
+            recovery: Cell::new(None),
             retry: Cell::new(false),
             entries: RefCell::default(),
         }
@@ -93,10 +166,20 @@ impl Images {
     pub fn sync(&mut self, scene: &Scene, reset: bool) {
         if reset {
             self.constrained.set(false);
-            self.priority.get_mut().clear();
+            self.recovery.set(None);
+        } else if let Some(scan) = self.recovery.get_mut() {
+            scan.order = None;
+        }
+        // A row can unmount between layout and the requested repaint.
+        // Do not block returning rows on a reservation nobody can claim.
+        let priority = self.priority.get_mut();
+        priority.retain(|&id| !reset && is_image(scene, id));
+        if priority.is_empty() {
             self.retry.set(false);
         }
-        self.entries.get_mut().retain(|id, entry| {
+        let entries = self.entries.get_mut();
+        let before = entries.len();
+        entries.retain(|id, entry| {
             if reset {
                 return false;
             }
@@ -112,6 +195,14 @@ impl Images {
             entry.node = node.clone();
             true
         });
+        // Two publications can change a source and restore it before the
+        // next draw. The layout hash then matches even though a resident
+        // behind the scan cursor is gone. Label-only updates keep progress.
+        if entries.len() != before && self.recovery.get().is_some() {
+            self.recovery.set(Some(Recovery::default()));
+            priority.clear();
+            self.retry.set(false);
+        }
     }
 
     pub fn completed(&mut self) -> bool {
@@ -122,6 +213,10 @@ impl Images {
                     entry.raster = None;
                     entry.bytes = 0;
                     entry.pixels = 0;
+                    if self.constrained.get() && self.recovery.get().is_none() {
+                        self.recovery.set(Some(Recovery::default()));
+                        self.priority.get_mut().clear();
+                    }
                 } else if !image.is_ready() {
                     continue;
                 }
@@ -142,19 +237,24 @@ impl Images {
         }
     }
 
+    pub(super) fn constrained(&self) -> bool {
+        self.constrained.get()
+    }
+
     /// Reserve slots from the offscreen layout without publishing window
     /// evidence. Only a saturated snapshot needs this additional traversal.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn reserve_snapshot(rt: &rune::Runtime<super::RuneView>) -> bool {
         let images = &rt.state.images;
-        if !images.constrained.get() {
+        if !images.constrained() {
             return false;
         }
         let prefix = format!("cvt-{}-", rt.state.generation);
         let viewport = rt.viewport();
-        let ids = rt.elements().into_iter().filter_map(|el| {
-            super::painted_rect(&el, viewport)?;
-            super::scene_id(&el, &prefix)
+        let elements = rt.elements();
+        let ids = elements.iter().filter_map(|el| {
+            super::painted_rect(el, viewport)?;
+            super::scene_id(el, &prefix)
         });
         images.drawn(&rt.state.scene, ids);
         images.retry.take()
@@ -163,38 +263,119 @@ impl Images {
     /// Use the completed layout, so arriving rows never displace a later
     /// sibling that is still in the viewport. Only overloaded views pay for
     /// this scan, and only actual image IDs may reserve a slot.
-    pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64>) {
-        if !self.constrained.get() {
+    pub(super) fn drawn(&self, scene: &Scene, visible: impl Iterator<Item = u64> + Clone) {
+        if !self.constrained() {
             return;
         }
         let mut entries = self.entries.borrow_mut();
         let mut keep = BTreeSet::new();
         let mut missing = BTreeSet::new();
-        for id in visible {
+        for id in visible.clone() {
             if entries.contains_key(&id) {
                 keep.insert(id);
-            } else if missing.len() < MAX_IMAGES
-                && scene.node(id).is_some_and(|node| {
-                    NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::Image
-                })
-            {
+            } else if missing.len() < MAX_IMAGES && is_image(scene, id) {
                 missing.insert(id);
             }
         }
         let mut priority = self.priority.borrow_mut();
+        let can_release = entries.len() != keep.len();
+        if can_release {
+            entries.retain(|id, _| keep.contains(id));
+        }
         if missing.is_empty() {
+            // A pending hit can still fail. If a clipped sibling takes its
+            // negative slot, the next layout will request the same decode
+            // again. Only a new visible miss may claim that slot.
+            let visible_only = entries.values().any(|e| e.pending || e.raster.is_none());
+            self.constrained.set(visible_only);
+            self.recovery.set(visible_only.then(Recovery::default));
             priority.clear();
             self.retry.set(false);
             return;
         }
+        // A decode may have failed before the first overflow. Its slot can
+        // serve a visible miss even when every resident is still on screen.
+        if entries.len() == MAX_IMAGES
+            && self.recovery.get().is_none()
+            && entries.values().any(|entry| entry.raster.is_none())
+        {
+            self.recovery.set(Some(Recovery::default()));
+        }
         // A frame at the hard limit must settle, even if its visible images
         // alone exceed that limit. Retry after releasing actual residents or
         // changing the batch of missing rows on a fast scroll reversal.
-        let can_release = entries.len() != keep.len();
-        if !can_release && (priority.is_empty() || *priority == missing) {
+        let mut recovery = self.recovery.get();
+        let mut provisional = false;
+        if let Some(scan) = &mut recovery {
+            let rows = visible.clone().filter(|&id| is_image(scene, id));
+            let changed = scan.update(scene, &mut entries, rows);
+            let pending = entries.values().any(|entry| entry.pending);
+            self.recovery.set(Some(*scan));
+            if changed {
+                priority.clear();
+                // A scroll or source change can release space while unrelated
+                // images decode. Spend only the free budget on this first pass.
+                provisional = pending;
+            } else if pending || !priority.is_subset(&keep) {
+                // Wait for this layout's reservations to settle before advancing.
+                return;
+            }
+        } else if !can_release && priority.is_empty() {
             return;
         }
-        entries.retain(|id, _| keep.contains(id));
+        // Count all visible residents before probing overflow.
+        // Negative entries can yield their slots to valid visible images.
+        let slots = MAX_IMAGES - entries.values().filter(|e| e.raster.is_some()).count();
+        if slots == 0 {
+            self.recovery.set(None);
+            priority.clear();
+            self.retry.set(false);
+            return;
+        }
+        if missing.len() == MAX_IMAGES || recovery.is_some() {
+            // The bounded prefix can consist entirely of oversized sources.
+            // Revisit only this layout, stopping as soon as its budget is full.
+            let mut bytes = MAX_BYTES * 2 - entries.values().map(|e| e.bytes).sum::<usize>();
+            let mut pixels = MAX_PIXELS * 2 - entries.values().map(|e| e.pixels).sum::<u64>();
+            missing.clear();
+            let mut next = recovery.map_or(0, |scan| scan.next);
+            for id in visible.filter(|&id| is_image(scene, id)).skip(next) {
+                if missing.len() == slots || bytes == 0 || pixels == 0 {
+                    break;
+                }
+                if keep.contains(&id) || missing.contains(&id) {
+                    next += 1;
+                    continue;
+                }
+                if let Some(raster) = scene
+                    .node(id)
+                    .and_then(|node| decode_with_budget(source(node), bytes))
+                    .filter(|r| r.pixels() <= pixels)
+                {
+                    missing.insert(id);
+                    bytes -= raster.encoded.len();
+                    pixels -= raster.pixels();
+                } else if recovery.is_some() && !missing.is_empty() {
+                    // The preceding reservations may still fail. Recheck
+                    // this candidate with their final byte and pixel cost.
+                    break;
+                }
+                next += 1;
+            }
+            // A pending decode may still fail and free space for a row we
+            // just skipped. Keep the original cursor until the result is known.
+            if let Some(scan) = recovery.filter(|_| !provisional) {
+                self.recovery.set(Some(Recovery { next, ..scan }));
+            }
+            if missing.is_empty() {
+                priority.clear();
+                self.retry.set(false);
+                return;
+            }
+        }
+        if !can_release && *priority == missing {
+            return;
+        }
         *priority = missing;
         drop(entries);
         drop(priority);
@@ -209,33 +390,34 @@ impl Images {
             return entry.raster.clone();
         }
         let priority = self.priority.borrow();
-        if !priority.is_empty() && !priority.contains(&node.id) {
+        if (self.recovery.get().is_some() || !priority.is_empty()) && !priority.contains(&node.id) {
             return None;
         }
-        // Invalid sources also cache a negative result to avoid re-parsing
-        // them every frame. Their slots must yield to a valid raster.
+        // Only a reservation from the completed layout may displace a
+        // negative entry. Prefetched siblings can still be clipped.
         let replace = if entries.len() >= MAX_IMAGES {
-            let Some(id) = entries
-                .iter()
-                .find_map(|(id, e)| e.raster.is_none().then_some(*id))
-            else {
-                self.constrained.set(true);
+            self.constrained.set(true);
+            if priority.is_empty() {
                 return None;
-            };
+            }
+            let id = entries
+                .iter()
+                .find_map(|(id, e)| e.raster.is_none().then_some(*id))?;
             Some(id)
         } else {
             None
         };
         let mut entry = Entry {
             node: scene.nodes().get(&node.id)?.clone(),
+            source_hash: None,
             bytes: 0,
             pixels: 0,
             raster: None,
             pending: false,
         };
-        if let Some(Raster { encoded, size }) = decode_uri(source(node)) {
-            let bytes = encoded.len();
-            let pixels = u64::from(size[0]) * u64::from(size[1]);
+        if let Some(raster) = decode_uri(source(node)) {
+            let bytes = raster.encoded.len();
+            let pixels = raster.pixels();
             if entries.values().map(|e| e.bytes).sum::<usize>() + bytes > MAX_BYTES * 2
                 || entries.values().map(|e| e.pixels).sum::<u64>() + pixels > MAX_PIXELS * 2
             {
@@ -244,7 +426,10 @@ impl Images {
             }
             entry.bytes = bytes;
             entry.pixels = pixels;
-            entry.raster = Some((self.cache.load_with_limits(encoded, LIMITS), size));
+            entry.raster = Some((
+                self.cache.load_with_limits(raster.encoded, LIMITS),
+                raster.size,
+            ));
             entry.pending = true;
         }
         if let Some(id) = replace {

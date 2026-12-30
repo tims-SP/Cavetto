@@ -117,3 +117,17 @@ Track each component separately as:
 - `cross_framework_verified`: all currently supported framework adapters pass conformance.
 
 A component is not complete merely because its source compiles.
+
+### Input OTP length boundary
+
+`InputOTP` limits input candidates to `maxLength` Unicode code points (default
+six), preserving complete surrogate pairs. The application owns the controlled
+`value`; `onChange` returns the limited candidate for the application to echo.
+This counts code points, not grapheme clusters: combining marks and joined emoji
+can occupy multiple positions. The component does not add a digits-only filter.
+
+Run `node tools/tests/test_uik_input_otp.mjs` for the compiled Solid/Scene
+regression covering an emoji across the sixth position, controlled value echo,
+and subsequent insertion/deletion candidates. This implementation check does
+not verify physical paste, caret movement, Backspace/Delete routing, IME or
+rendered selection; those still require real Host acceptance.

@@ -97,30 +97,42 @@ function integer(value:number, key:string, max:number) {
 
 const inspect = Symbol.for("nodejs.util.inspect.custom");
 type Inspect = (value:unknown,options:object)=>string;
+let socketIP: (value:unknown) => Parsed | undefined;
+export let cloneSocketAddress: (value: object) => SocketAddress | undefined;
 export class SocketAddress {
   readonly #ip: Parsed;
   readonly #port:number;
   readonly #label:number;
+  static {
+    // Match by the same immutable address that backs the local clone,
+    // independent of a subclass or own address/family accessors.
+    socketIP = value => value !== null && typeof value === "object" && #ip in value ? value.#ip : undefined;
+    // A local copy must neither call a shadowed toJSON nor consult public getters.
+    cloneSocketAddress = value => #ip in value ? new SocketAddress({
+      address: value.#ip.address, family: value.#ip.family, port: value.#port, flowlabel: value.#label,
+    }) : undefined;
+  }
   constructor(options: Options = {}) {
     if (!options || typeof options !== "object" || Array.isArray(options)) throw invalid("Invalid options","ERR_INVALID_ARG_TYPE");
     const {family="ipv4",port=0,flowlabel=0} = options;
     const type = familyOf(family);
     const {address = type === "ipv4" ? "127.0.0.1" : "::"} = options;
     expectString(address,"options.address");
+    if (typeof port !== "number" && (typeof port !== "string" || !String(port).trim()))
+      throw invalid("options.port should be >= 0 and < 65536. Received "+received(port)+".","ERR_SOCKET_BAD_PORT");
     const num = Number(port);
-    if ((typeof port !== "number" && (typeof port !== "string" || !String(port).trim())) ||
-        !Number.isInteger(num) || num < 0 || num > 65535) throw invalid("invalid port","ERR_SOCKET_BAD_PORT");
+    if (!Number.isInteger(num) || num < 0 || num > 65535) throw invalid("options.port should be >= 0 and < 65536. Received "+received(port)+".","ERR_SOCKET_BAD_PORT");
     integer(flowlabel,"options.flowlabel",type === "ipv4" ? 0x7fffffff : 0xfffff);
     this.#ip = parse(address,type);
-    this.#port = num;
-    this.#label = type === "ipv4" ? 0 : flowlabel;
+    this.#port = num + 0;
+    this.#label = type === "ipv4" ? 0 : flowlabel + 0;
   }
   get address() { return this.#ip.address; }
   get family() { return this.#ip.family; }
   get port() { return this.#port; }
   get flowlabel() { return this.#label; }
   static isSocketAddress(value: unknown):value is SocketAddress {
-    return !!value && typeof value === "object" && #ip in value;
+    return socketIP(value) !== undefined;
   }
   static parse(input: string) {
     expectString(input,"input");
@@ -141,7 +153,8 @@ export class SocketAddress {
 type Input = string | SocketAddress;
 type Rule = {low:bigint,high:bigint,rule:string};
 function address(value:Input,type:string,key="address") {
-  if (SocketAddress.isSocketAddress(value)) return parse(value.address,value.family);
+  const ip = socketIP(value);
+  if (ip) return ip;
   expectString(value,key);
   expectString(type,"family");
   return parse(value,familyOf(type));
@@ -179,7 +192,7 @@ function remove(rules:Rule[],rule:Rule) {
 
 // A local clone has a distinct wrapper around the same mutable rule set.
 // IPv4 is represented by its IPv4-mapped IPv6 bits for cross-family checks.
-export let cloneBlockList:(list:BlockList)=>BlockList;
+export let cloneBlockList: (value: object) => BlockList | undefined;
 export class BlockList {
   static readonly PRIVATE_RANGES = Object.freeze(["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8",
     "::1/128","169.254.0.0/16","fe80::/10","fc00::/7"]);
@@ -188,7 +201,8 @@ export class BlockList {
     return !!value && typeof value === "object" && #state in value;
   }
   static {
-    cloneBlockList = (list:BlockList)=>{
+    cloneBlockList = list => {
+      if (!(#state in list)) return;
       const copy = new BlockList();
       copy.#state = list.#state;
       return copy;
@@ -230,9 +244,8 @@ export class BlockList {
   removeSubnet(value:Input,prefix:number,type="ipv4") { remove(this.#state.subnets,subnetRule(value,prefix,type)); }
   removeCIDR(value:string) { this.removeSubnet(...cidr(value)); }
   check(value:Input,type="ipv4") {
-    let ip:Parsed;
-    if (SocketAddress.isSocketAddress(value)) ip = address(value,type);
-    else {
+    let ip = socketIP(value);
+    if (!ip) {
       expectString(value,"address");
       expectString(type,"family");
       const family = type.toLowerCase() === "ipv4" ? "ipv4" : "ipv6";

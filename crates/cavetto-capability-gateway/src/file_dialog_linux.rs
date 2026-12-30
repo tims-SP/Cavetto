@@ -1,5 +1,11 @@
 //! Linux desktop adapter. Use a dedicated portal connection so cancellation
 //! cannot affect another application or the renderer's own D-Bus connection.
+//!
+//! Before libwayland consumes WAYLAND_SOCKET, Linux backend initialization
+//! or the first support query records the process's socket-only configuration.
+//! OnceLock shares just that one fact across threads and later app generations.
+//! The window owns the connection. No descriptor or bus address is retained,
+//! so this observation needs no shutdown or permission revocation hook.
 use super::{
     mpsc, oneshot, DialogOwner, FileDialog, FileDialogResult, FileDialogSupport, InstallationFile,
 };
@@ -9,6 +15,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::OnceLock,
     thread,
     time::Duration,
 };
@@ -23,11 +30,37 @@ fn configured(name: &str) -> bool {
     env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
+fn named_display() -> bool {
+    configured("DISPLAY") || configured("WAYLAND_DISPLAY")
+}
+
+fn socket_only(
+    observed: &OnceLock<bool>,
+    named: bool,
+    socket: impl FnOnce() -> Option<String>,
+) -> bool {
+    *observed.get_or_init(|| {
+        !named
+            && socket().is_some_and(|value| {
+                value.bytes().all(|b| b.is_ascii_digit())
+                    && value.parse::<std::os::fd::RawFd>().is_ok()
+            })
+    })
+}
+
+pub(crate) fn preconnected_wayland() -> bool {
+    static INHERITED: OnceLock<bool> = OnceLock::new();
+    socket_only(&INHERITED, named_display(), || {
+        env::var("WAYLAND_SOCKET").ok()
+    })
+}
+
 pub(super) fn support() -> FileDialogSupport {
-    let desktop = configured("DISPLAY") || configured("WAYLAND_DISPLAY");
+    let preconnected = preconnected_wayland();
+    let desktop = named_display();
     let bus = configured("DBUS_SESSION_BUS_ADDRESS");
     FileDialogSupport {
-        select_file: desktop && (bus || Path::new(CHOOSER).is_file()),
+        select_file: (desktop && (bus || Path::new(CHOOSER).is_file())) || (preconnected && bus),
         open_folder: desktop && (bus || Path::new(OPENER).is_file()),
     }
 }
@@ -243,6 +276,10 @@ async fn fallback(
     dir: Option<&Path>,
     (title, accept): (&str, &str),
 ) -> Result<FileDialogResult, String> {
+    // A helper cannot reuse the window's inherited connection.
+    if !named_display() {
+        return Err(NO_PORTAL.into());
+    }
     let mut command = if let Some(dir) = dir {
         let mut cmd = Command::new(OPENER);
         cmd.arg("open").arg(dir).stdout(Stdio::null());
@@ -323,6 +360,17 @@ async fn fallback(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_display_is_observed_before_libwayland_consumes_the_socket() {
+        let inherited = OnceLock::new();
+        assert!(socket_only(&inherited, false, || Some("7".into())));
+        assert!(socket_only(&inherited, false, || None));
+
+        let named = OnceLock::new();
+        assert!(!socket_only(&named, true, || Some("7".into())));
+        assert!(!socket_only(&named, false, || Some("7".into())));
+    }
 
     #[test]
     fn distinguish_gtk_cancel_from_unfinished_or_denied_requests() {

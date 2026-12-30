@@ -293,3 +293,65 @@ class AndroidSessionTests(unittest.TestCase):
             self.assertNotEqual(digest, driver.native_library(other, "x86_64"))
             with self.assertRaises(ValueError):
                 driver.native_library(debug, "arm64-v8a")
+
+
+class AndroidPackageAbiTests(unittest.TestCase):
+    def libraries(self, *abis):
+        return {f"lib/{abi}/{name}": android_library(machine={"x86_64": 62, "arm64-v8a": 183}[abi])
+                for abi in abis for name in ("libcavetto_dev_host_android.so", "libc++_shared.so")}
+
+    def check_apks(self, debug, release=None, *, abi="x86_64", declared=None):
+        driver = harness("run-android-e2e")
+        with tempfile.TemporaryDirectory() as tmp:
+            def apk(name, members):
+                path = Path(tmp, name + ".apk")
+                with zipfile.ZipFile(path, "w") as archive:
+                    for member, data in members.items():
+                        archive.writestr(member, data)
+                return str(path)
+
+            argv = ["run-android-e2e", "--build-only", "--abi", abi, "--apk", apk("debug", debug),
+                    "--out-dir", tmp, "--suite-dir", tmp]
+            if declared is not None:
+                argv.extend(["--package-abis", declared])
+            if release is not None:
+                argv.extend(["--all", "--release-apk", apk("release", release)])
+            with patch.object(sys, "argv", argv), patch("builtins.print"):
+                self.assertEqual(driver.main(), 0)
+
+    def test_single_and_dual_abi_packages(self):
+        for abi in ("arm64-v8a", "x86_64"):
+            single = self.libraries(abi)
+            self.check_apks(single, abi=abi)
+            self.check_apks(single, single, abi=abi, declared=abi)
+        dual = self.libraries("arm64-v8a", "x86_64")
+        self.check_apks(dual, dual, declared="arm64-v8a,x86_64")
+        self.check_apks(dual, dual, abi="arm64-v8a", declared="x86_64, arm64-v8a")
+        self.check_apks(dual, dual)
+
+    def test_missing_declared_or_selected_abi(self):
+        with self.assertRaisesRegex(ValueError, "arm64-v8a"):
+            self.check_apks(self.libraries("x86_64"), declared="arm64-v8a,x86_64")
+        with self.assertRaisesRegex(ValueError, "x86_64"):
+            self.check_apks(self.libraries("arm64-v8a"), declared="arm64-v8a")
+
+    def test_secondary_abi_requires_both_valid_libraries_in_each_variant(self):
+        dual = self.libraries("arm64-v8a", "x86_64")
+        for name in ("libcavetto_dev_host_android.so", "libc++_shared.so"):
+            broken = dual.copy()
+            del broken[f"lib/arm64-v8a/{name}"]
+            for debug, release in ((broken, dual), (dual, broken)):
+                with self.subTest(name=name, variant="debug" if debug is broken else "release"):
+                    with self.assertRaisesRegex(ValueError, "arm64-v8a"):
+                        self.check_apks(debug, release, declared="arm64-v8a,x86_64")
+        broken = dual.copy()
+        broken["lib/arm64-v8a/libc++_shared.so"] = android_library(machine=62)
+        with self.assertRaisesRegex(ValueError, "arm64-v8a"):
+            self.check_apks(dual, broken, declared="arm64-v8a,x86_64")
+
+    def test_secondary_host_must_match_between_variants(self):
+        dual = self.libraries("arm64-v8a", "x86_64")
+        release = dual.copy()
+        release["lib/x86_64/libcavetto_dev_host_android.so"] = android_library(extra=b"changed")
+        with self.assertRaisesRegex(RuntimeError, "x86_64"):
+            self.check_apks(dual, release, abi="arm64-v8a", declared="arm64-v8a,x86_64")

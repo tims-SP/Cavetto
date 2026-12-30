@@ -14,7 +14,7 @@ use rune::{col, Cx, El};
 use rune::{AppHandle, AppSpec};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{mpsc::Sender, Arc};
 use wasm_bindgen::prelude::*;
 
@@ -30,6 +30,15 @@ impl CavettoCaptions {
         cavetto_host_video::TimedCaptions::parse(input)
             .map(CavettoCaptions)
             .map_err(|_| JsValue::from_str("Invalid timed captions"))
+    }
+
+    /// Only the trusted player, when a cue becomes visible, calls this.
+    pub fn prepare_visible_caption(text: &str) -> bool {
+        if !needs_han(text) {
+            return false;
+        }
+        js_request_caption_han(cfg!(feature = "static-web"));
+        true
     }
 
     pub fn text_at(&self, position_us: f64) -> Option<String> {
@@ -50,7 +59,55 @@ extern "C" {
     fn js_on_capture(id: u32, width: u32, height: u32, scale: f32, rgba: &[u8], error: &str);
 }
 
+#[wasm_bindgen(module = "/src/han.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = requestHan)]
+    fn js_request_han(static_web: bool, done: JsValue);
+    #[wasm_bindgen(js_name = requestCaptionHan)]
+    fn js_request_caption_han(static_web: bool);
+}
+
+// Match the bundled Han subset in tools/build_han.py. Punctuation already
+// covered by Inter (in particular · and …) must not fetch a second face.
+fn needs_han(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(|ch| {
+        matches!(ch as u32,
+            0x4E00..=0x9FEF | 0x3000..=0x3003 | 0x3005..=0x3011 |
+            0x3014..=0x301F | 0xFF01..=0xFF60 | 0xFFE0..=0xFFE6 |
+            0x203B | 0x3030 | 0x303B | 0x303D)
+    })
+}
+
+fn request_han(text: &str) -> bool {
+    if !needs_han(text) {
+        return false;
+    }
+    // Fonts belong to the page. A generation change during this request
+    // must neither revive an old Scene nor lose the one-time registration.
+    let done = Closure::once_into_js(|bytes: Vec<u8>| {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Ok(current) = page() {
+            current.app.update_if(move |_, tx| {
+                tx.instant();
+                !tx.add_font(bytes).is_empty()
+            });
+        }
+    });
+    js_request_han(cfg!(feature = "static-web"), done);
+    true
+}
+
 type Shared = Arc<(Mutex<UiHostState>, Condvar)>;
+
+const MAX_GENERATION: u64 = (1 << 53) - 1; // Number.MAX_SAFE_INTEGER
+
+fn next_generation(current: u64) -> Result<u64, JsValue> {
+    (current < MAX_GENERATION)
+        .then(|| current + 1)
+        .ok_or_else(|| JsValue::from_str("Web generation exhausted"))
+}
 
 #[derive(Default)]
 struct Draw {
@@ -65,10 +122,28 @@ pub(super) struct Page {
     surfaces: RefCell<WebSurfaces>,
     app: AppHandle<RuneView>,
     last_draw: Rc<RefCell<Draw>>,
+    // Only resolved LocalInput handles keep this generation alive, up to
+    // their Worker acknowledgements or cancellation. No separate counter.
+    editing: RefCell<Weak<u64>>,
     pub(super) motion: Arc<Mutex<MotionDomain>>,
 }
 
 impl Page {
+    fn current_edit(&self, generation: u64) -> Option<Rc<u64>> {
+        self.editing
+            .borrow()
+            .upgrade()
+            .filter(|active| **active == generation)
+    }
+
+    fn admit_edit(&self, generation: u64) -> Rc<u64> {
+        self.current_edit(generation).unwrap_or_else(|| {
+            let active = Rc::new(generation);
+            self.editing.replace(Rc::downgrade(&active));
+            active
+        })
+    }
+
     pub(super) fn refresh(&self, force: bool) {
         self.app.update_if(move |state, tx| {
             tx.instant();
@@ -99,6 +174,8 @@ pub struct LocalInput {
     generation: u64,
     origin: Scene,
     chain: Vec<HostEvent>,
+    editing: Option<Rc<u64>>,
+    on_stale: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
 
 #[wasm_bindgen]
@@ -106,24 +183,48 @@ impl LocalInput {
     pub fn resolve(&mut self) -> Result<String, JsValue> {
         let runtime = page()?;
         let host = runtime.shared.0.lock();
-        if host.generation != self.generation
-            || !host.scene.accept_local_edit(&self.origin, &mut self.chain)
-        {
+        if host.generation != self.generation {
+            drop(host);
+            self.on_stale = None;
+            return Err(JsValue::from_str("Stale input revision or binding"));
+        }
+        if !host.scene.accept_native_input(&self.origin, &mut self.chain) {
+            let changed = !host.scene.same_snapshot(&self.origin);
+            drop(host);
+            if let Some(on_stale) = self.on_stale.take() {
+                if changed {
+                    on_stale();
+                }
+            }
             return Err(JsValue::from_str("Stale input revision or binding"));
         }
         drop(host);
-        serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))
+        self.on_stale = None;
+        let events =
+            serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        if self.editing.is_none()
+            && self.chain.first().is_some_and(|event| {
+                event.event_type == "input" && event.input_epoch.is_some() && event.text.is_some()
+            })
+        {
+            self.editing = Some(runtime.admit_edit(self.generation));
+        }
+        Ok(events)
     }
 }
 
 struct BrowserInput;
 
-impl UiEventSink for BrowserInput {
-    fn dispatch_native_events(
-        &self,
+impl BrowserInput {
+    fn enqueue(generation: u64, origin: &Scene, chain: Vec<HostEvent>) -> Result<(), String> {
+        Self::enqueue_with_retry(generation, origin, chain, None)
+    }
+
+    fn enqueue_with_retry(
         generation: u64,
         origin: &Scene,
         mut chain: Vec<HostEvent>,
+        on_stale: Option<Box<dyn FnOnce() + Send + Sync>>,
     ) -> Result<(), String> {
         if chain.is_empty() {
             return Ok(());
@@ -143,9 +244,42 @@ impl UiEventSink for BrowserInput {
                 generation,
                 origin: origin.clone(),
                 chain,
+                editing: None,
+                on_stale,
             },
         );
         Ok(())
+    }
+}
+
+impl UiEventSink for BrowserInput {
+    fn dispatch_range_change(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        Self::enqueue(generation, origin, events)
+    }
+
+    fn dispatch_range_change_with_retry(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+        on_stale: Box<dyn FnOnce() + Send + Sync>,
+        _on_capacity: Option<&Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
+        Self::enqueue_with_retry(generation, origin, events, Some(on_stale))
+    }
+
+    fn dispatch_native_events(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        Self::enqueue(generation, origin, events)
     }
 
     fn dispatch_events(
@@ -175,6 +309,59 @@ pub fn parse_local_feed(input: &[u8]) -> Result<String, JsValue> {
         .map_err(|_| JsValue::from_str("Could not prepare reading list"))
 }
 
+/// Project a local EPUB into plain text, with zero-based chapter starts.
+/// The caller must also check the input size before copying it into WASM.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn parse_local_epub(name: &str, input: &[u8]) -> Result<String, JsValue> {
+    use cavetto_host_books::{Book, LIMIT};
+
+    if name.len() > 255
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+        || !name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.trim().is_empty() && ext.eq_ignore_ascii_case("epub")
+        })
+    {
+        return Err(JsValue::from_str("Invalid local EPUB file name"));
+    }
+    if input.len() as u64 > LIMIT {
+        return Err(JsValue::from_str("EPUB exceeds the 32 MiB input limit"));
+    }
+
+    let book = Book::parse(name, input)
+        .map_err(|_| JsValue::from_str("Invalid local EPUB document"))?;
+    serde_json::to_string(&json!({
+        "title": book.title,
+        "author": book.author,
+        "passages": book.passages,
+        "chapters": book.chapters,
+    }))
+    .map_err(|_| JsValue::from_str("Could not prepare EPUB content"))
+}
+
+/// Parse a local OPML proposal without fetching its URLs.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn preview_local_opml(input: &[u8], catalog: &str) -> Result<String, JsValue> {
+    let directory:cavetto_host_feeds::directory::Directory=serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let preview = cavetto_host_feeds::directory::preview_with(input,&directory)
+        .map_err(|_| JsValue::from_str("Invalid local OPML document"))?;
+    serde_json::to_string(&preview).map_err(|_| JsValue::from_str("Could not prepare OPML preview"))
+}
+
+/// Export an application's confirmed directory using the common L2 writer.
+#[cfg(feature = "static-web")]
+#[wasm_bindgen]
+pub fn export_local_opml(catalog: &str, name: &str) -> Result<String, JsValue> {
+    let directory: cavetto_host_feeds::directory::Directory = serde_json::from_str(catalog)
+        .map_err(|_| JsValue::from_str("Invalid subscription directory"))?;
+    let (count,text) = directory.cache().and_then(|cache|cache.export_opml(name))
+        .map_err(|_| JsValue::from_str("Could not export subscriptions"))?;
+    Ok(serde_json::json!({"count":count,"text":text}).to_string())
+}
+
 #[cfg(not(feature = "static-web"))]
 fn preview(state: &RuneView, cx: &mut Cx<RuneView>) -> El {
     // Keep Rune's full-window mode so its CPU renderer remains available.
@@ -194,7 +381,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
         return Err(JsValue::from_str("Expected nonempty viewport dimensions"));
     }
-    if generation == 0 || generation >= 1 << 53 {
+    if generation == 0 || generation > MAX_GENERATION {
         return Err(JsValue::from_str("Invalid initial Web generation"));
     }
     let shared = Arc::new((
@@ -205,6 +392,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
         Condvar::new(),
     ));
     let state = RuneView::new(shared.clone(), Arc::new(BrowserInput));
+    state.watch_text(request_han);
     let motion = state.motion();
     let frames = shared.clone();
     let last_draw = Rc::new(RefCell::new(Draw::default()));
@@ -253,6 +441,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     PAGE.replace(Some(Rc::new(Page {
         app: app.handle(),
         last_draw,
+        editing: RefCell::default(),
         shared,
         motion,
         surfaces: RefCell::default(),
@@ -314,6 +503,12 @@ pub fn cavetto_web_validate_batches(batches_json: &str, reset: bool) -> Result<(
         .map_err(|e| JsValue::from_str(&format!("invalid candidate batches: {e}")))?;
     let runtime = page()?;
     let (mut scene, mut surfaces) = if reset {
+        // Initial load also validates from empty. Only an existing scene
+        // needs a new generation, checked before the old workers retire.
+        let host = runtime.shared.0.lock();
+        if host.scene.root_id().is_some() {
+            next_generation(host.generation)?;
+        }
         (Scene::default(), WebSurfaces::default())
     } else {
         (
@@ -356,13 +551,9 @@ pub fn cavetto_web_commit_batch(batch_json: &str) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn cavetto_web_reset_scene() -> Result<String, JsValue> {
     let runtime = page()?;
-    let generation = runtime
-        .shared
-        .0
-        .lock()
-        .generation
-        .checked_add(1)
-        .ok_or_else(|| JsValue::from_str("Web generation exhausted"))?;
+    let generation = next_generation(runtime.shared.0.lock().generation)?;
+    // Keep lifetime counters but retire all draw state until the new paint.
+    runtime.last_draw.replace(Draw::default());
     runtime.publish(Scene::default(), WebSurfaces::default(), generation);
     Ok(json!({ "ok":true, "sceneRevision":0 }).to_string())
 }
@@ -375,8 +566,7 @@ fn current_draw(host: &UiHostState) -> bool {
             .is_some_and(|paint| paint.same_snapshot(&host.scene))
 }
 
-/// Omit the two application trees for geometry polling and frame telemetry.
-/// Existing no-argument callers continue to receive the full diagnostic view.
+/// Pass false for geometry polling. The default includes both trees.
 #[wasm_bindgen]
 pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValue> {
     let runtime = page()?;
@@ -384,24 +574,35 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
     let host = runtime.shared.0.lock();
     let scene = &host.scene;
     let current = current_draw(&host);
+    // Rune can repaint the edited field on the old revision before the app
+    // answers. Its controls cannot yet supply a fresh hit. Once the app
+    // publishes, current_draw still requires the new revision to be painted.
+    let editing = runtime.current_edit(host.generation).is_some();
+    let actionable = current && !editing;
     let empty = Default::default();
-    let bounds = if current {
+    let bounds = if actionable {
         &host.painted_bounds
     } else {
         &empty
     };
     let focus = host.painted_focused.filter(|_| current);
     let draw = runtime.last_draw.borrow();
-    let viewports = if current {
+    let viewports = if actionable {
         draw.viewports.as_slice()
     } else {
         &[]
+    };
+    let collapsed = if actionable {
+        host.collapsed_layout()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    } else {
+        Default::default()
     };
     let mut report = json!({
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
         "generation":host.generation, "boundsByNode":bounds, "motion":motion,
-        "collapsedBounds":host.collapsed_layout().collect::<std::collections::BTreeMap<_, _>>(),
+        "collapsedBounds":collapsed, "editPending":editing,
         "scrollViewports":viewports, "mediaSlots":crate::media_slots(&host),
     });
     if include_tree.unwrap_or(true) {
@@ -423,6 +624,14 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
             )
             .unwrap_or(Value::Null);
         report["sceneSnapshot"] = scene.snapshot().unwrap_or(Value::Null);
+        #[cfg(feature = "static-web")]
+        {
+            let runs = bounds.keys().filter_map(|&id| {
+                let text = scene.plain_text_children(id)?;
+                (!text.trim().is_empty()).then(|| format!("scene:{id}:rev:{}", scene.revision()))
+            });
+            report["plainTextRuns"] = json!(runs.collect::<Vec<_>>());
+        }
     }
     Ok(report.to_string())
 }
@@ -440,8 +649,7 @@ pub fn cavetto_web_render_stats() -> Result<String, JsValue> {
     let host = runtime.shared.0.lock();
     let frame = host.frame_seq;
     let draw = runtime.last_draw.borrow();
-    // Only a completed layout measures list ranges. A pending publication
-    // must not borrow the previous app's offsets, even for equal node IDs.
+    // Only this publication's layout can supply list offsets.
     let virtual_lists = if current_draw(&host) {
         draw.virtual_lists.as_slice()
     } else {

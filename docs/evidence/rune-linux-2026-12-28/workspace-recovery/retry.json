@@ -1,0 +1,765 @@
+{
+  "first": [
+    {
+      "cell": "O1",
+      "failure": "AssertionError: Expected visible 'workspace-settings' containing ''"
+    },
+    {
+      "cell": "O2",
+      "failure": "TimeoutError: Timed out waiting for Escape dismisses search"
+    },
+    {
+      "cell": "I1",
+      "failure": null
+    },
+    {
+      "cell": "I2",
+      "failure": null
+    }
+  ],
+  "previewInputs": "32b82cad1539514c18efe530b899ae9e4cc1a8d3e32d15f2acfe25c8c334c1ac",
+  "preview": [
+    {
+      "group": "new",
+      "cell": "O1",
+      "start": "2026-12-28T13:30:54+00:00",
+      "end": "2026-12-28T13:32:58+00:00",
+      "storage": "OPFS",
+      "boots": 3,
+      "clicks": 77,
+      "captures": 26,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "b56dd7b5d3c3667bad545f1e7c35e761c8825c4800e0a148d629f5028503ea05"
+    },
+    {
+      "group": "new",
+      "cell": "O2",
+      "start": "2026-12-28T13:30:55+00:00",
+      "end": "2026-12-28T13:32:58+00:00",
+      "storage": "OPFS",
+      "boots": 3,
+      "clicks": 77,
+      "captures": 26,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "893668c0b38ea5393575aaf84ff31d4653d7f91c720c30b5af3a656ddeb34818"
+    },
+    {
+      "group": "new",
+      "cell": "I1",
+      "start": "2026-12-28T13:30:54+00:00",
+      "end": "2026-12-28T13:32:58+00:00",
+      "storage": "IndexedDB",
+      "boots": 3,
+      "clicks": 80,
+      "captures": 27,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "1c7d70b1213200fb539c568097390285ed09f4e134317a88a7a4ea052fd9074a"
+    },
+    {
+      "group": "new",
+      "cell": "I2",
+      "start": "2026-12-28T13:30:56+00:00",
+      "end": "2026-12-28T13:32:58+00:00",
+      "storage": "IndexedDB",
+      "boots": 3,
+      "clicks": 80,
+      "captures": 27,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "3243f4599cbf573aa3f0906f690611daff18ff1a2ac6b22b8d3f2a60bc577f50"
+    },
+    {
+      "group": "confirm",
+      "cell": "O1",
+      "start": "2026-12-28T13:38:29+00:00",
+      "end": "2026-12-28T13:40:52+00:00",
+      "storage": "OPFS",
+      "boots": 3,
+      "clicks": 77,
+      "captures": 26,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "890b5368b7cd15454118a2e9190cc40b259c3f7adfecae4b953cf0afd187c6dc"
+    },
+    {
+      "group": "confirm",
+      "cell": "O2",
+      "start": "2026-12-28T13:38:29+00:00",
+      "end": "2026-12-28T13:40:52+00:00",
+      "storage": "OPFS",
+      "boots": 3,
+      "clicks": 77,
+      "captures": 26,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "f538113686758dc31224e93bca5d84478a0d4c3003d0e20b1fe04e7b4021e47f"
+    },
+    {
+      "group": "confirm",
+      "cell": "I1",
+      "start": "2026-12-28T13:38:29+00:00",
+      "end": "2026-12-28T13:40:55+00:00",
+      "storage": "IndexedDB",
+      "boots": 3,
+      "clicks": 80,
+      "captures": 27,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "d90e1da6e75adfea442e67149e6371c084b0231cbb3df852b2a896038b5ad012"
+    },
+    {
+      "group": "confirm",
+      "cell": "I2",
+      "start": "2026-12-28T13:38:29+00:00",
+      "end": "2026-12-28T13:40:52+00:00",
+      "storage": "IndexedDB",
+      "boots": 3,
+      "clicks": 80,
+      "captures": 27,
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings",
+        "revisions": {
+          "empty": 5,
+          "dismissed": 6,
+          "filtered": 13,
+          "focused": 13,
+          "opened": 14
+        }
+      },
+      "sha256": "4c1ac5ee2215f1d8474c13f84c03b7ca67e51009d484d17c197a702b668b21d6"
+    }
+  ],
+  "host": "32437a20a20ba973bc8342f3a1957f93a79a2a079800d705b096f4bd04f69ab5",
+  "recovery": [
+    {
+      "storage": "OPFS",
+      "kind": "article",
+      "clicks": 20,
+      "states": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reopened": {
+        "status": "recovered",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "sha256": "5ad0b3912f746c353553bc2f4b31d6457763a4d96bf077ea42d9e1166de84a7e"
+    },
+    {
+      "storage": "OPFS",
+      "kind": "excerpt",
+      "clicks": 29,
+      "states": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "legacy-excerpt": "saved",
+        "same-bytes": "recovered",
+        "bad-kind": "unknown",
+        "wrong-target": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reopened": {
+        "status": "recovered",
+        "file": "Archive/excerpt-ed2360c4e66291dc.txt",
+        "bytes": 163,
+        "sha256": "ed2360c4e66291dc4407a7a3724e36d35d9a9b12317d6e94751ce9de4d9341de"
+      },
+      "sha256": "26bded58844ed62ea390cbe1a196e9482c78bdb08898b744f8d7028007938d44"
+    },
+    {
+      "storage": "IndexedDB",
+      "kind": "article",
+      "clicks": 20,
+      "states": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reopened": {
+        "status": "recovered",
+        "file": "Documents/article-fa8671d572d8eaa3.txt",
+        "bytes": 29,
+        "sha256": "fa8671d572d8eaa3a7b6b8e2b3c91ade94b2bb79fb22cc71850724aea1419023"
+      },
+      "sha256": "c97749a3ec0d7d160332f61b360929a609842f9fd2ae463926fb61233f8cc7e9"
+    },
+    {
+      "storage": "IndexedDB",
+      "kind": "excerpt",
+      "clicks": 29,
+      "states": {
+        "fault": "unknown",
+        "reopened": "recovered",
+        "conflict": "conflict",
+        "interrupted": "recovered",
+        "cancelled": "cancelled",
+        "failed": "failed",
+        "malformed": "unknown",
+        "wrong-size": "unknown",
+        "legacy-excerpt": "saved",
+        "same-bytes": "recovered",
+        "bad-kind": "unknown",
+        "wrong-target": "unknown",
+        "edited": "unknown",
+        "deleted": "unknown"
+      },
+      "reopened": {
+        "status": "recovered",
+        "file": "Archive/excerpt-ed2360c4e66291dc.txt",
+        "bytes": 163,
+        "sha256": "ed2360c4e66291dc4407a7a3724e36d35d9a9b12317d6e94751ce9de4d9341de"
+      },
+      "sha256": "56b4297d6442e32247b442d8d6e8be9814b925f4827ae6d39e617d5052d06aeb"
+    }
+  ],
+  "books": [
+    {
+      "storage": "OPFS",
+      "steps": 34,
+      "locate": [
+        {
+          "action": "file-receipt-toggle",
+          "result": "file-receipt-path",
+          "name": "Documents/excerpt-8807012dcbedddba.txt",
+          "frame": 67
+        },
+        {
+          "action": "file-receipt-locate",
+          "result": "file-list",
+          "name": "Documents/excerpt-8807012dcbedddba.txt",
+          "frame": 69
+        }
+      ],
+      "sha256": "b0074b8f829ec3738f4d411a50fd9787710189c14b3af48ed7e63a076a43e62a"
+    },
+    {
+      "storage": "IndexedDB",
+      "steps": 41,
+      "locate": [
+        {
+          "action": "file-receipt-toggle",
+          "result": "file-receipt-path",
+          "name": "Documents/excerpt-8807012dcbedddba.txt",
+          "frame": 88
+        },
+        {
+          "action": "file-receipt-locate",
+          "result": "file-list",
+          "name": "Documents/excerpt-8807012dcbedddba.txt",
+          "frame": 90
+        }
+      ],
+      "sha256": "653a6442b73fc437357097532fab9322deaba7fe06e4c159554fc27445308453"
+    }
+  ],
+  "linux": {
+    "receipts": {
+      "destination": {
+        "status": "failed",
+        "reason": "Destination unavailable"
+      },
+      "writer": {
+        "status": "failed",
+        "reason": "I/O failure"
+      },
+      "cancelled": {
+        "status": "cancelled"
+      },
+      "retry": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "reopened": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    },
+    "clicks": [
+      {
+        "id": "nav-reader",
+        "point": [
+          118,
+          160
+        ],
+        "before": 3,
+        "committed": 4,
+        "observed": "article-title"
+      },
+      {
+        "id": "collect",
+        "point": [
+          892,
+          266
+        ],
+        "before": 4,
+        "committed": 5,
+        "observed": "board-title"
+      },
+      {
+        "id": "save-as",
+        "point": [
+          466,
+          224
+        ],
+        "before": 5,
+        "committed": 6,
+        "observed": "picker-title"
+      },
+      {
+        "id": "save-archive",
+        "point": [
+          167,
+          249
+        ],
+        "before": 6,
+        "committed": 7,
+        "observed": "file-recovery"
+      },
+      {
+        "id": "nav-reader",
+        "point": [
+          40,
+          76
+        ],
+        "before": 7,
+        "committed": 8,
+        "observed": "article-title"
+      },
+      {
+        "id": "article-next",
+        "point": [
+          172,
+          184
+        ],
+        "before": 8,
+        "committed": 9,
+        "observed": "article-title"
+      },
+      {
+        "id": "collect",
+        "point": [
+          892,
+          266
+        ],
+        "before": 9,
+        "committed": 10,
+        "observed": "board-title"
+      },
+      {
+        "id": "board-last-request",
+        "point": [
+          361,
+          281
+        ],
+        "before": 10,
+        "committed": 11,
+        "observed": "board-title"
+      },
+      {
+        "id": "save-as",
+        "point": [
+          591,
+          224
+        ],
+        "before": 11,
+        "committed": 12,
+        "observed": "picker-title"
+      },
+      {
+        "id": "save-documents",
+        "point": [
+          80,
+          249
+        ],
+        "before": 12,
+        "committed": 14,
+        "observed": "file-recovery"
+      },
+      {
+        "id": "nav-board",
+        "point": [
+          106,
+          76
+        ],
+        "before": 14,
+        "committed": 15,
+        "observed": "board-title"
+      },
+      {
+        "id": "save-as",
+        "point": [
+          591,
+          224
+        ],
+        "before": 15,
+        "committed": 16,
+        "observed": "picker-title"
+      },
+      {
+        "id": "save-documents",
+        "point": [
+          80,
+          249
+        ],
+        "before": 16,
+        "committed": 17,
+        "observed": "save-stop"
+      },
+      {
+        "id": "save-stop",
+        "point": [
+          392,
+          182
+        ],
+        "before": 17,
+        "committed": 19,
+        "observed": "file-recovery"
+      },
+      {
+        "id": "nav-board",
+        "point": [
+          106,
+          76
+        ],
+        "before": 19,
+        "committed": 20,
+        "observed": "board-title"
+      },
+      {
+        "id": "save-as",
+        "point": [
+          591,
+          224
+        ],
+        "before": 20,
+        "committed": 21,
+        "observed": "picker-title"
+      },
+      {
+        "id": "save-documents",
+        "point": [
+          80,
+          249
+        ],
+        "before": 21,
+        "committed": 23,
+        "observed": "file-receipt"
+      },
+      {
+        "id": "file-receipt-toggle",
+        "point": [
+          204,
+          210
+        ],
+        "before": 23,
+        "committed": 24,
+        "observed": "file-receipt-locate"
+      },
+      {
+        "id": "file-receipt-locate",
+        "point": [
+          78,
+          428
+        ],
+        "before": 24,
+        "committed": 25,
+        "observed": "file-matches"
+      },
+      {
+        "id": "nav-board",
+        "point": [
+          106,
+          76
+        ],
+        "before": 25,
+        "committed": 26,
+        "observed": "board-title"
+      },
+      {
+        "id": "board-titles",
+        "point": [
+          228,
+          184
+        ],
+        "before": 26,
+        "committed": 27,
+        "observed": "board-search"
+      },
+      {
+        "id": "board-read",
+        "point": [
+          333,
+          224
+        ],
+        "before": 32,
+        "committed": 33,
+        "observed": "article-body"
+      },
+      {
+        "id": "nav-books",
+        "point": [
+          294,
+          76
+        ],
+        "before": 33,
+        "committed": 34,
+        "observed": "book-exports"
+      },
+      {
+        "id": "book-exports",
+        "point": [
+          748,
+          215
+        ],
+        "before": 34,
+        "committed": 35,
+        "observed": "book-source-pick-0"
+      },
+      {
+        "id": "book-source-pick-0",
+        "point": [
+          480,
+          326
+        ],
+        "before": 35,
+        "committed": 36,
+        "observed": "book-import"
+      },
+      {
+        "id": "book-import",
+        "point": [
+          889,
+          216
+        ],
+        "before": 36,
+        "committed": 37,
+        "observed": "book-passage"
+      },
+      {
+        "id": "book-page-next",
+        "point": [
+          303,
+          621
+        ],
+        "before": 37,
+        "committed": 38,
+        "observed": "book-passage"
+      },
+      {
+        "id": "book-bookmark",
+        "point": [
+          889,
+          270
+        ],
+        "before": 38,
+        "committed": 39,
+        "observed": "book-bookmark"
+      },
+      {
+        "id": "nav-books",
+        "point": [
+          318,
+          254
+        ],
+        "before": 3,
+        "committed": 4,
+        "observed": "book-passage"
+      },
+      {
+        "id": "nav-files",
+        "point": [
+          164,
+          76
+        ],
+        "before": 4,
+        "committed": 5,
+        "observed": "file-list"
+      }
+    ],
+    "exits": [
+      0,
+      0
+    ],
+    "captures": 10,
+    "sha256": "afaea854c6e4229a88ebbcd0069dd46ed5f1a5899657bd333746b40ff361e787"
+  },
+  "screens": {
+    "located.png": "c4f4cb6d5c86145e6855306362f5c12ae7ca9f07123e3e797ddac5734d7882d7",
+    "saved.png": "6348c87a33237f6d6887703503165b179df2aad2cb9fd3c82eb070607acfd84d"
+  }
+}

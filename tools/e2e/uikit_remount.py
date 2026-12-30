@@ -12,9 +12,11 @@ from PIL import Image, ImageChops
 
 if __package__:
     from .uikit_anchors import click_at, press_point
+    from .uikit_remount_trace import MotionArchive
     from .uikit_viewport import uikit_frame
 else:
     from uikit_anchors import click_at, press_point
+    from uikit_remount_trace import MotionArchive
     from uikit_viewport import uikit_frame
 
 
@@ -22,6 +24,7 @@ BOX = "showcase-animated-box"
 GROUP = "showcase-motion-group"
 ENDPOINTS = ("hero-thumb", "hero-detail")
 DIALOG = "showcase-dialog"
+SHOWCASE_SOURCE = "apps/uikit-showcase/App.tsx"
 
 
 def require(ok, message):
@@ -29,11 +32,22 @@ def require(ok, message):
         raise AssertionError(message)
 
 
+def controller_args(cycles):
+    """Keep one controller epoch from the first action through the final reload."""
+    args = ("acquire", "--role", "controller")
+    # A slow host can take tens of seconds per cycle. Leave time for setup
+    # and reload, keep short tests on the default, and respect the CLI cap.
+    budget = min(3600, 120 + 30 * (cycles or 0))
+    return args + ("--ttl-secs", str(budget)) if budget > 600 else args
+
+
 def check_missing(name, completed):
     """Require an explicit missing target, never an unrelated CLI failure."""
     try:
         reply = json.loads(completed.stdout)
         error = reply["error"]
+        if (error["code"] == "PERMISSION_DENIED" and error.get("message") == "controller lease expired"):
+            raise AssertionError(f"Cannot check detached target {name}: controller lease expired")
         require(completed.returncode == 2 and reply["ok"] is False
                 and error["code"] == "HOST_ACTION_FAILED"
                 and error["message"] == f"NODE_NOT_FOUND: id='{name}'",
@@ -64,11 +78,16 @@ def check_graph(graph, mounted):
     return {"groups": groups, "identities": identities, "tracks": [t["track_id"] for t in tracks]}
 
 
-def check_transition(frame, endpoints, active):
+def check_transition(frame, endpoints, active, *, archive=None, stage=None):
     view = frame["snapshot"]
     proxies = frame["presentation"]["proxies"]
-    require(view["clock_mode"] == "deterministic_test" and view["trace_dropped_events"] == 0
-            and len(view["sessions"]) == 1, "Missing or duplicated controlled transition")
+    require(view["clock_mode"] == "deterministic_test" and len(view["sessions"]) == 1,
+            "Missing or duplicated controlled transition")
+    if archive is None:
+        require(type(view["trace_dropped_events"]) is int and view["trace_dropped_events"] == 0,
+                "Motion trace overwritten in a v1 remount")
+    else:
+        archive.record(stage, view, endpoints)
     session = view["sessions"][0]
     require(session["shared_id"] == "showcase-hero"
             and session["session_id"] == "showcase-hero-transition"
@@ -118,6 +137,35 @@ def check_proxy_pixels(active, picture):
     require(matches >= .85 * area, f"Missing proxy pixels at {box}: {matches}/{area}")
 
 
+def check_sources(info, rows, digest):
+    """Reconcile opt-in CLI receipts with the five painted stages in each cycle."""
+    require(isinstance(info, dict) and info.get("file") == SHOWCASE_SOURCE and info.get("bundle_sha256") == digest
+            and all(isinstance(info.get(k), str) and re.fullmatch("[0-9a-f]{64}", info[k])
+                    for k in ("app_sha256", "map_sha256"))
+            and isinstance(info.get("revision"), str) and info["revision"], "Missing or mismatched source build")
+    lines = info.get("lines", {})
+    require(isinstance(lines, dict) and set(lines) == {BOX, DIALOG} and lines[BOX] != lines[DIALOG]
+            and all(type(line) is int and line > 0 for line in lines.values()), "Invalid source declarations")
+    for row in rows:
+        lookups = row.get("source_lookups", [])
+        require(isinstance(lookups, list) and len(lookups) == 5 and all(isinstance(item, dict) for item in lookups),
+                "Incomplete remount source observations")
+        for lookup, index in zip(lookups, (0, 1, 3, 4, 5)):
+            name, owner = (BOX, row["owner"]) if index < 4 else (DIALOG, row["dialog_owner"])
+            mounted = index in (0, 1, 4)
+            ids = lookup.get("reverse_ids")
+            require(owner["source"] == "resolved" and owner["reason"] is None and lookup.get("id") == name
+                    and lookup.get("revision") == info["revision"]
+                    and all(type(lookup.get(k)) is int for k in ("node", "line", "scene", "instances", "nodes"))
+                    and (lookup["node"], lookup["line"], lookup["scene"]) ==
+                    (owner["node"], lines[name], row["revisions"][index])
+                    and isinstance(ids, list) and all(type(n) is int for n in ids)
+                    and ids == ([owner["node"]] if mounted else [])
+                    and ((mounted or name == DIALOG) and lookup["instances"] == 1 and lookup["nodes"] > 0 or
+                         not mounted and lookup["instances"] == lookup["nodes"] == 0),
+                    f"Wrong remount source receipt for {name}")
+
+
 def check_cycles(rows):
     previous = last_frame = 0
     owners = set()
@@ -160,7 +208,16 @@ def check_action_frames(rows, actions, target):
         previous = retired
 
 
-def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib):
+def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, capture, directory, rss_kib,
+                *, archive_motion_trace=False, sources=None, offset_body=None, scroll_during_transition=False):
+    require(not scroll_during_transition or offset_body is not None, "Live scroll requires a shifted parent")
+    require(offset_body is None or sources is not None, "A scrolled remount needs source lookups")
+    if scroll_during_transition:
+        if __package__:
+            from .uikit_remount_scroll import scroll_active
+        else:
+            from uikit_remount_scroll import scroll_active
+
     def observe(name, *, after=0, width=None, present=True):
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
@@ -177,11 +234,13 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
             time.sleep(.08)
         raise AssertionError(f"No coherent painted {name}, present={present}, width={width}")
 
-    def source(name, item):
+    def source(name, item, revision, retired=None):
         result = rpc("source", "--id", name)
         if not item:
             require(result["status"] == "unavailable" and result["reason"] == "NODE_NOT_FOUND"
                     and not result["matches"], f"Stale lookup for {name}")
+            if sources:
+                row["source_lookups"].append(sources.check(name, result, retired, revision, item))
             return result["reason"]
         match = re.fullmatch(r"scene:(\d+):rev:\d+", item["instanceId"])
         require(match and item["id"] == name, "Missing Scene identity")
@@ -194,6 +253,8 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
             require(result["status"] == "unavailable"
                     and result["reason"] == "NO_SOURCEMAP_OR_COMPONENT_OWNERSHIP"
                     and result["nodeIds"] == [owner], "Unknown scene ownership")
+        if sources:
+            row.setdefault("source_lookups", []).append(sources.check(name, result, owner, revision, item))
         return {"node": owner, "source": result["status"], "reason": result.get("reason")}
 
     def grants():
@@ -202,8 +263,9 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         require(len(states) == len(records) and "os.health" in states, "Incomplete permission snapshot")
         return states
 
-    def press(name):
+    def press(name, expected=None):
         _, node = observe(name)
+        require(expected is None or node["bounds"] == expected, "Trigger moved before the press")
         point = press_point(node["bounds"], "trigger")
         click_at(window, point, browser)
         return point
@@ -214,6 +276,7 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         row["captures"][stage] = {"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
         return path
 
+    archive = MotionArchive(rpc) if archive_motion_trace else None
     permissions = grants()
     rows = []
     rpc("clock", "mode", "deterministic_test")
@@ -227,35 +290,49 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         switch("tab-motion-btn", "showcase-motion-panel")
         rpc("clock", "advance", "1500")
         before, box = observe(BOX, width=start)
-        row["owner"] = source(BOX, box)
+        row["owner"] = source(BOX, box, before)
         row["mounted"] = check_graph(rpc("motion", "graph")["graph"], True)
         act("showcase-animated-toggle-btn")
         rpc("clock", "advance", "1500")
         toggled, wide = observe(BOX, after=before, width=end)
-        require(source(BOX, wide) == row["owner"], "Animating replaced its owner")
+        require(source(BOX, wide, toggled) == row["owner"], "Animating replaced its owner")
         row["widths"] = [item["bounds"]["width"] for item in (box, wide)]
+        if offset_body is not None:
+            row["offset"] = sources.offset(offset_body)
         prior = rpc("render", "stats")
         require(prior["render_path"]["drawn_live_proxies"] == 0, "Unexpected prior proxy")
-        row["hero_click"] = press("showcase-shared-toggle-btn")
+        row["hero_click"] = press("showcase-shared-toggle-btn", row.get("offset", {}).get("visible"))
         live, _ = observe("showcase-shared-toggle-btn", after=toggled)
-        row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True)
+        row["active"] = check_transition(rpc("clock", "advance", "60"), endpoints, True,
+                                         archive=archive, stage="active")
         painted = live_draw(prior)
         require(painted["revision"] >= live, "A different revision painted the proxy")
         check_proxy_pixels(row["active"], image("hero"))
+        if sources:
+            sampled, live_box = observe(BOX)
+            require(sampled == live == painted["revision"], "Source and proxy refer to different Scenes")
+            row["live_source"] = sources.live(row["source_lookups"][-1], live_box, live, row["active"])
+            if offset_body is not None:
+                sources.check_offset(row["offset"], row["live_source"]["members"], row["hero_click"])
+        if scroll_during_transition:
+            row["live_scroll"] = scroll_active(rpc, sources, offset_body, row["live_source"], row["active"],
+                                                live_draw, capture, directory, i + 1, browser is not None)
         switch("tab-overlays-btn", "showcase-overlays-panel")
         gone, _ = observe(BOX, after=live, present=False)
         row["unmounted"] = check_graph(rpc("motion", "graph")["graph"], False)
-        row["evicted"] = check_transition(rpc("motion", "snapshot"), endpoints, False)
-        row["box_removed"] = source(BOX, None)
+        row["evicted"] = check_transition(rpc("motion", "snapshot"), endpoints, False,
+                                         archive=archive, stage="evicted")
+        row["box_removed"] = source(BOX, None, gone, row["owner"]["node"])
         row["rejected"] = [reject("showcase-animated-toggle-btn")]
-        check_transition(rpc("clock", "advance", "1500"), endpoints, False)
+        check_transition(rpc("clock", "advance", "1500"), endpoints, False,
+                         archive=archive, stage="settled")
         retired = rpc("render", "stats")
         require(retired["render_path"]["drawn_live_proxies"] == 0 and retired["revision"] == gone
                 and retired["drawn_frames"] > painted["drawn_frames"], "Detached proxy remained visible")
         row["frames"] = [v["drawn_frames"] for v in (prior, painted, retired)]
         row["open_click"] = press("showcase-open-dialog-btn")
         opened, dialog = observe(DIALOG, after=gone)
-        row["dialog_owner"] = source(DIALOG, dialog)
+        row["dialog_owner"] = source(DIALOG, dialog, opened)
         open_path = image("dialog")
         if i % 2:
             row["dismiss"] = "Escape"
@@ -263,7 +340,7 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         else:
             row["dismiss"] = press("showcase-close-dialog-btn")
         closed, _ = observe(DIALOG, after=opened, present=False)
-        row["dialog_removed"] = source(DIALOG, None)
+        row["dialog_removed"] = source(DIALOG, None, closed, row["dialog_owner"]["node"])
         row["rejected"].append(reject("showcase-close-dialog-btn"))
         receipt, label = observe("showcase-overlay-result")
         row["label"] = label["name"]
@@ -273,6 +350,9 @@ def run_remount(cycles, window, browser, rpc, reject, switch, act, live_draw, ca
         row["dialog_delta_pixels"] = dialog_contrast(dialog["bounds"], open_path, image("closed"))
         row["revisions"] = [before, toggled, live, gone, opened, closed]
         require(grants() == permissions, "Unexpected permission change during remount")
+        if archive is not None:
+            check_transition(rpc("motion", "snapshot"), endpoints, False, archive=archive, stage="closed")
+            row["trace"] = archive.save(directory, i + 1)
         row["client_tree_rss_kib"] = rss_kib()
         require(row["client_tree_rss_kib"], "Client disappeared while sampling resident memory")
         rows.append(row)

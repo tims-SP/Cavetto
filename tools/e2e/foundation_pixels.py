@@ -66,9 +66,10 @@ def reader_pixels(path, bounds, *, check_cjk=False):
         x, y = rect["x"] * scale + offset_x, rect["y"] * scale + offset_y
         area = (round(x), round(y), round(x + rect["width"] * scale),
                 round(y + rect["height"] * scale))
+        # PIL pads out-of-bounds crops with black, which can invert the inferred theme.
+        if not (0 <= area[0] < area[2] <= image.width and 0 <= area[1] < area[3] <= image.height):
+            raise ValueError(f"{key} lacks visible text in {path.name}, area={area}, image={image.size}")
         patch = image.crop(area)
-        if patch.width < 1 or patch.height < 1:
-            raise ValueError(f"{key} lacks visible text in {path.name}")
         dark_surface = ImageStat.Stat(patch.convert("L")).median[0] < 128
         if key == "article-body" and check_cjk:
             check_article_suffix(ImageChops.invert(patch) if dark_surface else patch, scale)

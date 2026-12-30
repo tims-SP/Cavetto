@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { buildApplication } from '../app-build.mjs';
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'cavetto-table-test-'));
+try {
+ const file=path.join(dir,'table.js');
+ await buildApplication({entry:'tests/fixtures/uik/data-table.tsx',output:file,artifactId:'uik-table:test',framework:'solid',profile:'debug'});
+ const warnings=[];
+ const ctx={console:{...console,warn:(...v)=>warnings.push(v.join(' '))},setTimeout,clearTimeout,queueMicrotask,cavettoEmit:()=>{}};
+ vm.runInNewContext(await fs.readFile(file,'utf8'),ctx,{filename:file});
+ const nodes=()=>{const out=[];const scan=n=>{out.push(n);for(const c of n.children??[])scan(c)};scan(JSON.parse(ctx.__uikScene()));return out;};
+ const get=id=>nodes().find(n=>n.attrs?.id===id);
+ const click=id=>{assert.ok(get(id),'missing '+id);assert.equal(ctx.__cavettoDispatchEvent({publicId:id,eventType:'click'}),true);ctx.__cavettoTick();return JSON.parse(ctx.__cavettoReceive({type:'drain'}));};
+ assert.ok(get('records-row-0'),'numeric row ID 0 must be preserved');
+ assert.equal(get('records-row-0').name,'button','selectable rows use native keyboard-activatable controls');
+ assert.equal(get('records-row-0').attrs.selected,true);
+ assert.deepEqual(click('records-row-next'),{action:'select',id:'next'});
+ assert.equal(get('records-row-0').attrs.selected,true,'selection remains application controlled');
+ ctx.__cavettoReceive({type:'state',value:{rows:[{id:'next',name:'Changed'},{id:0,name:'Zero'}],selected:'next'}});ctx.__cavettoTick();
+ assert.deepEqual(nodes().filter(n=>String(n.attrs?.id??'').startsWith('records-row-')).map(n=>n.attrs.id),['records-row-next','records-row-0']);
+ assert.equal(get('records-row-next').attrs.selected,true);
+ assert.deepEqual(click('records-sort-name'),{action:'sort',key:'name'});
+ ctx.__cavettoReceive({type:'state',value:{rows:[{id:0,name:'Zero'}],selected:0}});ctx.__cavettoTick();
+ assert.equal(get('records-row-next'),undefined,'removed row controls retire');
+ assert.equal(ctx.__cavettoDispatchEvent({publicId:'records-row-next',eventType:'click'}),false);
+ assert.deepEqual(warnings,[]);
+ console.log('PASS compiled DataTable row 0, controlled selection, reorder, sorting and retired controls');
+} finally {await fs.rm(dir,{recursive:true,force:true});}

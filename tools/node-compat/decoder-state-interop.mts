@@ -195,6 +195,18 @@ const script = String.raw`{
 
     const inputs = {};
     {
+      const calls = [];
+      class Decorated extends StringDecoder {
+        write(input) {
+          calls.push([typeof input, this.lastNeed]);
+          return "<" + super.write(input) + ">";
+        }
+      }
+      const custom = new Decorated("utf8");
+      inputs.overrides = [
+        custom.end(bytes([0xE2])), custom.end(), custom.write(bytes([0xE2])),
+        custom.text(bytes([0x31,0x32]), 1), custom.text("ab", 1), calls,
+      ];
       const strings = new StringDecoder("utf8");
       inputs.strings = [strings.write("a\u00E9\u20AC"),describe(strings),strings.write(""),strings.end("b\uD83D"),describe(strings)];
       const stringEnd = new StringDecoder("utf8");

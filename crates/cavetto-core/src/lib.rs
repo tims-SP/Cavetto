@@ -51,6 +51,14 @@ use crate::{
 };
 
 #[cfg(not(target_os = "wasi"))]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+struct SignedReleaseIdentity {
+    publisher: String,
+    digest: String,
+    version: u64,
+}
+
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug)]
 pub struct Subject {
     app: String,
@@ -59,6 +67,8 @@ pub struct Subject {
     generation: String,
     version: u64,
     live: Weak<()>,
+    signed_release: Option<SignedReleaseIdentity>,
+    signed_launch_lease: Option<Weak<install::AppLease>>,
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -77,6 +87,8 @@ impl Subject {
             generation: fresh_id(),
             version,
             live: Arc::downgrade(&lifetime),
+            signed_release: None,
+            signed_launch_lease: None,
         };
         (subject, lifetime)
     }
@@ -96,8 +108,27 @@ impl Subject {
     pub fn version(&self) -> u64 {
         self.version
     }
+
+    /// Compare a manager's release receipt with this live signed generation.
+    /// This checks identity only. A task still needs its own current approval.
+    #[must_use]
+    pub fn matches_signed_release(&self, publisher: &str, digest: &str) -> bool {
+        self.is_live()
+            && self.signed_release.as_ref().is_some_and(|release| {
+                release.publisher == publisher
+                    && release.digest == digest
+                    && release.version == self.version
+            })
+    }
+
+    /// Installed generations also expire when their host releases the launch
+    /// lease, even if the VM has not finished shutting down.
     pub fn is_live(&self) -> bool {
         self.live.strong_count() != 0
+            && self
+                .signed_launch_lease
+                .as_ref()
+                .is_none_or(|lease| lease.strong_count() != 0)
     }
 
     #[cfg(test)]
@@ -110,6 +141,8 @@ impl Subject {
             generation: fresh_id(),
             version: 1,
             live: Arc::downgrade(&LIVE),
+            signed_release: None,
+            signed_launch_lease: None,
         }
     }
 }
@@ -146,10 +179,16 @@ impl Hash for Subject {
 #[cfg(not(target_os = "wasi"))]
 struct Running {
     subject: Subject,
-    lifetime: Arc<()>,
+    origin: RunningOrigin,
     gateway: Arc<AppGateway>,
     manifest: Option<Manifest>,
     owner: execution::Owner,
+}
+
+#[cfg(not(target_os = "wasi"))]
+enum RunningOrigin {
+    Core(Arc<()>),
+    Runtime(Arc<app::InstalledApp>),
 }
 
 /// Host control plane. This slice runs one live instance per installation.
@@ -276,7 +315,7 @@ impl Core {
         app: &str,
         bind: impl FnOnce(&install::Release) -> Result<(), String>,
     ) -> Result<Subject, String> {
-        if self.running.contains_key(app) {
+        if self.running.contains_key(app) || self.store.has_live_launch(app) {
             return Err("app is already active".into());
         }
         let trial = self.store.begin_activation(app)?;
@@ -322,6 +361,9 @@ impl Core {
         bind: impl FnOnce(&install::Release) -> Result<(), String>,
     ) -> Result<Subject, String> {
         self.gateway(who)?;
+        if matches!(self.running[who.app()].origin, RunningOrigin::Runtime(_)) {
+            return Err("registered runtime must reload through its host".into());
+        }
         let (release, manifest) = self.prepare(who.app(), bind)?;
         self.close(who.app());
         self.launch(release, manifest, who.instance.clone())
@@ -344,6 +386,16 @@ impl Core {
                 .map(|m| m.capabilities.as_slice())
                 .unwrap_or_default(),
         )?);
+        self.register_running(subject, gateway, manifest, RunningOrigin::Core(lifetime))
+    }
+
+    fn register_running(
+        &mut self,
+        subject: Subject,
+        gateway: Arc<AppGateway>,
+        manifest: Option<Manifest>,
+        origin: RunningOrigin,
+    ) -> Result<Subject, String> {
         let owner = execution::Owner::start(
             subject.clone(),
             gateway.clone(),
@@ -359,7 +411,7 @@ impl Core {
             subject.app.clone(),
             Running {
                 subject: subject.clone(),
-                lifetime,
+                origin,
                 gateway,
                 owner,
                 manifest,
@@ -371,6 +423,7 @@ impl Core {
     pub fn subject(&self, app: &str) -> Result<Subject, String> {
         self.running
             .get(app)
+            .filter(|a| a.subject.is_live())
             .map(|a| a.subject.clone())
             .ok_or_else(|| format!("{app} is not active"))
     }
@@ -379,7 +432,7 @@ impl Core {
     pub fn gateway(&self, subject: &Subject) -> Result<&AppGateway, String> {
         self.running
             .get(subject.app())
-            .filter(|a| &a.subject == subject)
+            .filter(|a| &a.subject == subject && a.subject.is_live())
             .map(|a| a.gateway.as_ref())
             .ok_or_else(|| "foreign or retired generation".into())
     }
@@ -404,6 +457,43 @@ impl Core {
         self.tasks.save(caller, provider, &directory, name, bytes)
     }
 
+    /// Start an owned, Host-confirmed save under its already accepted ID.
+    /// Observe the terminal result through `Tasks::read_admission_result`.
+    ///
+    /// # Errors
+    /// Applies the same destination checks as `save_owned` and rejects an
+    /// unknown, already executed, or no longer authorized admission.
+    pub fn save_owned_admitted(
+        &mut self,
+        id: &tasks::TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<(), String> {
+        let directory = self.authorize_save(caller, provider, root, name)?;
+        let exchange = &self.exchange;
+        let verify = |caller: &Subject, provider: &Subject| {
+            exchange
+                .authorize(caller, provider, exchange::Operation::Save)
+                .ok()?;
+            exchange.save_epoch(caller, provider)
+        };
+        self.tasks.save_admitted_with_journal(
+            id,
+            caller,
+            provider,
+            &verify,
+            tasks::AdmittedSave {
+                directory: &directory,
+                name,
+                content: bytes,
+                journal: None,
+            },
+        )
+    }
+
     /// Check a single Host-confirmed selection and return its canonical
     /// directory. Use it immediately for the named save. This does not transfer
     /// resource ownership or grant future access. For borrowed content the Host
@@ -426,6 +516,34 @@ impl Core {
         {
             return Err("caller selected another save provider".into());
         }
+        self.authorize_save_destination(caller, provider, root, name)
+    }
+
+    /// Check the exact provider generation confirmed by the Host for this save.
+    /// As with [`Self::authorize_save`], borrowed bytes still require the owner's
+    /// delegation and [`Exchange::accept_save`] for this same provider.
+    ///
+    /// # Errors
+    /// Rejects an unavailable or undeclared selection, missing authority, or
+    /// an invalid destination. The default provider is never substituted.
+    pub fn authorize_selected_save(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
+        self.resolve_selected_dependency(caller, exchange::Operation::Save, 1, provider)?;
+        self.authorize_save_destination(caller, provider, root, name)
+    }
+
+    fn authorize_save_destination(
+        &self,
+        caller: &Subject,
+        provider: &Subject,
+        root: &Path,
+        name: &str,
+    ) -> Result<PathBuf, String> {
         if self.running[provider.app()]
             .manifest
             .as_ref()
@@ -515,7 +633,7 @@ impl Core {
         let (scope_label, directories) = match scope {
             CleanupScope::SystemCaches => (
                 "system_caches".to_string(),
-                vec![self.spaces().system_cache_dir()],
+                self.spaces().system_cache_dirs()?,
             ),
             CleanupScope::AppCaches { app } => (
                 format!("app_caches:{}", app.as_deref().unwrap_or("all")),
@@ -525,7 +643,7 @@ impl Core {
             ),
             CleanupScope::AllCaches => {
                 let mut directories = self.store.idle_cache_dirs(None).map_err(install::err)?;
-                directories.push(self.spaces().system_cache_dir());
+                directories.extend(self.spaces().system_cache_dirs()?);
                 ("all_caches".to_string(), directories)
             }
             CleanupScope::RetainedAppSandbox { app } => {
@@ -594,7 +712,7 @@ impl Core {
     pub fn close(&mut self, app: &str) -> bool {
         let Some(Running {
             subject,
-            lifetime,
+            origin,
             gateway,
             owner,
             ..
@@ -602,12 +720,19 @@ impl Core {
         else {
             return false;
         };
-        drop(lifetime);
+        let runtime_launch = match origin {
+            RunningOrigin::Core(lifetime) => {
+                drop(lifetime);
+                None
+            }
+            RunningOrigin::Runtime(launch) => Some(launch),
+        };
         drop(owner);
         self.presentation.retire(&subject);
         self.exchange.retire(&subject);
         self.tasks.retire(&subject);
         gateway.shutdown();
+        drop(runtime_launch);
         true
     }
 }

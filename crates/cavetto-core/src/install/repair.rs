@@ -34,9 +34,14 @@ impl InstallStore {
         key: &[u8],
     ) -> Result<AppRepair> {
         validate_app(&info.id).map_err(AppError::Store)?;
-        let dir = self.root.join(digest(info.id.as_bytes()));
+        let dir = self.inventory_root()?.join(digest(info.id.as_bytes()));
         if self.spaces.legacy_inline_installs || !self.blocked.contains_key(&dir) {
             return Err(AppError::Invalid("no damaged signed selection to repair"));
+        }
+        if !super::private_dir(&dir)? {
+            return Err(AppError::Invalid(
+                "original installation directory required",
+            ));
         }
         let data = self.data_root_for_app(&info.id).map_err(AppError::Store)?;
         let metadata = dir.join("record.json");
@@ -80,22 +85,20 @@ impl InstallStore {
                     }
                     Some(hash)
                 } else {
-                    // The oversized file cannot be the selected package.
-                    // Pin its identity and timestamps without reading it.
-                    if before.modified.is_none() {
-                        return Err(AppError::Invalid("cannot verify damaged file identity"));
-                    }
+                    // Oversized files are compared by their stamps alone.
                     None
                 };
-                if FileStamp::read(&path)? != before {
-                    return Err(AppError::Invalid("damaged file changed during review"));
+                if !before.matches_with_mtime(&FileStamp::read(&path)?) {
+                    return Err(AppError::Invalid("cannot verify damaged file identity"));
                 }
                 Some((file, before, observed))
             }
         };
         let handle = Handle::from_path(&metadata)?;
-        if stamp != FileStamp::read(&metadata)? {
-            return Err(AppError::Invalid("installation changed during review"));
+        if !stamp.matches_with_mtime(&FileStamp::read(&metadata)?) {
+            return Err(AppError::Invalid(
+                "cannot verify installation record identity",
+            ));
         }
         Ok(AppRepair {
             app: info,

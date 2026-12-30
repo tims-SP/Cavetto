@@ -20,6 +20,7 @@ export function openPipe(launchId:number,fd:number):Duplex {
     highWaterMark:MAX_BUFFERED,
     read(){},
     write(chunk:Buffer,_encoding,callback){
+      if(pipes.get(launchId)?.get(fd)!==stream){callback(new Error("Cluster pipe closed"));return;}
       try {
         for(let offset=0;offset<chunk.length;offset+=CHUNK_SIZE){
           send(chunk.subarray(offset,offset+CHUNK_SIZE).toString("base64"));
@@ -28,7 +29,7 @@ export function openPipe(launchId:number,fd:number):Duplex {
       callback();
     },
     final(callback){
-      try{if(pipes.has(launchId))send(null);}
+      try{if(pipes.get(launchId)?.get(fd)===stream)send(null);}
       catch(error){callback(error as Error);return;}
       callback();
     }
@@ -47,5 +48,9 @@ export function deliverPipe(launchId:number,fd:number,data:string|null){
 export function closePipes(launchId:number){
   const streams=pipes.get(launchId);
   pipes.delete(launchId);
-  if(streams)for(const stream of streams.values())stream.push(null);
+  if(streams)for(const stream of streams.values()){
+    if(stream.destroyed)continue;
+    if(!stream.writableEnded)stream.end();
+    stream.push(null);
+  }
 }

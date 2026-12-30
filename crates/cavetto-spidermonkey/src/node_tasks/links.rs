@@ -1,39 +1,80 @@
 //! Spec: docs/specs/node-compat.md
 //! Links live inside the application directory. In particular, an absolute
 //! JS path must never become an absolute symlink on the host filesystem.
-use super::{empty, ioerr, virtual_path, Dir, TaskResult};
-use serde_json::{json, Value};
+#[cfg(target_os = "linux")]
+mod copy;
+#[cfg(target_os = "linux")]
+pub(super) use copy::copy_link;
+
+use super::{checked_components, empty, file_path, ioerr, Dir, TaskResult};
+use serde_json::Value;
 use std::path::{Component, Path};
 
-pub(super) fn hard_link(dir: &Dir, from: &Path, args: &Value) -> TaskResult {
-    let to = virtual_path(args[1].as_str().ok_or("EINVAL: link destination")?)?;
+pub(super) fn hard_link(dir: &Dir, from: &Path, target_dir: &Dir, args: &Value) -> TaskResult {
+    let (to, suffix) = file_path(&args[1])?;
+    suffix.check_link_name(target_dir, &to)?;
     if from == Path::new(".") || to == Path::new(".") {
         return Err("EACCES: protected root".into());
     }
     if dir.symlink_metadata(from).map_err(ioerr)?.is_dir() {
         return Err("EPERM: directory hard link".into());
     }
-    dir.hard_link(from, dir, &to).map_err(ioerr)?;
+    dir.hard_link(from, target_dir, &to).map_err(ioerr)?;
     empty(Value::Null)
 }
 
 // Dots and extra separators are inert during Unix path lookup. Use them to
 // distinguish virtual absolute paths from verbatim relative ones on readlink,
 // including when both would otherwise have the same relative representation.
-const ABS: &str = "././/./";
-const ESC: &str = "././//./";
-fn encode_target(target: &str, mut depth: usize) -> Result<String, String> {
+const ABS: &[u8] = b"././/./";
+const ESC: &[u8] = b"././//./";
+
+fn target_path(bytes: &[u8]) -> Result<&Path, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(Path::new(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let text = std::str::from_utf8(bytes).map_err(|_| "EINVAL: link encoding")?;
+        Ok(Path::new(text))
+    }
+}
+
+// Keep the original spelling, including repeated separators and dot
+// components. Unlike a file operand, a relative target is resolved from
+// the link's own parent and can contain a bounded number of ".." entries.
+fn target_bytes(value: &Value) -> Result<Vec<u8>, String> {
+    if let Some(text) = value.as_str() {
+        return Ok(text.as_bytes().to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(text) = value["unixBytes"].as_str() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        return STANDARD
+            .decode(text)
+            .map_err(|_| "EINVAL: symlink target".into());
+    }
+    Err("EINVAL: symlink target".into())
+}
+
+fn encode_target(target: &[u8], mut depth: usize) -> Result<Vec<u8>, String> {
     if target.is_empty() {
         return Err("ENOENT: missing target".into());
     }
-    if let Some(rest) = target.strip_prefix('/') {
-        virtual_path(target)?;
-        return Ok(format!("{ABS}{}./{rest}", "../".repeat(depth)));
+    if target.iter().any(|b| matches!(*b, b'\\' | b':' | 0)) {
+        return Err("EACCES: invalid virtual path".into());
     }
-    for part in Path::new(target).components() {
+    if let Some(rest) = target.strip_prefix(b"/") {
+        let start = rest.iter().position(|b| *b != b'/').unwrap_or(rest.len());
+        checked_components(target_path(&rest[start..])?)?;
+        return Ok([ABS, "../".repeat(depth).as_bytes(), b"./", rest].concat());
+    }
+    for part in target_path(target)?.components() {
         match part {
             Component::Normal(name) => {
-                virtual_path(name.to_str().ok_or("EINVAL: target")?)?;
+                checked_components(Path::new(name))?;
                 depth += 1;
             }
             Component::CurDir => {}
@@ -42,9 +83,9 @@ fn encode_target(target: &str, mut depth: usize) -> Result<String, String> {
         }
     }
     Ok(if target.starts_with(ABS) || target.starts_with(ESC) {
-        format!("{ESC}{target}")
+        [ESC, target].concat()
     } else {
-        target.to_string()
+        target.to_owned()
     })
 }
 
@@ -52,7 +93,7 @@ pub(super) fn symlink(dir: &Dir, path: &Path, args: &Value) -> TaskResult {
     if path == Path::new(".") {
         return Err("EACCES: protected root".into());
     }
-    let target = args[1].as_str().ok_or("EINVAL: symlink target")?;
+    let target = target_bytes(&args[1])?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -62,7 +103,8 @@ pub(super) fn symlink(dir: &Dir, path: &Path, args: &Value) -> TaskResult {
         .components()
         .filter(|c| matches!(c, Component::Normal(_)))
         .count();
-    let link = encode_target(target, depth)?;
+    let link = encode_target(&target, depth)?;
+    let link = target_path(&link)?;
     #[cfg(unix)]
     dir.symlink(link, path).map_err(ioerr)?;
     #[cfg(windows)]
@@ -77,18 +119,27 @@ pub(super) fn symlink(dir: &Dir, path: &Path, args: &Value) -> TaskResult {
 pub(super) fn readlink(dir: &Dir, path: &Path) -> TaskResult {
     // read_link refuses absolute host targets, including preexisting ones.
     let path = dir.read_link(path).map_err(ioerr)?;
-    let text = path.to_str().ok_or("EINVAL: non-UTF8 link")?;
-    let target = if let Some(rest) = text.strip_prefix(ESC) {
-        rest.to_string()
-    } else if let Some(rest) = text
-        .strip_prefix(ABS)
-        .and_then(|s| s.trim_start_matches("../").strip_prefix("./"))
-    {
-        format!("/{rest}")
-    } else {
-        text.to_string()
-    };
-    empty(json!(target))
+    let text = decode_target(path.as_os_str().as_encoded_bytes());
+    #[cfg(target_os = "linux")]
+    let value = super::virtual_name(target_path(&text)?.as_os_str());
+    #[cfg(not(target_os = "linux"))]
+    let value = Value::String(String::from_utf8(text).map_err(|_| "EINVAL: non-UTF8 link")?);
+    empty(value)
+}
+
+fn decode_target(text: &[u8]) -> Vec<u8> {
+    if let Some(rest) = text.strip_prefix(ESC) {
+        return rest.to_owned();
+    }
+    if let Some(mut rest) = text.strip_prefix(ABS) {
+        while let Some(tail) = rest.strip_prefix(b"../") {
+            rest = tail;
+        }
+        if let Some(tail) = rest.strip_prefix(b"./") {
+            return [b"/".as_slice(), tail].concat();
+        }
+    }
+    text.to_owned()
 }
 
 #[cfg(target_os = "linux")]
@@ -121,7 +172,13 @@ mod owners {
             id(&args[2])?.map(Gid::from_raw),
         ))
     }
-    pub(crate) fn path(dir: &Dir, p: &Path, follow: bool, args: &Value) -> TaskResult {
+    pub(in super::super) fn path(
+        dir: &Dir,
+        p: &Path,
+        suffix: super::super::PathSuffix,
+        follow: bool,
+        args: &Value,
+    ) -> TaskResult {
         use cap_std::fs::MetadataExt;
         // Resolve through cap-std, pin the parent and pass only the final
         // component to chownat. A concurrent replacement cannot redirect it
@@ -138,6 +195,7 @@ mod owners {
             .unwrap_or(Path::new("."));
         let parent = dir.open_dir(parent).map_err(ioerr)?;
         let meta = parent.symlink_metadata(leaf).map_err(ioerr)?;
+        suffix.check_type(&meta)?;
         if (meta.is_file() && meta.nlink() != 1) || (follow && meta.file_type().is_symlink()) {
             return Err("EACCES: linked or replaced file".into());
         }

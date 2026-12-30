@@ -439,25 +439,17 @@ impl RegistryInner {
             }
     }
 
-    // A wrapper can create no nodes of its own. An entry whose nodes all
-    // belong to another mounted app must not bridge two otherwise local trees.
-    fn visible(&self, i: usize, scene: &Scene) -> bool {
+    // A wrapper can create no nodes of its own. Detached nodes share their
+    // old surface namespace but must not connect two mounted components.
+    fn visible(&self, i: usize, mounted: &BTreeSet<u64>) -> bool {
         let ids = &self.components[i].node_ids;
-        ids.is_empty()
-            || scene
-                .root_id()
-                .is_some_and(|root| ids.iter().any(|&id| scene.same_surface(root, id)))
+        ids.is_empty() || ids.iter().any(|id| mounted.contains(id))
     }
 
-    fn mounted_entry(
-        &self,
-        i: usize,
-        scene: &Scene,
-        mounted: &BTreeSet<u64>,
-    ) -> ComponentOwnershipEntry {
+    fn mounted_entry(&self, i: usize, mounted: &BTreeSet<u64>) -> ComponentOwnershipEntry {
         let mut entry = self.components[i].clone();
         entry.node_ids.retain(|id| mounted.contains(id));
-        if self.index.parents[i].is_some_and(|parent| !self.visible(parent, scene)) {
+        if self.index.parents[i].is_some_and(|parent| !self.visible(parent, mounted)) {
             entry.parent_instance_id = None;
         }
         entry
@@ -472,6 +464,16 @@ impl Default for SourceLookupRegistry {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// Source-map paths are display metadata, not authority to open a file. Keep
+// their original spelling: only an entire trailing path segment may match.
+fn source_file_matches(path: &str, query: &str) -> bool {
+    !query.is_empty()
+        && (path == query
+            || path
+                .strip_suffix(query)
+                .is_some_and(|prefix| prefix.ends_with('/') || prefix.ends_with('\\')))
 }
 
 impl SourceLookupRegistry {
@@ -636,10 +638,10 @@ impl SourceLookupRegistry {
                 .walk(
                     direct.into_iter().flatten().copied(),
                     Direction::Ancestors,
-                    |i| g.visible(i, scene),
+                    |i| g.visible(i, &mounted),
                 )
                 .into_iter()
-                .map(|i| g.mounted_entry(i, scene, &mounted))
+                .map(|i| g.mounted_entry(i, &mounted))
                 .collect();
             let node = scene.node(*nid);
             let node_pub =
@@ -685,12 +687,12 @@ impl SourceLookupRegistry {
                 let file_ok = c
                     .source_file
                     .as_deref()
-                    .map(|f| f == source_file_query || f.ends_with(source_file_query))
+                    .map(|f| source_file_matches(f, source_file_query))
                     .unwrap_or(false);
                 let line_ok = line_filter
                     .map(|lf| c.source_line == Some(lf))
                     .unwrap_or(true);
-                !stale && file_ok && line_ok && g.visible(*i, scene)
+                !stale && file_ok && line_ok && g.visible(*i, &mounted)
             })
             .map(|(i, _)| i)
             .collect();
@@ -700,7 +702,7 @@ impl SourceLookupRegistry {
         for i in g
             .index
             .walk(matching.iter().copied(), Direction::Descendants, |i| {
-                g.visible(i, scene)
+                g.visible(i, &mounted)
             })
         {
             for &nid in &g.components[i].node_ids {
@@ -723,7 +725,7 @@ impl SourceLookupRegistry {
             "activeCodeRevision": active_code_revision,
             "sourceQuery": source_file_query,
             "line": line_filter,
-            "instances": matching.iter().map(|&i| g.mounted_entry(i, scene, &mounted)).collect::<Vec<_>>(),
+            "instances": matching.iter().map(|&i| g.mounted_entry(i, &mounted)).collect::<Vec<_>>(),
             "sceneNodes": produced_nodes,
         })
     }
@@ -792,7 +794,10 @@ mod tests {
         let matches = by_node["matches"].as_array().unwrap();
         assert_eq!(matches.len(), 1);
         let owners = matches[0]["components"].as_array().unwrap();
-        assert_eq!(matches[0]["projectSource"], json!({"path":"src/main.tsx","line":51,"ownerIndex":0}));
+        assert_eq!(
+            matches[0]["projectSource"],
+            json!({"path":"src/main.tsx","line":51,"ownerIndex":0})
+        );
         assert_eq!(owners.len(), 3);
         assert_eq!(owners[0]["component_name"], "Show");
         assert_eq!(owners[0]["node_ids"], json!([2]));
@@ -823,6 +828,204 @@ mod tests {
         assert_eq!(
             reg.lookup_by_node("v1", &scene, &bounds, Some(2), None)["status"],
             "unavailable"
+        );
+    }
+
+    #[test]
+    fn supplied_ownership_only_resolves_mounted_instances_after_a_remount() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[json!(["create", 1, "fragment", "", ""])])
+            .unwrap();
+        let registry = SourceLookupRegistry::new();
+        let bounds = BTreeMap::new();
+        // A supplied table remains in force across scene updates. Each instance
+        // has the same source line and public id but a distinct scene node.
+        registry.sync_ownership(
+            "v1",
+            vec![
+                component("Wrapper", None, &[], 5),
+                component("First", Some("Wrapper"), &[2], 24),
+                component("Second", Some("Wrapper"), &[3], 24),
+                component("Third", Some("Wrapper"), &[4], 24),
+            ],
+        );
+        for (id, name) in [(2, "First"), (3, "Second"), (4, "Third")] {
+            scene
+                .apply_batch(&[
+                    json!(["create", id, "element", "button", ""]),
+                    json!(["attr", id, "id", "close"]),
+                    json!(["insert", 1, id, null]),
+                ])
+                .unwrap();
+            let reverse = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(24));
+            assert_eq!(reverse["status"], "resolved");
+            assert_eq!(reverse["instances"].as_array().unwrap().len(), 1);
+            assert_eq!(reverse["instances"][0]["instance_id"], name);
+            assert_eq!(reverse["sceneNodes"].as_array().unwrap().len(), 1);
+            assert_eq!(reverse["sceneNodes"][0]["nodeId"], id);
+            let direct = registry.lookup_by_node("v1", &scene, &bounds, None, Some("close"));
+            let owners = direct["matches"][0]["components"].as_array().unwrap();
+            assert_eq!(owners.len(), 2);
+            assert_eq!(owners[0]["component_name"], name);
+            assert_eq!(owners[1]["component_name"], "Wrapper");
+
+            scene.apply_batch(&[json!(["remove", 1, id])]).unwrap();
+            let hidden = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(24));
+            assert_eq!(hidden["status"], "unavailable");
+            assert_eq!(hidden["instances"], json!([]));
+            assert_eq!(hidden["sceneNodes"], json!([]));
+            let old = registry.lookup_by_node("v1", &scene, &bounds, Some(id), None);
+            assert_eq!(old["reason"], "NODE_NOT_FOUND");
+        }
+    }
+
+    #[test]
+    fn detached_parent_cannot_link_a_live_node_to_an_unrelated_ancestor() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "column", ""]),
+            ])
+            .unwrap();
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership(
+            "v1",
+            vec![
+                component("Ancestor", None, &[1], 6),
+                component("Detached", Some("Ancestor"), &[3], 12),
+                component("Visible", Some("Detached"), &[2], 18),
+            ],
+        );
+        let bounds = BTreeMap::new();
+        let direct = registry.lookup_by_node("v1", &scene, &bounds, Some(2), None);
+        let owners = direct["matches"][0]["components"].as_array().unwrap();
+        assert_eq!(owners.len(), 1);
+        assert_eq!(owners[0]["component_name"], "Visible");
+        assert_eq!(owners[0]["parent_instance_id"], Value::Null);
+        let reverse = registry.lookup_by_source("v1", &scene, &bounds, "main.tsx", Some(6));
+        assert_eq!(reverse["sceneNodes"].as_array().unwrap().len(), 1);
+        assert_eq!(reverse["sceneNodes"][0]["nodeId"], 1);
+    }
+
+    #[test]
+    fn source_query_matches_complete_path_segments_not_partial_suffixes() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let mut entry = component("Live", None, &[2], 24);
+        entry.source_file = Some("/project/foosrc/domain.tsx".into());
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership("rev", vec![entry]);
+        let bounds = BTreeMap::new();
+        for query in ["src/domain.tsx", "main.tsx", "", "domain.tsx/"] {
+            let result = registry.lookup_by_source("rev", &scene, &bounds, query, Some(24));
+            assert_eq!(
+                result["instances"],
+                json!([]),
+                "partial path must not match: {query:?}"
+            );
+            assert_eq!(result["sceneNodes"], json!([]));
+        }
+        for query in [
+            "domain.tsx",
+            "foosrc/domain.tsx",
+            "/project/foosrc/domain.tsx",
+        ] {
+            let result = registry.lookup_by_source("rev", &scene, &bounds, query, Some(24));
+            assert_eq!(
+                result["instances"].as_array().unwrap().len(),
+                1,
+                "whole path segments: {query:?}"
+            );
+        }
+        assert_eq!(
+            registry.lookup_by_source("rev", &scene, &bounds, "domain.tsx", Some(25))["instances"],
+            json!([])
+        );
+        assert_eq!(
+            registry.lookup_by_source("next", &scene, &bounds, "domain.tsx", Some(24))["status"],
+            "stale"
+        );
+    }
+
+    #[test]
+    fn source_path_matching_keeps_literal_slashes_urls_case_and_parent_segments() {
+        for (path, query, expected) in [
+            ("/work/src/main.tsx", "src/main.tsx", true),
+            ("/work/foosrc/main.tsx", "src/main.tsx", false),
+            ("/work/domain.tsx", "main.tsx", false),
+            (r"C:\work\src\main.tsx", r"src\main.tsx", true),
+            (r"C:\work\foosrc\main.tsx", r"src\main.tsx", false),
+            (r"C:\work\src\main.tsx", "src/main.tsx", false),
+            ("file:///work/src/main.tsx", "src/main.tsx", true),
+            (
+                "file:///work/src/main.tsx",
+                "file:///work/src/main.tsx",
+                true,
+            ),
+            ("src/a%2Fb.tsx", "a/b.tsx", false),
+            ("src/Main.tsx", "main.tsx", false),
+            ("src/./main.tsx", "src/main.tsx", false),
+            ("src/nested/../main.tsx", "src/main.tsx", false),
+            ("/work/src/main.tsx", "/work/src/main.tsx", true),
+            ("/other/work/src/main.tsx", "/work/src/main.tsx", false),
+            ("src/main.tsx/extra", "main.tsx", false),
+            ("src/main.tsx", "", false),
+            ("", "", false),
+        ] {
+            assert_eq!(
+                source_file_matches(path, query),
+                expected,
+                "{path:?} / {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn basename_query_keeps_all_full_source_candidates() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+                json!(["create", 3, "element", "button", ""]),
+                json!(["insert", 1, 3, null]),
+            ])
+            .unwrap();
+        let mut first = component("First", None, &[2], 24);
+        first.source_file = Some("src/one/main.tsx".into());
+        let mut second = component("Second", None, &[3], 24);
+        second.source_file = Some("src/two/main.tsx".into());
+        let registry = SourceLookupRegistry::new();
+        registry.sync_ownership("rev", vec![first, second]);
+        let bounds = BTreeMap::new();
+        let candidates = registry.lookup_by_source("rev", &scene, &bounds, "main.tsx", Some(24));
+        assert_eq!(candidates["sourceQuery"], "main.tsx");
+        assert_eq!(candidates["instances"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            candidates["instances"][0]["source_file"],
+            "src/one/main.tsx"
+        );
+        assert_eq!(
+            candidates["instances"][1]["source_file"],
+            "src/two/main.tsx"
+        );
+        let exact = registry.lookup_by_source("rev", &scene, &bounds, "src/one/main.tsx", Some(24));
+        assert_eq!(exact["instances"].as_array().unwrap().len(), 1);
+        assert_eq!(exact["instances"][0]["source_file"], "src/one/main.tsx");
+        assert_eq!(
+            registry.lookup_by_source("rev", &scene, &bounds, "ne/main.tsx", Some(24))["instances"],
+            json!([])
         );
     }
 
@@ -885,6 +1088,46 @@ mod tests {
         map["sources"] = json!(vec!["file"; 5000]);
         map["sourceRoot"] = json!("x".repeat(4000));
         assert!(ParsedSourceMap::parse_json(&map.to_string(), "rev", None).is_err());
+    }
+
+    #[test]
+    fn rejected_maps_preserve_the_live_mapping_and_its_owner_at_the_byte_limit() {
+        let mut raw = json!({
+            "version": 3, "sources": ["src/汉.tsx"], "mappings": "AAAA"
+        })
+        .to_string();
+        // Trailing whitespace is valid JSON. Only the byte count changes.
+        raw.push_str(&" ".repeat((16 << 20) - raw.len()));
+        let reg = SourceLookupRegistry::new();
+        reg.load_sourcemap(&raw, "live", None).unwrap();
+        let owner = ComponentOwnershipEntry {
+            generated_line: Some(1),
+            source_file: None,
+            source_line: None,
+            source_column: None,
+            ..component("Save", None, &[2], 1)
+        };
+        reg.sync_ownership("live", vec![owner]);
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "button", ""]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        let bounds = BTreeMap::new();
+        let lookup = || reg.lookup_by_node("live", &scene, &bounds, Some(2), None);
+        let live = lookup();
+        assert_eq!(live["status"], "resolved");
+        let mounted = &live["matches"][0]["components"][0];
+        assert_eq!(mounted["instance_id"], "Save");
+        assert_eq!(mounted["source_file"], "src/汉.tsx");
+        raw.push(' ');
+        for invalid in [raw.as_str(), "{"] {
+            assert!(reg.load_sourcemap(invalid, "other", None).is_err());
+            assert_eq!(lookup(), live);
+        }
     }
 
     #[test]

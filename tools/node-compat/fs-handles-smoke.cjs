@@ -236,11 +236,24 @@ async function main(){
  for(const h of held.slice(8))await h.close();
  await held[7].close();held[7]=await fsp.open(p+'/large','r');
  const {WASI}=process.getBuiltinModule('wasi');
- const wasi=new WASI({version:'preview1',stdin:held[0].fd});
+ fs.mkdirSync(p+'/original');
+ const wasi=new WASI({version:'preview1',stdin:held[0].fd,preopens:{'/app':p,'/fixed':p+'/original'}});
  const memory=new WebAssembly.Memory({initial:1});
  wasi.initialize({exports:{memory}});
  const api=wasi.wasiImport;
  const view=new DataView(memory.buffer);
+ if(process.platform==='win32'){
+   assert.strictEqual(api.fd_readdir(3,32,64,0n,24),52);
+ }else{
+   assert.strictEqual(api.fd_readdir(3,32,64,0n,24),0);
+   assert(view.getUint32(24,true)>0);
+   fs.renameSync(p+'/original',p+'/moved');
+   fs.mkdirSync(p+'/original');
+   fs.writeFileSync(p+'/original/other','x');
+   const beforeSwap=new Uint8Array(memory.buffer,0,128).slice();
+   assert.strictEqual(api.fd_readdir(4,32,64,0n,24),8);
+   assert.deepStrictEqual(new Uint8Array(memory.buffer,0,128),beforeSwap);
+ }
  view.setUint32(0,96,true);view.setUint32(4,1,true);
  assert.strictEqual(api.fd_pread(0,0,1,0n,8),0);
  assert.strictEqual(api.fd_tell(0,16),0);
@@ -259,7 +272,7 @@ async function main(){
  const late=await pending;assert(late.error&&(late.error.code==='EACCES'||late.error.code==='EBADF'));
  assert.strictEqual(privateBuffer[65536],0,'revoked pending result mutated guest buffer');
  const prior=new Uint8Array(memory.buffer,0,128).slice();
- for(const status of [api.fd_seek(0,1n,0,16),api.fd_tell(0,16),api.fd_filestat_get(0,32),
+ for(const status of [api.fd_readdir(3,32,64,0n,24),api.fd_seek(0,1n,0,16),api.fd_tell(0,16),api.fd_filestat_get(0,32),
    api.fd_pread(0,0,1,0n,8),api.fd_pwrite(0,0,1,0n,8),api.fd_filestat_set_size(0,1n),
    api.fd_sync(0),api.fd_datasync(0),api.fd_allocate(0,0n,1n),api.fd_advise(0,0n,1n,0),
    api.fd_filestat_set_times(0,1n,1n,5),api.fd_fdstat_get(0,32),api.fd_fdstat_set_flags(0,1),

@@ -9,7 +9,7 @@ export type Transfer = {kind:"bindings"; tickets:(Ticket|FileTicket)[]; data:Pay
 export type Returned = {kind:"returnBindings"; ids:number[]; data:Payload};
 export type NetRequest = {kind:"net"; id:number} & (
   {op:"release"|"close"|"read"|"destroy"|"end"|"ref"|"unref"} |
-  {op:"listen"} |
+  {op:"listen";referenced?:false} |
   {op:"write"; bytes:string}
 );
 export type NetReply = {kind:"net";id:number} & (

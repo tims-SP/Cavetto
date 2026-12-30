@@ -25,8 +25,11 @@ pub(super) fn addresses_surface(op: &super::MotionOp) -> bool {
                 || matches!(&track.driver, cavetto_motion::DriverKind::GestureDriven { gesture_id }
                     if reserved(gesture_id))
         }
-        MotionOp::ControlTrack { track_id, .. } => reserved(track_id),
-        MotionOp::EvictElement { element_id, .. } => reserved(element_id),
+        MotionOp::ControlTrack { track_id, .. } | MotionOp::ControlAcceptedClip { track_id, .. } => {
+            reserved(track_id)
+        }
+        MotionOp::EvictElement { element_id, .. }
+        | MotionOp::EvictAcceptedClip { element_id, .. } => reserved(element_id),
         MotionOp::RetireGroup { group_id } => reserved(group_id),
         MotionOp::RegisterGroup { group } => {
             reserved(&group.group_id)
@@ -198,6 +201,12 @@ impl Scene {
                 node.id = prefix | local;
                 if let Some(binding) = provider.data.input_bindings.get(&local) {
                     result.input_bindings.insert(node.id, binding.clone());
+                }
+                if let Some(binding) = provider.data.drag_bindings.get(&local) {
+                    result.drag_bindings.insert(node.id, binding.clone());
+                }
+                if let Some(binding) = provider.data.context_bindings.get(&local) {
+                    result.context_bindings.insert(node.id, binding.clone());
                 }
                 node.parent = match node.parent {
                     Some(id) if id == root => Some(slot),

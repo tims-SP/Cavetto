@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-type Options = Partial<Record<"headersTimeout" | "requestTimeout" | "keepAliveTimeout" | "connectionsCheckingInterval", number>>;
+type Options = Partial<Record<"headersTimeout" | "requestTimeout" | "keepAliveTimeout" | "keepAliveTimeoutBuffer" | "connectionsCheckingInterval", number>>;
 function duration(value: number, name: string) {
   if (typeof value !== "number") {
     throw Object.assign(new TypeError(name + " must be a number"), {code: "ERR_INVALID_ARG_TYPE"});
@@ -17,6 +17,10 @@ export function serverTimeouts(options: Options) {
   if (requestTimeout && headersTimeout > requestTimeout) {
     throw Object.assign(new RangeError("headersTimeout exceeds requestTimeout"), {code: "ERR_OUT_OF_RANGE"});
   }
-  return {requestTimeout, headersTimeout, keepAliveTimeout: duration(keepAliveTimeout, "keepAliveTimeout"),
+  duration(keepAliveTimeout, "keepAliveTimeout");
+  const {keepAliveTimeoutBuffer = 1000} = options;
+  duration(keepAliveTimeoutBuffer, "keepAliveTimeoutBuffer");
+  return {requestTimeout, headersTimeout, keepAliveTimeout,
+    keepAliveTimeoutBuffer,
     connectionsCheckingInterval: duration(connectionsCheckingInterval, "connectionsCheckingInterval")};
 }

@@ -1,7 +1,7 @@
 //! SDK build validation common to development, signing, installation and launch.
 //! No module names are treated as paths and no package code is executed.
 use super::{AppError, AppInfo, BuildInfo, Result, MAX_PACKAGE, MAX_PACKAGE_BYTES};
-use crate::package::{Manifest, Source};
+use crate::package::{Manifest, ResourceReview, Source};
 use cavetto_install::{sha256, SIGNATURE_LEN};
 use serde::Deserialize;
 use std::{collections::BTreeSet, str};
@@ -28,6 +28,12 @@ struct Sidecar {
     name: String,
     version: u64,
     capabilities: Vec<String>,
+    #[serde(
+        default,
+        rename = "resourceReview",
+        deserialize_with = "ResourceReview::deserialize_present"
+    )]
+    resource_review: Option<ResourceReview>,
     artifact_digest: String,
     code_revision: String,
     framework: String,
@@ -182,6 +188,7 @@ impl Sidecar {
     fn manifest(&self, publisher: &str) -> Manifest {
         let mut manifest = Manifest::new(&self.artifact_id, publisher, self.version, SCHEMA);
         manifest.capabilities.clone_from(&self.capabilities);
+        manifest.resource_review = self.resource_review;
         manifest
     }
 }
@@ -263,6 +270,61 @@ mod tests {
     use cavetto_install::SigningKey;
     use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
     use serde_json::json;
+
+    #[test]
+    fn signed_resource_review_is_optional_and_bound_to_the_package() {
+        let key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+        let signer = SigningKey::from_pkcs8(key.as_ref()).unwrap();
+        let pin = signer.public_key();
+        let publisher = sha256(pin);
+        let source = b"throw Error('verification must not run this');";
+        let digest = sha256(source);
+        let mut sidecar = json!({
+            "artifact_id":"org.example.review","name":"Local review","version":2,
+            "capabilities":["storage.app","file.picker","notifications","clipboard"],
+            "artifact_digest":digest,"code_revision":format!("rev-{}", &digest[..12]),
+            "framework":"solid","build_profile":"release","artifact_format":"source_js",
+            "sourcemap_file":null,"sourcemap_digest":null,"modules":[]
+        });
+        let sign = |mut bytes: Vec<u8>| {
+            bytes.extend_from_slice(&signer.sign(&bytes));
+            bytes
+        };
+
+        let old = encode(&serde_json::to_vec(&sidecar).unwrap(), source, &publisher).unwrap();
+        let (old_manifest, _) = Manifest::inspect(&old, Source::Sha256(&sha256(&old))).unwrap();
+        assert!(old_manifest.resource_review.is_none());
+        assert!(serde_json::to_value(&old_manifest).unwrap().get("resourceReview").is_none());
+        let legacy = verify(&sign(old), pin).unwrap();
+
+        sidecar["resourceReview"] = json!({"version":1});
+        let new = encode(&serde_json::to_vec(&sidecar).unwrap(), source, &publisher).unwrap();
+        let (new_manifest, payload) = Manifest::inspect(&new, Source::Sha256(&sha256(&new))).unwrap();
+        assert_eq!(new_manifest.resource_review, Some(ResourceReview::V1));
+        assert_eq!(verify(&sign(new.clone()), pin).unwrap().capabilities, legacy.capabilities);
+
+        let mismatched = old_manifest.pack(payload).unwrap();
+        assert!(matches!(
+            verify(&sign(mismatched), pin),
+            Err(AppError::Invalid("conflicting package and runtime identities"))
+        ));
+
+        for invalid in [
+            json!(null),
+            json!({}),
+            json!([1]),
+            json!({"version":2}),
+            json!({"version":"1"}),
+            json!({"version":1,"url":"https://example.invalid/a"}),
+        ] {
+            sidecar["resourceReview"] = invalid;
+            assert!(encode(&serde_json::to_vec(&sidecar).unwrap(), source, &publisher).is_err());
+        }
+
+        sidecar["resourceReview"] = json!({"version":1});
+        sidecar["capabilities"] = json!(["network.http"]);
+        assert!(encode(&serde_json::to_vec(&sidecar).unwrap(), source, &publisher).is_err());
+    }
 
     // Exercise the same in-memory release path on native and WASI without
     // opening a directory or running any of the supplied program.

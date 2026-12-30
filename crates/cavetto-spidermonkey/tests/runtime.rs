@@ -86,6 +86,54 @@ fn click(text: &str) -> HostEvent {
     }
 }
 
+#[test]
+fn input_receipt_tracks_consumption_and_the_completed_turn_scene() -> Result<(), String> {
+    const SOURCE: &str = r#"
+        cavettoEmit(JSON.stringify([
+            ["create", 1, "fragment", "", ""],
+            ["create", 2, "text", "", "before"],
+            ["insert", 1, 2, null],
+            ["event", 2, "click", true]
+        ]));
+        globalThis.__cavettoTakeDependencyCalls = () => "[]";
+        globalThis.__cavettoDispatchEvent = ([event]) => {
+            if (event.text === "uncertain") return { consumed: true };
+            if (event.text !== "consume") return false;
+            Promise.resolve().then(() => {
+                cavettoEmit(JSON.stringify([["text", 2, "committed"]]));
+            });
+            return true;
+        };
+    "#;
+    let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(2))?;
+    let target = runtime.activate(bundle("org.example.dispatch-receipt", SOURCE), &[])?;
+    let before = runtime.scene(target)?.revision();
+    let mut event = click("drop");
+    event.scene_revision = before;
+    let rejected = runtime.dispatch_with_receipt(target, &[event.clone()])?;
+    assert!(!rejected.consumed);
+    assert_eq!(rejected.scene_revision, before);
+    event.text = Some("uncertain".into());
+    assert!(!runtime.dispatch_with_receipt(target, &[event.clone()])?.consumed);
+    event.text = Some("consume".into());
+    let accepted = runtime.dispatch_with_receipt(target, &[event.clone()])?;
+    assert!(accepted.consumed);
+    assert!(accepted.scene_revision > before);
+    assert_eq!(accepted.scene_revision, runtime.scene(target)?.revision());
+    assert_eq!(runtime.scene(target)?.text_content(2), "committed");
+    assert!(runtime.dispatch_with_receipt(target, &[event.clone()]).is_err());
+    #[cfg(feature = "devtools")]
+    {
+        event.scene_revision = accepted.scene_revision;
+        let (calls, traced) = runtime.dispatch_with_dependency_receipt(target, &[event])?;
+        assert_eq!(calls, ["[]", "[]"]);
+        assert!(traced.consumed);
+        assert_eq!(traced.scene_revision, runtime.scene(target)?.revision());
+    }
+    Ok(())
+}
+
 fn picker_requires_a_direct_and_live_activation(
     core: &mut Runtime,
     protected: &std::path::Path,
@@ -106,7 +154,7 @@ fn picker_requires_a_direct_and_live_activation(
                 throw Error("handler failed after requesting a picker");
             }
             Promise.resolve().then(() => log.push(request().status));
-            return JSON.stringify({picker:{requestId:999}});
+            return ev.text === "consumed" ? true : JSON.stringify({picker:{requestId:999}});
         };
         globalThis.__cavettoReceive = () => JSON.stringify(log);
     "#;
@@ -115,9 +163,12 @@ fn picker_requires_a_direct_and_live_activation(
     // A missing profile guarantees that this VM test cannot launch an OS chooser.
     let missing = protected.join("missing-private-directory");
     assert!(!missing.exists());
-    assert!(core
-        .dispatch_with_picker(denied, &[click("")], &missing, |_| Ok(()))?
-        .is_none());
+    let (request, ordinary) =
+        core.dispatch_with_picker_receipt(denied, &[click("consumed")], &missing, |_| Ok(()))?;
+    assert!(request.is_none());
+    let ordinary = ordinary.ok_or("missing ordinary dispatch receipt")?;
+    assert!(ordinary.consumed);
+    assert_eq!(ordinary.scene_revision, core.scene(denied)?.revision());
     core.dispatch(active, &[click("")])?;
     for target in [denied, active] {
         assert_eq!(
@@ -125,9 +176,12 @@ fn picker_requires_a_direct_and_live_activation(
             json!(["denied", "denied", "denied", "denied"])
         );
     }
-    let mut pending = core
-        .dispatch_with_picker(active, &[click("")], &missing, |_| Ok(()))?
-        .ok_or("missing request")?;
+    let (request, protected_turn) =
+        core.dispatch_with_picker_receipt(active, &[click("consumed")], &missing, |_| Ok(()))?;
+    // JS says it consumed the click, but the protected turn can only produce
+    // its scoped request. It must not enter ordinary input recording.
+    assert!(protected_turn.is_none());
+    let mut pending = request.ok_or("missing request")?;
     assert_eq!(pending.id(), 1);
     assert_eq!(
         core.message(active, &json!(null))?,
@@ -883,5 +937,94 @@ fn gc_heap_limit_is_per_installation_and_reloadable() -> Result<(), String> {
     runtime.set_app_gc_heap_bytes(&app, 128 << 20)?;
     let reset = runtime.reload(recovered, app, &[])?;
     runtime.dispatch(reset, &[click("heap")])?;
+    Ok(())
+}
+
+#[test]
+fn lifecycle_changes_live_budget_without_replacing_the_generation() -> Result<(), String> {
+    use cavetto_spidermonkey::{ExecutionPhase, LifecycleUpdate};
+    use std::time::Instant;
+    let root = tempfile::tempdir().unwrap();
+    let original = Duration::from_secs(2);
+    let mut runtime = Runtime::new(root.path().into(), original)?;
+    let app = bundle(
+        "lifecycle-budget",
+        r#"
+        globalThis.count = 0;
+        globalThis.__cavettoReceive = () => JSON.stringify(++count);
+    "#,
+    );
+    let target = runtime.activate(app.clone(), &[])?;
+    let subject = runtime.subject(target)?.clone();
+    let update = |sequence, phase, turn_budget| LifecycleUpdate {
+        sequence,
+        phase,
+        turn_budget,
+        requested_at: Instant::now(),
+        expires_at: Instant::now() + Duration::from_secs(5),
+    };
+    let background = runtime.update_target_lifecycle(
+        target,
+        update(
+            1,
+            ExecutionPhase::Background,
+            Some(Duration::from_millis(100)),
+        ),
+    )?;
+    assert_eq!(background.turn_budget, Duration::from_millis(100));
+    assert_eq!(runtime.message(target, &json!(null))?, 1);
+    let before = runtime.target_lifecycle(target)?;
+    assert!(runtime
+        .update_target_lifecycle(target, update(1, ExecutionPhase::Foreground, None))
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(target)?, before);
+    runtime.update_target_lifecycle(target, update(2, ExecutionPhase::Foreground, None))?;
+    assert_eq!(runtime.app_turn_budget(target)?, original);
+    assert_eq!(runtime.subject(target)?, &subject);
+    assert_eq!(runtime.message(target, &json!(null))?, 2);
+    let resumed = runtime.target_lifecycle(target)?;
+    assert_eq!(
+        (
+            resumed.phase_changes,
+            resumed.background_turns,
+            resumed.foreground_turns
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(resumed.completed_turns, 2);
+    assert!(resumed.resume_latency.is_some());
+    // Original future-generation policy remains separate from this live override.
+    runtime.set_app_turn_budget(&app, Duration::from_millis(200))?;
+    assert_eq!(runtime.app_turn_budget(target)?, original);
+    let next = runtime.reload(target, app, &[])?;
+    let before = runtime.target_lifecycle(next)?;
+    assert!(runtime
+        .update_target_lifecycle(target, update(3, ExecutionPhase::Background, None))
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(next)?, before);
+    assert_eq!(runtime.app_turn_budget(next)?, Duration::from_millis(200));
+    runtime.update_target_lifecycle(
+        next,
+        update(
+            1,
+            ExecutionPhase::Background,
+            Some(Duration::from_millis(50)),
+        ),
+    )?;
+    runtime.update_target_lifecycle(next, update(2, ExecutionPhase::Foreground, None))?;
+    assert_eq!(runtime.app_turn_budget(next)?, Duration::from_millis(200));
+    let before = runtime.target_lifecycle(next)?;
+    assert!(runtime
+        .update_target_lifecycle(
+            next,
+            update(
+                3,
+                ExecutionPhase::Background,
+                Some(Duration::from_millis(500))
+            )
+        )
+        .is_err());
+    assert_eq!(runtime.target_lifecycle(next)?, before);
+    runtime.close(next)?;
     Ok(())
 }

@@ -2,11 +2,12 @@
 //! R0–R5: Deterministic Recording Manifest, Bounded Segment Journal, Fresh-VM Replay
 //! Target, Logical Time-Travel Cursors, First-Divergence Reporting, and Branch Replay (`FTR-DEV-007`).
 
-use chrono::Utc;
 use cavetto_evidence_store::{
-    EvidenceStoreBackend, ExecutionContext, OriginActor, OriginChannel, PersistenceClass,
-    ProducerKind, RecordingManifestRecord, RecordingSegmentRecord, ReplayRunRecord, make_event,
+    make_event, EvidenceStoreBackend, ExecutionContext, OriginActor, OriginChannel,
+    PersistenceClass, ProducerKind, RecordingManifestRecord, RecordingSegmentRecord,
+    ReplayRunRecord,
 };
+use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -102,7 +103,11 @@ impl InMemoryReplayTarget {
             "sim_scene_rev": self.sim_scene_rev,
             "applied": self.applied,
         });
-        h.update(serde_json::to_string(&canonical).unwrap_or_default().as_bytes());
+        h.update(
+            serde_json::to_string(&canonical)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
         format!("{:x}", h.finalize())[..16].to_string()
     }
 }
@@ -171,6 +176,7 @@ impl ReplayTargetSession for InMemoryReplayTarget {
 
 struct ActiveRecordingBuffer {
     manifest: RecordingManifestRecord,
+    lease: Option<crate::protocol::RecordingLease>,
     pending_entries: Vec<RecordingEntry>,
     last_scene_revision: Option<u64>,
     next_seq: u64,
@@ -211,7 +217,16 @@ struct ActiveReplayState {
     target: Box<dyn ReplayTargetSession>,
 }
 
+// Only the last complete stop may accept readback, under its original authority.
+struct StoppedCapture {
+    buffer: ActiveRecordingBuffer,
+    lease_epoch: u64,
+    code_revision: String,
+}
+
 struct RecordingInner {
+    stopped_capture: Option<StoppedCapture>,
+    latest_recording_id: Option<String>,
     active_recording: Option<ActiveRecordingBuffer>,
     replays: BTreeMap<String, ActiveReplayState>,
     seq: u64,
@@ -227,6 +242,8 @@ impl RecordingReplayEngine {
         Self {
             inner: Mutex::new(RecordingInner {
                 active_recording: None,
+                stopped_capture: None,
+                latest_recording_id: None,
                 replays: BTreeMap::new(),
                 seq: 0,
             }),
@@ -263,10 +280,29 @@ impl RecordingReplayEngine {
         bundle_bytes: Option<&[u8]>,
         segment_max_entries: usize,
     ) -> Result<RecordingManifestRecord, String> {
+        self.start_recording_with_lease(
+            ctx, app_id, artifact_digest, manifest_meta, bundle_bytes, segment_max_entries, None,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "adds the internal lease to the existing recording start contract")]
+    pub(super) fn start_recording_with_lease(
+        &self,
+        ctx: &ExecutionContext,
+        app_id: &str,
+        artifact_digest: &str,
+        manifest_meta: Value,
+        bundle_bytes: Option<&[u8]>,
+        segment_max_entries: usize,
+        lease: Option<crate::protocol::RecordingLease>,
+    ) -> Result<RecordingManifestRecord, String> {
         {
             let g = self.inner.lock();
             if g.active_recording.is_some() {
-                return Err("RECORDING_ALREADY_ACTIVE: stop current recording before starting a new one".into());
+                return Err(
+                    "RECORDING_ALREADY_ACTIVE: stop current recording before starting a new one"
+                        .into(),
+                );
             }
         }
         let rec_id = format!("rec-{}", Uuid::new_v4());
@@ -293,7 +329,10 @@ impl RecordingReplayEngine {
             // Only a successful Host capture may populate these references.
             obj.insert(CAPTURE_LINKS.into(), json!([]));
             obj.insert("recording_id".into(), json!(rec_id));
-            obj.insert("format_version".into(), json!(cavetto_evidence_store::ENVELOPE_VERSION));
+            obj.insert(
+                "format_version".into(),
+                json!(cavetto_evidence_store::ENVELOPE_VERSION),
+            );
             obj.insert("app_id".into(), json!(app_id));
             obj.insert("generation_id".into(), json!(ctx.generation_id));
             obj.insert("artifact_digest".into(), json!(artifact_digest));
@@ -315,8 +354,12 @@ impl RecordingReplayEngine {
             finalized_utc: None,
         };
         self.evidence.upsert_recording_manifest(&rec)?;
-        self.inner.lock().active_recording = Some(ActiveRecordingBuffer {
+        let mut state = self.inner.lock();
+        state.stopped_capture = None;
+        state.latest_recording_id = Some(rec_id.clone());
+        state.active_recording = Some(ActiveRecordingBuffer {
             manifest: rec.clone(),
+            lease,
             pending_entries: Vec::new(),
             last_scene_revision: None,
             next_seq: 1,
@@ -324,6 +367,7 @@ impl RecordingReplayEngine {
             max_pending_entries: 4096,
             partial_reason: None,
         });
+        drop(state);
         self.emit_event(
             ctx,
             "recording.started",
@@ -336,12 +380,68 @@ impl RecordingReplayEngine {
         Ok(rec)
     }
 
+    pub fn active_recording_id(&self) -> Option<String> {
+        self.inner.lock().active_recording.as_ref().map(|buffer|buffer.manifest.recording_id.clone())
+    }
+
+    pub(super) fn active_lease(&self) -> Option<crate::protocol::RecordingLease> {
+        self.inner.lock().active_recording.as_ref()?.lease.clone()
+    }
+
+    /// The ID and whether this recording requires a verified input turn.
+    pub(super) fn input_recording(&self, session: &crate::SessionState) -> Option<(String, bool)> {
+        let state = self.inner.lock();
+        let active = state.active_recording.as_ref()?;
+        if active.lease.as_ref().is_some_and(|lease| !lease.is_armed() || !lease.matches(session)) {
+            return None;
+        }
+        Some((active.manifest.recording_id.clone(), active.lease.is_some()))
+    }
+
+    pub fn fail_recording(
+        &self,
+        ctx: &ExecutionContext,
+        reason: &str,
+    ) -> Result<RecordingManifestRecord, String> {
+        let manifest = {
+            let mut state = self.inner.lock();
+            let buffer = state.active_recording.as_mut().ok_or("NO_ACTIVE_RECORDING")?;
+            buffer.manifest.completeness = "incomplete".into();
+            buffer.partial_reason = Some(reason.into());
+            if let Some(meta) = buffer.manifest.manifest.as_object_mut() {
+                meta.insert("partial_reason".into(), json!(reason));
+            }
+            buffer.manifest.clone()
+        };
+        // Persist failure before finalization; a failed final flush must not leave
+        // an apparently complete capture or keep collecting private input.
+        self.evidence.upsert_recording_manifest(&manifest)?;
+        self.stop_recording(ctx)
+    }
+
     pub fn is_recording(&self) -> bool {
         self.inner.lock().active_recording.is_some()
     }
 
-    pub(crate) fn capture_cursor(&self, session: &str, generation: &str) -> Option<CaptureCursor> {
-        self.inner.lock().active_recording.as_ref()?.capture_cursor(session, generation)
+    pub(crate) fn capture_cursor(
+        &self,
+        session: &str,
+        generation: &str,
+        lease_epoch: u64,
+        code_revision: &str,
+    ) -> Option<CaptureCursor> {
+        let state = self.inner.lock();
+        if let Some(buffer) = state.active_recording.as_ref() {
+            if buffer.lease.as_ref().is_some_and(|lease| !lease.is_armed() || lease.epoch != lease_epoch) {
+                return None;
+            }
+            return buffer.capture_cursor(session, generation);
+        }
+        let stopped = state.stopped_capture.as_ref()?;
+        if stopped.lease_epoch != lease_epoch || stopped.code_revision != code_revision {
+            return None;
+        }
+        stopped.buffer.capture_cursor(session, generation)
     }
 
     /// Recheck under the recording lock after readback. Never hold this lock
@@ -351,9 +451,20 @@ impl RecordingReplayEngine {
         cursor: CaptureCursor,
         artifact: &cavetto_evidence_store::ArtifactRecord,
         source: &str,
+        lease_epoch: u64,
+        code_revision: &str,
     ) -> Option<Value> {
         let mut state = self.inner.lock();
-        let buffer = state.active_recording.as_mut()?;
+        let finalized = state.active_recording.is_none();
+        let buffer = if finalized {
+            let stopped = state.stopped_capture.as_mut()?;
+            if stopped.lease_epoch != lease_epoch || stopped.code_revision != code_revision {
+                return None;
+            }
+            &mut stopped.buffer
+        } else {
+            state.active_recording.as_mut()?
+        };
         let current = buffer.capture_cursor(
             artifact.session_id.as_deref()?,
             artifact.generation_id.as_deref()?,
@@ -381,6 +492,21 @@ impl RecordingReplayEngine {
             "capture_source": source,
         });
         links.push(link.clone());
+        // Stopped recordings have no later flush: persist before exposing a link.
+        if finalized
+            && self
+                .evidence
+                .upsert_recording_manifest(&buffer.manifest)
+                .is_err()
+        {
+            buffer
+                .manifest
+                .manifest
+                .get_mut(CAPTURE_LINKS)?
+                .as_array_mut()?
+                .pop();
+            return None;
+        }
         Some(link)
     }
 
@@ -396,15 +522,63 @@ impl RecordingReplayEngine {
         expected_state_hash: Option<String>,
         expected_scene_rev: Option<u64>,
     ) -> Result<Option<u64>, String> {
+        self.append_entry_to(
+            None, ctx, family, replay_policy, origin_actor, intervention_ref, payload,
+            expected_state_hash, expected_scene_rev,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "adds the originating recording identity to the existing entry contract")]
+    pub(super) fn append_entry_to(
+        &self,
+        recording_id: Option<&str>,
+        ctx: &ExecutionContext,
+        family: InputFamily,
+        replay_policy: ReplayPolicy,
+        origin_actor: &str,
+        intervention_ref: Option<Value>,
+        payload: Value,
+        expected_state_hash: Option<String>,
+        expected_scene_rev: Option<u64>,
+    ) -> Result<Option<u64>, String> {
+        let (id, lease) = {
+            let state = self.inner.lock();
+            let Some(active) = state.active_recording.as_ref() else {
+                return Ok(None);
+            };
+            if recording_id.is_some_and(|id| id != active.manifest.recording_id) {
+                return Ok(None);
+            }
+            (active.manifest.recording_id.clone(), active.lease.clone())
+        };
+        let runtime = lease.as_ref().and_then(|lease| lease.runtime());
         let flush_segment: Option<(RecordingManifestRecord, Vec<RecordingEntry>)> = {
+            // Order the lease check and the journal enqueue against lease
+            // replacement. Release the session lock before writing segments.
+            let session = runtime.as_ref().map(|runtime| runtime.session.lock());
             let mut g = self.inner.lock();
             let Some(buf) = g.active_recording.as_mut() else {
                 return Ok(None);
             };
+            if buf.manifest.recording_id != id {
+                return Ok(None);
+            }
+            if let Some(lease) = &lease {
+                if !session.as_ref().is_some_and(|session| lease.matches(session)) {
+                    lease.revoke();
+                }
+                if !lease.is_armed() || ctx.generation_id != buf.manifest.generation_id
+                    || ctx.session_id != buf.manifest.session_id
+                {
+                    return Err("recording lease is no longer authorized".into());
+                }
+            }
             if buf.pending_entries.len() >= buf.max_pending_entries {
                 buf.manifest.completeness = "incomplete".into();
                 buf.partial_reason = Some("recording_buffer_overflow".into());
-                return Err("RECORDING_BUFFER_FULL: recording marked incomplete due to backpressure".into());
+                return Err(
+                    "RECORDING_BUFFER_FULL: recording marked incomplete due to backpressure".into(),
+                );
             }
             if replay_policy == ReplayPolicy::NonReplayable {
                 buf.manifest.completeness = "partial".into();
@@ -491,12 +665,36 @@ impl RecordingReplayEngine {
         Ok(())
     }
 
-    pub fn stop_recording(&self, ctx: &ExecutionContext) -> Result<RecordingManifestRecord, String> {
+    pub fn stop_recording(
+        &self,
+        ctx: &ExecutionContext,
+    ) -> Result<RecordingManifestRecord, String> {
+        self.stop_recording_with_capture(ctx, None)
+    }
+
+    pub(crate) fn stop_recording_with_capture(
+        &self,
+        ctx: &ExecutionContext,
+        provenance: Option<(u64, String)>,
+    ) -> Result<RecordingManifestRecord, String> {
         let mut buf = {
+            let lease = self.active_lease();
+            let runtime = lease.as_ref().and_then(|lease| lease.runtime());
+            let session = runtime.as_ref().map(|runtime| runtime.session.lock());
             let mut g = self.inner.lock();
-            g.active_recording
-                .take()
-                .ok_or_else(|| "NO_ACTIVE_RECORDING: no recording is currently active".to_string())?
+            let mut buffer = g.active_recording.take().ok_or_else(|| {
+                "NO_ACTIVE_RECORDING: no recording is currently active".to_string()
+            })?;
+            if let Some(lease) = &buffer.lease {
+                if !lease.is_armed()
+                    || !session.as_ref().is_some_and(|session| lease.matches(session))
+                {
+                    buffer.manifest.completeness = "incomplete".into();
+                    buffer.partial_reason.get_or_insert_with(|| "recording_lease_revoked".into());
+                }
+                lease.revoke();
+            }
+            buffer
         };
         if !buf.pending_entries.is_empty() {
             let drained = std::mem::take(&mut buf.pending_entries);
@@ -530,11 +728,39 @@ impl RecordingReplayEngine {
                 "last_rec_seq": buf.manifest.last_rec_seq,
             }),
         );
-        Ok(buf.manifest)
+        let manifest = buf.manifest.clone();
+        if manifest.completeness == "complete" {
+            if let Some((lease_epoch, code_revision)) = provenance {
+                let mut state = self.inner.lock();
+                if state.active_recording.is_none()
+                    && state.latest_recording_id.as_deref() == Some(&manifest.recording_id)
+                {
+                    state.stopped_capture = Some(StoppedCapture {
+                        buffer: buf,
+                        lease_epoch,
+                        code_revision,
+                    });
+                }
+            }
+        }
+        Ok(manifest)
     }
 
-    #[expect(clippy::type_complexity, reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch")]
-    pub fn load_recording_entries(&self, recording_id: &str) -> Result<(RecordingManifestRecord, Vec<RecordingEntry>, Option<Vec<u8>>), String> {
+    #[expect(
+        clippy::type_complexity,
+        reason = "type mirrors the persisted contract tuple; a new nominal type would change the stable API in a no-behavior-change batch"
+    )]
+    pub fn load_recording_entries(
+        &self,
+        recording_id: &str,
+    ) -> Result<
+        (
+            RecordingManifestRecord,
+            Vec<RecordingEntry>,
+            Option<Vec<u8>>,
+        ),
+        String,
+    > {
         let manifest = self
             .evidence
             .get_recording(recording_id)?
@@ -823,7 +1049,13 @@ impl RecordingReplayEngine {
                 seek_seq.unwrap_or(st.record.current_seq),
             )
         };
-        let forked = self.open_replay(ctx, &rec_id, Some(replay_id), Some(overrides), &spawn_target)?;
+        let forked = self.open_replay(
+            ctx,
+            &rec_id,
+            Some(replay_id),
+            Some(overrides),
+            &spawn_target,
+        )?;
         if target_seq > 0 {
             self.seek_replay(ctx, &forked.replay_id, target_seq, spawn_target)
         } else {
@@ -845,5 +1077,185 @@ impl RecordingReplayEngine {
             json!({ "replay_id": replay_id, "recording_id": st.record.recording_id }),
         );
         Ok(json!({ "closed": true, "replay": st.record }))
+    }
+}
+
+#[cfg(test)]
+mod stopped_capture_tests {
+    use super::*;
+    use cavetto_evidence_store::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct FailingManifestStore {
+        store: SqliteEvidenceStore,
+        fail: AtomicBool,
+    }
+    impl EvidenceStoreBackend for FailingManifestStore {
+        fn submit(&self, record: EvidenceRecordEnvelope) -> Result<CommitAck, String> {
+            self.store.submit(record)
+        }
+        fn flush(&self) -> Result<(), String> {
+            self.store.flush()
+        }
+        fn health(&self) -> StoreHealth {
+            self.store.health()
+        }
+        fn write_artifact(
+            &self,
+            kind: &str,
+            mime: &str,
+            bytes: &[u8],
+            session: Option<&str>,
+            generation: Option<&str>,
+            operation: Option<&str>,
+        ) -> Result<ArtifactRecord, String> {
+            self.store
+                .write_artifact(kind, mime, bytes, session, generation, operation)
+        }
+        fn query_events(
+            &self,
+            session: Option<&str>,
+            operation: Option<&str>,
+            event: Option<&str>,
+            limit: usize,
+        ) -> Result<Vec<StoredEvent>, String> {
+            self.store.query_events(session, operation, event, limit)
+        }
+        fn query_spans(
+            &self,
+            trace: Option<&str>,
+            operation: Option<&str>,
+            limit: usize,
+        ) -> Result<Vec<StoredSpan>, String> {
+            self.store.query_spans(trace, operation, limit)
+        }
+        fn upsert_recording_manifest(
+            &self,
+            record: &RecordingManifestRecord,
+        ) -> Result<(), String> {
+            if self.fail.load(Ordering::SeqCst) {
+                Err("injected manifest write failure".into())
+            } else {
+                self.store.upsert_recording_manifest(record)
+            }
+        }
+        fn insert_recording_segment(&self, segment: &RecordingSegmentRecord) -> Result<(), String> {
+            self.store.insert_recording_segment(segment)
+        }
+    }
+
+    #[test]
+    fn stopped_link_persistence_failure_rolls_back_and_partial_stop_has_no_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(FailingManifestStore {
+            store: SqliteEvidenceStore::open(
+                dir.path().join("e.sqlite"),
+                dir.path().join("artifacts"),
+            )
+            .unwrap(),
+            fail: AtomicBool::new(false),
+        });
+        let engine = RecordingReplayEngine::new(store.clone());
+        let ctx = ExecutionContext {
+            runtime_process_instance_id: "runtime".into(),
+            session_id: "session".into(),
+            generation_id: "generation".into(),
+            operation_id: Some("capture".into()),
+            scenario_run_id: None,
+            trace_id: "trace".into(),
+            current_span_id: None,
+        };
+        let start = || {
+            engine
+                .start_recording(&ctx, "app", "digest", json!({}), None, 4)
+                .unwrap()
+        };
+        let append = || {
+            engine
+                .append_entry(
+                    &ctx,
+                    InputFamily::HostInput,
+                    ReplayPolicy::Deterministic,
+                    "host",
+                    None,
+                    json!({}),
+                    None,
+                    Some(9),
+                )
+                .unwrap()
+        };
+        start();
+        append();
+        let record = engine
+            .stop_recording_with_capture(&ctx, Some((3, "code".into())))
+            .unwrap();
+        let artifact = store
+            .write_artifact(
+                "capture",
+                "image/png",
+                b"frame",
+                Some("session"),
+                Some("generation"),
+                Some("capture"),
+            )
+            .unwrap();
+        let cursor = || {
+            engine
+                .capture_cursor("session", "generation", 3, "code")
+                .unwrap()
+        };
+        store.fail.store(true, Ordering::SeqCst);
+        assert!(engine
+            .link_capture(cursor(), &artifact, "host_frame", 3, "code")
+            .is_none());
+        assert!(store
+            .store
+            .get_recording(&record.recording_id)
+            .unwrap()
+            .unwrap()
+            .manifest[CAPTURE_LINKS]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        store.fail.store(false, Ordering::SeqCst);
+        assert!(engine
+            .link_capture(cursor(), &artifact, "host_frame", 3, "wrong-code")
+            .is_none());
+        assert!(engine
+            .link_capture(cursor(), &artifact, "host_frame", 4, "code")
+            .is_none());
+        assert!(engine
+            .link_capture(cursor(), &artifact, "host_frame", 3, "code")
+            .is_some());
+        assert!(engine
+            .link_capture(cursor(), &artifact, "host_frame", 3, "code")
+            .is_none());
+        let stale = cursor();
+        engine
+            .inner
+            .lock()
+            .stopped_capture
+            .as_mut()
+            .unwrap()
+            .buffer
+            .last_scene_revision = Some(10);
+        assert!(engine
+            .link_capture(stale, &artifact, "host_frame", 3, "code")
+            .is_none());
+        start();
+        append();
+        engine
+            .inner
+            .lock()
+            .active_recording
+            .as_mut()
+            .unwrap()
+            .partial_reason = Some("injected-partial".into());
+        engine
+            .stop_recording_with_capture(&ctx, Some((3, "code".into())))
+            .unwrap();
+        assert!(engine
+            .capture_cursor("session", "generation", 3, "code")
+            .is_none());
     }
 }

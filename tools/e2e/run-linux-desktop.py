@@ -115,14 +115,14 @@ def launcher(image, label, session):
             row = []
 
 
-def button(image, label, session):
+def button(image, label, session, *, primary=True):
     """Use the visible label on a real button, never an occurrence in the article body."""
     if label in ("Reader", "Files", "Video"):
         return launcher(image, label, session)
     controls = manager_buttons(image, min_width=32, height_range=(24, 40))
     for bounds in controls:
         left, top, right, bottom = bounds
-        if image.getpixel((left + 8, top + 5))[0] < 200:
+        if (image.getpixel((left + 8, top + 5))[0] >= 200) != primary:
             continue
         if words(ocr(button_text(image, bounds), session, 7)) == words(label):
             return (left + right) // 2, (top + bottom) // 2
@@ -142,7 +142,7 @@ def file_list(image, session, *, first):
     return False
 
 
-def frame(window, out, report, stage, *, click=None, first=False):
+def frame(window, out, report, stage, *, click=None, first=False, primary=True):
     path = out / (stage + ".png")
     last = None
     def ready():
@@ -156,7 +156,7 @@ def frame(window, out, report, stage, *, click=None, first=False):
             return None
         last = pixels
         if click:
-            return button(image, click, window.env)
+            return button(image, click, window.env, primary=primary)
         return file_list(image, window.env, first=first)
 
     result = until(ready, f"painted {stage}", timeout=90)

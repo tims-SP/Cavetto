@@ -94,20 +94,75 @@ fn replace_in_one_commit_evicts_the_old_owner_before_starting_the_new_transition
 }
 
 #[test]
-fn motion_owner_survives_reordering_but_not_removal_after_rename() {
+fn reordering_and_restoring_the_original_name_preserve_the_owner() {
     let mut scene = panel();
     scene.apply_batch(&[register(2, "hero")]).unwrap();
     let cursor = scene.motion_seq();
     scene
+        .apply_batch(&[json!(["remove", 1, 2]), json!(["insert", 1, 2, null])])
+        .unwrap();
+    assert_eq!(scene.motion_seq(), cursor);
+    scene
         .apply_batch(&[
-            json!(["remove", 1, 2]),
-            json!(["insert", 1, 2, null]),
-            json!(["attr", 2, "id", "renamed"]),
+            json!(["attr", 2, "id", "temporary"]),
+            json!(["attr", 2, "id", "hero"]),
         ])
         .unwrap();
     assert_eq!(scene.motion_seq(), cursor);
     scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
     assert_single_eviction(&scene, cursor, 2, "hero");
+}
+
+#[test]
+fn rename_immediately_retires_only_the_published_name_not_an_intermediate_alias() {
+    let mut scene = panel();
+    let mut alias = track(2);
+    alias[2]["track"]["identity"]["element_id"] = json!("alias");
+    alias[2]["track"]["track_id"] = json!("other-width");
+    scene.apply_batch(&[track(2), alias]).unwrap();
+    let cursor = scene.motion_seq();
+    scene
+        .apply_batch(&[
+            json!(["attr", 2, "id", "alias"]),
+            json!(["attr", 2, "id", "renamed"]),
+        ])
+        .unwrap();
+    assert_single_eviction(&scene, cursor, 2, "hero");
+    assert!(!scene.motion_tracks().contains_key("spring-w"));
+    assert!(scene.motion_tracks().contains_key("other-width"));
+    scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
+    assert_single_eviction(&scene, cursor + 1, 2, "alias");
+}
+
+#[test]
+fn fresh_declarations_survive_multiple_selector_writes_in_their_batch() {
+    for declaration in [register(2, "hero"), track(2)] {
+        let mut scene = panel();
+        scene.apply_batch(&[register(2, "hero")]).unwrap();
+        let cursor = scene.motion_seq();
+        scene
+            .apply_batch(&[
+                json!(["attr", 2, "id", "temporary"]),
+                declaration,
+                json!(["attr", 2, "id", "renamed"]),
+            ])
+            .unwrap();
+        assert_eq!(scene.motion_seq(), cursor + 1);
+        scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
+        assert_single_eviction(&scene, cursor + 1, 2, "hero");
+    }
+
+    let mut scene = panel();
+    scene
+        .apply_batch(&[
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "id", "hero"]),
+            track(3),
+            json!(["attr", 3, "id", "other"]),
+            json!(["insert", 1, 3, null]),
+        ])
+        .unwrap();
+    assert_eq!(scene.motion_tracks()["spring-w"].0, Some(3));
 }
 
 #[test]
@@ -242,4 +297,75 @@ fn binding_a_global_group_drops_its_prior_owner_and_cannot_retire_a_different_gr
         matches!(scene.motion_events_since(cursor).unwrap().as_slice(),
         [(_, Some(2), MotionOp::RetireGroup { group_id })] if group_id == "other")
     );
+}
+
+#[test]
+fn direct_unmount_of_active_track_owner_keeps_cancellation_diagnostic_owned_and_readable() {
+    let mut scene = panel();
+    scene.apply_batch(&[track(2)]).unwrap();
+    let cursor = scene.motion_seq();
+    scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
+    assert_eq!(scene.motion_seq(), cursor + 1);
+    let events = scene.motion_events_since(cursor).unwrap();
+    assert!(
+        matches!(events.as_slice(),
+            [(_, Some(2), MotionOp::EvictElement { element_id, reason })]
+            if element_id == "hero" && reason == "node detached from scene"
+        ),
+        "{events:?}"
+    );
+    assert!(scene.node(2).is_none() && scene.motion_tracks().is_empty());
+    for batch in [
+        vec![
+            json!(["motion", 2, {"op": "control_track", "track_id": "spring-w", "action": "cancel"}]),
+        ],
+        vec![evict(2)],
+    ] {
+        scene.apply_batch(&batch).unwrap();
+        assert_eq!(scene.motion_seq(), cursor + 1);
+        assert_single_eviction(&scene, cursor, 2, "hero");
+    }
+    scene
+        .apply_batch(&[
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "id", "hero"]),
+            json!(["insert", 1, 3, null]),
+            track(3),
+        ])
+        .unwrap();
+    assert_eq!(scene.motion_seq(), cursor + 2);
+    assert_eq!(scene.motion_tracks()["spring-w"].0, Some(3));
+}
+
+#[test]
+fn late_old_owner_cannot_remove_replacement_global_track() {
+    let mut scene = panel();
+    let mut global_track = track(2);
+    global_track[1] = Value::Null;
+    scene.apply_batch(&[track(2)]).unwrap();
+    scene.apply_batch(&[json!(["remove", 1, 2])]).unwrap();
+    scene.apply_batch(&[global_track]).unwrap();
+
+    let cursor = scene.motion_seq();
+    assert_eq!(scene.motion_tracks()["spring-w"].0, None);
+
+    for stale in [
+        json!(["motion", 2, {"op": "control_track", "track_id": "spring-w", "action": "cancel"}]),
+        evict(2),
+    ] {
+        scene.apply_batch(&[stale]).unwrap();
+        assert_eq!(scene.motion_seq(), cursor);
+        assert_eq!(scene.motion_tracks()["spring-w"].0, None);
+        assert!(scene.motion_events_since(cursor).unwrap().is_empty());
+    }
+
+    scene
+        .apply_batch(&[json!(["motion", null, {
+            "op": "control_track",
+            "track_id": "spring-w",
+            "action": "cancel"
+        }])])
+        .unwrap();
+    assert_eq!(scene.motion_seq(), cursor + 1);
+    assert!(!scene.motion_tracks().contains_key("spring-w"));
 }

@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {watchAbort} from "./event-abort-listener.ts";
 import {channel} from "./diagnostics.ts";
 import {DomError} from "./dom-exception.ts";
 
@@ -112,6 +113,7 @@ export function lockResult(frame:LockReply) { pending.get(frame.id)?.(frame); }
 class LockManager {
   constructor(token:symbol) { if(token!==secret) throw new TypeError("Illegal constructor"); }
   async query() {
+    if(!(this instanceof LockManager)) throw Object.assign(new TypeError('Value of "this" must be of type LockManager'),{code:"ERR_INVALID_THIS"});
     const id=next++;
     try {
       return await new Promise<Snapshot>((resolve,reject)=>{
@@ -141,40 +143,91 @@ class LockManager {
     const id=next++;
     const info={name,mode,ifAvailable,steal};
     let failure:unknown;
-    let abort:(()=>void)|undefined;
-    let release=true;
+    let stopListening: (() => void) | undefined;
+    let admitted=false, release=true;
+    let observing=true, cancelled=false;
     let withdrawn=false;
+    let receivedGrant=false;
+    let stolen=false;
     publish("start",{name,mode});
+    const run=async (rejectRequest?:(reason:unknown)=>void)=>{
     try {
       // Resume the callback in the requesting Promise's async context.
       let revoke!:(error:unknown)=>void;
       const revoked=new Promise<never>((_,reject)=>{revoke=reject;});
+      let abort:(()=>void)|undefined;
       const granted=new Promise<boolean>((resolve,reject)=>{
-        abort=()=>{withdrawn=true;reject(signal?.reason);};
-        signal?.addEventListener("abort",abort,{once:true});
+        if (signal) {
+          abort = () => {
+            if (!observing || cancelled) return;
+            cancelled=true;
+            if(!receivedGrant) {
+              withdrawn=true;
+              resolve(false);
+            }
+            let reason:unknown;
+            try { reason=signal.reason || new DomError("The operation was aborted","AbortError"); }
+            catch (error) { reason=error; }
+            rejectRequest?.(reason);
+          };
+          // A synchronous locks.request.start subscriber may have cancelled
+          // the request before its listener was attached.
+          stopListening = watchAbort(signal, abort);
+          if (signal.aborted) abort();
+          if (cancelled) return;
+        }
         pending.set(id,frame=>{
-          if(abort) signal?.removeEventListener("abort",abort);
+          // Local replies arrive inside the hub's queue mutation. Never
+          // invoke an overridable signal remover from that synchronous path.
+          if(frame.kind!=="grant") observing=false;
           switch(frame.kind) {
-            case "grant": resolve(true);break;
+            case "grant": receivedGrant=true;withdrawn=false;resolve(true);break;
             case "miss": release=false;resolve(false);break;
-            case "stolen": release=false;revoke(new DomError("Lock was stolen","AbortError"));break;
+            case "stolen": stolen=true;release=false;revoke(new DomError("Lock was stolen","AbortError"));break;
             case "overflow": release=false;reject(new DomError("Lock capacity exceeded","QuotaExceededError"));break;
           }
         });
         send({kind:"request",id,...info});
+        admitted=true;
       });
       return await Promise.race([revoked,granted.then(held=>{
+        if(held && stolen) return revoked;
+        if(!cancelled && signal?.aborted) abort?.();
+        observing=false;
+        if(cancelled) return undefined;
+        if(stolen) return revoked;
         publish(held?"grant":"miss",held?{name,mode}:{name,mode,ifAvailable});
+        if(held && stolen) return revoked;
         return callback(held?new Lock(secret,name,mode):null);
       })]);
     } catch(error) { failure=error;throw error; }
     finally {
-      if(abort) signal?.removeEventListener("abort",abort);
+      observing=false;
       pending.delete(id);
-      if(release) send({kind:withdrawn?"withdraw":"release",id});
-      publish("end",{...info,error:failure});
+      try {
+        if(admitted && release) send({kind:withdrawn?"withdraw":"release",id});
+      } finally {
+        try { stopListening?.(); }
+        finally { publish("end",{...info,error:failure}); }
+      }
     }
+    };
+    if(!signal) return run();
+    return new Promise<unknown>((resolve,reject)=>{
+      run(reject).then(resolve,reject);
+    });
   }
   get [Symbol.toStringTag]() { return "LockManager"; }
 }
 export const locks=new LockManager(secret);
+
+// The browser application has one owner. Reuse the same queue, cancellation
+// and release rules as native workers, without a cross-application relay.
+export function localLocks() {
+  const hub = new LockHub((_owner, reply) => {
+    lockResult(reply);
+    return true;
+  });
+  connectLocks(frame => hub.accept(0, frame));
+  return locks;
+}

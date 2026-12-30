@@ -1,0 +1,636 @@
+{
+  "sdkSource": "786a52adfa7456ee8918046f25a08082fd602386",
+  "hostSource": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "inputs": {
+    "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "settings-solid.debug.js": "e8ceacfe0c00222db18bc9fa00c061063c2cf7e7908bd1b5ee5d9900edc0a705",
+    "settings-solid.debug.js.map": "002adea3c03d9855452bf2d3d5afa06973fc8cf952eeead1763248fcaa027b0c",
+    "settings-solid.debug.js.manifest.json": "b9dd5abc3c1eecc6c80e2fd8472f7a6f392be4f1cc326f88160c4ae912d3bc37",
+    "probe.mjs": "cb170850477e8a2cf6b2efe75a2593d2f07d4ae4908ea2e9d4ec1f232f308a88",
+    "index.mjs": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+    "cavetto-test-sdk-0.1.0.tgz": "ce0a149fef553822143efd1cd091a96563b142bc2b4175a17a094ef9e7ee07a1",
+    "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+    "cavetto_spidermonkey.wasm": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "cavetto-web-runtime.js": "122c8df7bcb73e9ab4bf1315182b23dc0110dfb4e549ffe7ad6f3a7442436456"
+  },
+  "sequence": [
+    "linux1",
+    "web1",
+    "web2",
+    "web3",
+    "web4",
+    "linux2",
+    "web5"
+  ],
+  "sha256": {
+    "linux1": "56ab9357f777af4a56c0505eea99758505c1095e6c0c7756e49ad99caf5ca64e",
+    "web1": "34e906aac5f24ceb1c56091bf8484706132d955b38d928c5811aac8203c01af9",
+    "web2": "ef65210291f8ec792b12ab16f73762986dfbf392d329e5c14d9b7bbfb21e5bd5",
+    "web3": "a21cfbc9388e0e7ecf3a2fd8b4d58f3e1071808439c9adcb480aacbda484ab80",
+    "web4": "bbfc236f51f014da5da4a754d20b7b6eeeba4507f132af0a55899bbd44ac06c1",
+    "linux2": "56ab9357f777af4a56c0505eea99758505c1095e6c0c7756e49ad99caf5ca64e",
+    "web5": "bbfc236f51f014da5da4a754d20b7b6eeeba4507f132af0a55899bbd44ac06c1"
+  },
+  "startup": [
+    {
+      "platform": "web",
+      "ok": false,
+      "failure": {
+        "phase": "browser",
+        "class": "TargetClosedError"
+      }
+    },
+    {
+      "platform": "web",
+      "ok": false,
+      "failure": {
+        "phase": "browser",
+        "class": "TargetClosedError",
+        "categories": [
+          "SingletonSocket",
+          "too long",
+          "SIGTRAP"
+        ]
+      }
+    },
+    {
+      "platform": "web",
+      "ok": false,
+      "browserVersion": "156.0.8078.79",
+      "receipts": {
+        "platform": "web",
+        "channels": {},
+        "checks": [],
+        "failures": [
+          {
+            "stage": "wait",
+            "reason": "unclassified"
+          }
+        ],
+        "ok": false
+      },
+      "probeExit": 1,
+      "blockedRequests": 0,
+      "hostExited": true,
+      "inputsUnchanged": true
+    }
+  ],
+  "linux": {
+    "platform": "linux",
+    "ok": true,
+    "receipts": {
+      "platform": "linux",
+      "channels": {
+        "sdk": {
+          "before": {
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "ok": true,
+            "snapshot": true,
+            "count": 16
+          },
+          "target": {
+            "ok": true,
+            "scope": true,
+            "sourceBreakpoints": true
+          },
+          "visible": {
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "ok": false,
+            "code": "DEBUG_ERROR",
+            "retryable": false
+          },
+          "retained": {
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "ok": true,
+            "source": "window_frame",
+            "width": 960,
+            "height": 680,
+            "bytes": 57166,
+            "sha256": "70ccb503c7ffc14e1e622ed10441338df6c0da23d88f69cbfa2a0ff2460fdc95",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        },
+        "cli": {
+          "before": {
+            "exit": 0,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "exit": 0,
+            "ok": true,
+            "snapshot": true,
+            "count": 16
+          },
+          "target": {
+            "exit": 0,
+            "ok": true,
+            "scope": true,
+            "sourceBreakpoints": true
+          },
+          "visible": {
+            "exit": 0,
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "exit": 2,
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "exit": 2,
+            "ok": false,
+            "code": "DEBUG_ERROR",
+            "retryable": false
+          },
+          "retained": {
+            "exit": 0,
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "exit": 0,
+            "ok": true,
+            "source": "window_frame",
+            "width": 960,
+            "height": 680,
+            "bytes": 57166,
+            "sha256": "70ccb503c7ffc14e1e622ed10441338df6c0da23d88f69cbfa2a0ff2460fdc95",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "exit": 0,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        },
+        "mcp": {
+          "before": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "snapshot": true,
+            "count": 16
+          },
+          "target": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "scope": true,
+            "sourceBreakpoints": true
+          },
+          "visible": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "exit": 0,
+            "isError": true,
+            "textEqual": true,
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "exit": 0,
+            "isError": true,
+            "textEqual": true,
+            "ok": false,
+            "code": "DEBUG_ERROR",
+            "retryable": false
+          },
+          "retained": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "revision": 1,
+            "frame": 2,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "source": "window_frame",
+            "width": 960,
+            "height": 680,
+            "bytes": 57166,
+            "sha256": "70ccb503c7ffc14e1e622ed10441338df6c0da23d88f69cbfa2a0ff2460fdc95",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "native-window",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        }
+      },
+      "checks": [
+        "sdk.before",
+        "cli.before",
+        "mcp.before",
+        "sdk.capabilities",
+        "cli.capabilities",
+        "mcp.capabilities",
+        "sdk.target",
+        "cli.target",
+        "mcp.target",
+        "sdk.visible",
+        "cli.visible",
+        "mcp.visible",
+        "sdk.missing",
+        "cli.missing",
+        "mcp.missing",
+        "sdk.snapshot",
+        "cli.snapshot",
+        "mcp.snapshot",
+        "sdk.retained",
+        "cli.retained",
+        "mcp.retained",
+        "sdk.capture",
+        "cli.capture",
+        "mcp.capture",
+        "sdk.after",
+        "cli.after",
+        "mcp.after"
+      ],
+      "failures": [],
+      "ok": true
+    },
+    "probeExit": 0,
+    "cliPng": {
+      "width": 960,
+      "height": 680,
+      "sampleColors": 182,
+      "sha256": "70ccb503c7ffc14e1e622ed10441338df6c0da23d88f69cbfa2a0ff2460fdc95"
+    },
+    "hostExited": true,
+    "inputsUnchanged": true
+  },
+  "web": {
+    "platform": "web",
+    "ok": true,
+    "browserVersion": "156.0.8078.79",
+    "receipts": {
+      "platform": "web",
+      "channels": {
+        "sdk": {
+          "before": {
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "ok": true,
+            "snapshot": false,
+            "count": 16
+          },
+          "target": {
+            "ok": true,
+            "scope": false,
+            "sourceBreakpoints": false
+          },
+          "visible": {
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "ok": false,
+            "code": "UNSUPPORTED_CAPABILITY",
+            "retryable": false
+          },
+          "retained": {
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "ok": true,
+            "source": "canvas_readback",
+            "width": 1100,
+            "height": 770,
+            "bytes": 79471,
+            "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        },
+        "cli": {
+          "before": {
+            "exit": 0,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "exit": 0,
+            "ok": true,
+            "snapshot": false,
+            "count": 16
+          },
+          "target": {
+            "exit": 0,
+            "ok": true,
+            "scope": false,
+            "sourceBreakpoints": false
+          },
+          "visible": {
+            "exit": 0,
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "exit": 2,
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "exit": 2,
+            "ok": false,
+            "code": "UNSUPPORTED_CAPABILITY",
+            "retryable": false
+          },
+          "retained": {
+            "exit": 0,
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "exit": 0,
+            "ok": true,
+            "source": "canvas_readback",
+            "width": 1100,
+            "height": 770,
+            "bytes": 79471,
+            "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "exit": 0,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        },
+        "mcp": {
+          "before": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          },
+          "capabilities": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "snapshot": false,
+            "count": 16
+          },
+          "target": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "scope": false,
+            "sourceBreakpoints": false
+          },
+          "visible": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "missing": {
+            "exit": 0,
+            "isError": true,
+            "textEqual": true,
+            "ok": false,
+            "code": "NODE_NOT_FOUND",
+            "retryable": false
+          },
+          "snapshot": {
+            "exit": 0,
+            "isError": true,
+            "textEqual": true,
+            "ok": false,
+            "code": "UNSUPPORTED_CAPABILITY",
+            "retryable": false
+          },
+          "retained": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "revision": 1,
+            "frame": 3,
+            "nodes": 175,
+            "title": "Light Mode",
+            "root": "theme-toggle-btn"
+          },
+          "capture": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "source": "canvas_readback",
+            "width": 1100,
+            "height": 770,
+            "bytes": 79471,
+            "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+            "sameSession": true,
+            "sameGeneration": true
+          },
+          "after": {
+            "exit": 0,
+            "isError": false,
+            "textEqual": true,
+            "ok": true,
+            "sameSession": true,
+            "sameGeneration": true,
+            "executionMode": "web-wasi-worker",
+            "backend": "rune",
+            "engine": "spidermonkey"
+          }
+        }
+      },
+      "checks": [
+        "sdk.before",
+        "cli.before",
+        "mcp.before",
+        "sdk.capabilities",
+        "cli.capabilities",
+        "mcp.capabilities",
+        "sdk.target",
+        "cli.target",
+        "mcp.target",
+        "sdk.visible",
+        "cli.visible",
+        "mcp.visible",
+        "sdk.missing",
+        "cli.missing",
+        "mcp.missing",
+        "sdk.snapshot",
+        "cli.snapshot",
+        "mcp.snapshot",
+        "sdk.retained",
+        "cli.retained",
+        "mcp.retained",
+        "sdk.capture",
+        "cli.capture",
+        "mcp.capture",
+        "sdk.after",
+        "cli.after",
+        "mcp.after"
+      ],
+      "failures": [],
+      "ok": true
+    },
+    "probeExit": 0,
+    "blockedRequests": 0,
+    "cliPng": {
+      "width": 1100,
+      "height": 770,
+      "sampleColors": 164,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512"
+    },
+    "hostExited": true,
+    "inputsUnchanged": true
+  }
+}

@@ -82,6 +82,57 @@ fn held_click_survives_sibling_updates_resume_and_rejected_mount() {
 }
 
 #[test]
+fn held_nested_press_cannot_follow_a_slot_change_or_return() {
+    for mode in ["same", "roundtrip", "renamed"] {
+        let (mut rt, sink) = runtime();
+        let mut home = shell();
+        let mut a = app();
+        a.apply_batch(&[
+            json!(["create", 3, "element", "column", ""]),
+            json!(["attr", 3, "radius", 6]),
+            json!(["attr", 3, "clip", true]),
+            json!(["insert", 1, 3, null]),
+            json!(["insert", 3, 2, null]),
+            json!(["event", 2, "blur", false]),
+            json!(["event", 2, "click", true]),
+        ])
+        .unwrap();
+        let mount = |host: &Scene, slot: &str, revision| {
+            host.mount_surfaces(&[(slot, &a, 1)], revision).unwrap()
+        };
+        publish(&mut rt, mount(&home, "left", 2));
+        let (x, y) = rt.find(&node_key(1, LEFT)).unwrap();
+        rt.pointer_down(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.inputs.primary_starts.contains_key(&LEFT));
+        let slot = match mode {
+            "roundtrip" => {
+                publish(&mut rt, mount(&home, "right", 3));
+                "left"
+            }
+            "renamed" => {
+                home.apply_batch(&[json!(["attr", 2, "id", "other"])])
+                    .unwrap();
+                "other"
+            }
+            _ => "left",
+        };
+        publish(&mut rt, mount(&home, slot, 4));
+        let kept = mode == "same";
+        assert_eq!(rt.state.inputs.primary_starts.contains_key(&LEFT), kept);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        let click = ("click".to_owned(), LEFT, 4);
+        let expected: Vec<_> = kept.then(|| click.clone()).into_iter().collect();
+        assert_eq!(received(&sink), expected, "{mode}");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(received(&sink), [click], "{mode}");
+    }
+}
+
+#[test]
 fn closed_or_reloaded_surface_cannot_inherit_a_press() {
     for gesture in ["reload", "close", "reenter", "secondary", "space", "touch"] {
         let (mut rt, sink) = runtime();

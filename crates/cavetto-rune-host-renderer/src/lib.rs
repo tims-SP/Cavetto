@@ -20,9 +20,14 @@ mod shared_proxy;
 mod trajectory;
 mod virtual_list;
 
+#[cfg(target_os = "linux")]
+pub use backend::LabelCoverage;
 #[cfg(not(target_family = "wasm"))]
 pub use backend::RuneUiBackend;
 pub use trajectory::replay_trajectory;
+
+#[cfg(target_os = "ios")]
+mod ios_anchor;
 
 use cavetto_motion::{ClockMode, LayoutSnapshot, MotionDomain, RectValue};
 use cavetto_scene_mutation::contract::{BoundsRect, HostEvent};
@@ -36,9 +41,21 @@ use web_time::Instant;
 
 type SharedHost = Arc<(Mutex<UiHostState>, Condvar)>;
 
+// A refresh can retire the layout before Rune delivers its draw callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrawState {
+    AwaitingView,
+    Built(Instant),
+    Presented,
+}
+
 /// UI-thread state. Never retain a lock over user code, layout, or a call back
 /// into the owner of the JS VM.
 pub struct RuneView {
+    #[cfg(target_os = "ios")]
+    ios_anchor: ios_anchor::Anchor,
+    #[cfg(target_os = "linux")]
+    review_fonts: bool,
     scene: Scene,
     generation: u64,
     shared: SharedHost,
@@ -52,16 +69,17 @@ pub struct RuneView {
     stream: motion::Stream,
     drawn_nodes: Cell<usize>,
     drawn_proxies: Cell<usize>,
-    surface_origin: Cell<[f32; 2]>,
     effects: Cell<[usize; 3]>,
     painter: Cell<rune::RendererKind>,
     tier: Cell<Option<rune::RenderTier>>,
     adapted_transforms: Cell<usize>,
     filters: compositor::Filters,
     started: Instant,
-    rendered: Cell<Option<Instant>>,
+    rendered: Cell<DrawState>,
     entering_generation: Cell<Option<u64>>,
     event_seq: Cell<u64>,
+    #[cfg(target_arch = "wasm32")]
+    text_probe: Cell<Option<fn(&str) -> bool>>,
     #[cfg(not(target_family = "wasm"))]
     injected: std::cell::RefCell<Option<Vec<HostEvent>>>,
     #[cfg(not(target_family = "wasm"))]
@@ -70,12 +88,18 @@ pub struct RuneView {
     // Keep its wake channel alive until the registered state is torn down.
     #[cfg(target_os = "android")]
     _wake_lease: Option<backend::WakeLease>,
+    #[cfg(target_os = "android")]
+    window_start: Cell<Option<Arc<backend::WindowStart>>>,
 }
 
 impl RuneView {
     /// Bind this surface to the host's immutable publication stream.
     pub fn new(shared: SharedHost, sink: Arc<dyn UiEventSink>) -> Self {
         let mut state = Self {
+            #[cfg(target_os = "ios")]
+            ios_anchor: ios_anchor::Anchor::new(),
+            #[cfg(target_os = "linux")]
+            review_fonts: false,
             generation: 0,
             scene: Scene::default(),
             shared,
@@ -89,37 +113,58 @@ impl RuneView {
             stream: motion::Stream::default(),
             drawn_nodes: Cell::new(0),
             drawn_proxies: Cell::new(0),
-            surface_origin: Cell::new([0.; 2]),
             effects: Cell::new([0; 3]),
             painter: Cell::new(rune::RendererKind::Cpu),
             tier: Cell::new(None),
             adapted_transforms: Cell::new(0),
             filters: compositor::Filters::default(),
             started: Instant::now(),
-            rendered: Cell::new(None),
+            rendered: Cell::new(DrawState::AwaitingView),
             entering_generation: Cell::new(None),
             event_seq: Cell::new(0),
+            #[cfg(target_arch = "wasm32")]
+            text_probe: Cell::new(None),
             #[cfg(not(target_family = "wasm"))]
             injected: std::cell::RefCell::new(None),
             #[cfg(not(target_family = "wasm"))]
             pending: std::cell::RefCell::new(None),
             #[cfg(target_os = "android")]
             _wake_lease: None,
+            #[cfg(target_os = "android")]
+            window_start: Cell::new(None),
         };
         state.refresh(true);
         state
     }
 
-    /// Connect asynchronous image work to the Rune event loop. Offscreen
-    /// snapshots use a private cache and do not request native window wakes.
+    /// Observe rendered text locally until the probe returns true.
+    /// Only the local matcher sees the text, never the resource loader.
+    #[cfg(target_arch = "wasm32")]
+    pub fn watch_text(&self, probe: fn(&str) -> bool) {
+        self.text_probe.set(Some(probe));
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn observe_text(&self, value: &str) {
+        if let Some(probe) = self.text_probe.get() {
+            if probe(value) {
+                self.text_probe.set(None);
+            }
+        }
+    }
+
+    /// Connect image completions and range feedback retries to the event loop.
+    /// Offscreen snapshots do not request native window wakes.
     pub fn setup(&mut self, wake: rune::Waker) {
+        self.lists.setup(wake.clone());
         self.images = images::Images::new(wake);
     }
 
-    /// Refresh published state and schedule only live Motion timelines.
-    /// Window hosts flush platform input first, then share this poll with Web.
+    /// Refresh state, flush committed Back and schedule live Motion.
+    /// Install this poll in manual runtimes handling system Back too.
     pub fn poll(&mut self, tx: &mut rune::Tx) -> bool {
         let changed = self.refresh_with_focus(false, tx);
+        self.inputs.flush_back(tx);
         if changed {
             tx.instant();
         }
@@ -127,7 +172,10 @@ impl RuneView {
         if motion.clock.mode != ClockMode::DeterministicTest && motion.needs_frame() {
             tx.wake_after(std::time::Duration::from_micros(16_667));
         }
-        changed
+        // A feedback retry needs paint, not an instant Motion transition.
+        let retry_ranges = self.lists.retry_frame.take();
+        let notified = self.lists.poll_retries(&self.scene);
+        changed || retry_ranges || notified
     }
 
     /// Motion and tooling use the same timeline on all platforms.
@@ -163,6 +211,9 @@ impl RuneView {
             "adapted_transforms": self.adapted_transforms.get(),
             "omitted_content_blurs": self.filters.omitted(),
             "cpu_content_blurs": self.filters.drawn(),
+            "cpu_software_effects": self.filters.software_drawn.get(),
+            "cpu_software_failure": self.filters.software_failure.get(),
+            "omitted_nested_backdrop_blurs": self.filters.omitted_nested.get(),
         })
     }
 
@@ -183,6 +234,12 @@ impl RuneView {
         let retired = |id| {
             generation != self.generation
                 || !input::owner(&self.scene, id).same_producer(input::owner(&previous, id))
+                // A replacement editor can reuse the exact Rune key even
+                // when the same producer has retired its local edit session.
+                || previous.node(id).zip(self.scene.node(id)).is_some_and(|(old, new)| {
+                    (old.is_text_field() || new.is_text_field())
+                        && !previous.same_editor_mount(&self.scene, id)
+                })
         };
         if last_press.is_some_and(|id| self.inputs.last_press.is_none() || retired(id))
             || (pressed && self.inputs.pressed_button.is_none())
@@ -190,11 +247,21 @@ impl RuneView {
             self.inputs.last_press = None;
             tx.cancel_pointer();
         }
-        if focused.is_some_and(retired) {
-            self.inputs.retired_focus = focused;
+        // The departing provider can use the same numeric path as its
+        // caller. Its old focus must not veto a verified keyboard return.
+        let retire_focus = focused.is_some_and(retired);
+        if retire_focus {
+            self.inputs.retired_focus.set(focused);
             self.inputs.focused = None;
-            tx.blur();
-        } else if busy && self.inputs.focused.is_none() {
+        }
+        if let Some(id) = input::return_focus::returning_button(self) {
+            // Rune sends no focus change for an identical path. Keep the
+            // verified target until a real blur or explicit move supersedes it.
+            if retire_focus && focused == Some(id) {
+                self.inputs.focused = Some(id);
+            }
+            tx.return_focus(input::focus_key(self, id), true);
+        } else if retire_focus || (busy && self.inputs.focused.is_none()) {
             tx.blur();
         }
         changed
@@ -211,8 +278,26 @@ impl RuneView {
                 host.media_binding().cloned(),
             )
         };
-        let media_changed = self.media.sync(media);
         let changed = self.generation != generation || !self.scene.same_snapshot(&scene);
+        if changed && self.generation == generation && self.stream.stale_publication(&scene) {
+            // Composed revisions are ordered across shell replacements. Reject
+            // a late tree before it changes focus, hit targets or presentation.
+            if !self.stream.independent_root(&scene) {
+                return false;
+            }
+            // Standalone producers have independent revision counters.
+            self.motion.lock().retire_root();
+            self.stream = motion::Stream::default();
+        }
+        let media_changed = self.media.sync(media);
+        if changed || media_changed {
+            self.filters.previous_size.set(None);
+            // A texture can attach or detach on the very same Scene.
+            // A pending draw from the old tree cannot acknowledge that view.
+            self.rendered.set(DrawState::AwaitingView);
+        }
+        #[cfg(target_os = "ios")]
+        { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
         let mut domain = self.motion.lock();
         if generation != self.generation {
             domain.reset_all();
@@ -221,16 +306,22 @@ impl RuneView {
         }
         if changed {
             let reset = self.generation != generation || !self.scene.producer().owns(&scene);
+            self.stream.retire_layouts(&mut domain, &self.scene, &scene);
             self.images.sync(&scene, reset);
             self.inputs.sync(&scene, generation);
             self.lists.sync(&scene, generation);
             self.generation = generation;
             self.scene = scene;
+            self.filters.rejected.set(None);
         }
+        // Drain completions even when another change already requires a
+        // frame. A live feed can otherwise retain failed raster reservations
+        // indefinitely while publishing a new Scene on every refresh.
+        let images_changed = self.images.completed();
         if !force
             && !changed
             && !media_changed
-            && !self.images.completed()
+            && !images_changed
             && (domain.clock.mode == ClockMode::DeterministicTest || !domain.needs_frame())
         {
             return false;
@@ -240,6 +331,12 @@ impl RuneView {
         true
     }
 
+    fn input_blocked(&self) -> bool {
+        self.filters.awaiting_draw.get()
+    }
+
+    // Layout can request virtual rows while the projected tree is being
+    // built. Gate user interaction at emit, not the shared chain builder.
     fn events(&self, id: u64, event: &str) -> Vec<HostEvent> {
         let frame = {
             let host = self.shared.0.lock();
@@ -270,6 +367,9 @@ impl RuneView {
     }
 
     fn emit(&self, id: u64, event: &str, mut decorate: impl FnMut(&mut HostEvent)) {
+        if self.input_blocked() {
+            return;
+        }
         let mut chain = self.events(id, event);
         if chain.is_empty() {
             return;
@@ -282,6 +382,10 @@ impl RuneView {
             batch.append(&mut chain);
             return;
         }
+        self.dispatch_native(chain);
+    }
+
+    fn dispatch_native(&self, chain: Vec<HostEvent>) {
         if self
             .sink
             .dispatch_native_events(self.generation, &self.scene, chain)
@@ -336,12 +440,11 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
     }
     // Rune invalidates views reading these values when a GPU becomes
     // available. Always rebuild from the original immutable Scene.
-    state.painter.set(cx.renderer_kind());
+    state.painter.set(state.filters.begin_view(cx));
     state.tier.set(cx.render_tier());
     state.adapted_transforms.set(0);
-    state.filters.reset();
     let now = Instant::now();
-    state.rendered.set(Some(now));
+    state.rendered.set(DrawState::Built(now));
     // Record the actual start of the new view without taking a shared lock
     // for steady-state draws or restarting the clock on a later redraw.
     if state.entering_generation.replace(Some(state.generation)) != Some(state.generation) {
@@ -352,6 +455,8 @@ pub fn view(state: &RuneView, cx: &mut rune::Cx<RuneView>) -> rune::El {
             .begin_generation_view(state.generation, &state.scene, now);
     }
     let surface = renderer::render(state);
+    #[cfg(target_os = "ios")]
+    let surface = surface.child(rune::el().size(1.0, 1.0).absolute(0.0, 0.0).native_view(&state.ios_anchor.slot));
     #[cfg(not(target_family = "wasm"))]
     {
         // Rune supplies the remaining insets of this viewport in logical points.
@@ -401,8 +506,10 @@ pub fn frame_drawn_with_viewports(
         out.clear();
     }
     let state = &rt.state;
+    if state.rendered.get() == DrawState::AwaitingView {
+        return;
+    }
     let now = Instant::now();
-    let built = state.rendered.take();
     let prefix = format!("cvt-{}-", state.generation);
     let mut bounds = BTreeMap::new();
     let mut local = BTreeMap::new();
@@ -413,22 +520,25 @@ pub fn frame_drawn_with_viewports(
             presented += 1;
         }
     });
-    state.drawn_nodes.set(presented);
     let mut focus = None;
     let scale = rt.env().scale;
+    let rect = |[x, y, width, height]: [f32; 4]| BoundsRect {
+        x,
+        y,
+        width,
+        height,
+        coordinate_space: "window-logical".into(),
+        scale_factor: Some(scale),
+    };
     let mut snapshots = Vec::new();
     let mut effects = [state.filters.drawn(), 0, 0];
     let mut proxies = 0;
+    let mut list_updates = state.lists.pending_draws();
     for el in rt.elements() {
         if el.exiting || el.virtual_extent {
             continue;
         }
-        // Read the actual, unclipped parent origin in the same logical
-        // window coordinates as this frame's shared layout snapshots.
-        if el.key.as_deref() == Some(renderer::SURFACE_KEY) {
-            state.surface_origin.set([el.rect[0], el.rect[1]]);
-            continue;
-        }
+        list_updates.observe(&el);
         if el
             .key
             .as_deref()
@@ -455,21 +565,9 @@ pub fn frame_drawn_with_viewports(
             focus = Some(id);
         }
         let [x, y, width, height] = el.rect;
-        let group_opacity = state
-            .filters
-            .group_opacity(&state.scene, id, el.layer_opacity);
+        let group_opacity = el.layer_opacity;
         let painted = painted_rect(&el, viewport);
-        local.insert(
-            id,
-            BoundsRect {
-                x,
-                y,
-                width,
-                height,
-                coordinate_space: "window-logical".into(),
-                scale_factor: Some(scale),
-            },
-        );
+        local.insert(id, rect(el.rect));
         if node.attrs.contains_key("sharedId")
             || node.attrs.contains_key("shared_id")
             || state.scene.motion_seq() != 0
@@ -490,7 +588,7 @@ pub fn frame_drawn_with_viewports(
                 virtualized_index: None,
             });
         }
-        let Some([x, y, width, height]) = painted else {
+        let Some(painted) = painted else {
             continue;
         };
         if let Some(out) = viewports.as_mut() {
@@ -515,32 +613,32 @@ pub fn frame_drawn_with_viewports(
         effects[0] += usize::from(el.blur > 0.);
         effects[1] += usize::from(el.backdrop_blur > 0.);
         effects[2] += usize::from(group_opacity < 1.);
-        bounds.insert(
-            id,
-            BoundsRect {
-                x,
-                y,
-                width,
-                height,
-                coordinate_space: "window-logical".into(),
-                scale_factor: Some(scale),
-            },
-        );
+        bounds.insert(id, rect(painted));
     }
-    state.images.drawn(&state.scene, bounds.keys().copied());
-    state.effects.set(effects);
-    state.drawn_proxies.set(proxies);
-    if !snapshots.is_empty() {
-        let mut motion = state.motion.lock();
-        for snap in snapshots {
-            motion.update_layout_snapshot(snap);
-        }
-    }
+    // The view may retire even while layout is being observed. Commit all
+    // draw effects against the same generation check as the geometry.
+    let image_ids = state
+        .images
+        .constrained()
+        .then(|| bounds.keys().copied().collect::<Vec<_>>());
+    let list_updates = list_updates.covered(|id| {
+        bounds.get(&id)?;
+        let rect = local.get(&id)?;
+        Some([rect.x, rect.y, rect.width, rect.height])
+    });
     let painted = bounds.clone();
     let mut host = state.shared.0.lock();
     if state.generation != host.generation {
+        if let Some(out) = viewports {
+            out.clear();
+        }
         return;
     }
+    state.filters.awaiting_draw.set(false);
+    let built = match state.rendered.replace(DrawState::Presented) {
+        DrawState::Built(entry) => Some(entry),
+        _ => None,
+    };
     let rev = state.scene.revision();
     host.last_paint_gap_us = host
         .last_paint_at
@@ -560,6 +658,8 @@ pub fn frame_drawn_with_viewports(
     }
     host.focused_node = focus;
     host.painted_focused = focus;
+    // A retained path had no focus callback. Its next blur is its own.
+    state.inputs.retired_focus.set(None);
     if host.first_frame_ms.is_none() && !host.painted_bounds.is_empty() {
         host.first_frame_ms = host
             .started_at
@@ -573,7 +673,14 @@ pub fn frame_drawn_with_viewports(
             host.painted_bounds.len()
         );
     }
-    if let Some(entry) = built.filter(|_| state.scene.same_snapshot(&host.scene)) {
+    // Even an unchanged Scene can receive an action after this build.
+    if let Some(entry) = built.filter(|t| {
+        state.scene.same_snapshot(&host.scene)
+            && host.pending_render_at.is_some_and(|(start, us, ..)| {
+                t.checked_duration_since(start)
+                    .is_some_and(|d| d.as_micros() >= us.into())
+            })
+    }) {
         if let Some((start, dispatch_us, dispatch)) = host.take_render_timing() {
             host.last_timing_dispatch = dispatch;
             host.last_timing_rev = rev;
@@ -584,11 +691,37 @@ pub fn frame_drawn_with_viewports(
             host.last_t0_to_t3_us = now.saturating_duration_since(start).as_micros() as u64;
         }
     }
+    #[cfg(target_os = "android")]
+    let first_frame = (!host.painted_bounds.is_empty() && state.scene.same_snapshot(&host.scene))
+        .then_some(cavetto_scene_mutation::ui_backend::WindowFirstFrame {
+            generation: state.generation,
+            scene_revision: rev,
+        });
     drop(host);
+    state.drawn_nodes.set(presented);
+    state.effects.set(effects);
+    state.drawn_proxies.set(proxies);
+    // Image eviction and Motion must stay outside the shared host lock.
+    if let Some(ids) = image_ids {
+        state.images.drawn(&state.scene, ids.iter().copied());
+    }
+    if !snapshots.is_empty() {
+        let mut motion = state.motion.lock();
+        for snap in snapshots {
+            motion.update_layout_snapshot(snap);
+        }
+    }
     state.shared.1.notify_all();
     drop(retired);
+    virtual_list::drawn(state, list_updates);
     // Only acknowledge after the new geometry is visible to readers. This
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]
-    backend::confirm_drawn_scroll(rt);
+    backend::confirm_drawn_input(rt);
+    #[cfg(target_os = "android")]
+    if let Some((frame, startup)) =
+        first_frame.and_then(|frame| state.window_start.take().map(|startup| (frame, startup)))
+    {
+        startup.finish(|sink| sink.window_start_finished(Ok(frame)));
+    }
 }

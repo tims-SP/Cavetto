@@ -1,0 +1,88 @@
+{
+  "target": "M1-SAVE FTR-ECO-003",
+  "release": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "driver_base": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "archive_sha256": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+  "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+  "attempts": [
+    {
+      "name": "pilotb",
+      "report_sha256": "5aaf1c75a9cec6e8e782feca0006b0d08954ab53df47fb63f960d10951c7ab18",
+      "launches": 2,
+      "images": 17,
+      "driver_sha256": "df8ed8d6bf5f53d183341c9f1dedf264c0ad0b9fd8f102904861b3668d2e1c34"
+    },
+    {
+      "name": "full",
+      "report_sha256": "afbfe411f509cce3c09d04c68000c1c41d7632f83a96d8a5d05115930d0e188b",
+      "launches": 11,
+      "images": 43,
+      "driver_sha256": "62280575c054678db15f6935d53c538ad661420f831c32e232a3369da4c5f934"
+    },
+    {
+      "name": "activityb",
+      "report_sha256": "f4ffcfca13e36f4c6f41a5f13f9bfa68755ac768c29ad0ef81e4424b21334bfd",
+      "launches": 4,
+      "images": 19,
+      "driver_sha256": "2afee3066a4f05d17d636522fa097205191858b56f9c71529ed99bb171a01d52"
+    },
+    {
+      "name": "pilot",
+      "status": "incomplete",
+      "last_probe": "05-picker-cancelled",
+      "report_sha256": "89b84b25c7979e55a4797963a224ee1e2ce891d5512009357f3101d4f063368f",
+      "probe_image_sha256": "7fc86eb7d60ae465ac800120a36002bd43615fae07ab5996d4f82eb1fdfcbac0",
+      "driver_sha256": "daabefb261e71eb7ecdc26487c78a17f52b64f84c51eec535f30c36e0f62d941"
+    },
+    {
+      "name": "activity",
+      "status": "incomplete",
+      "last_probe": "16-conflict-details",
+      "report_sha256": "59a4980c39f7f0be4f234e971e8d5a52f22a8d6fa1dd58dfb827605ff06f1eb9",
+      "probe_image_sha256": "7a15468204c6dc935063a09791054f7e386893fe42855dd3b76908667dfd44d5",
+      "driver_sha256": "99b644d5c393b682b38d7447f74d228b45bb243570617dca6d2504b098de5844"
+    }
+  ],
+  "receipt_contrast": [
+    {
+      "image": "06-receipt.png",
+      "area_xyxy": [
+        32,
+        242,
+        134,
+        261
+      ],
+      "minimum_rgb": [
+        23,
+        23,
+        23
+      ],
+      "maximum_rgb": [
+        32,
+        32,
+        35
+      ],
+      "max_luminance_contrast": 1.1032
+    },
+    {
+      "image": "16-conflict-details.png",
+      "area_xyxy": [
+        32,
+        269,
+        155,
+        291
+      ],
+      "minimum_rgb": [
+        23,
+        23,
+        23
+      ],
+      "maximum_rgb": [
+        32,
+        32,
+        35
+      ],
+      "max_luminance_contrast": 1.1032
+    }
+  ]
+}

@@ -1,11 +1,13 @@
 //! Rune Runtime component tests. These use its own focus, modal, text and key
 //! handling with a recording event sink. OS input belongs in run-native-project.py.
 
-mod retained_press;
 mod anchored_press;
 mod busy;
+mod clipped_fields;
 mod context;
+mod drawer_back;
 mod menu;
+mod retained_press;
 mod touch;
 
 use crate::{node_key, RuneView};
@@ -78,6 +80,12 @@ fn key(rt: &mut Runtime<RuneView>, key: Key) {
     rt.frame(1. / 60.);
 }
 
+// Change the published Scene while Rune still holds the last frame's callbacks.
+fn publish_before_rebuild(view: &mut RuneView, op: serde_json::Value) {
+    view.shared.0.lock().scene.apply_batch(&[op]).unwrap();
+    assert!(view.refresh(false));
+}
+
 #[test]
 fn rune_keyboard_and_ime_reach_scene_listeners() {
     let (mut rt, sink) = runtime();
@@ -113,8 +121,35 @@ fn rune_keyboard_and_ime_reach_scene_listeners() {
         values,
         vec![
             ("input", Some("你好"), Some(1)),
-            ("input", Some("你好一行"), Some(2)),
-            ("change", Some("你好一行"), Some(2))
+            ("input", Some("你好一 行"), Some(2)),
+            ("change", Some("你好一 行"), Some(2))
+        ]
+    );
+}
+
+#[test]
+fn single_line_ime_and_controlled_typing_preserve_word_boundaries() {
+    let (mut rt, sink) = runtime();
+    key(&mut rt, Key::Tab);
+    rt.ime(Ime::Preedit("jia".into(), None, Vec::new()));
+    rt.frame(1. / 60.);
+    assert!(sink.0.lock().is_empty());
+    rt.ime(Ime::Commit("\r\n甲\n\u{2028}乙\r".into()));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "甲 乙");
+    assert!(rt.state.inputs.fields[&2].edit.preedit().is_none());
+    crate::input::type_text(&mut rt.state, 2, "丙 \r\n丁\u{2029}戊").unwrap();
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "甲 乙丙 丁 戊");
+    let events = sink.0.lock();
+    let values: Vec<_> = events
+        .iter()
+        .map(|ev| (ev.event_type.as_str(), ev.text.as_deref(), ev.input_epoch))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("input", Some("甲 乙"), Some(1)),
+            ("input", Some("甲 乙丙 丁 戊"), Some(2)),
         ]
     );
 }
@@ -362,6 +397,37 @@ fn listbox_keeps_its_selection_until_the_focused_option_is_confirmed() {
 }
 
 #[test]
+fn escape_cannot_dismiss_an_unpolled_replacement() {
+    let (mut rt, sink) = open_choices(false);
+    let origin = rt.state.scene.clone();
+    // Publish the replacement under the same menu ID. The current Rune
+    // tree still owns the earlier Escape handler until the next poll.
+    rt.state
+        .shared
+        .0
+        .lock()
+        .scene
+        .apply_batch(&[
+            json!(["event", 4, "dismiss", false]),
+            json!(["event", 4, "dismiss", true]),
+            json!(["attr", 4, "name", "Replacement"]),
+        ])
+        .unwrap();
+    key(&mut rt, Key::Escape);
+    assert!(rt.state.scene.same_snapshot(&origin));
+    assert!(sink.0.lock().is_empty());
+
+    rt.update(|view, tx| assert!(view.poll(tx)));
+    rt.frame(0.);
+    key(&mut rt, Key::Escape);
+    let events = sink.0.lock();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].target_node_id, 4);
+    assert_eq!(events[0].event_type, "dismiss");
+    assert!(rt.state.scene.accepts_host_event(&events[0]));
+}
+
+#[test]
 fn menu_roves_without_activation_and_escape_ignores_a_passive_toast() {
     let (mut rt, sink) = open_choices(false);
     assert_eq!(rt.state.inputs.focused, Some(5));
@@ -553,6 +619,163 @@ fn composed_menu_anchors_and_restores_focus_inside_the_requesting_application() 
 }
 
 #[test]
+fn retained_editor_callbacks_expire_on_permission_changes() {
+    for (kind, attr, blocked, restore) in [
+        ("input", "readOnly", true, false),
+        ("textarea", "readonly", true, true),
+        ("input", "disabled", true, true),
+        ("textarea", "focusable", false, true),
+    ] {
+        let (mut rt, sink) = runtime_with_entry(kind);
+        key(&mut rt, Key::Tab);
+        rt.paste("draft");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        let field = rt.state.inputs.fields.get_mut(&2).unwrap();
+        field.edit.set_selection(1, 3);
+        let epoch = field.epoch;
+        assert!(field.pending);
+
+        // Restoring write access must not revive the old callback.
+        rt.paste("stale");
+        publish_before_rebuild(&mut rt.state, json!(["attr", 2, attr, blocked]));
+        if restore {
+            publish_before_rebuild(&mut rt.state, json!(["attr", 2, attr, !blocked]));
+        }
+        rt.frame(0.);
+        let field = &rt.state.inputs.fields[&2];
+        assert_eq!(field.edit.text, "draft", "{attr}");
+        assert_eq!((field.edit.anchor, field.edit.focus), (1, 3), "{attr}");
+        assert_eq!(field.epoch, epoch, "{attr}");
+        assert!(field.pending);
+        assert!(sink.0.lock().is_empty(), "{attr}");
+    }
+}
+
+#[test]
+fn retained_input_cannot_cross_a_disabled_ancestor() {
+    for restore in [false, true] {
+        let (mut rt, sink) = runtime();
+        key(&mut rt, Key::Tab);
+        rt.paste("first");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        rt.paste("late");
+        publish_before_rebuild(&mut rt.state, json!(["attr", 1, "disabled", true]));
+        if restore {
+            publish_before_rebuild(&mut rt.state, json!(["attr", 1, "disabled", false]));
+        }
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, "first", "{restore}");
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn unbound_editor_cannot_follow_a_new_surface_producer() {
+    let mut shell = Scene::default();
+    shell
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "column", ""]),
+            json!(["attr", 2, "id", "editor"]),
+            json!(["insert", 1, 2, null]),
+        ])
+        .unwrap();
+    let provider = || {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "fragment", "", ""]),
+                json!(["create", 2, "element", "input", ""]),
+                json!(["attr", 2, "width", 180]),
+                json!(["attr", 2, "height", 42]),
+                json!(["insert", 1, 2, null]),
+            ])
+            .unwrap();
+        scene
+    };
+    let (mut rt, _) = runtime();
+    let publish = |rt: &mut Runtime<RuneView>, source: &Scene, revision| {
+        let scene = shell
+            .mount_surfaces(&[("editor", source, 1)], revision)
+            .unwrap();
+        rt.update(|view, tx| {
+            view.shared.0.lock().scene = scene;
+            assert!(view.poll(tx));
+        });
+        rt.frame(0.);
+    };
+    let origin = provider();
+    publish(&mut rt, &origin, 2);
+    key(&mut rt, Key::Tab);
+    rt.paste("draft");
+    rt.frame(0.);
+    let id = (1 << 32) | 2;
+    publish(&mut rt, &origin, 3);
+    assert_eq!(rt.state.inputs.fields[&id].edit.text, "draft");
+    publish(&mut rt, &provider(), 4);
+    assert_eq!(rt.state.inputs.fields[&id].edit.text, "");
+}
+
+#[test]
+fn an_unpolled_permission_change_cannot_mutate_the_retained_editor() {
+    for (attr, value) in [
+        ("label", json!("Renamed")),
+        ("readOnly", json!(true)),
+        ("disabled", json!(true)),
+        ("focusable", json!(false)),
+    ] {
+        let (mut rt, sink) = runtime();
+        key(&mut rt, Key::Tab);
+        rt.paste("draft");
+        rt.frame(0.);
+        sink.0.lock().clear();
+        let field = rt.state.inputs.fields.get_mut(&2).unwrap();
+        field.edit.set_selection(1, 3);
+        let epoch = field.epoch;
+        let origin = rt.state.scene.clone();
+        // The owner has committed but the renderer has not yet polled.
+        rt.state
+            .shared
+            .0
+            .lock()
+            .scene
+            .apply_batch(&[json!(["attr", 2, attr, value])])
+            .unwrap();
+        rt.paste("X");
+        rt.frame(0.);
+        assert!(rt.state.scene.same_snapshot(&origin));
+        let mut events = std::mem::take(&mut *sink.0.lock());
+        rt.update(|view, tx| assert!(view.poll(tx)));
+        rt.frame(0.);
+        let field = &rt.state.inputs.fields[&2];
+        assert!(field.pending);
+        if attr == "label" {
+            assert_eq!(field.edit.text, "dXft");
+            assert_eq!(field.epoch, epoch + 1);
+            assert_eq!(events.len(), 1);
+            assert!(rt.state.scene.accept_native_input(&origin, &mut events));
+        } else {
+            assert_eq!(field.edit.text, "draft", "{attr}");
+            assert_eq!(field.epoch, epoch, "{attr}");
+            assert!(events.is_empty(), "{attr}");
+        }
+    }
+}
+
+#[test]
+fn queued_edit_survives_an_unrelated_scene_update() {
+    let (mut rt, sink) = runtime();
+    key(&mut rt, Key::Tab);
+    rt.paste("still writable");
+    publish_before_rebuild(&mut rt.state, json!(["attr", 3, "label", "Renamed"]));
+    rt.frame(0.);
+    assert_eq!(rt.state.inputs.fields[&2].edit.text, "still writable");
+    assert_eq!(sink.0.lock().len(), 1);
+}
+
+#[test]
 fn selection_and_readonly_follow_each_keyboard_policy() {
     use rune::KeyPlatform;
 
@@ -687,6 +910,7 @@ fn drawer_does_not_capture_an_edge_gesture_or_commit_a_cancelled_back() {
 fn drawer_back_leaves_the_editor_and_dismiss_policy_in_charge() {
     use rune::{BackGestureEvent as Back, BackSwipeEdge};
     let (mut rt, sink) = runtime();
+    rt.poll = Some(|view, _, tx| view.poll(tx));
     let start = Back::Started {
         touch_y: 16.,
         edge: BackSwipeEdge::Right,
@@ -737,6 +961,17 @@ fn drawer_back_leaves_the_editor_and_dismiss_policy_in_charge() {
     key(&mut rt, Key::Escape);
     assert!(sink.0.lock().is_empty());
     publish(&mut rt, &[json!(["attr", 4, "dismissOnEscape", true])]);
+    // A second start can cede control to an editor on the same Scene.
+    assert!(rt.back_gesture(start));
+    rt.update(|_, tx| tx.focus(node_key(1, 2), true));
+    rt.frame(0.);
+    assert!(!rt.back_gesture(start));
+    assert!(!rt.back_gesture(Back::Committed));
+    rt.frame(0.);
+    assert!(rt.state.inputs.drawer_preview.is_empty());
+    assert!(sink.0.lock().is_empty());
+    rt.update(|_, tx| tx.focus(node_key(1, 3), true));
+    rt.frame(0.);
     assert!(rt.back_gesture(start));
     assert!(rt.back_gesture(Back::Progressed {
         progress: 0.8,
@@ -877,6 +1112,16 @@ fn textarea_viewport_keeps_its_bounds_and_routes_focus_wheel_and_readonly_select
 }
 
 fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Events>) {
+    slider_in_range(-0.3, 0.45, value, step, disabled)
+}
+
+fn slider_in_range(
+    min: f64,
+    max: f64,
+    value: f64,
+    step: f64,
+    disabled: bool,
+) -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {
         view.shared
@@ -888,8 +1133,8 @@ fn slider(value: f64, step: f64, disabled: bool) -> (Runtime<RuneView>, Arc<Even
                 json!(["attr", 4, "id", "gain"]),
                 json!(["attr", 4, "name", "Gain"]),
                 json!(["attr", 4, "role", "slider"]),
-                json!(["attr", 4, "min", -0.3]),
-                json!(["attr", 4, "max", 0.45]),
+                json!(["attr", 4, "min", min]),
+                json!(["attr", 4, "max", max]),
                 json!(["attr", 4, "value", value]),
                 json!(["attr", 4, "step", step]),
                 json!(["attr", 4, "width", 140]),
@@ -923,6 +1168,8 @@ fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
         (-0.1, Key::Up, 0.),
         (0.4, Key::Right, 0.45),
         (0.45, Key::Left, 0.4),
+        (0.39, Key::Up, 0.4),
+        (-0.19, Key::Down, -0.2),
         (0.1, Key::Home, -0.3),
         (-0.2, Key::End, 0.45),
     ] {
@@ -936,6 +1183,473 @@ fn slider_uses_decimal_steps_and_includes_the_short_final_interval() {
     key(&mut rt, Key::Tab);
     key(&mut rt, Key::Left);
     assert!(sink.0.lock().is_empty());
+}
+
+#[test]
+fn slider_steps_from_controlled_values_without_skipping_nearby_ticks() {
+    for (value, command, expected) in [
+        (5., Key::Right, 6.),
+        (4., Key::Left, 3.),
+        (5., Key::PageUp, 33.),
+        (34., Key::PageDown, 6.),
+        (7., Key::End, 40.),
+        (4., Key::Home, 0.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 40., value, 3., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_assistive_steps_are_directional_but_set_value_uses_the_nearest_tick() {
+    use rune::a11y::{Action, ActionData};
+    for (value, action, data, expected) in [
+        (7., Action::Increment, None, 9.),
+        (4., Action::Decrement, None, 3.),
+        (4., Action::SetValue, Some(ActionData::NumericValue(8.)), 9.),
+        (10., Action::Decrement, None, 9.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 10., value, 3., false);
+        assert!(rt.accessibility_action(&node_key(1, 4), action, data));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_snaps_halfway_up_on_a_short_final_interval() {
+    use rune::a11y::{Action, ActionData};
+    for (min, max, step, input, expected) in [
+        (0., 10., 6., 3., 6.),
+        (0., 10., 6., 7.9, 6.),
+        (0., 10., 6., 8., 10.),
+        (0., 10., 6., 8.1, 10.),
+        (0., 10., 20., 5., 10.),
+        (0., 1., 0.3, 0.95_f64.next_down(), 0.9),
+        (0., 1., 0.3, 0.95, 1.),
+        (0., 1., 0.3, 0.95_f64.next_up(), 1.),
+        (0., 0.99, 0.3, 0.945_f64.next_down(), 0.9),
+        (0., 0.99, 0.3, 0.945, 0.99),
+        (-1., 1., 3., -3e-308, -1.),
+        (-1., 1., 3., 0., 1.),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, 0.5, step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_uses_local_fractional_ticks_when_the_origin_is_distant() {
+    use rune::a11y::{Action, ActionData};
+    let extent = 9_007_199_254_740_992.;
+    let step = 1. + f64::EPSILON;
+    // Starting at -2^53, (2^53 - 2) steps land on -2*EPSILON.
+    // The following two ticks are 1-EPSILON and 2.
+    for (action, data, expected) in [
+        (Action::Increment, None, 1. - f64::EPSILON),
+        (Action::Decrement, None, -2. * f64::EPSILON),
+        (Action::SetValue, Some(ActionData::NumericValue(3.)), 3.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-extent, extent, 0., step, false);
+        assert!(rt.accessibility_action(&node_key(1, 4), action, data));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+    let third = 1. / 3.;
+    let wide = 2_f64.powi(51);
+    // Controlled values are rounded once on writeback. Reversing direction
+    // must not manufacture a second stop one ULP away from the same tick.
+    for (min, max, value, spacing, keypress, expected) in [
+        (-extent, extent, 0., step, Key::Right, 1. - f64::EPSILON),
+        (-extent, extent, 3., step, Key::Left, 2.),
+        (-wide, wide, 0.875, third, Key::Left, 0.5416666666666666),
+        (
+            -wide,
+            wide,
+            0.5416666666666666,
+            third,
+            Key::Left,
+            0.20833333333333331,
+        ),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, spacing, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, keypress);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_steps_to_the_adjacent_fractional_tick_even_at_large_indices() {
+    let base = 1_125_899_906_842_624.;
+    for (value, command, expected) in [
+        (base + 0.25, Key::Right, base + 0.5),
+        (base + 0.25, Key::Left, base),
+        (base + 0.5, Key::Up, base + 1.),
+        (base + 0.25, Key::PageUp, base + 5.),
+        (base + 0.25, Key::PageDown, base - 4.5),
+        (600_000_000_000_000.125, Key::Down, 600_000_000_000_000.),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., base + 6., value, 0.5, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    for (min, value, step, command, expected) in [
+        (-2. * base, 0.25, 0.5, Key::Left, 0.),
+        (-2. * base, 0., 0.3, Key::Left, -0.2),
+        (-2. * base, 0., 0.3, Key::Right, 0.1),
+        (-2. * base, 0.1, 0.3, Key::Left, -0.2),
+        (-2. * base, 0.1, 0.3, Key::Right, 0.4),
+        (-2. * base, 0., 0.3, Key::PageUp, 2.8),
+        (-2. * base, 0., 0.3, Key::PageDown, -2.9),
+        (-base - 0.2, 0., 0.3, Key::Left, -0.3),
+        (-base - 0.2, 0.25, 0.3, Key::Right, 0.3),
+        (-base - 0.2, 0.35, 0.3, Key::Left, 0.3),
+        (-1., -1. + 9. * 0.1, 0.1, Key::Left, -0.1),
+        (-1., 0.10000000000000002, 0.1, Key::Left, 0.1),
+        (0., 3. * 0.3, 0.3, Key::Right, 1.2),
+        (-2. * base, 0., base + 0.2, Key::Right, 0.4),
+        (-4. * base, 1., 0.5, Key::Right, 1.5),
+        (-4. * base, 1., 0.5, Key::Left, 0.5),
+        (-450_359_962_737_049.6, -3., 0.7, Key::Left, -3.7),
+        (-450_359_962_737_049.6, -3.05, 0.7, Key::Right, -3.),
+        (-450_359_962_737_049.6, -2.95, 0.7, Key::Left, -3.),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, 100.0001, value, step, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    let (mut rt, sink) = slider_in_range(-0.1, 2. * base, 0., base, false);
+    key(&mut rt, Key::Tab);
+    key(&mut rt, Key::Right);
+    changed_number(&sink, base - 0.1);
+    for value in [0.3, 0.1 + 0.2] {
+        for (command, expected) in [(Key::Left, 0.2), (Key::Right, 0.4)] {
+            let (mut rt, sink) = slider_in_range(0., 1., value, 0.1, false);
+            key(&mut rt, Key::Tab);
+            key(&mut rt, command);
+            changed_number(&sink, expected);
+        }
+    }
+}
+
+#[test]
+fn slider_steps_beyond_the_scaled_integer_limit_and_keeps_page_distance() {
+    for (min, max, value, command, expected) in [
+        (0., 1e15 + 4., 1e15, Key::Right, 1e15 + 0.2),
+        (0., 1e15 + 4., 1e15, Key::Left, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::Right, 1e15 + 0.5),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::Left, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15, Key::PageUp, 1e15 + 2.9),
+        (0., 1e15 + 4., 1e15, Key::PageDown, 1e15 - 2.8),
+        (0., 1e15 + 4., 1e15 + 0.2, Key::PageUp, 1e15 + 3.2),
+        (0., 1e15 + 0.6, 1e15 + 0.5, Key::Right, 1e15 + 0.6),
+        (0., 1e15 + 0.6, 1e15 + 0.6, Key::Left, 1e15 + 0.5),
+        (-1e15 - 2., 0., -1e15, Key::Left, -1e15 - 0.2),
+        (-1e15 - 2., 0., -1e15 - 0.2, Key::Left, -1e15 - 0.5),
+        (-1e15 - 2., 0., -1e15 - 0.2, Key::Right, -1e15 + 0.1),
+        (0., 1.5e15 + 4., 1.5e15 + 0.2, Key::Right, 1.5e15 + 0.6),
+        (0., 1.5e15 + 4., 1.5e15 + 0.2, Key::PageUp, 1.5e15 + 3.3),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, 0.3, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    // Two ticks round to this value. A Page still spans exactly ten ticks
+    // from its decimal spelling even when an arrow has to skip one.
+    for (command, expected) in [
+        (Key::Left, 999_999_999_999_998.6),
+        (Key::PageDown, 999_999_999_999_998.),
+        (Key::PageUp, 999_999_999_999_999.6),
+    ] {
+        let (mut rt, sink) = slider_in_range(0., 1e15 + 4., 999_999_999_999_998.8, 0.08, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_follows_fractional_ticks_and_returns_to_the_exact_origin() {
+    let third = 1. / 3.;
+    let sixth = 1. / 6.;
+    let extent = 2_f64.powi(120);
+    let gap = 2_f64.powi(68);
+    let stride = extent + gap;
+    for (min, max, value, step, keypress, expected) in [
+        (-extent, extent, gap / 4., stride, Key::Right, gap),
+        (-extent, extent, 0.75 * gap, stride, Key::Right, gap),
+        (-extent, extent, 1.25 * gap, stride, Key::Left, gap),
+        (-extent, extent, -gap / 4., stride, Key::Right, gap),
+        (-extent, extent, gap, stride, Key::Left, -extent),
+        (-extent, extent, gap, stride, Key::Right, extent),
+        (-extent, extent, gap / 4., stride / 2., Key::Right, gap),
+        (-extent, extent, 1.25 * gap, stride / 2., Key::Left, gap),
+        (
+            -10. * extent,
+            extent,
+            -10. * extent,
+            stride,
+            Key::PageUp,
+            10. * gap,
+        ),
+        (0., 1., 1., third, Key::Left, 2. * third),
+        (0., 1., 2. * third, third, Key::Left, third),
+        (0., 1., third, third, Key::Right, 2. * third),
+        (-1., 1., 1., sixth, Key::PageDown, -1. + 2. * sixth),
+        (-1., 1., -1., sixth, Key::PageUp, -1. + 10. * sixth),
+        (-1., 1e40, 1e18, 1e40, Key::Left, -1.),
+        (-1., 1e40, 1e40, 1e40, Key::Left, -1.),
+        (-1., 1e41, 1e41, 1e40, Key::PageDown, -1.),
+        (-1e36, 1e36, 0., 1.5e20, Key::Right, 7579362625982038000.),
+        (0., 1.79e308, 1.6e308, 1e308, Key::Left, 1e308),
+        (0., 1.79e308, 1.79e308, 1e308, Key::Left, 1e308),
+        (0., 1.79e308, 1.78e308, 1e307, Key::PageDown, 8e307),
+        (0., 1.79e308, 1.6e308, 1e308, Key::Right, 1.79e308),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, value, step, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, keypress);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_can_step_inward_when_the_nearest_tick_overflows() {
+    let gap = 2_f64.powi(971);
+    for min in [1., 1.1] {
+        let (mut rt, sink) = slider_in_range(min, f64::MAX, f64::MAX, 1.5 * gap, false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, Key::Left);
+        changed_number(&sink, f64::MAX - gap);
+    }
+}
+
+#[test]
+fn slider_drag_snaps_relative_to_a_large_integer_origin() {
+    for (min, max, value, step, expected) in [
+        (-1e16, 1e16, 2., 3., -1.),
+        (-1e21, 1e21 + 262144., 0., 200000., 200000.),
+        (-1e21, 1e21 - 262144., 0., 200000., -200000.),
+    ] {
+        for cancel in [true, false] {
+            let (mut rt, sink) = slider_in_range(min, max, value, step, false);
+            let (x, y) = rt.find(&node_key(1, 4)).unwrap();
+            // Start outside the thumb so the pointer selects an absolute position.
+            rt.pointer_down(x - 60., y);
+            rt.pointer_move(x, y);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.inputs.slider_preview.get(&4), Some(&expected));
+            assert!(sink.0.lock().is_empty());
+            if cancel {
+                key(&mut rt, Key::Escape);
+            }
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            assert!(rt.state.inputs.slider_preview.is_empty());
+            if cancel {
+                assert!(sink.0.lock().is_empty());
+            } else {
+                changed_number(&sink, expected);
+            }
+        }
+    }
+    for (value, command, expected) in [
+        (1e21 - 262144., Key::Left, 1e21 - 393216.),
+        (-1e21 + 262144., Key::Right, -1e21 + 393216.),
+        (0., Key::PageUp, 2_000_000.),
+        (0., Key::PageDown, -2_000_000.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-1e21, 1e21 + 262144., value, 200000., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+    for (command, expected) in [(Key::Left, -1.), (Key::Right, 2.), (Key::PageUp, 29.)] {
+        let (mut rt, sink) = slider_in_range(-1e16, 1e16, 0., 3., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_assistive_values_keep_the_decimal_origin_across_a_wide_range() {
+    use rune::a11y::{Action, ActionData};
+    let origin = -2_251_799_813_685_248.;
+    for (min, max, input, expected) in [
+        (origin, 100., 0., 0.1),
+        (origin, 100., -0.06, -0.2),
+        (origin, 100., 0.24, 0.1),
+        (origin, 100., 0.26, 0.4),
+        (0., 1e15 + 4., 1e15, 1e15 - 0.1),
+        (0., 1e15 + 4., 1e15 + 0.2, 1e15 + 0.2),
+    ] {
+        let (mut rt, sink) = slider_in_range(min, max, 1., 0.3, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_preserves_the_side_of_a_decimal_midpoint_after_scaling() {
+    use rune::a11y::{Action, ActionData};
+    let wide = 500_000_000_000_000.7_f64;
+    for (step, input, expected) in [
+        (0.1, 0.15, 0.2),
+        (0.01, 0.145_f64.next_down(), 0.14),
+        (0.01, 0.145, 0.15),
+        (0.01, 0.145_f64.next_up(), 0.15),
+        (0.01, (-0.145_f64).next_down(), -0.15),
+        (0.01, -0.145, -0.14),
+        (0.01, (-0.145_f64).next_up(), -0.14),
+        (0.1, 0.44999999999999996, 0.4),
+        (0.1, 0.45, 0.5),
+        (0.1, -0.45, -0.4),
+        (0.6, 30_000_000_000_000.296875, 30_000_000_000_000.),
+        (0.6, 30_000_000_000_000.3, 30_000_000_000_000.6),
+        // The stored .6875 is halfway between .375 and the next whole number.
+        (0.6, wide.next_down(), 500_000_000_000_000.4),
+        (0.6, wide, 500_000_000_000_001.),
+        (0.6, wide.next_up(), 500_000_000_000_001.),
+        (0.6, 799_999_999_999_998.875, 799_999_999_999_998.6),
+        (0.6, 799_999_999_999_999., 799_999_999_999_999.2),
+        (0.6, 999_999_999_999_999.875, 999_999_999_999_999.6),
+        (0.6, -999_999_999_999_999.875, -999_999_999_999_999.6),
+        (0.01, 70_000_000_000_000.125, 70_000_000_000_000.13),
+        (0.01, -70_000_000_000_000.125, -70_000_000_000_000.12),
+    ] {
+        let limit = if step == 0.6 { 1.2e15 } else { 8e13 };
+        let (mut rt, sink) = slider_in_range(-limit, limit, 1., step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(input)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_keeps_exact_ticks_when_the_midpoint_is_not_representable() {
+    use rune::a11y::{Action, ActionData};
+    for (min, step) in [(1., f64::EPSILON), (0., f64::from_bits(1))] {
+        let max = min + 4. * step;
+        let value = min + 2. * step;
+        let (mut rt, sink) = slider_in_range(min, max, min, step, false);
+        assert!(rt.accessibility_action(
+            &node_key(1, 4),
+            Action::SetValue,
+            Some(ActionData::NumericValue(value)),
+        ));
+        rt.frame(1. / 60.);
+        changed_number(&sink, value);
+    }
+}
+
+#[test]
+fn slider_preserves_both_sides_of_an_unrepresentable_midpoint() {
+    use rune::a11y::{Action, ActionData};
+    let small = f64::from_bits(1);
+    for (min, unit) in [
+        (1., f64::EPSILON),
+        (-1. - 12. * f64::EPSILON, f64::EPSILON),
+        (-2. * small, small),
+        (-4. * small, small),
+    ] {
+        // The midpoint between ticks 3 and 6 can round to the input at 4.
+        let (mut rt, sink) = slider_in_range(min, min + 12. * unit, min, 3. * unit, false);
+        for (input, tick) in [(4., 3.), (5., 6.)] {
+            assert!(rt.accessibility_action(
+                &node_key(1, 4),
+                Action::SetValue,
+                Some(ActionData::NumericValue(min + input * unit)),
+            ));
+            rt.frame(1. / 60.);
+            changed_number(&sink, min + tick * unit);
+        }
+    }
+}
+
+#[test]
+fn slider_distinguishes_tiny_negative_input_from_the_zero_midpoint() {
+    use rune::a11y::{Action, ActionData};
+    let half = 2_f64.powi(117);
+    let small = 2_f64.powi(-17);
+    for (min, max, half, near) in [
+        (-half, 2_f64.powi(171), half, 3e-308),
+        (-3. * small, 1., small, 1e-22),
+    ] {
+        for (input, expected) in [(-near, -half), (0., half), (near, half)] {
+            let (mut rt, sink) = slider_in_range(min, max, 1., 2. * half, false);
+            assert!(rt.accessibility_action(
+                &node_key(1, 4),
+                Action::SetValue,
+                Some(ActionData::NumericValue(input)),
+            ));
+            rt.frame(1. / 60.);
+            changed_number(&sink, expected);
+        }
+    }
+}
+
+#[test]
+fn slider_preserves_wide_integer_ticks_and_the_short_final_interval() {
+    for (value, step, command, expected) in [
+        (1., 1., Key::Right, 2.),
+        (9.5, 1., Key::Right, 10.),
+        (4.5, 1., Key::Left, 4.),
+        (-1.5, 3., Key::Right, -1.),
+        (-1.5, 3., Key::Left, -4.),
+        (-1.5, 1., Key::PageUp, 8.),
+        (4.5, 1., Key::PageDown, -5.),
+        (3., 1., Key::Left, 2.),
+        (5., 3., Key::Up, 8.),
+        (7., 3., Key::Right, 8.),
+        (7., 3., Key::Left, 5.),
+        (4., 3., Key::Right, 5.),
+        (7., 3., Key::End, 10.),
+        (8., 3., Key::Right, 10.),
+        (10., 3., Key::Down, 8.),
+        (10., 4., Key::Left, 9.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-9_007_199_254_740_991., 10., value, step, false);
+        key(&mut rt, Key::Tab);
+        assert_eq!(rt.state.inputs.focused, Some(4));
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
+}
+
+#[test]
+fn slider_keeps_integer_ticks_before_a_fractional_endpoint() {
+    for (value, command, expected) in [
+        (9.5, Key::Right, 10.),
+        (10., Key::Right, 10.5),
+        (10.5, Key::Left, 10.),
+    ] {
+        let (mut rt, sink) = slider_in_range(-9_007_199_254_740_991., 10.5, value, 1., false);
+        key(&mut rt, Key::Tab);
+        key(&mut rt, command);
+        changed_number(&sink, expected);
+    }
 }
 
 #[test]
@@ -979,7 +1693,55 @@ fn slider_press_drag_cancel_and_disabled_do_not_leak_previews_to_the_app() {
 }
 
 #[test]
-fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+fn slider_pointer_uses_the_painted_track_after_translation_scale_and_rotation() {
+    for (angle, dx, dy) in [(0, 34., 0.), (90, 0., 34.)] {
+        let (mut rt, sink) = slider(0., 0.1, false);
+        rt.set_renderer_kind(rune::RendererKind::Cpu);
+        let (old_x, old_y) = rt.find(&node_key(1, 4)).unwrap();
+        let (x, y) = (240., 148.);
+        rt.update(|view, _| {
+            view.shared
+                .0
+                .lock()
+                .scene
+                .apply_batch(&[json!(["attr", 4, "transform2d", {
+                    "translateX": x - old_x, "translateY": y - old_y,
+                    "scale": 0.5, "rotateDeg": angle
+                }])])
+                .unwrap();
+            assert!(view.refresh(false));
+        });
+        rt.frame(1. / 60.);
+        rt.pointer_down(old_x, old_y);
+        rt.pointer_up(old_x, old_y);
+        rt.frame(1. / 60.);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+        assert!(sink.0.lock().is_empty());
+
+        // The original 140 px track now spans 70 px along its painted axis.
+        rt.pointer_down(x - dx, y - dy);
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.state.inputs.slider_preview.get(&4),
+            Some(&-0.3),
+            "{angle}°"
+        );
+        rt.pointer_move(x + dx, y + dy);
+        rt.frame(1. / 60.);
+        assert_eq!(
+            rt.state.inputs.slider_preview.get(&4),
+            Some(&0.45),
+            "{angle}°"
+        );
+        assert!(sink.0.lock().is_empty());
+        rt.pointer_up(x + dx, y + dy);
+        rt.frame(1. / 60.);
+        changed_number(&sink, 0.45);
+        assert!(rt.state.inputs.slider_preview.is_empty());
+    }
+}
+
+fn calendar_grid() -> (Runtime<RuneView>, Arc<Events>) {
     let (mut rt, sink) = runtime();
     rt.update(|view, _| {
         let mut ops = vec![
@@ -1022,6 +1784,56 @@ fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
         assert!(view.refresh(false));
     });
     rt.frame(1. / 60.);
+    (rt, sink)
+}
+
+#[test]
+fn grid_navigation_skips_hidden_rows_and_cells_until_they_return() {
+    for (name, value) in [("hidden", json!(true)), ("display", json!("none"))] {
+        let (mut rt, sink) = calendar_grid();
+        for k in [Key::Tab, Key::Tab, Key::Tab, Key::Right] {
+            key(&mut rt, k);
+        }
+        assert_eq!(rt.state.inputs.focused, Some(12));
+        let update = |rt: &mut Runtime<RuneView>, hidden: serde_json::Value| {
+            rt.update(|view, _| {
+                view.shared
+                    .0
+                    .lock()
+                    .scene
+                    .apply_batch(&[
+                        json!(["attr", 6, name, hidden]),
+                        json!(["attr", 16, name, hidden]),
+                    ])
+                    .unwrap();
+                assert!(view.refresh(false));
+            });
+            rt.frame(1. / 60.);
+        };
+        update(&mut rt, value);
+        for (k, expected) in [
+            (Key::Down, 18),
+            (Key::Up, 12),
+            (Key::Right, 17),
+            (Key::End, 18),
+            (Key::Home, 17),
+            (Key::Left, 12),
+        ] {
+            key(&mut rt, k);
+            assert_eq!(rt.state.inputs.focused, Some(expected));
+        }
+        update(&mut rt, json!(null));
+        for (k, expected) in [(Key::Down, 15), (Key::Down, 18), (Key::Home, 16)] {
+            key(&mut rt, k);
+            assert_eq!(rt.state.inputs.focused, Some(expected));
+        }
+        assert!(sink.0.lock().is_empty());
+    }
+}
+
+#[test]
+fn calendar_grid_is_one_tab_stop_and_arrows_do_not_commit() {
+    let (mut rt, sink) = calendar_grid();
     for (k, expected) in [
         (Key::Tab, 2),
         (Key::Tab, 3),

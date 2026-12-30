@@ -32,7 +32,9 @@ if [ ${#features[@]} -gt 0 ]; then
   feature_args=(--features "${features[*]}")
   unset IFS
 fi
-cargo "${cargo_config[@]}" rustc "${feature_args[@]}" --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
+# Bash 3.2 treats an empty array as unset under nounset. Expand only
+# populated options, preserving the argument boundaries of each array.
+cargo ${cargo_config[@]+"${cargo_config[@]}"} rustc ${feature_args[@]+"${feature_args[@]}"} --locked --manifest-path crates/cavetto-spidermonkey/Cargo.toml --target wasm32-wasip1 \
   --example "$example" -- -L "native=$lib" -C link-arg=-zstack-size=4194304 \
   -L "native=$lib/noeh" -l static=c++ -l static=c++abi -C link-arg=--strip-debug
 if [ "$example" = web ] && [ "${2:-}" != --compile-only ]; then

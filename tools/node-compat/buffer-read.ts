@@ -103,21 +103,39 @@ export function byteLengthArg(value: unknown): number {
   return byteLength;
 }
 
-function variableOffset(value: unknown, byteLength: number, length: number): number {
-  const offset = value === undefined ? 0 : integerArg("offset", value);
-  const max = length - byteLength;
-  if (max < 0) {
-    if (offset < 0 || offset > length) throw outOfRange("offset", `>= 0 and <= ${length}`, offset);
-    throw outOfBounds();
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")!.get!;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")!.get!;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")!.get!;
+
+export function isByteArray(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && typedArrayTag.call(value) === "Uint8Array";
+}
+
+export function typedByteLength(value: Uint8Array): number {
+  return typedArrayByteLength.call(value);
+}
+
+const dataViewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
+const dataViewByteOffset = Object.getOwnPropertyDescriptor(DataView.prototype, "byteOffset")!.get!;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")!.get!;
+
+// Native byte operations see the view's slots, even when own properties
+// shadow the backing store or move its apparent offset outside a subview.
+export function rawBytes(value: ArrayBufferView): Uint8Array {
+  if (typedArrayTag.call(value) === undefined) {
+    return new Uint8Array(dataViewBuffer.call(value), dataViewByteOffset.call(value), dataViewByteLength.call(value));
   }
-  if (offset < 0 || offset > max) throw outOfRange("offset", `>= 0 and <= ${max}`, offset);
-  return offset;
+  const buffer: ArrayBufferLike = typedArrayBuffer.call(value);
+  const byteOffset: number = typedArrayByteOffset.call(value);
+  const byteLength: number = typedArrayByteLength.call(value);
+  if (byteLength === 0) return new Uint8Array(0);
+  return new Uint8Array(buffer, byteOffset, byteLength);
 }
 
 function bytesOf(value: unknown): Uint8Array {
-  if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  }
+  if (ArrayBuffer.isView(value)) return rawBytes(value);
   if (value instanceof Uint8Array) throw invalidArgType("this", value);
   return new Uint8Array(0);
 }
@@ -164,7 +182,7 @@ function reader(name: ReadName, byteLength: number | null, kind: Kind): Reader {
       if (offset === undefined) throw invalidArgType("offset", offset);
       if (length === undefined) throw invalidArgType("byteLength", length);
       const size = byteLengthArg(length);
-      const start = variableOffset(offset, size, bytes.length);
+      const start = offsetArg(offset, size, bytes.length);
       return readInteger(bytes, start, size, little, signed);
     };
   }

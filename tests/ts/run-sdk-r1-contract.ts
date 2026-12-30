@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
-import { CavettoTestSdkClient as TsClient } from "../../packages/cavetto-test-sdk/src/index.ts";
+import { CavettoTestSdkClient as TsClient, type ScenarioSpec } from "../../packages/cavetto-test-sdk/src/index.ts";
 import { CavettoTestSdkClient as MjsClient } from "../../packages/cavetto-test-sdk/index.mjs";
 
 const testToken = randomUUID();
@@ -314,7 +314,111 @@ async function testClient(label: string, ClientCtor: typeof TsClient) {
   );
 }
 
+async function testInspectorParameters(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  await withMockRpcServer((method, params) => { calls.push({ method, params }); return { ok: true, data: {} }; }, async endpoint => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    await client.inspectExpand("h-current");
+    await client.inspectExpand("h-current", { offset: 50, limit: 1 });
+    assert.deepEqual(calls, [
+      { method: "inspect.expand", params: { handleId: "h-current" } },
+      { method: "inspect.expand", params: { handleId: "h-current", offset: 50, limit: 1 } },
+    ]);
+  });
+}
+
+async function testMotionCompare(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  const baseline = { ok: true, data: { tracks: [], snapshot: { tracks: [] } } };
+  const errors = ["INVALID_ARGUMENT", "MOTION_ERROR", "PERMISSION_DENIED"];
+  let reply: { ok: boolean; data?: unknown; error?: unknown } = { ok: true, data: { diffCount: 0, diffs: [] } };
+  await withMockRpcServer((method, params) => {
+    calls.push({ method, params });
+    return reply;
+  }, async endpoint => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    assert.deepEqual(await client.motionCompare(baseline), reply);
+    assert.deepEqual(await client.motionCompare(baseline, { trackId: "a" }), reply);
+    reply = { ok: true, data: { diffCount: 1, diffs: [{ track_id: "a", removed: { track_id: "a" } }] } };
+    assert.deepEqual(await client.motionCompare(baseline, { trackId: "a" }), reply);
+    for (const code of errors) {
+      reply = { ok: false, error: { code, message: "Rejected", retryable: false } };
+      assert.deepEqual(await client.motionCompare({ ok: false }, { trackId: "a" }), reply);
+    }
+    assert.deepEqual(calls, [
+      { method: "motion.compare", params: { baseline } },
+      ...[baseline, baseline, ...errors.map(() => ({ ok: false }))].map(value => ({
+        method: "motion.compare", params: { baseline: value, trackId: "a" },
+      })),
+    ]);
+  });
+}
+
+async function testMotionWatch(ClientCtor: typeof TsClient) {
+  const calls: RpcCallRecord[] = [];
+  const cursor = {
+    generationId: "motion-generation", sequence: "18446744073709551615",
+    trackId: null, stateDigest: "motion-digest",
+  };
+  const stale = { ok: false, error: { code: "STALE_CURSOR", message: "Cursor expired", retryable: false } };
+  let reject = false;
+  await withMockRpcServer((method, params) => {
+    assert.equal(method, "motion.watch");
+    calls.push({ method, params });
+    return reject ? stale : { ok: true, data: { cursor } };
+  }, async (endpoint) => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    assert.equal((await client.motionWatch()).ok, true);
+    const options = { trackId: "motion-track", after: cursor, limit: 2 };
+    assert.deepEqual(await client.motionWatch(options), { ok: true, data: { cursor } });
+    reject = true;
+    assert.deepEqual(await client.motionWatch({ after: cursor }), stale);
+    assert.deepEqual(calls, [
+      { method: "motion.watch", params: {} },
+      { method: "motion.watch", params: options },
+      { method: "motion.watch", params: { after: cursor } },
+    ]);
+  });
+}
+
+async function testScenario(ClientCtor: typeof TsClient) {
+  const scenario: ScenarioSpec = {
+    scenario_id: "settings", scenario_version: "0.1.0", description: "Navigate after restart",
+    lifecycle_policy: "restart_app",
+    steps: [{ action: "navigate", target_id: "main-tabs-data" }],
+    assertions: [{ assertion_id: "chart", target_id: "chart-card", kind: "element_exists", expected: true }],
+  };
+  const previous = { pid: 12, sessionId: "old-session", processInstanceId: "old-process" };
+  const current = { ...scenario, lifecycle_policy: "reuse_session" } satisfies ScenarioSpec;
+  const denied = { ok: false, error: { code: "UNSUPPORTED_CAPABILITY" } };
+  const passed = { ok: true, data: { outcome: "passed" } };
+  const calls: RpcCallRecord[] = [];
+  await withMockRpcServer((method, params) => {
+    calls.push({ method, params });
+    return calls.length === 2 ? denied : passed;
+  }, async endpoint => {
+    const client = new ClientCtor({ endpoint, token: testToken });
+    assert.deepEqual(await client.runScenario(current), passed);
+    assert.deepEqual(await client.runScenario(scenario, { restartFrom: previous }), denied);
+    const identity = { ...previous, leaseEpoch: 7, unrelated: "private" };
+    assert.deepEqual(await client.runScenario(scenario, { restartFrom: identity }), passed);
+    assert.deepEqual(calls, [
+      { method: "scenario.run", params: { scenario: current } },
+      { method: "scenario.run", params: { scenario, restartFrom: previous } },
+      { method: "scenario.run", params: { scenario, restartFrom: { ...previous, leaseEpoch: 7 } } },
+    ]);
+  });
+}
+
 async function main() {
+  await testScenario(TsClient);
+  await testScenario(MjsClient);
+  await testMotionCompare(TsClient);
+  await testMotionCompare(MjsClient as unknown as typeof TsClient);
+  await testMotionWatch(TsClient);
+  await testMotionWatch(MjsClient as unknown as typeof TsClient);
+  await testInspectorParameters(TsClient);
+  await testInspectorParameters(MjsClient as unknown as typeof TsClient);
   await testClient("ts", TsClient);
   await testClient("mjs", MjsClient as unknown as typeof TsClient);
   console.log("SDK_R1_CONTRACT_PASS: ts+mjs");

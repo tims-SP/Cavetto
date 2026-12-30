@@ -1,0 +1,434 @@
+{
+  "task": "M1-SCOPE",
+  "revision": "0fed881de6814437f09d5cf00cb59b8fd53ead37",
+  "prior": {
+    "build": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+    "cliSha256": "8585270a587dbafa32921418fbd08b155e09d216ffa16718201fbae14b9e9fba",
+    "webBridgeSha256": "1930a918196c1c30b5c11ddb3e2ce4a6cc15f60de91b79d9139c9b8c2b421cfc",
+    "lookupByGroup": {
+      "accepted": 21,
+      "invalid-args": 0,
+      "invalid-id": 9,
+      "invalid-path": 10
+    },
+    "webBeforeFix": {
+      "retained": "INVALID_ARGUMENT",
+      "retained_app_sandbox": "INVALID_ARGUMENT"
+    },
+    "preservedFailureSha256": "afe66bf9871af56f38a76558ecdd9f92d988dc3941f934a91c69c36684482917"
+  },
+  "binaries": {
+    "target/debug/cavetto-dev": "ced7358e29d2c3ee55de2c9d95e4a7a46e34b8543abd61305b07dec788d19000",
+    "target/debug/cavetto-dev-host": "ae1fd3db8782ae964135c9fd0244f9d9d0644f071b74a1a4ded88ace99ee27e5",
+    "target/debug/cavetto-web-bridge": "8047bb5e4402d4a65ff2370d0693800a90756778cdf8975ba25f5cfbf043c23a"
+  },
+  "webModulesFrom": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "scripts": {
+    "controlDriver": "e11dc841cf1bbf2d8c03c15d44b582c45ca21236a32fad9cf8f90e6617d559af",
+    "argumentMatrix": "9841eb430627fb78e811d4bfb1ba1680021d94d5ccd5248314da0b231f19ad9e"
+  },
+  "cli": {
+    "tested": 53,
+    "matches": 53,
+    "outcomes": {
+      "accepted": {
+        "lookup": 21,
+        "syntax": 0,
+        "selection": 0,
+        "unexpected": 0
+      },
+      "invalid-args": {
+        "lookup": 0,
+        "syntax": 6,
+        "selection": 7,
+        "unexpected": 0
+      },
+      "invalid-id": {
+        "lookup": 0,
+        "syntax": 0,
+        "selection": 9,
+        "unexpected": 0
+      },
+      "invalid-path": {
+        "lookup": 0,
+        "syntax": 0,
+        "selection": 10,
+        "unexpected": 0
+      }
+    }
+  },
+  "tests": {
+    "CLI": {
+      "passed": 2,
+      "ignored": 0,
+      "logSha256": "fd2f0f3ce9078f524f96b1837764226de57316393f10e098618ab476e3b4ef24"
+    },
+    "control": {
+      "passed": 1,
+      "ignored": 0,
+      "logSha256": "48c66ee0d9a3b6fe4290aab7d823936dc041afe8acf875b644180ebdf5b7bab3"
+    },
+    "runtime": {
+      "passed": 9,
+      "ignored": 1,
+      "logSha256": "e700452f307eed6da544ec325aa9e2a2e94e578b5fab2917be04eb273d2df56e"
+    },
+    "webBridge": {
+      "passed": 27,
+      "ignored": 0,
+      "logSha256": "a956b6318a3d814ce293f5abd4029c7747ad385504225c6296705c4d25cb7047"
+    }
+  },
+  "trials": {
+    "linux": [
+      {
+        "proofSha256": "135b263acff4cc364bd0af2d59a10707ef1102fedd37a87b8baee1bd35bfba47",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "matrix": {
+          "active": "linux",
+          "mode": "native-window",
+          "engine": "spidermonkey",
+          "backend": "rune",
+          "sixRows": 6
+        },
+        "liveInvalid": {
+          "rejected": 3,
+          "stdoutEmpty": true,
+          "filesIntact": true
+        },
+        "unsupported": [
+          "sync",
+          "sync-status"
+        ],
+        "markersIntactOnDenial": true,
+        "receipts": [
+          {
+            "scope": "apps",
+            "receipt": "app_caches:images",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "system",
+            "receipt": "system_caches",
+            "bytes": 1241738,
+            "files": 9
+          },
+          {
+            "scope": "default",
+            "receipt": "all_caches",
+            "bytes": 5,
+            "files": 1
+          },
+          {
+            "scope": "retained_app_sandbox",
+            "receipt": "retained_app_sandbox:images",
+            "bytes": 50,
+            "files": 3
+          }
+        ],
+        "remainingMarkers": [
+          [
+            "home",
+            "system",
+            "books"
+          ],
+          [
+            "home",
+            "books"
+          ],
+          [
+            "home"
+          ]
+        ],
+        "paintedInputs": [
+          {
+            "frame": "535af7b1721671c31f5fcc839d8406022a994fab6b504651dc9986e88181517d",
+            "stddev": 23.17
+          },
+          {
+            "frame": "83fc43cc1365758e11d350b6be804a1251b693e0cd1f90131cc44bb091594a49",
+            "stddev": 29.99
+          }
+        ],
+        "uninstall": [
+          {
+            "level": "retain_app_data",
+            "sandboxRetained": true,
+            "homeVerified": true
+          },
+          {
+            "level": "delete_app_data",
+            "sandboxRetained": false,
+            "homeVerified": true
+          }
+        ],
+        "activeAppPurgeRejected": true,
+        "homePreservedAfterPurge": true
+      },
+      {
+        "proofSha256": "eded43c2f2b4468ff40584b759ec31c537962052b305730362f9db8ccd083157",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "matrix": {
+          "active": "linux",
+          "mode": "native-window",
+          "engine": "spidermonkey",
+          "backend": "rune",
+          "sixRows": 6
+        },
+        "liveInvalid": {
+          "rejected": 3,
+          "stdoutEmpty": true,
+          "filesIntact": true
+        },
+        "unsupported": [
+          "sync",
+          "sync-status"
+        ],
+        "markersIntactOnDenial": true,
+        "receipts": [
+          {
+            "scope": "apps",
+            "receipt": "app_caches:images",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "system",
+            "receipt": "system_caches",
+            "bytes": 1241738,
+            "files": 9
+          },
+          {
+            "scope": "default",
+            "receipt": "all_caches",
+            "bytes": 5,
+            "files": 1
+          },
+          {
+            "scope": "retained_app_sandbox",
+            "receipt": "retained_app_sandbox:images",
+            "bytes": 50,
+            "files": 3
+          }
+        ],
+        "remainingMarkers": [
+          [
+            "home",
+            "system",
+            "books"
+          ],
+          [
+            "home",
+            "books"
+          ],
+          [
+            "home"
+          ]
+        ],
+        "paintedInputs": [
+          {
+            "frame": "3b7912ccdf3181ca36fb0342b282cdbe855d0f22fb0b284d1e249bf2074bfe1c",
+            "stddev": 23.17
+          },
+          {
+            "frame": "83fc43cc1365758e11d350b6be804a1251b693e0cd1f90131cc44bb091594a49",
+            "stddev": 29.99
+          }
+        ],
+        "uninstall": [
+          {
+            "level": "retain_app_data",
+            "sandboxRetained": true,
+            "homeVerified": true
+          },
+          {
+            "level": "delete_app_data",
+            "sandboxRetained": false,
+            "homeVerified": true
+          }
+        ],
+        "activeAppPurgeRejected": true,
+        "homePreservedAfterPurge": true
+      }
+    ],
+    "web": [
+      {
+        "proofSha256": "b9c9a8dc5d37ca5ebb74d72f8c761e213669df3ec3b0e6cd88307b61dd6654c7",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "matrix": {
+          "active": "web",
+          "mode": "web-wasi-worker",
+          "engine": "spidermonkey",
+          "backend": "rune",
+          "sixRows": 6
+        },
+        "liveInvalid": {
+          "rejected": 3,
+          "stdoutEmpty": true,
+          "filesIntact": true
+        },
+        "unsupported": [
+          "sync",
+          "sync-status",
+          "uninstall",
+          "uninstall",
+          "export"
+        ],
+        "markersIntactOnDenial": true,
+        "receipts": [
+          {
+            "scope": "apps",
+            "receipt": "app_caches:images",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "system",
+            "receipt": "system_caches",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "default",
+            "receipt": "all_caches",
+            "bytes": 6,
+            "files": 1
+          }
+        ],
+        "remainingMarkers": [
+          [
+            "home",
+            "system",
+            "books"
+          ],
+          [
+            "home",
+            "books"
+          ],
+          [
+            "home"
+          ]
+        ],
+        "paintedInputs": [
+          {
+            "frame": "a2829b6759710b90fc4e802624985d57bf36103a7f758da243c4a7fcff52ee1b",
+            "stddev": 28.45
+          },
+          {
+            "frame": "954d960ac3b31d5c41574411a418da966775c390463b1d8f4a38daf15cbe8aea",
+            "stddev": 30.19
+          }
+        ],
+        "browser": "Chromium 156.0.8078.79",
+        "retained": {
+          "retained": "UNSUPPORTED_CAPABILITY",
+          "retained_app_sandbox": "UNSUPPORTED_CAPABILITY"
+        }
+      },
+      {
+        "proofSha256": "b9c9a8dc5d37ca5ebb74d72f8c761e213669df3ec3b0e6cd88307b61dd6654c7",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "matrix": {
+          "active": "web",
+          "mode": "web-wasi-worker",
+          "engine": "spidermonkey",
+          "backend": "rune",
+          "sixRows": 6
+        },
+        "liveInvalid": {
+          "rejected": 3,
+          "stdoutEmpty": true,
+          "filesIntact": true
+        },
+        "unsupported": [
+          "sync",
+          "sync-status",
+          "uninstall",
+          "uninstall",
+          "export"
+        ],
+        "markersIntactOnDenial": true,
+        "receipts": [
+          {
+            "scope": "apps",
+            "receipt": "app_caches:images",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "system",
+            "receipt": "system_caches",
+            "bytes": 6,
+            "files": 1
+          },
+          {
+            "scope": "default",
+            "receipt": "all_caches",
+            "bytes": 6,
+            "files": 1
+          }
+        ],
+        "remainingMarkers": [
+          [
+            "home",
+            "system",
+            "books"
+          ],
+          [
+            "home",
+            "books"
+          ],
+          [
+            "home"
+          ]
+        ],
+        "paintedInputs": [
+          {
+            "frame": "a2829b6759710b90fc4e802624985d57bf36103a7f758da243c4a7fcff52ee1b",
+            "stddev": 28.45
+          },
+          {
+            "frame": "954d960ac3b31d5c41574411a418da966775c390463b1d8f4a38daf15cbe8aea",
+            "stddev": 30.19
+          }
+        ],
+        "browser": "Chromium 156.0.8078.79",
+        "retained": {
+          "retained": "UNSUPPORTED_CAPABILITY",
+          "retained_app_sandbox": "UNSUPPORTED_CAPABILITY"
+        }
+      }
+    ],
+    "export": [
+      {
+        "proofSha256": "4e00a15904b6ea194bbb028f113d6dd3ae82b32ecee358e0155b793270b8abe7",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "checks": [
+          "rejected invalid selections",
+          "literal",
+          "parallel",
+          "legacy",
+          "all",
+          "CLI rejected mixed selection"
+        ]
+      },
+      {
+        "proofSha256": "4e00a15904b6ea194bbb028f113d6dd3ae82b32ecee358e0155b793270b8abe7",
+        "assetsSha256": "b220d59d6522cd274966ec139e12b670394e67ca348bacb639b8a8a2df581ff4",
+        "checks": [
+          "rejected invalid selections",
+          "literal",
+          "parallel",
+          "legacy",
+          "all",
+          "CLI rejected mixed selection"
+        ]
+      }
+    ]
+  },
+  "limits": [
+    "Linux X11 and Chromium Web Preview on Linux only. Each six-row matrix has one active host.",
+    "The ignored Runtime case is a private IPC helper. No standalone Web distribution or other native platform is credited."
+  ]
+}

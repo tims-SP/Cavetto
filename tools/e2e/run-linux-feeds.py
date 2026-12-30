@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+from importlib import import_module
 import json
 from pathlib import Path
 import shutil
@@ -16,6 +17,7 @@ from manager_x11 import (button_text, choose, has_phrase, manager_buttons, porta
 from project_sdk import require, sha256, until
 from project_x11 import X11, ocr
 
+read_reference_ids = import_module("run-linux-board-references").read_reference_ids
 
 TITLE = "Autumn harvest"
 BODY = "Fresh apples at the market."
@@ -188,7 +190,10 @@ class Reader:
                        absent=("Review access", "Allow sharing"))
             self.click("return", "Reader", "Canvas")
             self.click("resume", "Continue reading", WELCOME)
-            self.frame("same-position", SECOND, "Add to board", absent=("Article sharing is off",))
+            # A blocked Reader also paints “Add to board”. Exercise the renewed grant.
+            self.click("same-position", "Add to board", SECOND, "Add to board",
+                       absent=("Article sharing is off", "Board storage access is unavailable"))
+            self.frame("shared-after-upgrade", "Staging board", SECOND, "Save as")
         with self.launch("enabled"):
             self.click("version-kept", "Source", WELCOME)
             self.frame("new-permissions", "Open feed", "Welcome feed", absent=("Enable local feeds",))
@@ -205,8 +210,15 @@ class Reader:
         self.frame(phase + "-original", TITLE, BODY, absent=ARTICLES[5])
         boards = list((self.root / "profile").rglob("board.json"))
         digest = hashlib.sha256(f"{TITLE}\n\n{BODY}\n".encode()).hexdigest()
-        require(len(boards) == 1 and json.loads(boards[0].read_bytes()) == [digest],
-                "Expected only the original fifth article on Board")
+        require(len(boards) == 1, "Expected one private Board index")
+        raw = boards[0].read_bytes()
+        # This fresh profile collected the article in the current release.
+        # Require a v2 document and check every field against the original export.
+        require(raw.lstrip().startswith(b"{"), "Expected a new Board document, not a legacy index")
+        read_reference_ids(raw, [digest], phase)
+        fingerprint = hashlib.sha256(raw).hexdigest()
+        require(self.report.setdefault("boardDocumentSha256", fingerprint) == fingerprint,
+                "Reopening the reordered feed changed the Board index")
         self.report.setdefault("boardReferences", {})[phase] = digest
 
     def reorder(self):
@@ -251,7 +263,8 @@ class Reader:
             self.click("reader", "Source", WELCOME)
             self.pick("source", None, "Welcome feed")
             self.pick("cancel", source, WELCOME, "Selection cancelled")
-            self.pick("import", bad, "Local feed", TITLE, BODY, "private copy is saved")
+            self.pick("import", None, "Local feed", TITLE, BODY, "private copy is saved")
+            self.pick("cancel-local", bad, "Selection cancelled", "Local feed", TITLE, BODY)
             self.pick("invalid", oversize, "valid UTF", TITLE, BODY)
             self.click("oversized", "Close", "no larger than", TITLE, BODY)
             self.click("read", "Add to board", TITLE, BODY, "Source", absent=("Open feed",))

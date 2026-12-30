@@ -25,7 +25,9 @@ npm run build
 
 ## 连接本地开发工具
 
-解压配套开发工具，设置 CAVETTO_DEV_HOME 为包含 bin 目录的绝对路径。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+从与 SDK 同一次源码构建的开发套件中解压 `cavetto-dev`，将 `CAVETTO_DEV_HOME` 设为该目录的绝对路径。分别取得 SDK 和套件时，先用构建记录核对两者的源码提交及产物摘要，并确认套件架构与本机一致。只在信任的源码目录运行开发命令。启动器会执行该项目的 npm 构建脚本并仅在回环地址绑定开发服务。
+
+如果启动时报 `Set CAVETTO_DEV_HOME to the absolute path of the Cavetto development tools`，请检查变量是否已导出并指向解压后的套件根目录。应用已安装或构建成功后，原生启动仍需该目录中的可执行文件 `bin/cavetto-dev-host` 和 `bin/cavetto-dev`。Web Preview 使用 `bin/cavetto-web-bridge` 和 `bin/cavetto-dev`。如果报 `ENOENT` 或 `EACCES` 且错误路径位于 `bin/`，请检查该文件是否存在且可执行。
 
 ~~~sh
 export CAVETTO_DEV_HOME="$HOME/cavetto-dev"
@@ -39,6 +41,16 @@ Web 启动器会在执行应用构建前核对浏览器导入的宿主函数、�
 ~~~sh
 npm run dev -- --web
 ~~~
+
+如果无法取得同版 Linux 开发套件，可检出 SDK 对应的源码提交，按仓库 `docs/specs/devtools-and-ci-runbook.md` 的「Linux 开发套件和 Web Preview」准备工具链和媒体依赖。在该检出目录运行 `npm run dev:core:web` 并正常退出，保留生成的 `pkg`、媒体缓存和 Cargo 目标目录，再执行：
+
+~~~sh
+cargo build --locked -p cavetto-dev-host -p cavetto-dev-cli \
+  --bin cavetto-dev-host --bin cavetto-dev --bin cavetto-web-bridge
+python3 tools/package_core.py linux --dev-kit --out target/linux-kit
+~~~
+
+输出目录须为空。在产物目录运行 `sha256sum -c SHA256SUMS` 校验 `Cavetto-DevKit-linux-$(uname -m).tar.gz`，解压后在 `cavetto-dev/` 内运行同一命令校验套件内容。套件内的 `cavetto-sdk-*.tgz` 来自同一次构建。
 
 每个目标有独立的就绪文件。终端给出就绪信息后，可以从同一项目目录另开终端执行以下命令。Web 使用 .cavetto/web-runtime-ready.json。如开发服务设置了 CAVETTO_DEV_RUNTIME_TOKEN，CLI 也需要从受信环境继承它。不要把令牌写入项目文件。
 
@@ -58,16 +70,21 @@ Agent 可以在保存前执行 `"$cli" --ready-file "$ready" watch`，记下 `da
 
 使用 MCP 的 Agent 可以通过 `app.status` 读取 `telemetry.project_watch`。在同一会话内比较保存前后的 `sequence`，序号增大时检查 `outcome` 和 `active_code_revision`。初始为 `idle`，构建失败为 `build_failed`，重载未获确认为 `reload_failed`，重载成功为 `reloaded`。若字段缺失、为 null 或 `connected` 为 false，监听结果不可用。
 
-Web Preview 需要确认某次保存已画出指定构建时，在新调试包生成后，读取 `dist/app.debug.js.manifest.json` 中的 `code_revision`。用保存前的游标和期望版本核对同一次结果。
+Linux 调试窗口和 Web Preview 都可以核对一次保存后实际绘制的工程版本。先选择一个目标，在保存前读取它的游标。若要同时观察两个目标，请在两个终端分别操作，保持各自的就绪文件和游标。
 
 ~~~sh
-ready=.cavetto/web-runtime-ready.json
+ready=.cavetto/native-runtime-ready.json
+# Web Preview 使用 ready=.cavetto/web-runtime-ready.json
+cursor=$("$cli" --ready-file "$ready" watch | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).data.cursor')
+# 现在保存工程，等 SDK 生成新的调试包
 revision=$(node -p 'require("./dist/app.debug.js.manifest.json").code_revision')
 "$cli" --ready-file "$ready" watch --after "$cursor" --expect-revision "$revision"
 "$cli" --ready-file "$ready" inspect-node --id save-note
 ~~~
 
-核对 `data.project_frame` 的 `generation`、`frame_seq` 比保存前大。MCP 的 `app.status` 返回同一时刻采样的 `telemetry.project_frame`，核对 `code_revision` 与 `ui.inspect_node` 的 `source.activeCodeRevision`。刷新页面时帧序号递增，应用代次可以保持原值。画面仍需通过 `act`、`query` 和 `trace --op` 核实实际交互和持久化结果。版本不符、浏览器断开或尚无当前画面时，带 `--expect-revision` 的检查返回非零退出码，保留游标。先检查 `app status`，避免重复提交业务操作。
+成功时，检查 `data.project_frame` 的 `generation`、`scene_revision`、`frame_seq` 与 `code_revision`。Linux 的 `source` 为 `linux`，宿主核对已提交的调试构建与当前窗口实际绘制的场景。Web Preview 还要求浏览器连接和 Worker 就绪。可通过 MCP 的 `app.status` 读取 `telemetry.project_frame`，对照 `ui.inspect_node` 的 `source.activeCodeRevision`。刷新浏览器时帧序号递增，应用代次可以保持原值。
+
+版本不符、浏览器断开或画面尚未确认时，带 `--expect-revision` 的检查返回非零退出码并保留新游标。先用 `app status` 查看当前构建和画面。若只有旧版 Linux 工具，更新配套的宿主与 CLI 后再检查。核对实际交互和持久化仍需 `act`、`query` 和 `trace --op`，请勿自动重发未确认的写入。
 
 在可写的笔记测试项目中，先确认保存按钮绑定的源码与当前版本一致，且当前提示不是 `Saved`。下面的操作会实际保存笔记。若已修改提示文本，请传入修改后的完整提示。
 
@@ -107,12 +124,13 @@ cavetto.json 只接受以下四个字段。
 - name 为 1 到 80 个 Unicode 标量值。允许自然书写的从右向左文字和组合表情。名称不能仅由空白和常见零宽字符组成，也不能包含控制字符、双向控制符或换行分隔符。
 - version 是正的 JavaScript 安全整数。发行新版本时递增。
 - permissions 接受空数组，或由 "storage.app"、"file.picker"、"notifications" 和 "clipboard" 组成的任意无重复子集。构建保留声明顺序。声明权限后仍由宿主对每次操作授权。
+- 可选的 `"resourceReview": {"version": 1}` 独立于 permissions。签名清单保留该声明，供支持它的受信宿主识别单项资源申请。实际资源由宿主核对，读取仍须经过用户确认及当前授权。省略时沿用原清单格式。
 
 SDK 的公开入口包括以下接口。
 
 | 导入 | 用途 |
 | --- | --- |
-| @cavetto/sdk | mount、storage、JsonValue、StorageResult |
+| @cavetto/sdk | mount、storage、JsonValue、StorageResult、onAdmissionAvailable、AdmissionSubscription、readAdmissionResult、AdmissionCheckpoint、AdmissionResultRead |
 | @cavetto/sdk/ui | 与内置应用同源的 81 个 Solid UI Kit 组件及其属性类型 |
 | @cavetto/sdk/tokens | 主题、尺寸和组件样式 |
 | solid-js | createSignal、createMemo 等响应式接口 |
@@ -142,12 +160,38 @@ mount(Counter);
 
 storage.get(key) 和 storage.set(key, value) 同步返回 StorageResult。只有 ok 为 true 时才读取 value。get 对缺失键返回 null，应用应校验读到的数据类型。set 接受 JSON 值，仅在应用激活后可写。键长度为 1 至 256 个 UTF-8 字节，包含键名和结构的请求上限为 64 KiB。不要用应用存储保存生产凭据。
 
+这些接口只操作当前安装的私有键值存储；SDK 尚无 Files 提供方发现、选择、授权或保存 API。
+
+在要求显式选择的保存流程中，由受信宿主确认选定实例的 `Subject`，再核对调用授权和保存目的地；单个候选的发现结果也不替代这些步骤。选定实例或代次失效时拒绝原请求，不隐式改路。重开或重选后，宿主重新核对存活主体与仍可用的批准，并确认本次保存。宿主接线见 [Core 指南](../../crates/cavetto-core/README.md)。
+
 | 失败码 | 处理建议 |
 | --- | --- |
 | UNSUPPORTED_CAPABILITY | 当前宿主没有该能力，向用户提示缺少存储支持 |
 | INVALID_ARGUMENT | 检查键、JSON 值和请求大小 |
 | DENIED | 检查应用权限与宿主授权，保留未保存内容 |
 | STORAGE_ERROR | 宿主调用或响应异常，向用户反馈失败并保留输入 |
+
+原生 Notes 的存档损坏、不可读或写入失败返回 STORAGE_ERROR，不表示应用缺少权限。读取失败不会把旧档当作空白数据，写入失败不会覆盖损坏原档；保留输入并先处理存储故障。真实撤权、未声明能力及过期代次仍返回 DENIED。正式 Web 的错误投影独立验收，原生结果不能代替。
+
+### 读取已受理任务的结果
+
+已接入任务投递的原生宿主会在确认签名应用、执行代次和当前授权后，给指定应用一次读取机会。用 `onAdmissionAvailable(taskId => { … })` 注册监听。每个执行代次同时只允许一个监听，重复注册会返回 `BUSY`。离开时对注册成功的返回值调用 `dispose()`，不会清除已保存的数据。
+
+通知只提供任务编号。用它查出自己的检查点，在回调的第一个 `await` 前调用 `readAdmissionResult({ taskId, committedCursor })`，传入原任务编号和自己已保存的 32 字节游标。可以等待这次调用的 Promise。若先等待其他操作再读取，本次机会已经结束。读取不会创建任务、重做保存或提交游标。应用应把业务结果和返回的 `cursor` 一起持久化，写入失败时保留旧游标。
+
+- 成功返回的 `value` 为 `null` 时，没有新的终态。其余结果应按 `snapshot.status` 区分成功、失败和取消。遇到 `Failed: "UnknownOutcome"`，先核对原目的地。
+- `INVALID_ARGUMENT` 表示检查点格式不正确。`DENIED` 表示本次读取未获准。`RESYNC_REQUIRED` 表示应向任务所有者核对原始记录。`READ_ERROR` 表示未取得可信回复。以上情况都保留原游标。
+- 未接入该投递的宿主、普通 Web 运行环境和缺少专用读取入口的应用返回 `UNSUPPORTED_CAPABILITY`。应用存储权限不能代替任务授权。
+
+仓库中的 `tools/e2e/admission-consumer.ts` 演示了检查点读取、重复投递和业务提交。可在支持 SpiderMonkey 的 Unix 桌面开发环境从仓库根目录运行以下命令。测试用 npm 归档编译外部应用，在受管子进程中启动两个签名实例，结束该进程后用原检查点继续。
+
+~~~sh
+work=$(mktemp -d)
+export CAVETTO_TEST_ADMISSION_SDK="$work/consumer.js"
+npm run test:app-sdk &&
+  cargo test --locked -p cavetto-dev-host --lib two_signed_vms_recover_one_result_after_owned_process_exit -- --nocapture
+unset CAVETTO_TEST_ADMISSION_SDK
+~~~
 
 ## 用同一个应用检查键盘、菜单和确认操作
 
@@ -254,9 +298,9 @@ mount(Preferences);
 把下面的示例复制到 src/main.tsx。示例从闰年的二月开始，演示每月 27 日不可选的业务规则。每列表示计划在五个等长时段末累计读到的页数。切换月份只改变视图。选中日期才更新页数。
 
 ~~~tsx
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { mount } from "@cavetto/sdk";
-import { Calendar, Chart, DatePicker, Label } from "@cavetto/sdk/ui";
+import { Button, Calendar, Chart, DatePicker, Label } from "@cavetto/sdk/ui";
 import { themes } from "@cavetto/sdk/tokens";
 
 type Day = { year: number; month: number; day: number };
@@ -264,6 +308,8 @@ type Day = { year: number; month: number; day: number };
 function ReadingPlan() {
   const [date, setDate] = createSignal<Day>({ year: 2024, month: 2, day: 26 });
   const [page, setPage] = createSignal({ year: 2024, month: 2 });
+  const [showRhythm, setShowRhythm] = createSignal(false);
+  const toggleRhythm = () => setShowRhythm(visible => !visible);
 
   function choose(next: Day) {
     setDate(next);
@@ -275,23 +321,49 @@ function ReadingPlan() {
   return (
     <column width="full" height="full" overflow="scroll" padding={16} align="center"
       background={themes.light.background} color={themes.light.foreground}>
-      <column width={268} gap={10}>
-        <label fontSize={20} fontWeight="bold">月度阅读计划</label>
-        <Label>从每月一日起，每天阅读四页</Label>
-        <DatePicker id="choose-date" theme="light" locale="zh-CN"
-          date={date()} onDateChange={choose} isDateDisabled={closed} />
-        <Calendar id="reading-month" theme="light" locale="zh-CN"
-          year={page().year} month={page().month}
-          onMonthChange={(year, month) => setPage({ year, month })}
-          date={date()} onDateChange={choose} isDateDisabled={closed} />
-        <Label id="goal">{"本月累计目标 " + target() + " 页"}</Label>
-        <row justify="center">
-          <column width={202}>
-            <Chart id="daily-pages" name="五个阶段的累计页数"
-              values={[1, 2, 3, 4, 5].map(i => Math.round(target() * i / 5))} />
-          </column>
-        </row>
-      </column>
+      <row width="full" gap={20} align="start" justify="center" flexWrap={true} flexShrink={0}>
+        <column width={268} gap={10}>
+          <label fontSize={20} fontWeight="bold">月度阅读计划</label>
+          <Label>从每月一日起，每天阅读四页</Label>
+          <DatePicker id="choose-date" theme="light" locale="zh-CN"
+            date={date()} onDateChange={choose} isDateDisabled={closed} />
+          <Calendar id="reading-month" theme="light" locale="zh-CN"
+            year={page().year} month={page().month}
+            onMonthChange={(year, month) => setPage({ year, month })}
+            date={date()} onDateChange={choose} isDateDisabled={closed} />
+          <Label id="goal">{"本月累计目标 " + target() + " 页"}</Label>
+          <row justify="center">
+            <column width={202}>
+              <Chart id="daily-pages" name="五个阶段的累计页数" onClick={toggleRhythm}
+                values={[1, 2, 3, 4, 5].map(i => Math.round(target() * i / 5))} />
+            </column>
+          </row>
+        </column>
+        <column width={360} gap={10}>
+          <Button id="toggle-rhythm" theme="light" expanded={showRhythm()}
+            label={showRhythm() ? "收起阅读节奏" : "查看阅读节奏"} onClick={toggleRhythm} />
+          <Show when={showRhythm()}>
+            <Label>先专心读一段，稍作休息，再继续阅读。</Label>
+            <custom_paint id="reading-rhythm" name="阅读节奏示意图" width={360} height={90}
+              paintCommands={[
+                { kind: "rect", x: 6, y: 6, w: 348, h: 78, radius: 6,
+                  color: { r: 0.106, g: 0.110, b: 0.102, a: 1 } },
+                { kind: "line", x1: 18, y1: 68, x2: 340, y2: 68, width: 2,
+                  color: { r: 0.267, g: 0.278, b: 0.255, a: 1 } },
+                { kind: "path", fill: false, stroke_width: 2.5,
+                  color: { r: 0.510, g: 0.616, b: 0.537, a: 1 },
+                  ops: [
+                    { op: "move_to", x: 18, y: 60 },
+                    { op: "curve_to", x: 140, y: 14, cx: 80, cy: 14 },
+                    { op: "curve_to", x: 260, y: 52, cx: 200, cy: 52 },
+                    { op: "line_to", x: 336, y: 22 },
+                  ] },
+                { kind: "text", text: "本月目标 " + target() + " 页", x: 66, y: 44, size: 12,
+                  color: { r: 0.957, g: 0.945, b: 0.918, a: 1 } },
+              ]} />
+          </Show>
+        </column>
+      </row>
     </column>
   );
 }
@@ -301,7 +373,8 @@ mount(ReadingPlan);
 
 1. 用 Tab 进入日历。左右键逐日移动并跳过禁用日期，上下键沿同一星期列移动。Home 和 End 定位本行，配合 Ctrl 或 Command 定位整月。月初和月末使用上个月、下个月按钮翻页。
 2. 选中 2 月 29 日，累计目标应从 104 页变为 116 页。打开上方的日期选择按钮，浏览别的月份后按 Esc 或取消。原日期和图表应保持不变。再选中 3 月 1 日，两个控件应同时更新。
-3. 日期用本地公历的 year、month、day 表示。年份范围 1 到 9999，月份从 1 到 12。没有给定初值时显示当前本地月份，不预选日期。日历不把日期转换为午夜时间戳。locale 可选 en 或 zh-CN，默认分别从周日或周一开始。weekStartsOn 接受 0 到 6，0 代表周日。
+3. 点击柱状图或「查看阅读节奏」展开示意图。曲线表示专注、短休和继续阅读的节奏。再点一次可收起。使用柱状图下方的数字按钮查看各阶段的累计页数。
+4. 日期用本地公历的 year、month、day 表示。年份范围 1 到 9999，月份从 1 到 12。没有给定初值时显示当前本地月份，不预选日期。日历不把日期转换为午夜时间戳。locale 可选 en 或 zh-CN，默认分别从周日或周一开始。weekStartsOn 接受 0 到 6，0 代表周日。
 
 Calendar 和 DatePicker 支持相同的 date 和 onDateChange。提供 date 时应用负责更新它，null 表示未选择。省略 date 可使用组件内部状态，用 defaultDate 设置初值。配对传入 year、month 与 onMonthChange 可控制翻页。只读的月份不显示为可翻页。isDateDisabled 接收完整日期，disabled 停用整个控件。旧的 Calendar.selectedDay、onSelectDay 与 DatePicker.value、onChange 仍适用于只处理日号的表单。需要跨月或区分年份时使用完整日期。
 
@@ -496,7 +569,18 @@ mount(FeedCheck);
 
 此接口每次只读取用户选择的一份本地文件。扩展名必须是 .xml、.rss 或 .atom，包含 BOM 的原始大小上限为 2 MiB。内容需为宿主支持的 RSS 或 Atom，包含 1 至 64 篇正文非空的文章。每个标题最多 1024 个 Unicode 标量。宿主不会抓取链接，应用无法指定来源路径，也拿不到文件名、路径或长期读取权。请核对对话框中的应用身份。已经授权的应用可以使用选中的文本，只向信任的应用提供该文档。
 
-请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。正式 Web 发布与其他平台的支持状态由相应宿主决定。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
+请在用户直接激活按钮的 onClick 中立即发起调用，然后等待 Promise。不要先 await 其他操作。页面加载、计时器、委托冒泡、脚本回放和调试命令不能授予选择权限。一个窗口中只能有一个正在进行的请求。Web Preview 还要求同一浏览器会话的真实用户操作。旧宿主可能以 DENIED 或 UNSUPPORTED_CAPABILITY 拒绝。
+
+### 在正式 Web 站点选择订阅文件
+
+使用安全上下文打开站点。安装声明 `file.picker` 的签名应用。新安装和更新后的版本默认阻止订阅请求，试运行不开放选择器。`storage.app` 与此权限相互独立。
+
+1. 关闭应用，进入 **Settings → Privacy & security → Feed requests**，在对应的应用行选择 **Check access** 或 **Refresh access**。
+2. 核对应用 ID、版本及发布者指纹，选择 **Allow feed requests → Confirm access**。取消确认会保留原设置。
+3. 打开应用，直接激活示例按钮。在站点的确认框中核对接收应用，选择 **Choose file…** 后在浏览器中选取 `example.atom`。每份文件都需要重新确认和选择。
+4. 要阻止后续请求，关闭应用，回到同一设置页，再次选择 **Check access** 或 **Refresh access**，然后选择 **Block feed requests → Confirm block**。
+
+站点在本地检查 UTF-8 编码及订阅格式。若站点提示不支持，请核对当前应用的安装记录、浏览器的用户激活支持和站点的正式 Worker 版本。
 
 ### 同一份源码在六端的选择边界
 
@@ -510,40 +594,58 @@ mount(FeedCheck);
 | Android | 计划通过系统文件选择界面的 ACTION_OPEN_DOCUMENT 取得临时内容 URI，在后台对 ContentResolver 流执行限长读取。 | 尚未接入，待设备验收。 |
 | iOS | 计划通过 UIDocumentPickerViewController 选择单一文档，按需协调读取并及时释放系统授予的访问范围。 | 尚未接入，待设备验收。 |
 | Web Preview | 预览页校验可信激活，提示接收应用，确认后打开浏览器文件选择器。本机开发桥校验内容和授权，再向当前 Worker 交付结果。 | 已用 Chromium 和 WASI 验证授权、取消、受控文件选择、异常与重载。自动化通过浏览器文件选择接口提供测试内容。 |
-| Web 正式产品 | 正式页面需要自己的用户确认、读取和格式校验，不能依赖开发桥的控制权限。 | 尚未交付，Web Preview 的结果不计为正式 Web 验收。 |
+| Web 正式产品 | 签名应用经用户授权后可发起请求。站点确认接收方、读取文件并在本地解析，交付前再次核对安装版本与权限。 | 已完成源码接线及静态复核，正式站点的浏览器交互待验证。 |
 
 宿主未接入时请处理 UNSUPPORTED_CAPABILITY 或 DENIED。不要请求更广泛的文件系统权限作为替代。键盘操作和可访问名称的检查不代表已完成读屏器或真机验收。
 
 ## 粘贴与复制纯文本
 
-在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击 **Copy note** 可以把当前便笺写回系统剪贴板。
+在独立工程的 cavetto.json 中设置 `"permissions": ["clipboard"]`，把下面的示例放到 src/main.tsx。按[签名与安装独立应用](#签名与安装独立应用)安装发布版。在 Linux 桌面首次打开后关闭应用，选择 **Apps → Manage packages → Manage → Clipboard → Allow clipboard**。在其他应用中复制一段普通文本，再打开此应用并点击 **Paste note**。点击代码块的 **Copy** 可以把当前便笺写回系统剪贴板。展开该次操作的 **Details** 可查看 SDK 返回的 UTF-8 字节数或错误码。
 
 ~~~tsx
-import { createSignal } from "solid-js";
-import { clipboard, mount } from "@cavetto/sdk";
-import { Button, Card, Label } from "@cavetto/sdk/ui";
+import { createMemo, createSignal, Show } from "solid-js";
+import { clipboard, mount, type ClipboardResult } from "@cavetto/sdk";
+import { Button, Card, CodeBlock, Label, Trace } from "@cavetto/sdk/ui";
 import { themes } from "@cavetto/sdk/tokens";
 
 function Note() {
   const [note, setNote] = createSignal("Draft note");
-  const [status, setStatus] = createSignal("Ready");
+  const [pasteStatus, setPasteStatus] = createSignal<string>();
+  const [copyReceipt, setCopyReceipt] = createSignal<ClipboardResult<{ readonly bytes: number }>>();
+  const copySteps = createMemo(() => {
+    const result = copyReceipt();
+    if (!result) return [];
+    return [{
+      id: "copy",
+      name: "Copy note",
+      status: result.ok ? "Succeeded" : "Failed",
+      details: result.ok ? `${result.bytes} UTF-8 bytes written` : result.code,
+    }];
+  });
+
   function paste() {
     const result = clipboard.readText();
     if (result.ok) setNote(result.text);
-    setStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
+    setPasteStatus(result.ok ? "Paste complete" : result.code === "DENIED" ? "Paste denied" : result.code);
   }
-  function copy() {
-    const result = clipboard.writeText(note());
-    setStatus(result.ok ? "Copy complete" : result.code === "DENIED" ? "Copy denied" : result.code);
+  function copy(text: string) {
+    const result = clipboard.writeText(text);
+    setCopyReceipt(result);
+    return result;
   }
+
   return (
     <column width="full" height="full" padding={20} gap={12}
       background={themes.dark.background} color={themes.dark.foreground}>
       <Card theme="dark" title="Quick note" description="The note lasts until you close this window.">
         <Button id="paste-note" theme="dark" label="Paste note" onClick={paste} />
-        <Button id="copy-note" theme="dark" label="Copy note" onClick={copy} />
-        <Label id="transfer-status">{status()}</Label>
-        <Label id="note">{note()}</Label>
+        <Show when={pasteStatus()}>
+          <Label id="transfer-status">{pasteStatus()}</Label>
+        </Show>
+        <CodeBlock id="note" code={note()} onCopy={copy} />
+        <Show when={copyReceipt()}>
+          <Trace id="clipboard-receipt" spans={copySteps()} />
+        </Show>
       </Card>
     </column>
   );
@@ -637,6 +739,18 @@ sha256sum "$lab/operator/trusted.pub" "$trusted"
 ~~~
 
 离线安装到此即可。首次安装或更换版本后，`needs_confirmation` 为 `true`，表示已选版，仍需宿主启动并确认首帧。后续示例使用另一个用户目录演练分发。省略 `--data-dir` 时，Linux 使用绝对路径 `$XDG_DATA_HOME/cavetto`，未设置或使用相对路径时回到 `$HOME/.local/share/cavetto`。开发项目的调试数据独立保存。
+
+### 在正式 Web 站点回退已更新的应用
+
+例如，已安装的第 1 版成功更新到第 2 版后，要换回第 1 版，请使用原来的站点和浏览器配置。
+
+1. 关闭这个应用，进入 **Apps → Manage packages**。在对应应用行选择 **Return to v1**。只有已启用、已保存上次确认版本的应用才有这个入口。旧安装记录如果没有保存该版本，站点不会从闲置的安装包猜测。
+2. 核对应用 ID、发布者指纹、当前版本、目标版本、目标包摘要和权限清单。选择 **Cancel** 可保留现状。再次选择 **Return to v1** 才切换版本。
+3. 核对应用列表中的版本。站点保留第 2 版最后保存的私有数据，旧版应用可能无法识别新格式。回退后所有权限关闭。确认数据兼容后，可在 **Settings → Privacy & security** 中分别检查 **Private storage** 和 **Feed requests**，按需重新授权。
+
+每次成功升级只保留上一个确认版本。回退一次后，想再用第 2 版，需要重新选择原签名包和独立取得的公钥。站点保留历史最高选中版本，即使一次试运行失败，也不能用更低版本的安装包绕过版本检查。
+
+如果站点无法核实两个版本，请重新打开管理器检查当前版本。提示无法确认回退时，先核对实际安装版本和浏览器可用存储空间。若试运行中断，重新打开站点会恢复最近确认的版本。无需为此卸载应用或清除站点数据。
 
 ## 本机受控分发服务
 

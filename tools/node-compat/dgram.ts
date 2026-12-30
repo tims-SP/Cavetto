@@ -1,8 +1,11 @@
 // Spec: docs/specs/node-compat.md. The host binds to one authorized peer.
 import {channel} from "./diagnostics.ts";
+import {watchAbort} from "./event-abort-listener.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
+import {promisify} from "node:util";
 import {received} from "./argument-errors.ts";
+import {rawBytes} from "./buffer-read.ts";
 import {BlockList,SocketAddress,isIP} from "./net-address.ts";
 import {rpc, sockets, write, nextId} from "./bridge.cjs";
 import {snapshot, bind} from "./async-context.cjs";
@@ -27,7 +30,7 @@ function numericAddress(address:string) {
   if (typeof address !== "string") argument("address","string",address);
   if (!isIP(address)) throw Object.assign(new TypeError("Expected a numeric IP address"),{code:"ERR_INVALID_ARG_VALUE"});
 }
-function portNumber(port:number, minimum:number) {
+function portNumber(port:unknown, minimum:number) {
   if ((typeof port !== "string" && typeof port !== "number") || !String(port).trim() ||
       !Number.isInteger(+port) || +port < minimum || +port > 65535)
     throw Object.assign(new RangeError("Invalid socket port"),{code:"ERR_SOCKET_BAD_PORT"});
@@ -42,10 +45,56 @@ function bufferError(op:string,invalid:boolean) {
     {name:"SystemError",code:"ERR_SOCKET_BUFFER_SIZE",info:{errno,code,message,syscall},errno,syscall});
 }
 
-function bytes(value: Message) {
+function bufferSizeOption(key: string, value: number | undefined) {
+  if (!value) return undefined;
+  const name = "options." + key;
+  if (typeof value !== "number") throw Object.assign(
+    new TypeError('The "'+name+'" property must be of type number. Received '+received(value)),
+    {code:"ERR_INVALID_ARG_TYPE"});
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    const constraint = Number.isInteger(value) ? ">= 0 && <= 4294967295" : "an integer";
+    throw Object.assign(new RangeError('The value of "'+name+'" is out of range. It must be '+constraint+'. Received '+value),
+      {code:"ERR_OUT_OF_RANGE"});
+  }
+  return value;
+}
+function blockListOption(key: string, value: BlockList | undefined) {
+  if (!value) return undefined;
+  if (!BlockList.isBlockList(value)) throw Object.assign(
+    new TypeError('The "options.'+key+'" property must be an net.BlockList. Received '+received(value)),
+    {code:"ERR_INVALID_ARG_TYPE"});
+  return value;
+}
+
+function bytes(value: unknown, list?: Message[]) {
   if (typeof value === "string") return Buffer.from(value);
-  if (!ArrayBuffer.isView(value)) throw fail("ERR_INVALID_ARG_TYPE", "datagram must contain bytes or text");
-  return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  if (!ArrayBuffer.isView(value)) argument(list ? "buffer list arguments" : "buffer",
+    "string or an instance of Buffer, TypedArray, or DataView", list ?? value);
+  const view = rawBytes(value);
+  return Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+}
+
+function payload(message: Message | Message[]) {
+  if (!Array.isArray(message)) {
+    if (typeof message === "string" && message.length > maxPayload) return;
+    const data = bytes(message);
+    return data.length <= maxPayload ? data : undefined;
+  }
+  // Validate sparse entries in order. Keep only nonempty views within
+  // budget, even for very large arrays of strings or zero-length views.
+  const views: Buffer[] = [];
+  let size = 0;
+  for (let i = 0, n = message.length; i < n; i++) {
+    const value = message[i];
+    if (typeof value === "string" && value.length > maxPayload-size) {
+      size = maxPayload+1;
+      continue;
+    }
+    const part = bytes(value,message);
+    size += part.length;
+    if (part.length && size <= maxPayload) views.push(part);
+  }
+  if (size <= maxPayload) return Buffer.concat(views);
 }
 
 export class Socket extends EventEmitter {
@@ -62,8 +111,12 @@ export class Socket extends EventEmitter {
   #destination:Endpoint | undefined;
   readonly #recvSize:number | undefined;
   readonly #sendSize:number | undefined;
-  #connected = false;
+  #connecting: Endpoint | undefined;
+  #connectCallback: Callback | undefined;
+  #connectEvent: Endpoint | undefined;
+  #listenCallback: (() => void) | undefined;
   #closed = false;
+  #removeAbort: (() => void) | undefined;
   #referenced = true;
   #pending = new Map<number, {callback?: Callback, size: number}>();
 
@@ -73,37 +126,73 @@ export class Socket extends EventEmitter {
     this.type = settings?.type;
     if (this.type !== "udp4" && this.type !== "udp6") throw Object.assign(
       new TypeError("Bad socket type specified. Valid types are: udp4, udp6"),{code:"ERR_SOCKET_BAD_TYPE"});
-    for (const key of ["recvBufferSize","sendBufferSize"] as const) {
-      if (settings[key] !== undefined && typeof settings[key] !== "number") argument(key,"number",settings[key]);
-    }
-    this.#recvSize = settings.recvBufferSize;
-    this.#sendSize = settings.sendBufferSize;
-    for (const key of ["sendBlockList","receiveBlockList"] as const) {
-      const list = settings[key];
-      if (list != null && !BlockList.isBlockList(list))
-        throw Object.assign(new TypeError('The "options.'+key+'" property must be an net.BlockList. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
-    }
-    this.#sendBlockList = settings.sendBlockList;
-    this.#receiveBlockList = settings.receiveBlockList;
-    if (listener) this.on("message", listener);
+    this.#recvSize = bufferSizeOption("recvBufferSize", settings.recvBufferSize);
+    this.#sendSize = bufferSizeOption("sendBufferSize", settings.sendBufferSize);
+    this.#receiveBlockList = blockListOption("receiveBlockList", settings.receiveBlockList);
+    this.#sendBlockList = blockListOption("sendBlockList", settings.sendBlockList);
+    if (typeof listener === "function") this.on("message", listener);
     const signal = settings.signal;
-    if (signal) {
-      const abort = () => { if (!this.#closed) this.close(); };
-      if (signal.aborted) abort();
-      else {
-        signal.addEventListener("abort", abort, {once: true});
-        this.once("close", () => signal.removeEventListener("abort", abort));
+    if (signal !== undefined) {
+      if (!signal || typeof signal !== "object" || !("aborted" in signal)) {
+        throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),
+          {code:"ERR_INVALID_ARG_TYPE"});
       }
     }
-    if (udpSocketChannel.hasSubscribers) {
-      udpSocketChannel.publish({socket: this});
+    try {
+      if (signal) this.#attachAbort(signal);
+      if (udpSocketChannel.hasSubscribers) udpSocketChannel.publish({socket: this});
+    } catch (error) {
+      // A diagnostics subscriber can bind the socket before another
+      // subscriber's error reporter fails to create its TickObject.
+      if (this.#id !== undefined) {
+        try { this.close(); } catch { /* Preserve the construction error. */ }
+      }
+      try { this.#detachAbort(); } catch { /* Preserve the construction error. */ }
+      throw error;
     }
+  }
+
+  #attachAbort(signal: AbortSignal) {
+    if (signal.aborted) { this.close(); return; }
+    // A foreign signal may invoke the listener while installing it, or
+    // throw after registering it. Publish close only once removal is owned.
+    let requested = false;
+    let close: (() => void) | undefined;
+    const remove = watchAbort(signal, () => {
+      if (close) close();
+      else requested = true;
+    });
+    this.#removeAbort = () => {
+      close = undefined;
+      remove();
+    };
+    close = () => { if (!this.#closed) this.close(); };
+    if (requested || signal.aborted) close();
+  }
+
+  #detachAbort() {
+    const remove = this.#removeAbort;
+    this.#removeAbort = undefined;
+    remove?.();
   }
 
   #wildcard() { return this.type === "udp4" ? "0.0.0.0" : "::"; }
   #loopback() { return this.type === "udp4" ? "127.0.0.1" : "::1"; }
   #active() {
     if (this.#closed) throw fail("ERR_SOCKET_DGRAM_NOT_RUNNING", "socket is closed");
+  }
+  #expectPeer(expected?: Endpoint) {
+    this.#active();
+    const current = this.#destination ?? this.#connecting;
+    if (current === expected) return;
+    if (current) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "Already connected");
+    throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "Not connected");
+  }
+  #numericPeer(address: string) {
+    // Match equivalent numeric IPv6 spellings to the granted endpoint,
+    // without resolving names or discarding a caller's zone identifier.
+    return this.type === "udp6" && isIP(address) === 6 && !address.includes("%")
+      ? new SocketAddress({family:"ipv6",address}).address : address;
   }
   bind(options: number | {port?: number, address?: string} | (() => void) = 0,
        address?: string | (() => void), callback?: () => void) {
@@ -112,61 +201,94 @@ export class Socket extends EventEmitter {
     if (typeof address === "function") { callback = address; address = undefined; }
     if (typeof options === "function") { callback = options; options = 0; }
     const port = typeof options === "object" ? options.port ?? 0 : options;
-    const host = (typeof options === "object" ? options.address : address) ?? this.#wildcard();
-    this.#bind(host,portNumber(port,0),false);
-    if (callback) this.once("listening", callback);
+    const requested = typeof options === "object" ? options.address : address;
+    const host = requested === "" || requested == null ? this.#wildcard() : requested;
+    this.#bind(host,portNumber(port,0),false,callback);
     return this;
   }
   bindSync(options:{port?:number,address?:string}={}) {
     this.#active();
     if (this.#id !== undefined) throw fail("ERR_SOCKET_ALREADY_BOUND","socket already bound");
     if (!options || typeof options !== "object" || Array.isArray(options)) argument("options","object",options);
-    const {address=this.#wildcard(),port=0} = options;
+    const port = portNumber(options.port ?? 0,0);
+    const address = options.address || this.#wildcard();
     numericAddress(address);
-    this.#bind(address,portNumber(port,0),true);
+    this.#bind(address,port,true);
     return this.address();
   }
-  #bind(host:string,port:number,sync:boolean) {
+  #releaseBinding() {
+    const id = this.#id;
+    if (id === undefined) return;
+    this.#id = this.#local = this.#peer = undefined;
+    this.#localOnly = this.#binding = false;
+    this.#boundAddress = "";
+    sockets.delete(id);
+    rpc("command",id,"close");
+  }
+  #bind(host:string,port:number,sync:boolean,callback?:()=>void) {
     // A wildcard inside an instance refers to all its local endpoints. Never
     // request an OS-wide listener or expose another app's datagrams.
     const wildcard = host === this.#wildcard();
     const endpoint = new SocketAddress({family:this.type==="udp4"?"ipv4":"ipv6",address:wildcard?this.#loopback():host,port});
     type Binding = {id:number,local:Endpoint,peer:Endpoint};
     let bound:Binding;
+    this.#active();
+    if (this.#id !== undefined) throw fail("ERR_SOCKET_ALREADY_BOUND", "socket already bound");
     try { bound = rpc("udp_bind",endpoint.address,endpoint.port) as Binding; }
     catch (error) {
       if (error instanceof Error) Object.assign(error,{syscall:"bind",address:host,port});
       throw error;
     }
+    // Reserve the id for close() and nested bind() immediately, but
+    // publish no writable endpoint until synchronous init hooks return.
     this.#id = bound.id;
-    this.#localOnly = bound.peer.port === 0;
-    this.#peer = bound.peer;
-    this.#boundAddress = bound.local.address;
-    this.#local = wildcard ? {...bound.local,address:host} : bound.local;
-    sockets.set(bound.id,this);
     try {
-      if (!this.#referenced) this.unref();
-      if (this.#recvSize !== undefined) this.setRecvBufferSize(this.#recvSize);
-      if (this.#sendSize !== undefined) this.setSendBufferSize(this.#sendSize);
-      rpc("command",bound.id,"resume");
+      if (!this.#referenced) this.#reference(false);
+      if (this.#recvSize !== undefined) this.#setBuffer("recv",this.#recvSize);
+      if (this.#sendSize !== undefined) this.#setBuffer("send",this.#sendSize);
+      if (!rpc("command",bound.id,"resume")) throw fail("EACCES","datagram socket unavailable");
+      process.nextTick(()=>{
+        if (this.#id !== bound.id || this.#closed) return;
+        this.#binding = false;
+        try {
+          this.#listenCallback = undefined;
+          this.emit("listening");
+        } finally {
+          const peer = this.#connecting;
+          if (peer && !this.#closed) this.#finishConnect(peer);
+        }
+      });
+      this.#active();
+      if (callback) {
+        this.once("listening",callback);
+        if (this.#closed) this.removeListener("listening",callback);
+        this.#active();
+        this.#listenCallback = callback;
+      }
+      this.#binding = !sync;
+      this.#localOnly = bound.peer.port === 0;
+      this.#peer = bound.peer;
+      this.#boundAddress = bound.local.address;
+      this.#local = wildcard ? {...bound.local,address:host} : bound.local;
+      sockets.set(bound.id,this);
     } catch (error) {
-      sockets.delete(bound.id);
-      rpc("command",bound.id,"close");
-      this.#id = this.#local = this.#peer = undefined;
+      try { this.#releaseBinding(); } catch { /* Preserve the bind failure. */ }
       throw error;
     }
-    this.#binding = !sync;
-    process.nextTick(()=>{
-      this.#binding = false;
-      if (!this.#closed) this.emit("listening");
-    });
   }
 
-  #checkPeer(port: number, address: string) {
-    this.#active();
-    if (!this.#local) this.bind();
+  #checkPeer(port: number, address: string, expected?: Endpoint) {
+    // Buffer-list getters, BlockList.check and bind hooks may disconnect
+    // and reconnect this socket before a send reaches the host.
+    this.#expectPeer(expected);
+    const implicit = !this.#local;
+    if (implicit) {
+      this.bind();
+      this.#expectPeer(expected);
+    }
     if (this.#localOnly && this.#boundAddress === address && Number.isInteger(port) && port > 0 && port <= 65535) return;
     if (port !== this.#peer?.port || address !== this.#peer.address) {
+      if (implicit && !this.#pending.size) this.#releaseBinding();
       throw fail("EACCES", "datagram destination is outside the granted pair");
     }
   }
@@ -178,42 +300,94 @@ export class Socket extends EventEmitter {
     return true;
   }
   connect(port: number, address: string | Callback = this.#loopback(), callback?: Callback) {
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
+    port = portNumber(port,1);
     if (typeof address === "function") { callback = address; address = this.#loopback(); }
+    if (typeof address !== "string") argument("address","string",address);
+    if (this.#destination || this.#connecting) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     this.#active();
+    if (callback && typeof callback !== "function") argument("listener","function",callback);
+    address = this.#numericPeer(address || this.#loopback());
     if (this.#blocked(address,callback)) return;
+    const implicit = !this.#local;
     this.#checkPeer(port, address);
-    this.#destination = {...this.#peer!, address, port};
-    this.#connected = true;
-    if (callback) this.once("connect", callback);
-    this.#notifyConnect(this.#destination);
+    const destination = {...this.#peer!, address, port};
+    if (this.#binding) this.#connecting = destination;
+    else this.#finishConnect(destination);
+    if (typeof callback === "function" && !this.#closed &&
+        (this.#connecting === destination || this.#destination === destination)) {
+      const listener = callback;
+      const wrapped: Callback = (...args: Parameters<Callback>) => {
+        if (this.#connectCallback !== wrapped ||
+            (this.#connectEvent !== undefined && this.#connectEvent !== destination)) return;
+        this.#connectCallback = undefined;
+        this.removeListener("connect",wrapped);
+        if (!this.#closed && (this.#destination === destination || this.#connecting === destination)) {
+          listener.apply(this,args);
+        }
+      };
+      this.#connectCallback = wrapped;
+      try {
+        this.on("connect",wrapped);
+        if (this.#connectCallback !== wrapped) this.removeListener("connect",wrapped);
+      } catch (error) {
+        if (this.#connectCallback === wrapped) {
+          this.#connectCallback = this.#connecting = this.#destination = undefined;
+          if (implicit && !this.#pending.size) this.#releaseBinding();
+        }
+        throw error;
+      }
+    }
   }
-  #notifyConnect(destination:Endpoint) {
-    process.nextTick(()=>{
-      if (!this.#closed && this.#connected && this.#destination === destination) this.emit("connect");
-    });
+  #finishConnect(destination:Endpoint, sync=false) {
+    this.#connecting = undefined;
+    this.#destination = destination;
+    try {
+      process.nextTick(()=>{
+        if (this.#closed || (!sync && this.#destination !== destination)) return;
+        const previous = this.#connectEvent;
+        this.#connectEvent = destination;
+        try { this.emit("connect"); }
+        finally { this.#connectEvent = previous; }
+      });
+    } catch (error) {
+      if (this.#destination === destination) {
+        try { this.disconnect(); } catch { /* Preserve the scheduling error. */ }
+      }
+      throw error;
+    }
   }
   connectSync(port:number, address:string=this.#loopback()) {
     this.#active();
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
-    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
     const n = portNumber(port,1);
+    if (this.#destination || this.#connecting) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
+    if (address == null || address === "") address = this.#loopback();
     numericAddress(address);
+    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
     const family = this.type === "udp4" ? "IPv4" : "IPv6";
     const ip = new SocketAddress({family,address}).address;
     if (this.#sendBlockList?.check(ip,family)) throw fail("ERR_IP_BLOCKED","IP address is blocked: "+ip);
-    if (!this.#local) this.#bind(this.#loopback(),0,true);
+    this.#expectPeer();
+    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
+    const implicit = !this.#local;
+    if (implicit) this.#bind(this.#loopback(),0,true);
     // A local UDP connect selects a peer without sending a packet. All writes
     // still require a live socket owned by this instance at that address.
-    if (!this.#localOnly || !ip.startsWith("127.")) this.#checkPeer(n,ip);
-    this.#destination = {address:ip,port:n,family};
-    this.#connected = true;
-    this.#notifyConnect(this.#destination);
+    try {
+      if (!this.#localOnly || !ip.startsWith("127.")) this.#checkPeer(n,ip);
+      this.#finishConnect({address:ip,port:n,family},true);
+    } catch (error) {
+      if (implicit && !this.#destination && !this.#pending.size) {
+        try { this.#releaseBinding(); } catch { /* Preserve the connect failure. */ }
+      }
+      throw error;
+    }
   }
   disconnect() {
     this.remoteAddress();
+    const wrapped = this.#connectCallback;
+    this.#connectCallback = undefined;
     this.#destination = undefined;
-    this.#connected = false;
+    if (wrapped) this.removeListener("connect",wrapped);
   }
   address() {
     this.#active();
@@ -222,7 +396,7 @@ export class Socket extends EventEmitter {
   }
   remoteAddress() {
     this.#active();
-    if (!this.#connected) throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "socket is not connected");
+    if (!this.#destination) throw fail("ERR_SOCKET_DGRAM_NOT_CONNECTED", "socket is not connected");
     return {...this.#destination};
   }
   #buffer(op:"recv"|"send", size?:number):number {
@@ -320,31 +494,50 @@ export class Socket extends EventEmitter {
     return total;
   }
 
-  send(message: Message | Message[], ...args: (number | string | Callback)[]) {
-    this.#active();
-    const callback = typeof args.at(-1) === "function" ? args.pop() as Callback : undefined;
-    let data: Buffer;
-    if (Array.isArray(message)) {
-      const views = message.map(bytes);
-      if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-      data = Buffer.concat(views);
-    } else data = bytes(message);
-    if (args.length >= (this.#connected ? 2 : 3)) {
-      const offset = Number(args.shift()), length = Number(args.shift());
-      if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0 ||
-          offset + length > data.length) throw fail("ERR_OUT_OF_RANGE", "invalid datagram range");
-      data = data.subarray(offset, offset + length);
+  send(message: Message | Message[], ...args: (number | string | Callback | undefined)[]) {
+    // The authorized host socket already exists during async bind. Preserve
+    // immediate send(data, cb) without exposing a connected remoteAddress.
+    const peer = this.#destination ?? this.#connecting;
+    const connected = peer !== undefined;
+    const sliced = connected ? typeof args[1] === "number" :
+      !!args[3] || (!!args[2] && typeof args[2] !== "function");
+    if (sliced) {
+      const data = bytes(message);
+      const offset = (args[0] as number) >>> 0;
+      const length = (args[1] as number) >>> 0;
+      const invalid = offset > data.byteLength ? "offset" :
+        length > data.byteLength - offset ? "length" : undefined;
+      if (invalid !== undefined) throw Object.assign(
+        new RangeError('"'+invalid+'" is outside of buffer bounds'),
+        {code:"ERR_BUFFER_OUT_OF_BOUNDS"});
+      message = data.subarray(offset, offset + length);
     }
-    if (data.length > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-    if (this.#connected && args.length) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
-    const address = this.#connected ? this.#destination!.address : String(args[1] ?? this.#loopback());
+    if (connected && ((args[2] && !(sliced && typeof args[2] === "function")) || args[3]))
+      throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
+    const data = payload(message);
+    const port = connected ? peer.port : portNumber(args[sliced ? 2 : 0],1);
+    let address = connected ? peer.address : args[sliced ? 3 : 1];
+    let candidate = connected ? args[sliced ? 2 : 0] : args[sliced ? 4 : 2];
+    if (connected && sliced && typeof candidate !== "function") candidate = args[4];
+    if (typeof address === "function") { candidate = address; address = undefined; }
+    const callback = typeof candidate === "function" ? candidate : undefined;
+    if (address != null && typeof address !== "string") argument("address","string",address);
+    address = this.#numericPeer(address || this.#loopback());
+    this.#active();
+    if (!data) throw fail("EMSGSIZE", "datagram too large");
     if (this.#blocked(address,callback)) return;
-    this.#checkPeer(this.#connected ? this.#destination!.port : Number(args[0]),address);
+    const entry = {size: data.length, ...(callback && {callback: bind(callback)})};
+    const implicit = !this.#local;
+    this.#checkPeer(port,address,peer);
     const token = nextId();
-    const port = this.#connected ? this.#destination!.port : Number(args[0]);
-    const accepted = this.#localOnly ? write(this.#id, token, data, port) : write(this.#id, token, data);
-    if (!accepted) throw fail(this.#localOnly ? "EACCES" : "ENOBUFS", "datagram destination denied or queue full");
-    this.#pending.set(token, {size: data.length, ...(callback && {callback: bind(callback)})});
+    try {
+      const accepted = this.#localOnly ? write(this.#id, token, data, port) : write(this.#id, token, data);
+      if (!accepted) throw fail(this.#localOnly ? "EACCES" : "ENOBUFS", "datagram destination denied or queue full");
+    } catch (error) {
+      if (implicit && !this.#pending.size) this.#releaseBinding();
+      throw error;
+    }
+    this.#pending.set(token, entry);
   }
 
   hostWritten(token: number) {
@@ -352,33 +545,70 @@ export class Socket extends EventEmitter {
     this.#pending.delete(token);
     pending?.callback?.(null, pending.size);
   }
-  hostData(data: Uint8Array, port = this.#peer!.port) {
-    if (this.#closed) return;
-    if ((!this.#connected || (port === this.#destination!.port && this.#peer!.address === this.#destination!.address)) &&
-        !this.#receiveBlockList?.check(this.#peer!.address,this.#peer!.family)) {
-      this.emit("message", Buffer.from(data.buffer, data.byteOffset, data.byteLength), {...this.#peer, port, size: data.length});
+  hostData(data: Uint8Array, port = this.#peer?.port) {
+    const remote = this.#peer;
+    if (this.#closed || !remote || port === undefined) return;
+    const peer = this.#destination ?? this.#connecting;
+    try {
+      if ((!peer || (port === peer.port && remote.address === peer.address)) &&
+          !this.#receiveBlockList?.check(remote.address,remote.family) && !this.#closed &&
+          peer === (this.#destination ?? this.#connecting)) {
+        this.emit("message", Buffer.from(data.buffer, data.byteOffset, data.byteLength), {...remote, port, size: data.length});
+      }
+    } finally {
+      if (!this.#closed) rpc("command", this.#id, "resume");
     }
-    if (!this.#closed) rpc("command", this.#id, "resume");
   }
   hostClosed(reason: string) {
     if (this.#closed) return;
     this.#closed = true;
-    this.#connected = false;
-    const error = fail(reason.startsWith("EACCES") ? "EACCES" : "EIO", reason || "socket closed");
-    for (const item of this.#pending.values()) item.callback?.(error);
+    this.#binding = false;
+    this.#connecting = undefined;
+    this.#destination = undefined;
+    const wrapped = this.#connectCallback;
+    this.#connectCallback = undefined;
+    const listening = this.#listenCallback;
+    this.#listenCallback = undefined;
+    const pending = Array.from(this.#pending.values());
     this.#pending.clear();
-    queueMicrotask(() => this.emit("close"));
-    if (reason) this.emit("error", error);
+    // An init hook, a removeListener observer or a send callback may
+    // throw. Finish retiring every accepted ticket before propagating it.
+    const failures: unknown[] = [];
+    try {
+      process.nextTick(() => {
+        try { this.#detachAbort(); }
+        finally { this.emit("close"); }
+      });
+    } catch (error) {
+      failures.push(error);
+      try { this.#detachAbort(); } catch { /* Preserve the scheduling error. */ }
+    }
+    try { if (wrapped) this.removeListener("connect",wrapped); }
+    catch (error) { failures.push(error); }
+    try { if (listening) this.removeListener("listening",listening); }
+    catch (error) { failures.push(error); }
+    const code = /^(EACCES|ETIMEDOUT|EIO)(?::|$)/.exec(reason)?.[1] ?? "EIO";
+    const error = fail(code, reason || "socket closed");
+    for (const item of pending) {
+      try { item.callback?.(error); }
+      catch (failure) { failures.push(failure); }
+    }
+    if (reason) {
+      try { this.emit("error", error); }
+      catch (failure) { failures.push(failure); }
+    }
+    if (failures.length) throw failures[0];
   }
   close(callback?: () => void) {
+    if (typeof callback === "function") this.on("close", callback);
     this.#active();
-    if (callback) this.once("close", callback);
-    if (this.#id !== undefined) {
-      sockets.delete(this.#id);
-      rpc("command", this.#id, "close");
-    }
-    this.hostClosed("");
+    try { this.#releaseBinding(); }
+    finally { this.hostClosed(""); }
     return this;
+  }
+  async [Symbol.asyncDispose]() {
+    if (this.#closed) return;
+    await Reflect.apply(promisify(this.close), this, []);
   }
 }
 

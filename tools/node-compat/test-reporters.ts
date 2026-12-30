@@ -1,24 +1,35 @@
 // Spec: docs/specs/node-compat.md
+import {tapEscape, tapMessage} from "./test-output.ts";
 import {Transform, type TransformCallback, type TransformOptions} from "node:stream";
-import {relative} from "node:path";
-import {inspect} from "node:util";
+import {relative,sep} from "node:path";
+import {inspect, type InspectOptions} from "node:util";
 
 type Hit = {line:number; count:number; name?:string};
-type CoverageFile = {
+type Metric = "Line" | "Branch" | "Function";
+type Percentages = Partial<Record<`covered${Metric}Percent`,number>>;
+type CoverageFile = Percentages & {
   path:string; functions:Hit[]; branches:Hit[]; lines:Hit[];
   totalFunctionCount:number; coveredFunctionCount:number;
   totalBranchCount:number; coveredBranchCount:number;
   totalLineCount:number; coveredLineCount:number;
 };
+type ReportError = Error & {failureType?:string;code?:string;actual?:unknown;expected?:unknown;operator?:string};
 type Data = {
   name?:string; message?:string; nesting?:number; level?:string;
-  skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean;
+  testNumber?:number; count?:number;
+  tests?:{name:string;file?:string;line?:number;column?:number;nesting?:number}[];
+  skip?:boolean|string; todo?:boolean|string; expectFailure?:boolean|string;
   file?:string; line?:number; column?:number; classname?:string;
-  details?:{duration_ms:number; passed_on_attempt?:number; error?:Error & {failureType?:string;code?:string}};
-  summary?:{workingDirectory:string; files:CoverageFile[]};
+  details?:{duration_ms?:number; type?:string; passed_on_attempt?:number; error?:ReportError};
+  summary?:{workingDirectory:string; files:CoverageFile[]; totals?:Percentages};
 };
 type Entry = {type:string; data:Data};
 type Source = Iterable<Entry> | AsyncIterable<Entry>;
+
+function inspectReport(value:unknown, options:InspectOptions={}) {
+  try { return inspect(value, options); }
+  catch { return inspect(value, {...options,customInspect:false}); }
+}
 
 function title(data:Data, failed:boolean, showCause=false) {
   const {skip,todo,details} = data;
@@ -34,15 +45,111 @@ function title(data:Data, failed:boolean, showCause=false) {
     label += " # " + (typeof todo==="string" && todo || "TODO");
   } else if (data.expectFailure !== undefined) label += " # EXPECTED FAILURE";
   const error = details?.error;
-  if (showCause && error) label += "\n  " + inspect(error.cause ?? error).replaceAll("\n","\n  ");
+  if (showCause && error) {
+    const detail = error.code === "ERR_TEST_FAILURE" ? error.cause : error;
+    label += "\n  " + inspectReport(detail).replace(/\r?\n/g,"\n  ");
+  }
   return icon + " " + label + "\n";
+}
+
+function percentage(metric:Metric, report:Percentages|undefined, files:CoverageFile[]) {
+  const supplied = report?.[`covered${metric}Percent`];
+  if (typeof supplied === "number" && Number.isFinite(supplied)) return supplied.toFixed(2);
+  if (!files.length) return "-";
+  let total = 0, covered = 0;
+  for (const file of files) {
+    const n = file[`total${metric}Count` as const];
+    const h = file[`covered${metric}Count` as const];
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(h) || n<0 || h<0 || h>n) return "-";
+    total += n;
+    covered += h;
+    if (!Number.isSafeInteger(total)) return "-";
+  }
+  return (total ? covered/total*100 : 100).toFixed(2);
+}
+
+function uncovered(lines:Hit[]) {
+  if (!Array.isArray(lines)) return "-";
+  const numbers = lines.filter(hit => hit?.count===0 && Number.isSafeInteger(hit.line) && hit.line>0)
+    .map(hit => hit.line).sort((a,b) => a-b);
+  const ranges:string[] = [];
+  let start = 0, end = 0;
+  const append = () => { if (start) ranges.push(start===end ? String(start) : `${start}-${end}`); };
+  for (const line of numbers) {
+    if (line === end) continue;
+    if (line !== end + 1 || !start) { append(); start = line; }
+    end = line;
+  }
+  append();
+  return ranges.join(" ");
+}
+
+type CoverageNode = {children:Map<string,CoverageNode>; file?:CoverageFile; missing?:string};
+
+function coverageTable(summary:Data["summary"], prefix:string) {
+  if (!summary || !Array.isArray(summary.files)) return "";
+  const files = summary.files.filter(file => file != null);
+  const root:CoverageNode = {children:new Map()};
+  let longest = 0, levels = 0, missingWidth = "uncovered lines".length;
+  for (const file of files) {
+    const path = file.path && summary.workingDirectory ? relative(summary.workingDirectory,file.path) : file.path;
+    const parts = (path || "-").split(sep);
+    levels = Math.max(levels, parts.length-1);
+    let node = root;
+    for (const part of parts) {
+      longest = Math.max(longest, part.length);
+      let next = node.children.get(part);
+      if (!next) node.children.set(part, next = {children:new Map()});
+      node = next;
+    }
+    node.file = file;
+    node.missing = uncovered(file.lines);
+    missingWidth = Math.max(missingWidth, node.missing.length);
+  }
+  const columns = process.stdout?.columns;
+  const available = columns && Number.isSafeInteger(columns) ? Math.max(1,columns-prefix.length) : Infinity;
+  const width = Math.max(1,Math.min(80,Math.floor(available/2),Math.max(9,longest+levels)));
+  const tableWidth = Math.min(available,width+34+missingWidth);
+  const missingSpace = Math.max(1,tableWidth-width-34);
+  const rule = prefix + "-".repeat(tableWidth) + "\n";
+  const output = [prefix+"start of coverage report\n",rule];
+  const cellWidths = [6,8,7];
+  const row = (name:string, depth:number, cells:string[], missing:string) => {
+    const indent = Math.min(width-1,depth);
+    const room = width-indent;
+    const label = name.length > room ? "…" + name.slice(name.length-room+1) : name;
+    const tail = missing.length > missingSpace ? missing.slice(0,missingSpace-1)+"…" : missing;
+    output.push(prefix+" ".repeat(indent)+label.padEnd(room)+" | "+cells.map((cell,i) =>
+      cell.padStart(cellWidths[i]!)).join(" | ")+" | "+tail+"\n");
+  };
+  const metrics:Metric[] = ["Line","Branch","Function"];
+  row("file",0,["line %","branch %","funcs %"],"uncovered lines");
+  output.push(rule);
+  // Walk the supplied paths in first-seen order without recursive calls on
+  // user-provided directory depth. No discovery or filesystem access.
+  const stack = [root.children.entries()];
+  while (stack.length) {
+    const entry = stack.at(-1)!.next();
+    if (entry.done) { stack.pop(); continue; }
+    const [name,node] = entry.value;
+    const file = node.file;
+    const cells = file ? metrics.map(metric => percentage(metric,file,[file])) : ["","",""];
+    row(name,stack.length-1,cells,node.missing ?? "");
+    if (node.children.size) stack.push(node.children.entries());
+  }
+  output.push(rule);
+  row("all files",0,metrics.map(metric => percentage(metric,summary.totals,files)),"");
+  output.push(rule,prefix+"end of coverage report\n");
+  return output.join("");
 }
 
 export async function* dot(source: Source) {
   const errors:Data[] = [];
   const diagnostics:string[] = [];
   let columns = 0;
+  let coverage:Data["summary"];
   for await (const {type,data} of source) {
+    if (type==="test:coverage") coverage=data.summary;
     if (type==="test:diagnostic" && data.level==="error") diagnostics.push("ℹ "+data.message+"\n");
     if (type!=="test:pass" && type!=="test:fail") continue;
     if (type==="test:fail") errors.push(data);
@@ -54,6 +161,7 @@ export async function* dot(source: Source) {
   }
   yield "\n";
   yield* diagnostics;
+  if (diagnostics.length && coverage) yield coverageTable(coverage,"ℹ ");
   if (errors.length) {
     yield "\nFailed tests:\n\n";
     for (const data of errors) yield title(data,true,true);
@@ -63,15 +171,42 @@ export async function* dot(source: Source) {
 class SpecReporter extends Transform {
   #pending: Data[] = [];
   #errors: Data[] = [];
+  readonly #cwd = process.cwd();
+  #failures() {
+    if (!this.#errors.length) return "";
+    const output = ["\n✖ failing tests:\n"];
+    for (const data of this.#errors) {
+      if (data.file) output.push(`test at ${relative(this.#cwd,data.file)}:${data.line}:${data.column}`);
+      output.push(title(data,true,true));
+    }
+    this.#errors.length = 0;
+    return output.join("\n");
+  }
   constructor(options?:TransformOptions) { super({...options,writableObjectMode:true}); }
   #render({type,data}:Entry) {
     const indent = (item:Data) => "  ".repeat(item.nesting ?? 0);
     switch (type) {
       case "test:start": this.#pending.push(data); return;
+      case "test:summary": return data.file === undefined ? this.#failures() : undefined;
+      case "test:watch:restarted": return "\nRestarted at " + new Date().toLocaleString() + "\n";
+      case "test:interrupted": {
+        if (!data.tests?.length) return;
+        const output = ["\nInterrupted while running:\n"];
+        for (const test of data.tests) {
+          const location = test.file ? ` (${relative(this.#cwd,test.file)}:${test.line}:${test.column})` : "";
+          output.push(indent(test) + "⚠ " + test.name + location);
+        }
+        return output.join("\n") + "\n";
+      }
       case "test:stdout":
       case "test:stderr": return data.message;
       case "test:log":
       case "test:diagnostic": return indent(data) + "ℹ " + data.message + "\n";
+      case "test:coverage": {
+        const depth = data.nesting ?? 0;
+        const pad = Number.isSafeInteger(depth) ? Math.min(32,Math.max(0,depth)) : 0;
+        return coverageTable(data.summary,"  ".repeat(pad) + "ℹ ");
+      }
       case "test:fail":
       case "test:pass": {
         if (type==="test:fail" && data.details?.error?.failureType!=="subtestsFailed") this.#errors.push(data);
@@ -89,12 +224,8 @@ class SpecReporter extends Transform {
     done(null,text);
   }
   override _flush(done:TransformCallback) {
-    if (!this.#errors.length) return done();
-    let text = "\n✖ failing tests:\n\n";
-    for (const data of this.#errors) {
-      if (data.file) text += `test at ${relative(process.cwd(),data.file)}:${data.line}:${data.column}\n`;
-      text += title(data,true,true);
-    }
+    let text:string;
+    try { text=this.#failures(); } catch (e) { done(e as Error); return; }
     done(null,text);
   }
 }
@@ -163,7 +294,7 @@ function renderSuite(node:Suite, data:Data, failure:boolean) {
       const message = error?.message ?? "";
       attrs += ` failure="${attribute(message)}"`;
       const type = attribute(error?.failureType || error?.code);
-      const trace = content(inspect(error,{colors:false,breakLength:Infinity}));
+      const trace = content(inspectReport(error,{colors:false,breakLength:Infinity})).replaceAll("]]>","]]&gt;");
       node.children.push(`${indent}\t<failure type="${type}" message="${attribute(message.trim())}">\n${trace}\n${indent}\t</failure>\n`);
     }
   }
@@ -199,16 +330,113 @@ async function* junitReporter(source:Source) {
 }
 export {junitReporter as junit};
 
+function tapDirective(data: Data) {
+  const {skip, todo, expectFailure} = data;
+  const reason = skip ?? todo ?? expectFailure;
+  if (reason === undefined) return "";
+  const kind = skip !== undefined ? "SKIP" : todo !== undefined ? "TODO" : "EXPECTED FAILURE";
+  const detail = typeof reason === "string" && (reason || kind === "EXPECTED FAILURE") ? " " + tapEscape(reason) : "";
+  return " # " + kind + detail;
+}
+
+function tapField(indent: string, name: string, value: unknown, seen = new Set<object>()): string {
+  if (value === undefined) return "";
+  const key = indent + name + ":";
+  if (value === null) return key + " ~\n";
+  if (typeof value === "object") {
+    if (seen.has(value)) return key + " <Circular>\n";
+    const date = value instanceof Date ? " " + value.toISOString() : "";
+    return key + date + "\n" + tapFields(indent + "  ", value, seen, indent);
+  }
+  if (typeof value === "string" && value.includes("\n")) {
+    return key + " |-\n" + value.split(/\r?\n/).map(line => indent + "  " + line + "\n").join("");
+  }
+  return key + " " + inspectReport(value, {colors:false,breakLength:Infinity}) + "\n";
+}
+
+const wrappedFailures = new Set(["testCodeFailure", "hookFailed", "uncaughtException", "unhandledRejection"]);
+function tapFields(propsIndent: string, value: object, seen: Set<object>, indent = propsIndent): string {
+  seen.add(value);
+  let output = "";
+  for (const key of Object.keys(value)) {
+    if (value instanceof Error && (key === "cause" || key === "code")) continue;
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (field && "value" in field) output += tapField(propsIndent, key, field.value, seen);
+  }
+  if (!(value instanceof Error)) return output;
+
+  const error = value as ReportError;
+  const cause = error.code === "ERR_TEST_FAILURE" && wrappedFailures.has(error.failureType ?? "") &&
+    error.cause !== null && typeof error.cause === "object" ? error.cause as Partial<ReportError> : undefined;
+  const code = cause?.code ?? error.code;
+  const name = cause?.name ?? error.name;
+  output += tapField(indent, "error", cause?.message ?? error.message ?? "<unknown error>");
+  if (code) output += tapField(indent, "code", code);
+  if (name && name !== "Error") output += tapField(indent, "name", name);
+  const assertion = cause && "actual" in cause && "expected" in cause ? cause : error;
+  if ("actual" in assertion && "expected" in assertion) {
+    output += tapField(indent, "expected", assertion.expected, new Set(seen));
+    output += tapField(indent, "actual", assertion.actual, new Set(seen));
+    const operator = assertion.operator ?? error.operator;
+    if (operator) output += tapField(indent, "operator", operator);
+  }
+  const stack = cause?.stack ?? error.stack;
+  const frames = typeof stack === "string" ? stack.split(/\r?\n/).filter(line => /^    at ./.test(line)) : [];
+  if (frames.length) {
+    output += indent + "stack: |-\n" + frames.map(line => indent + "  " + line.slice(7) + "\n").join("");
+  }
+  return output;
+}
+
+function tapDetails(indent: string, data: Data, failed: boolean) {
+  const {details, file, line, column} = data;
+  let output = indent + "---\n";
+  output += tapField(indent, "duration_ms", details?.duration_ms);
+  output += tapField(indent, "type", details?.type);
+  if (failed && file) output += tapField(indent, "location", file + ":" + line + ":" + column);
+  if (details?.error) output += tapFields(indent, details.error, new Set());
+  return output + indent + "...\n";
+}
+
 export async function* tap(source: Source) {
   yield "TAP version 13\n";
-  let count = 0;
   for await (const {type, data} of source) {
-    if (type === "test:diagnostic") yield "# " + String(data.message).replaceAll("\n", "\n# ") + "\n";
-    if (type !== "test:pass" && type !== "test:fail") continue;
-    const status = type === "test:pass" ? "ok" : "not ok";
-    const directive = data.skip ? " # SKIP" : data.todo ? " # TODO" : "";
-    const name = String(data.name).replace(/[\r\n]/g, " ").replaceAll("#", "\\#");
-    yield `${status} ${++count} - ${name}${directive}\n`;
+    const indent = type === "test:coverage" || type === "test:plan" || type === "test:start" ||
+      type === "test:pass" || type === "test:fail" ? "    ".repeat(data.nesting ?? 0) : "";
+    switch (type) {
+      case "test:coverage":
+        if (data.summary) yield coverageTable(data.summary, indent + "# ");
+        break;
+      case "test:plan":
+        yield indent + "1.." + data.count + "\n";
+        break;
+      case "test:start":
+        yield indent + "# Subtest: " + tapEscape(String(data.name)) + "\n";
+        break;
+      case "test:log":
+      case "test:diagnostic":
+        yield tapMessage(data) + "\n";
+        break;
+      case "test:stdout":
+      case "test:stderr":
+        for (const line of String(data.message).split(/\r?\n/)) {
+          if (line) yield "# " + tapEscape(line) + "\n";
+        }
+        break;
+      case "test:interrupted":
+        for (const test of data.tests ?? []) {
+          const location = test.file ? " at " + test.file + ":" + test.line + ":" + test.column : "";
+          yield "# " + tapEscape("Interrupted while running: " + test.name + location) + "\n";
+        }
+        break;
+      case "test:pass":
+      case "test:fail": {
+        const status = type === "test:pass" ? "ok " : "not ok ";
+        const title = data.name ? " - " + tapEscape(data.name) : "";
+        yield indent + status + data.testNumber + title + tapDirective(data) + "\n";
+        yield tapDetails(indent + "  ", data, type === "test:fail");
+        break;
+      }
+    }
   }
-  yield "1.." + count + "\n";
 }

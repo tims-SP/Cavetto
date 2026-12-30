@@ -1,0 +1,399 @@
+{
+  "updatedBoard": "64658b6afb9fae6ad1585b008cc35b85834d091b4de27e791e18bb296d11e2ef",
+  "earlierBoard": "5ca0959fa49497d7439eaccb947a5f9c4e8b26322e2b4ab165e41fa30f62f059",
+  "input": {
+    "linuxRestore": {
+      "report": "596e8a3c507a2b8cb348e30192d62dccf486a18b2ccd056e1a82bf04e88e7d8b",
+      "captures": 4,
+      "clicks": 18,
+      "input": "X11 XTEST",
+      "display": "Xvfb",
+      "exits": [
+        0,
+        0
+      ],
+      "restoredPosition": "2 / 2",
+      "unchanged": [
+        "rejected",
+        "read",
+        "restart"
+      ]
+    },
+    "linuxRecovery": {
+      "report": "a47e9959bd95a94c27307a1840c20cb79038fc3e7be215810543279521da8917",
+      "captures": 12,
+      "clicks": 38,
+      "input": "X11 XTEST",
+      "display": "Xvfb",
+      "exits": [
+        0,
+        0,
+        0
+      ],
+      "preserved": [
+        "board disconnected",
+        "reader restored",
+        "saving restored",
+        "partial feed",
+        "original feed restored"
+      ],
+      "blocked": [
+        "save-as",
+        "collect",
+        "save-as"
+      ]
+    },
+    "OPFS": {
+      "report": "34df15fbe704ec97b26291d3636e15f164e67790cd13d6a9754cf2fb542e811d",
+      "captures": 26,
+      "clicks": 77,
+      "storage": [
+        "OPFS"
+      ],
+      "instances": [
+        8,
+        8,
+        8
+      ],
+      "browser": "156.0.8078.79",
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings"
+      },
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": [
+          "board",
+          "books"
+        ]
+      },
+      "firstSwitchAfterMs": 31004,
+      "retries": [
+        "shell-status",
+        "board-title"
+      ],
+      "resume": [
+        "article-title"
+      ],
+      "labels": [
+        "restored",
+        "books-recovery-offer",
+        "isolated",
+        "repaired"
+      ]
+    },
+    "IndexedDB": {
+      "report": "cddbdcbe90b83a610d109342f8e5c2b2826de7878c9394effc5d5277d9483756",
+      "captures": 27,
+      "clicks": 80,
+      "storage": [
+        "IndexedDB"
+      ],
+      "instances": [
+        8,
+        8,
+        8
+      ],
+      "browser": "156.0.8078.79",
+      "find": {
+        "viewport": [
+          320,
+          568
+        ],
+        "empty": true,
+        "escape": true,
+        "close": true,
+        "keyboard": [
+          "Tab",
+          "Enter"
+        ],
+        "opened": "settings"
+      },
+      "readerCheckpoint": {
+        "source": "local",
+        "article": 2,
+        "page": 0
+      },
+      "recovery": {
+        "preservedMalformed": true,
+        "restored": [
+          "board",
+          "books"
+        ]
+      },
+      "firstSwitchAfterMs": 31006,
+      "retries": [
+        "shell-status",
+        "board-title"
+      ],
+      "resume": [
+        "article-title"
+      ],
+      "largeListBytes": 1083586,
+      "labels": [
+        "restored",
+        "books-recovery-offer",
+        "isolated",
+        "repaired"
+      ]
+    },
+    "readerOPFS": {
+      "report": "d6020279590f0318419e4bdc67c02bd2449e7f850aa691af8372a0cef7f0038d",
+      "captures": 6,
+      "clicks": 22,
+      "storage": [
+        "OPFS"
+      ],
+      "instances": [
+        8,
+        8,
+        8,
+        8
+      ],
+      "browser": "156.0.8078.79",
+      "sessionIsolation": {
+        "choices": 7,
+        "parseRequests": 4,
+        "externalRequests": 0,
+        "resumed": "5029c90c98bcb58720710b73156a45ba51c348aff58e41ffcdafe19b2effba74"
+      }
+    },
+    "readerIndexedDB": {
+      "report": "37d9658f8761c0278c5f7b9543fe9a3a1b8c7ca6fbd3ab7779e09de2b2374bbf",
+      "captures": 6,
+      "clicks": 22,
+      "storage": [
+        "IndexedDB"
+      ],
+      "instances": [
+        8,
+        8,
+        8,
+        8
+      ],
+      "browser": "156.0.8078.79",
+      "sessionIsolation": {
+        "choices": 7,
+        "parseRequests": 4,
+        "externalRequests": 0,
+        "resumed": "5029c90c98bcb58720710b73156a45ba51c348aff58e41ffcdafe19b2effba74"
+      }
+    }
+  },
+  "earlierFoundation": {
+    "linux": {
+      "F": {
+        "report": "19409be05d1878c68be6048379bc1bba0975e4f8869965bf531d1f4facbec484",
+        "captures": 12,
+        "actions": 35,
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY"
+        }
+      },
+      "Ref": {
+        "report": "2ddec090c729a2c56c6c15923da58b4eb5a7fb2710a091712916e0a896cdde3a",
+        "captures": 5,
+        "actions": 24,
+        "same_title_and_link": true,
+        "deduplicated": true,
+        "stale_reference": "denied",
+        "remaining_exports": 2
+      },
+      "Sign": {
+        "report": "88a60c26e6a0833929cc61146e5f7a2106715b5e9ba0704f1fbaa8b286269082",
+        "captures": 16,
+        "actions": 49,
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY"
+        },
+        "restore_verified": true,
+        "grant_epoch_rotated": true,
+        "save_recovery": [
+          "recovered",
+          "unknown",
+          "conflict"
+        ],
+        "versions": [
+          1,
+          1,
+          2,
+          1,
+          2
+        ]
+      },
+      "Task": {
+        "report": "1a43b8e1b7219ae3c7f46450d51f2973039dbfdc95fb654791139c5a822b2fc4",
+        "captures": 14,
+        "actions": 44,
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY"
+        },
+        "sameWaitingTask": true,
+        "newRetry": true,
+        "prepared": [
+          0,
+          0,
+          0,
+          0,
+          79
+        ]
+      }
+    },
+    "web": {
+      "F": {
+        "report": "c2b783275b6e28ee33037be602ea4203892123a171dad3ebfac475229d6a6e1a",
+        "captures": 11,
+        "actions": 32,
+        "instances": [
+          8,
+          8
+        ],
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY",
+          "retained": "UNSUPPORTED_CAPABILITY",
+          "retained_app_sandbox": "UNSUPPORTED_CAPABILITY"
+        }
+      },
+      "Ref": {
+        "report": "46c02a1cb1f5abac442e89de191fbffe49add3f9ceba798250aa57cbf42a71b7",
+        "captures": 5,
+        "actions": 24,
+        "instances": [
+          8,
+          8,
+          8
+        ],
+        "same_title_and_link": true,
+        "deduplicated": true,
+        "stale_reference": "denied",
+        "remaining_exports": 2
+      },
+      "Sign": {
+        "report": "47fc455745e702fcdb4c7d5796c32cdd679d881ed55f5408bcb8660ee47bbed9",
+        "captures": 13,
+        "actions": 35,
+        "instances": [
+          8,
+          8,
+          8,
+          8,
+          8
+        ],
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY",
+          "retained": "UNSUPPORTED_CAPABILITY",
+          "retained_app_sandbox": "UNSUPPORTED_CAPABILITY"
+        },
+        "restore_verified": true,
+        "grant_epoch_rotated": true,
+        "save_recovery": [
+          "recovered",
+          "unknown",
+          "conflict"
+        ],
+        "versions": [
+          1,
+          1,
+          2,
+          1,
+          2
+        ]
+      },
+      "Task": {
+        "report": "0415ecdae65b3efe51f86491bb6357f909025da505827efafcc2836990009413",
+        "captures": 13,
+        "actions": 41,
+        "instances": [
+          8,
+          8
+        ],
+        "restarted": true,
+        "reload": true,
+        "cancelled": true,
+        "conflict_preserved": true,
+        "storage_rejections": {
+          "sync-status": "UNSUPPORTED_CAPABILITY",
+          "retained": "UNSUPPORTED_CAPABILITY",
+          "retained_app_sandbox": "UNSUPPORTED_CAPABILITY"
+        },
+        "sameWaitingTask": true,
+        "newRetry": true,
+        "prepared": [
+          0,
+          0,
+          0,
+          0,
+          79
+        ]
+      }
+    }
+  },
+  "guards": {
+    "chromium": {
+      "report": "210183cb9e56774759760baf5c1fe05ef4bed522c279636546e31303ceeb8cca",
+      "version": "156.0.8078.79",
+      "adapter": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+      "backends": [
+        "OPFS",
+        "IndexedDB"
+      ],
+      "revocation": [
+        "close revoked once, scope denied once, no residue, original and same-name retry verified",
+        "write revoked once, scope denied once, no residue, original and same-name retry verified"
+      ]
+    },
+    "firefox": {
+      "report": "1ffd630184409a9dea47e5bdf5ef13400ab7a55f009c50dce00538cf48b3648c",
+      "version": "153.0",
+      "adapter": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+      "backends": [
+        "OPFS",
+        "IndexedDB"
+      ],
+      "revocation": [
+        "close revoked once, scope denied once, no residue, original and same-name retry verified",
+        "write revoked once, scope denied once, no residue, original and same-name retry verified"
+      ]
+    }
+  },
+  "screens": {
+    "linux-restored.png": "e4d366720b84e564c6345b1d8c292fd3cc10ed20f670c828b1088556593534aa",
+    "web-rejected.png": "0f82130b4e2ee3296d285bb9960325b979ace95364a622919d30e889bb8fa0a3",
+    "web-repaired.png": "41a14579f5c85c5d995c165d89baf66c5b026a72c0bcdf59b2280ae6d23f2b8f"
+  }
+}

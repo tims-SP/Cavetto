@@ -41,6 +41,8 @@ export function removeAttr(node: SceneNode, key: string): void;
 export function setListener(node: SceneNode, type: string, handler: unknown, enabled?: boolean): void;
 export function swapListener(node: SceneNode, type: string, prevHandler: unknown, nextHandler: unknown): void;
 export function findById(node: SceneNode | null, id: string): SceneNode | null;
+/** Check the original public ID and mounted event path after a synchronous UI update. */
+export function isCurrentEvent(event: unknown): boolean;
 export function dispatchHostEvent(payload: Record<string, unknown> | readonly Record<string, unknown>[]): boolean;
 export function dispatchEvent(id: string, type?: string): unknown;
 export function getText(node: SceneNode): string;
@@ -52,3 +54,8 @@ export function registerHmrBoundary(moduleId: string, opts?: SceneOptions): unkn
 export function registerDebugProvider(providerId: string, handlers: SceneOptions): unknown;
 export function registerDebugStore(storeId: string, handlers: SceneOptions): unknown;
 export function getActiveHostOverride(portOrFixtureId: string): SceneOptions | null;
+/** Debug-only controlled Host result, or null without an active override.
+ * The Host validates the bound subject, generation, scope and dependency port.
+ * Rejects on cancellation, unavailable bridge or failed dependency execution.
+ */
+export function consumeHostOverride(port: string, signal?: AbortSignal): Promise<unknown>;

@@ -102,6 +102,26 @@ def screenshot(z, stem, metadata, system=False, operations=None, *, source=None)
     return reply
 
 
+def native_recovery_steps(flow):
+    """Bind the Activity follow control to the interrupted task observed after restart."""
+    recovery = flow.get("native_recovery")
+    task = recovery.get("task") if isinstance(recovery, dict) else None
+    require(isinstance(task, str) and re.fullmatch(r"[0-9a-f]{8}", task)
+            and recovery.get("outcome") == "unknown" and recovery.get("publication_unchanged") is True,
+            "missing or invalid native recovery evidence")
+    # Activity requires a unique eight-character label among recent Files tasks.
+    # This publication follows a cancelled attempt and a separate, successful retry.
+    watch = flow.get("task_watch")
+    require(isinstance(watch, dict), "missing save task history")
+    for phase in ("waiting", "reattached", "cancelled", "retry", "finished"):
+        snapshot = watch.get(phase)
+        prior = snapshot.get("id") if isinstance(snapshot, dict) else None
+        require(isinstance(prior, str) and len(prior) >= 8 and prior[:8] != task,
+                "missing or ambiguous save task history")
+    return ["nav-board", "save-as", "save-documents", "nav-activity", "activity-follow-" + task,
+            "activity-open-files", "nav-files", "nav-activity", "activity-open-files", "nav-files"]
+
+
 def check_inputs(flow, target, name):
     """Check routed controls and capture identities, not only coincidentally equal counts."""
     desktop = target != "web" and target not in MOBILE
@@ -133,7 +153,7 @@ def check_inputs(flow, target, name):
                       "nav-board save-as save-documents").split())
         if signed:
             frames.update({"06-updated", "07-rolled-back", "08-recovered"})
-            steps.extend(["nav-files", "nav-files"])
+            steps.extend(native_recovery_steps(flow) if desktop else ["nav-files", "nav-files"])
         elif desktop or target == "web":
             frames.add("05-changed")
             steps.append("nav-files")
@@ -383,6 +403,7 @@ def check_uikit_actions(report, log, target, draw):
     if report["schema"] == UIKIT_SCHEMA:
         require(log.get("bundle_sha256") == report["bundle_sha256"], "UI Kit bundle differs from input log")
         start = expected.index("tab-collections-btn") + 1
+        expected.insert(start, "showcase-command-trigger")
         expected[start:start] = [key for component in PICKERS for key in picker_targets(component)]
     require(actions == report["routed_inputs"] and log["scrolls"] == report["scrolls"]
             and len(actions) == len(expected), "UI Kit input log mismatch")
@@ -420,6 +441,7 @@ def check_uikit_actions(report, log, target, draw):
             require(before["revision"] < current <= revision <= during["revision"]
                     and before["drawn_frames"] < frame <= during["drawn_frames"],
                     "shared transition input outside its draw interval")
+    return {"x": 0, "y": 0, "width": width, "height": height}
 
 
 def uikit_capture(z, stem, entry, operations, sessions, source):
@@ -476,7 +498,7 @@ def check_uikit(z, target, *, legacy=False):
             and report["t4_gpu_present_latency_ms"] is None
             and set(report["captures"]) == set(roles)
             and active["os"] == target, "UI Kit target")
-    check_uikit_actions(report, log, target, draw)
+    window = check_uikit_actions(report, log, target, draw)
     actions = log["actions"]
     operations, sessions = set(), set()
     source = "canvas_readback" if target == "web" else "window_frame"
@@ -506,7 +528,7 @@ def check_uikit(z, target, *, legacy=False):
     require(captures["hero_in_flight"] != captures["motion_lab"], "reused motion frame")
     observed = report["observed_controls"]
     require(log["viewport"] == report["viewport"], "UI Kit viewport mismatch")
-    verify_controls(observed, report["viewport"], report["scrolls"])
+    verify_controls(observed, report["viewport"], report["scrolls"], legacy=legacy, window=window)
     with Image.open(io.BytesIO(z.read(prefix + "00-separator.png"))) as image:
         require(separator_pixels(image, report["viewport"], observed["showcase-separator"]) == report["separator"],
                 "separator pixels do not match the measured bounds")

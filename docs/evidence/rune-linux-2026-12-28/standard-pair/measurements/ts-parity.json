@@ -1,0 +1,60 @@
+{
+  "schema": "cavetto-ts-contract-parity/v1",
+  "uikit_components": 81,
+  "frameworks": [
+    "solid"
+  ],
+  "demo_conformance": {
+    "solid": {
+      "framework": "solid",
+      "flow_ms": 49.46
+    }
+  },
+  "reactive_workload": {
+    "solid": {
+      "framework": "solid",
+      "mutations": 44756,
+      "initMutations": 263,
+      "measurements": {
+        "counter": {
+          "iterations": 256,
+          "ms": 3,
+          "mutations": 256
+        },
+        "window": {
+          "iterations": 40,
+          "ms": 5,
+          "mutations": 240
+        },
+        "theme": {
+          "iterations": 50,
+          "ms": 1,
+          "mutations": 50
+        },
+        "event_roundtrip": {
+          "iterations": 1000,
+          "ms": 13,
+          "mutations": 1000
+        },
+        "keyed_reorder": {
+          "iterations": 20,
+          "ms": 35,
+          "mutations": 42966
+        }
+      },
+      "node_workload_ms": 97.22,
+      "matched_step_latency": {
+        "samples": 12,
+        "min_us": 16,
+        "p50_us": 20,
+        "p90_us": 55,
+        "p95_us": 55,
+        "p99_us": 146,
+        "max_us": 146,
+        "mean_us": 33.4,
+        "stddev_us": 35.5
+      }
+    }
+  },
+  "t4_gpu_present_latency_ms": null
+}

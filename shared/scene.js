@@ -49,15 +49,15 @@ class SceneNode{
     this._prev=null;
     this._next=null;
     this._children=null;
-    this._dirty=false;
     this._virtual=isVirtual;
   }
+  // Drop our reference on structural edits without mutating a snapshot
+  // already held by a caller. Detached children may own large subtrees.
   get children(){
-    if(!this._dirty&&this._children)return this._children;
+    if(this._children)return this._children;
     const arr=[];
     for(let c=this._first;c;c=c._next)arr.push(c);
     this._children=arr;
-    this._dirty=false;
     return arr;
   }
 }
@@ -232,6 +232,7 @@ function toEasing(easing){
   return "ease_out";
 }
 export function registerMotionIdentity(node,opts={}){
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
   const nid=typeof node==="number"?node:node?.id??null;
   const elementId=String(opts.elementId??node?.attrs?.id??(nid?`node-${nid}`:"root"));
   record(["motion",nid,{
@@ -241,6 +242,7 @@ export function registerMotionIdentity(node,opts={}){
   }]);
 }
 export function emitMotion(node,opts={}){
+  if (node?._sceneToken && node._sceneToken !== sceneToken) return;
   const nid=typeof node==="number"?node:node?.id??null;
   const trackId=String(opts.trackId??opts.track_id??`track-${nid??"global"}-${normalizeMotionChannel(opts.channel??opts.property)}`);
   const actionOp=opts.actionOp??opts.action;
@@ -425,7 +427,7 @@ export function attach(parent,node,before=null){
     if(prev)prev._next=node;else parent._first=node;
     before._prev=node;
   }
-  parent._dirty=true;
+  parent._children=null;
   if(published(parent)){
     publishSubtree(node);
     record(["insert",parent.id,node.id,before?.id??null]);
@@ -438,7 +440,7 @@ export function detach(node){
   if(prev)prev._next=next;else p._first=next;
   if(next)next._prev=prev;else p._last=prev;
   node._prev=null;node._next=null;node.parent=null;
-  p._dirty=true;
+  p._children=null;
   if(published(p)){
     record(["remove",p.id,node.id]);
     detachedCandidates.push(node);
@@ -489,6 +491,18 @@ export function findById(node,id){
   if(node.attrs?.id===id)return node;
   for(let c=node._first;c;c=c._next){const x=findById(c,id);if(x)return x;}return null;
 }
+// An explicit null denotes an anonymous listener. A numeric-only call can
+// omit the field, so remember the resolved identity privately on its event.
+const resolvedPublicId=Symbol("resolvedPublicId");
+function listenerId(node){
+  const attrs=node?.attrs;
+  return attrs?.id||attrs?.testId||attrs?.testid||null;
+}
+function eventPublicId(event){
+  if(event?.publicId!==undefined)return event.publicId;
+  if(event?.public_id!==undefined)return event.public_id;
+  return event?.[resolvedPublicId];
+}
 // Acknowledge a native edit in the same batch as the controlled value. A
 // delayed JS turn can otherwise replace a more recent local edit. Epochs belong
 // to one mounted field and must never propagate to its ancestors or a new field
@@ -499,8 +513,8 @@ function acceptInput(node,ev){
   if(node.name!=="input"&&node.name!=="textarea")return true;
   if(!Number.isSafeInteger(epoch)||epoch<1||epoch<=(node.attrs.inputEpoch??0))return false;
   if(typeof (ev.value??ev.text)!=="string")return false;
-  const publicId=ev.publicId??ev.public_id;
-  if(publicId!=null&&publicId!==(node.attrs.id||node.attrs.testId||node.attrs.testid))return false;
+  const publicId=eventPublicId(ev);
+  if(publicId!==undefined&&publicId!==listenerId(node))return false;
   let owner=node;
   while(owner.parent)owner=owner.parent;
   if(!root||owner!==root)return false;
@@ -510,7 +524,8 @@ function acceptInput(node,ev){
 // Numeric ids identify listener registrations. A bubble can originate on a
 // descendant without a handler of its own. Recheck the live path because a
 // preceding callback may have detached a node or removed a registration.
-function activePath(target,current){
+function activePath(target,current,publicId){
+  if(publicId!==undefined&&publicId!==listenerId(current))return false;
   let found=false;
   for(let node=target;node;node=node.parent){
     const attrs=node.attrs;
@@ -520,6 +535,10 @@ function activePath(target,current){
     if(node===root)return found;
   }
   return false;
+}
+// A control may flush queued state before acting on an event that was already dispatched.
+export function isCurrentEvent(event){
+  return activePath(event?.target,event?.currentTarget??event?.target,eventPublicId(event));
 }
 export function dispatchHostEvent(payload){
   const list=Array.isArray(payload)?payload:[payload];
@@ -543,7 +562,7 @@ export function dispatchHostEvent(payload){
       continue;
     }
     const targetId=ev.targetNodeId??ev.target_node_id;
-    const publicId=ev.publicId??ev.public_id;
+    const publicId=eventPublicId(ev);
     const node=targetId!=null?findByNumericId(targetId):(publicId?findById(root,publicId):null);
     if(!node)continue;
     const origin=ev.originNodeId??ev.origin_node_id;
@@ -553,8 +572,7 @@ export function dispatchHostEvent(payload){
     if(ev.phase!=="bubble"||lastTarget!==target||lastType!==evType)stopped=false;
     lastTarget=target;
     lastType=evType;
-    if(stopped||!activePath(target,node))continue;
-    if(publicId!=null&&publicId!==(node.attrs?.id||node.attrs?.testId||node.attrs?.testid))continue;
+    if(stopped||!activePath(target,node,publicId))continue;
     const handlers=node.listeners?.[evType];
     if(!handlers||handlers.size===0)continue;
     if(evType==="input"&&!acceptInput(node,ev)){stopped=true;continue;}
@@ -565,6 +583,7 @@ export function dispatchHostEvent(payload){
       currentTarget:node,
       stopPropagation(){stopped=true;},
     };
+    if(publicId===undefined)eventObj[resolvedPublicId]=listenerId(node);
     for(const cb of [...handlers]){
       if(!handlers.has(cb))continue;
       cb(eventObj);
@@ -579,7 +598,7 @@ export function dispatchEvent(id,type="click"){
   if(!node)throw Error("Event target not found: "+id);
   const handlers=node.listeners?.[type];
   if(!handlers||handlers.size===0)throw Error("No event listener for "+type);
-  for(const callback of [...handlers])callback({type,target:node});
+  for(const callback of [...handlers])callback({type,target:node,publicId:id});
 }
 export function getText(node){return node.type==="text"?node.data:node.children.map(getText).join("");}
 export function snapshot(node=root){
@@ -779,6 +798,37 @@ export function getActiveHostOverride(portOrFixtureId) {
   return null;
 }
 
+// Only a debug Host drains these requests after the current VM turn.
+const dependencyCalls = new Map();
+let dependencySequence = 0;
+let dependencyReady = false;
+export function consumeHostOverride(port, signal) {
+  if (!dev || !getActiveHostOverride(port)) return Promise.resolve(null);
+  if (!dependencyReady || port !== "settings.storage" || dependencyCalls.size >= 16 || signal?.aborted) return Promise.reject(new Error("DEPENDENCY_UNAVAILABLE"));
+  return new Promise((resolve, reject) => {
+    const id = ++dependencySequence;
+    const cancel = () => { dependencyCalls.delete(id); reject(new Error("DEPENDENCY_CANCELLED")); };
+    dependencyCalls.set(id, {port, resolve: value => { signal?.removeEventListener("abort", cancel); resolve(value); }, reject: error => { signal?.removeEventListener("abort", cancel); reject(error); }, sent:false});
+    signal?.addEventListener("abort", cancel, {once:true});
+  });
+}
+function takeDependencyCalls() {
+  const requests=[];
+  for (const [id, call] of dependencyCalls) if (!call.sent) { call.sent=true; requests.push({id,port:call.port}); }
+  return JSON.stringify(requests);
+}
+function resolveDependencyCall(value) {
+  const call=dependencyCalls.get(value.id); if (!call) return JSON.stringify({resolved:false});
+  dependencyCalls.delete(value.id);
+  if (value.error) call.reject(new Error(String(value.error))); else call.resolve(value.value ?? null);
+  return JSON.stringify({resolved:true});
+}
+function rejectDependencyCalls() {
+  dependencyReady=false;
+  for (const call of dependencyCalls.values()) call.reject(new Error("DEPENDENCY_CONTEXT_CLOSED"));
+  dependencyCalls.clear();return JSON.stringify({closed:true});
+}
+
 // Keep the guard inline so esbuild drops the handlers even in unminified SDK chunks.
 if (globalThis.process?.env?.NODE_ENV !== "production") {
   globalThis.__cavettoHmr = { boundaries: dev.boundaries, register: registerHmrBoundary };
@@ -786,6 +836,10 @@ if (globalThis.process?.env?.NODE_ENV !== "production") {
   globalThis.__cavettoReadProviders = readProviders;
   globalThis.__cavettoEditProvider = editProvider;
   globalThis.__cavettoDispatchStoreAction = dispatchStoreAction;
+  globalThis.__cavettoSetDependencyBridge = value => { dependencyReady=value?.enabled === true; return JSON.stringify({enabled:dependencyReady}); };
+  globalThis.__cavettoTakeDependencyCalls = takeDependencyCalls;
+  globalThis.__cavettoResolveDependencyCall = resolveDependencyCall;
+  globalThis.__cavettoRejectDependencyCalls = rejectDependencyCalls;
   globalThis.__cavettoHostOverrides = dev.overrides;
   globalThis.__cavettoInstallHostOverride = installHostOverride;
   globalThis.__cavettoRemoveHostOverride = removeHostOverride;

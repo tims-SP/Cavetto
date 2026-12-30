@@ -21,16 +21,48 @@ const script = String.raw`{
   const tty = process.getBuiltinModule("tty");
   const stream = tty.WriteStream.prototype;
   const colors = [{},{TERM:"xterm-256color"},{TERM:"dumb"},{TERM:"screen"},{COLORTERM:"truecolor"},
-    {FORCE_COLOR:"3"},{NO_COLOR:"1",TERM:"xterm"},{CI:"1",GITHUB_ACTIONS:"true"}].map(
+    {FORCE_COLOR:"3"},{NO_COLOR:"1",TERM:"xterm"},{CI:"1",GITHUB_ACTIONS:"true"},
+    {CI:"1",CI_NAME:"codeship"},{CI:"1",CIRCLECI:""},{CI:"1",DRONE:"",GITHUB_ACTIONS:"1"},
+    {CI:"1",TF_BUILD:"1",AGENT_NAME:"runner"},{TEAMCITY_VERSION:"9.1.1"},
+    {TEAMCITY_VERSION:"9.0.1"},{NO_COLOR:"",TERM:"xterm-256color"},
+    {FORCE_COLOR:"2",get TERM(){throw Error("forced color read TERM");}},
+    {NODE_DISABLE_COLORS:"1",get TERM(){throw Error("disabled color read TERM");}}].map(
       env=>[stream.getColorDepth(env),stream.hasColors(env),stream.hasColors(256,env)]);
+  const invalidEnv = (() => {
+    try { return stream.hasColors(16, null); } catch (error) { return error.name; }
+  })();
   const writes = [];
+  const {Console}=process.getBuiltinModule("console");
+  const {Writable}=process.getBuiltinModule("stream");
+  const sink=new Writable({write(data,encoding,done){writes.push(String(data));done();}});
+  sink.isTTY=true;
+  for(const construct of [
+    ()=>new Console(sink,null),
+    ()=>new Console({stdout:sink,stderr:null}),
+    ()=>new Console({stdout:sink,inspectOptions:[]}),
+    ()=>new Console({stdout:sink,colorMode:"auto",inspectOptions:new Map([[sink,{colors:false}]])}),
+  ]){
+    try{construct();writes.push("accepted");}catch(error){writes.push(error.code);}
+  }
+  const logger=new Console(sink);
+  sink.getColorDepth=()=>{throw Error("plain string requested color depth");};
+  logger.log("plain");
+  const sample={[Symbol.for("nodejs.util.inspect.custom")](depth,options){return String(options.colors);}};
+  sink.getColorDepth=()=>1;
+  logger.log(sample);
+  sink.getColorDepth=()=>8;
+  logger.log(sample);
+  let probes=0;
+  sink.getColorDepth=()=>{probes++;return 1;};
+  new Console({stdout:sink,inspectOptions:{colors:true}}).log(sample);
+  writes.push("probes="+probes);
   const output = {columns:80,rows:24,write(data) {writes.push(data);return true;}};
   stream.cursorTo.call(output,2,4);
   stream.moveCursor.call(output,3,-1);
   stream.clearLine.call(output,-1);
   stream.clearScreenDown.call(output);
   const terminal = [tty.isatty(-1),Object.getPrototypeOf(tty.ReadStream)===net.Socket,
-    Object.getPrototypeOf(tty.WriteStream)===net.Socket,stream.isTTY,stream.getWindowSize.call(output),writes,colors];
+    Object.getPrototypeOf(tty.WriteStream)===net.Socket,stream.isTTY,stream.getWindowSize.call(output),writes,colors,invalidEnv];
 
   const props = ["localAddress","localFamily","localPort","remoteAddress","remoteFamily","remotePort",
     "pending","bytesRead","bytesWritten","bufferSize","readyState"];

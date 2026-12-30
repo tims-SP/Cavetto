@@ -4,18 +4,24 @@
 import {Buffer} from "node:buffer";
 import type {Duplex} from "node:stream";
 import {read, rpc, sockets, write} from "./bridge.cjs";
+import {kTimeout} from "./timer-key.ts";
 
+type Session = {
+  setTimeout(ms:number,callback?:()=>void):unknown;
+  [kTimeout]:ReturnType<typeof setTimeout>|undefined;
+};
 const bound = new WeakSet<Duplex>();
 export type Transport = Duplex & {encrypted?:boolean; alpnProtocol?:string};
-export function bindDuplex(socket:Transport, server:boolean) {
+export function bindDuplex(socket:Transport, server:boolean, settings:string) {
   if (!socket || typeof socket.read !== "function" || typeof socket.write !== "function" ||
       typeof socket.on !== "function" || typeof socket.destroy !== "function") {
     throw Object.assign(new TypeError("Expected a Duplex stream"),{code:"ERR_INVALID_ARG_TYPE"});
   }
   if (bound.has(socket)) throw Object.assign(new Error("The socket is already bound to an Http2Session"),
     {code:"ERR_HTTP2_SOCKET_BOUND"});
-  const id:number = rpc("h2_duplex",server,!!socket.encrypted);
+  const id:number = rpc("h2_duplex",server,!!socket.encrypted,settings);
   bound.add(socket);
+  let session:Session|undefined;
   let ended=false;
   let reading=false;
   function consume() {
@@ -44,9 +50,10 @@ export function bindDuplex(socket:Transport, server:boolean) {
       socket.resume();
     }
   }
-  function attach(owner:object) {
+  function attach(owner:Session) {
+    session=owner;
     sockets.set(id,Object.assign(owner,{
-      hostConsumed(){ reading=false; consume(); },
+      hostConsumed(){ owner[kTimeout]?.refresh(); reading=false; consume(); },
       hostWire(size:number) {
         const bytes:Uint8Array|null=read(id,size);
         if(!bytes) return closed();
@@ -54,7 +61,10 @@ export function bindDuplex(socket:Transport, server:boolean) {
           socket.write(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.length),error=>{
             if(error) closed(error);
             // Let readable callbacks run before the next transport flush.
-            else if(!ended) setImmediate(()=>{ if(!ended) rpc("h2_control",id,"ack"); });
+            else if(!ended) {
+              owner[kTimeout]?.refresh();
+              setImmediate(()=>{ if(!ended) rpc("h2_control",id,"ack"); });
+            }
           });
         } catch(error) { closed(error instanceof Error ? error : new Error(String(error))); }
       },
@@ -64,6 +74,9 @@ export function bindDuplex(socket:Transport, server:boolean) {
   }
   const view = new Proxy(socket,{
     get(target,key) {
+      // A supplied Duplex may have no timer API. The public socket belongs
+      // to its HTTP/2 session and must not reconfigure the caller's stream.
+      if(key==="setTimeout" && session) return session.setTimeout.bind(session);
       if(["read","write","pause","resume","end","destroy","emit"].includes(String(key))) {
         throw Object.assign(new Error("HTTP/2 sockets should not be directly manipulated"),
           {code:"ERR_HTTP2_NO_SOCKET_MANIPULATION"});

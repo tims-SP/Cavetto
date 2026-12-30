@@ -5,8 +5,12 @@ export type {
   LatencyStats,
   LeaseRole,
   MatchedBenchResult,
+  MotionWatchCursor,
+  MotionWatchOptions,
+  MotionCompareOptions,
   RuntimeResponse,
   ScenarioAssertion,
+  ScenarioRunOptions,
   ScenarioSpec,
   ScenarioStep,
 } from "./index.js";

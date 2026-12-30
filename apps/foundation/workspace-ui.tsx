@@ -20,8 +20,16 @@ interface Installed {
   running?: boolean;
   publisher: string | null;
   capabilities?: readonly string[];
+  canPickFeed?: boolean;
   digest?: string | null;
   access?: { capability: "storage.app" | "file.picker"; state: InstalledAccessState };
+}
+
+export type InstalledRelease = Pick<Installed, "id" | "version" | "publisher" | "digest">;
+
+export function sameRelease(before: InstalledRelease | undefined, current: InstalledRelease | undefined) {
+  return before === current || !!(before && current && before.id === current.id && before.version === current.version
+    && before.publisher === current.publisher && before.digest === current.digest);
 }
 
 export interface Mounted {
@@ -43,12 +51,30 @@ export interface Task {
 }
 
 export interface Connection {
-  capability: "collect" | "save";
+  capability: "collect" | "save" | "books_collect" | "board_edit";
   version: number;
   caller: string;
   provider: string;
   allowed: boolean;
+  available?: boolean;
   confirming: boolean;
+  revokeFailed?: boolean;
+  revokeSaved?: boolean;
+}
+
+export function connectionStatus(link: Connection) {
+  if (link.capability === "board_edit" && link.revokeFailed) return "Editing paused";
+  if (link.revokeSaved) return "Saved access inactive";
+  return link.allowed ? "Allowed" : "Not allowed";
+}
+
+// A selection refers to a live Host offer. Never derive it from a catalog
+// ID, a display name or the order of registered providers.
+export function saveChoice(link: Connection) {
+  if (link.capability !== "save" || !("choice" in link)) return undefined;
+  const choice = link.choice;
+  return Array.isArray(choice) && choice.length === 32
+    && choice.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255) ? choice : undefined;
 }
 
 interface Projection {
@@ -62,10 +88,18 @@ interface Projection {
   controlAvailable: boolean;
   installed: readonly Installed[];
   blockedConnection?: Connection["capability"] | null;
-  access?: { available: boolean; unreadable: boolean; links: readonly Connection[] };
+  access?: {
+    available: boolean;
+    unreadable: boolean;
+    builtin?: boolean;
+    retryAvailable?: boolean;
+    retryRevoke?: Connection["capability"] | null;
+    links: readonly Connection[];
+  };
   apps: readonly Mounted[];
   tasks: readonly Task[] | null;
-  activityWatch?: { selected: string | null; updated: boolean; error: boolean } | null;
+  saveHistoryLimited?: boolean;
+  activityWatch?: { selected: string | null; updated: boolean; error: boolean; review?: string } | null;
   latestSave?: { status: string; bytes?: number } | null;
   revision: number;
   findRequest?: boolean;

@@ -123,7 +123,7 @@ def drive(options, env, *, host, cli, storage, read_file, no_files, **_):
             x, y, width, height = view.bounds(field)
             view.window.click(x + width // 2, y + height // 2)
             view.window.type("story")
-            view.node("board-matches", "Matches · 1")
+            view.node("board-list-count", "Matches · 1")
             view.node("board-selected", title)
             view.click("board-read", "article-body", body)
             view.node("article-title", title)

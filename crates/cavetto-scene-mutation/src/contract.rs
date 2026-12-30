@@ -544,6 +544,19 @@ pub enum MotionOp {
         track_id: String,
         action: cavetto_motion::TrackControlOp,
     },
+    // Only the renderer knows whether a later submission displaced a
+    // previous clip. A Scene journal can request that exact owner check.
+    #[serde(skip)]
+    ControlAcceptedClip {
+        track_id: String,
+        action: cavetto_motion::TrackControlOp,
+    },
+    // A detached candidate may never have acquired the element.
+    #[serde(skip)]
+    EvictAcceptedClip {
+        element_id: String,
+        reason: String,
+    },
     RegisterGroup {
         group: cavetto_motion::CompositionNode,
     },
@@ -798,8 +811,10 @@ pub struct ListenerRegistration {
     pub phase: EventPhase,
 }
 
+pub(super) const PUBLIC_ID_KEYS: [&str; 3] = ["id", "testId", "testid"];
+
 pub fn extract_public_id(attrs: &Map<String, Value>) -> Option<String> {
-    for key in ["id", "testId", "testid"] {
+    for key in PUBLIC_ID_KEYS {
         if let Some(val) = attrs.get(key).and_then(Value::as_str) {
             if !val.is_empty() {
                 return Some(val.to_string());
@@ -866,6 +881,44 @@ pub fn parse_slider_props(attrs: &Map<String, Value>) -> Result<SliderProps, &'s
         return Err("slider value is outside its range");
     }
     Ok(SliderProps { min, max, step, value })
+}
+
+/// A progress indicator reports a percentage. An absent value is indeterminate.
+pub fn parse_progress_value(attrs: &Map<String, Value>) -> Option<f64> {
+    if attrs.get("role")?.as_str()? != "progressbar" {
+        return None;
+    }
+    attrs.get("value")?.as_f64().filter(|v| (0.0..=100.0).contains(v))
+}
+
+/// An explicit heading level is semantic metadata, independent of font size.
+pub fn parse_heading_level(attrs: &Map<String, Value>) -> Option<u32> {
+    if attrs.get("role")?.as_str()? != "heading" {
+        return None;
+    }
+    let level = u32::try_from(attrs.get("aria-level")?.as_u64()?).ok()?;
+    (1..=6).contains(&level).then_some(level)
+}
+
+fn table_minimum(role: &str, key: &str) -> Option<i64> {
+    match (role, key) {
+        ("table" | "grid", "aria-rowcount" | "aria-colcount") => Some(0),
+        ("row" | "cell" | "gridcell" | "columnheader", "aria-rowindex" | "aria-colindex") => {
+            Some(1)
+        }
+        _ => None,
+    }
+}
+
+/// Read a table count or one-based index on an explicit, compatible role.
+/// Linux AT-SPI exposes signed 32-bit table dimensions. Keep Web and Linux in the same range.
+pub fn parse_table_attribute(attrs: &Map<String, Value>, key: &str) -> Option<usize> {
+    let min = table_minimum(attrs.get("role")?.as_str()?, key)?;
+    let value = attrs.get(key)?.as_i64()?;
+    if !(min..=i64::from(i32::MAX)).contains(&value) {
+        return None;
+    }
+    usize::try_from(value).ok()
 }
 
 pub fn parse_focus_props(attrs: &Map<String, Value>) -> FocusProps {
@@ -1166,6 +1219,10 @@ pub fn parse_layout_and_visual(
     parse_with_text_context(node_id, public_id, attrs, diagnostics, None)
 }
 
+pub(super) fn validates_value(attrs: &Map<String, Value>) -> bool {
+    matches!(attrs.get("role").and_then(Value::as_str), Some("slider" | "progressbar"))
+}
+
 // Callers without a node retain the v0.1 unknown-property behavior. With a
 // Scene, only an independently laid out plain text run can own selection.
 pub(super) fn parse_with_text_context(
@@ -1179,23 +1236,32 @@ pub(super) fn parse_with_text_context(
     let mut visual = VisualProps::default();
     let mut recipe = StyleRecipe::default();
     let mut overlay: Option<OverlaySpec> = None;
-    let slider = attrs.get("role").is_some_and(|role| role == "slider");
-    if slider {
-        if let Err(explanation) = parse_slider_props(attrs) {
-            diagnostics.push(HostDiagnostic {
-                code: DiagnosticCode::InvalidPropertyType,
-                severity: DiagnosticSeverity::Warning,
-                scene_node_id: Some(node_id),
-                public_id: public_id.map(str::to_owned),
-                target: "slider".into(),
-                explanation: explanation.into(),
-            });
+    let role = attrs.get("role").and_then(Value::as_str);
+    let invalid = match role {
+        Some("slider") => parse_slider_props(attrs).err().map(|message| ("slider", message)),
+        Some("heading") if attrs.contains_key("aria-level") && parse_heading_level(attrs).is_none() => {
+            Some(("aria-level", "heading aria-level must be an integer from 1 to 6"))
         }
+        Some("progressbar") if attrs.contains_key("value") && parse_progress_value(attrs).is_none() => {
+            Some(("value", "progressbar value must be a number from 0 to 100"))
+        }
+        _ => None,
+    };
+    if let Some((target, explanation)) = invalid {
+        diagnostics.push(HostDiagnostic {
+            code: DiagnosticCode::InvalidPropertyType,
+            severity: DiagnosticSeverity::Warning,
+            scene_node_id: Some(node_id),
+            public_id: public_id.map(str::to_owned),
+            target: target.into(),
+            explanation: explanation.into(),
+        });
     }
 
     for (k, v) in attrs {
         match k.as_str() {
-            "min" | "max" | "step" if slider => {}
+            "min" | "max" | "step" if role == Some("slider") => {}
+            "aria-level" if role == Some("heading") => {}
             "selectable" if plain_text.is_some() => {
                 if !v.is_boolean() || plain_text == Some(false) {
                     let (code, message) = if v.is_boolean() {
@@ -1646,7 +1712,23 @@ pub(super) fn parse_with_text_context(
                 }
             }
             other => {
-                if !other.to_ascii_lowercase().starts_with("on") && !other.starts_with("data-") {
+                if let Some(min) = table_minimum(role.unwrap_or_default(), other) {
+                    if parse_table_attribute(attrs, other).is_none() {
+                        diagnostics.push(HostDiagnostic {
+                            code: DiagnosticCode::InvalidPropertyType,
+                            severity: DiagnosticSeverity::Warning,
+                            scene_node_id: Some(node_id),
+                            public_id: public_id.map(str::to_owned),
+                            target: other.to_owned(),
+                            explanation: format!(
+                                "{other} must be an integer from {min} to {}",
+                                i32::MAX
+                            ),
+                        });
+                    }
+                } else if !other.to_ascii_lowercase().starts_with("on")
+                    && !other.starts_with("data-")
+                {
                     diagnostics.push(HostDiagnostic {
                         code: DiagnosticCode::UnsupportedProperty,
                         severity: DiagnosticSeverity::Info,
@@ -1701,6 +1783,21 @@ mod color_tests {
 #[cfg(test)]
 mod overlay_tests {
     use super::*;
+
+    #[test]
+    fn slider_bounds_and_value_survive_both_json_hops() {
+        // JSON.stringify uses these spellings at the exponent boundary.
+        let mut wire = r#"{"min":-1e+21,"max":1.0000000000000003e+21,"step":200000,"value":999999999999999900000}"#.to_owned();
+        for _ in 0..2 {
+            let attrs: Map<String, Value> = serde_json::from_str(&wire).unwrap();
+            let slider = parse_slider_props(&attrs).unwrap();
+            assert_eq!(slider.min, -1e21);
+            assert_eq!(slider.max, 1e21 + 262144.);
+            assert_eq!(slider.value, 1e21 - 131072.);
+            assert_eq!(slider.step, 200000.);
+            wire = serde_json::to_string(&attrs).unwrap();
+        }
+    }
 
     #[test]
     fn slider_requires_a_well_defined_numeric_range() {

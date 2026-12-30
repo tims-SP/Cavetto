@@ -6,6 +6,32 @@ use serde_json::{json, Value};
 pub(super) const TRANSACTION_BUDGET: Duration = Duration::from_secs(10);
 const VIEW_BUDGET: Duration = Duration::from_secs(2);
 
+// Metadata and the UI are published by different parts of the reload.
+// Only the matching, actually painted snapshot can identify this artifact.
+pub(super) fn linux_project_frame(
+    host: &SharedHostState,
+    build_generation: u64,
+    code_revision: &str,
+) -> Option<Value> {
+    if build_generation == 0
+        || code_revision.is_empty()
+        || host.frame_seq == 0
+        || host.painted_scene_rev == 0
+        || host.painted_scene_rev != host.scene.revision()
+        || host.painted_bounds.is_empty()
+        || host.painted_input_scene(build_generation, true).is_err()
+    {
+        return None;
+    }
+    Some(json!({
+        "source": "linux",
+        "code_revision": code_revision,
+        "generation": build_generation,
+        "scene_revision": host.painted_scene_rev,
+        "frame_seq": host.frame_seq,
+    }))
+}
+
 pub(super) fn timing(host: &SharedHostState) -> Value {
     let Some(frame) = host.generation_frame else {
         return Value::Null;
@@ -99,6 +125,49 @@ mod tests {
         host.painted_generation = 2;
         host.painted_scene_rev = scene.revision();
         host.finish_generation_view(when);
+    }
+
+    #[test]
+    fn linux_project_frame_requires_current_mount_generation_and_painted_layout() {
+        let mounted = || {
+            let mut scene = Scene::default();
+            scene.apply_batch(&[json!(["create", 1, "fragment", "", ""])]).unwrap();
+            scene
+        };
+        let scene = mounted();
+        let other = mounted();
+        assert_eq!(scene.revision(), other.revision());
+        assert!(!scene.same_snapshot(&other));
+        let shared = Shared::default();
+        publish(&shared, &scene, 2, |_| {});
+        {
+            let mut host = shared.0.lock();
+            assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+            paint(&mut host, &scene, Instant::now());
+            assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+            host.painted_bounds.insert(1, crate::BoundsRect {
+                x: 0., y: 0., width: 10., height: 10.,
+                coordinate_space: "window".into(), scale_factor: None,
+            });
+            assert_eq!(linux_project_frame(&host, 2, "sdk-a"), Some(json!({
+                "source": "linux", "code_revision": "sdk-a", "generation": 2,
+                "scene_revision": scene.revision(), "frame_seq": 1,
+            })));
+            assert!(linux_project_frame(&host, 1, "sdk-a").is_none());
+            host.painted_generation = 1;
+            assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+            host.painted_generation = 2;
+            host.painted_scene = Some(other.clone());
+            assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+            host.painted_scene = Some(scene.clone());
+            host.painted_scene_rev += 1;
+            assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+            host.painted_scene_rev = scene.revision();
+        }
+        publish(&shared, &other, 3, |_| {});
+        let host = shared.0.lock();
+        assert!(linux_project_frame(&host, 2, "sdk-a").is_none());
+        assert!(linux_project_frame(&host, 3, "sdk-a").is_none());
     }
 
     #[test]

@@ -5,8 +5,8 @@ use anyhow::{bail, Context, Result};
 use async_channel::Receiver;
 use cavetto_core::{app::InstalledApp, Core};
 use cavetto_dev_host::{HostRuntimeInit, SharedHostState};
-use cavetto_scene_mutation::{contract::NodeCategory, SceneNode};
-use parking_lot::{Condvar, Mutex};
+use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::{
     fmt,
     path::Path,
@@ -61,18 +61,26 @@ pub(super) fn failure(root: &Path, id: &str, attempted: u64) -> Failure {
     ))
 }
 
-fn content(node: &SceneNode) -> bool {
-    let nonempty = |key: &str| {
-        node.attrs
-            .get(key)
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty())
-    };
-    // Listeners, ids and accessibility labels on an otherwise empty panel
-    // are not drawn content. A child with ink has its own painted bounds.
-    match NodeCategory::from_node(&node.kind, &node.name) {
-        NodeCategory::Text => !node.data.trim().is_empty() || nonempty("text") || nonempty("label"),
-        NodeCategory::Button => nonempty("label") || nonempty("text"),
+fn content(scene: &Scene, node: &SceneNode) -> bool {
+    let attr = |key: &str| node.attrs.get(key).and_then(|v| v.as_str());
+    let text = || attr("text").map(std::borrow::Cow::Borrowed);
+    let nonempty = |key: &str| attr(key).is_some_and(|s| !s.trim().is_empty());
+    let category = NodeCategory::from_node(&node.kind, &node.name);
+    match category {
+        // Rune shapes anonymous fragments into their parent's bounds. Other
+        // children own their bounds and suppress the parent's fallback text.
+        NodeCategory::Text | NodeCategory::Button if !node.children.is_empty() => scene
+            .plain_text_children(node.id)
+            .is_some_and(|s| !s.trim().is_empty()),
+        NodeCategory::Text => !text()
+            .or_else(|| node.label_text())
+            .unwrap_or_else(|| node.data.as_str().into())
+            .trim()
+            .is_empty(),
+        NodeCategory::Button => node
+            .label_text()
+            .or_else(text)
+            .is_some_and(|s| !s.trim().is_empty()),
         NodeCategory::Image => nonempty("src") || nonempty("alt"),
         NodeCategory::Input | NodeCategory::Textarea => {
             nonempty("value") || nonempty("placeholder") || node.listeners.contains_key("input")
@@ -99,8 +107,27 @@ fn has_app_frame(state: &SharedHostState, deadline: Instant) -> bool {
             && bounds.height > 0.
             && bounds.x + bounds.width > 0.
             && bounds.y + bounds.height > 0.
-            && scene.node(id).is_some_and(content)
+            && scene.node(id).is_some_and(|node| content(&scene, node))
     })
+}
+
+fn confirm_frame(
+    frame: MutexGuard<'_, SharedHostState>,
+    wake: &Receiver<()>,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // Rune closes the channel independently of the scene lock. Check it
+    // after scanning the painted nodes, while that exact frame is pinned.
+    // Once accepted, a later window exit does not cancel the Core write.
+    if wake.is_closed() {
+        bail!("The window closed before application confirmation");
+    }
+    drop(frame);
+    let result = commit();
+    if result.is_err() {
+        wake.close();
+    }
+    result
 }
 
 fn confirm(
@@ -109,16 +136,22 @@ fn confirm(
     deadline: Instant,
     commit: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+    // The window thread cannot observe a failed join until show() returns.
+    // If confirmation unwinds, wake that loop just as for a failed write.
+    struct CloseOnPanic<'a>(&'a Receiver<()>);
+    impl Drop for CloseOnPanic<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                self.0.close();
+            }
+        }
+    }
+    let _close = CloseOnPanic(wake);
     let (lock, frames) = shared;
     let mut state = lock.lock();
     while !wake.is_closed() {
         if has_app_frame(&state, deadline) {
-            drop(state);
-            let result = commit();
-            if result.is_err() {
-                wake.close();
-            }
-            return result;
+            return confirm_frame(state, wake, commit);
         }
         if Instant::now() >= deadline {
             break;
@@ -130,6 +163,34 @@ fn confirm(
     // Even if setup is still running, its first receive observes closure.
     wake.close();
     bail!("No usable frame. The application update could not be confirmed")
+}
+
+fn show_trial(
+    shared: &(Mutex<SharedHostState>, Condvar),
+    wake: &Receiver<()>,
+    window: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // The scope also joins the observer when the window unwinds. Close
+    // before that join and pair notification with the observer's wait.
+    struct WindowExit<'a> {
+        shared: &'a (Mutex<SharedHostState>, Condvar),
+        wake: &'a Receiver<()>,
+    }
+    impl Drop for WindowExit<'_> {
+        fn drop(&mut self) {
+            self.wake.close();
+            let _state = self.shared.0.lock();
+            self.shared.1.notify_all();
+        }
+    }
+    let _exit = WindowExit { shared, wake };
+    window()
+}
+
+fn trial_result(window: Result<()>, confirmation: std::thread::Result<Result<()>>) -> Result<()> {
+    // A failed join must not replace the window's startup or session error.
+    window?;
+    confirmation.map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?
 }
 
 pub(super) fn launch(
@@ -151,27 +212,39 @@ pub(super) fn launch(
                     .context("Could not confirm the new application version")
             })
         });
-        let result = show(init, title);
-        {
-            let _state = shared.0.lock();
-            wake.close();
-            shared.1.notify_all();
-        }
-        let confirmation = observer
-            .join()
-            .map_err(|_| anyhow::anyhow!("Application confirmation worker stopped"))?;
+        let result = show_trial(shared, wake, || show(init, title));
+        let confirmation = observer.join();
         // The VM and its installation lease outlive the whole window, even if
         // the confirmation thread released the profile transaction early.
         drop(app);
-        result.and(confirmation)
+        trial_result(result, confirmation)
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cavetto_scene_mutation::{contract::BoundsRect, Scene};
+    use cavetto_scene_mutation::contract::BoundsRect;
     use serde_json::json;
+
+    #[test]
+    fn window_failure_takes_precedence_over_confirmation_worker_failure() {
+        let stopped = || -> std::thread::Result<Result<()>> { Err(Box::new(())) };
+        let window = Err(anyhow::anyhow!("window failed"));
+        assert_eq!(
+            trial_result(window, stopped()).unwrap_err().to_string(),
+            "window failed"
+        );
+        assert_eq!(
+            trial_result(Ok(()), stopped()).unwrap_err().to_string(),
+            "Application confirmation worker stopped"
+        );
+        let failure = Err(anyhow::anyhow!("confirmation failed"));
+        assert_eq!(
+            trial_result(Ok(()), Ok(failure)).unwrap_err().to_string(),
+            "confirmation failed"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -251,6 +324,44 @@ mod tests {
     }
 
     #[test]
+    fn trial_uses_the_text_run_painted_for_the_owner() {
+        let now = Instant::now();
+        for (name, label, text, child, expected) in [
+            ("label", json!("Fallback"), Some(" "), None, false),
+            ("button", json!(" "), Some("Fallback"), None, false),
+            ("label", json!("Fallback"), Some("Unused"), Some(" "), false),
+            (
+                "button",
+                json!("Fallback"),
+                Some("Unused"),
+                Some(" "),
+                false,
+            ),
+            ("label", json!(""), Some(""), Some("Journal"), true),
+            ("button", json!(""), Some(""), Some("Open"), true),
+            ("label", json!(0), None, None, true),
+            ("label", json!(0), Some(" "), None, false),
+            ("button", json!(0), Some(" "), None, true),
+        ] {
+            let mut state = frame(now, name);
+            let mut changes = vec![json!(["attr", 2, "label", label])];
+            if let Some(value) = text {
+                changes.push(json!(["attr", 2, "text", value]));
+            }
+            if let Some(value) = child {
+                changes.extend([
+                    json!(["create", 3, "text", "", value]),
+                    json!(["insert", 2, 3, null]),
+                ]);
+            }
+            state.scene.apply_batch(&changes).unwrap();
+            state.painted_scene_rev = state.scene.revision();
+            state.painted_scene = Some(state.scene.clone());
+            assert_eq!(has_app_frame(&state, now), expected, "{name} {child:?}");
+        }
+    }
+
+    #[test]
     fn timeout_and_user_close_never_commit_and_both_release_the_window() {
         let now = Instant::now();
         for closed in [false, true] {
@@ -267,6 +378,63 @@ mod tests {
             assert!(err.to_string().contains("No usable frame"));
             assert!(wake.is_closed());
         }
+    }
+
+    #[test]
+    fn a_window_closed_during_frame_inspection_cannot_be_confirmed() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let state = Mutex::new(frame(now, "button"));
+        let painted = state.lock();
+        assert!(has_app_frame(&painted, now));
+        wake.close();
+        let result = confirm_frame(painted, &wake, || panic!("closed window was accepted"));
+        assert!(result.is_err());
+        assert!(state.try_lock().is_some());
+    }
+
+    #[test]
+    fn a_window_exit_during_an_accepted_write_does_not_replace_its_result() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        confirm(&shared, &wake, now, || {
+            assert!(shared.0.try_lock().is_some());
+            wake.close();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_panicking_window_closes_the_trial_before_late_confirmation() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        let window = std::thread::scope(|scope| {
+            scope
+                .spawn(|| show_trial(&shared, &wake, || panic!("interrupted window")))
+                .join()
+        });
+        assert!(window.is_err());
+        assert!(wake.is_closed());
+        assert!(confirm(&shared, &wake, now, || panic!("late confirmation")).is_err());
+    }
+
+    #[test]
+    fn a_panicking_confirmation_still_wakes_the_window() {
+        let now = Instant::now();
+        let (_sender, wake) = async_channel::bounded(1);
+        let shared = (Mutex::new(frame(now, "button")), Condvar::new());
+        let confirmation = std::thread::scope(|scope| {
+            scope
+                .spawn(|| confirm(&shared, &wake, now, || panic!("interrupted commit")))
+                .join()
+        });
+        assert!(confirmation.is_err());
+        assert!(wake.is_closed());
+        assert!(shared.0.try_lock().is_some());
+        assert!(trial_result(Ok(()), confirmation).is_err());
     }
 
     #[test]

@@ -9,11 +9,19 @@ let activeChooser;
 let gestureNumber = 0;
 let claimedNumber = 0;
 
+function retireGesture(event) {
+  if (event.type === "visibilitychange" && document.visibilityState === "visible") return;
+  // Invalidate both a queued claim and a trailing click from the same input.
+  latestInput = undefined;
+  claimedNumber = ++gestureNumber;
+}
+
 function rememberInput(event) {
   latestInput = undefined;
-  if (event.isTrusted && (event.type === "pointerdown" || event.type === "pointercancel" ||
-      (event.type === "keydown" && !event.repeat))) gestureNumber++;
-  if (!event.isTrusted || event.defaultPrevented || event.repeat || event.isComposing ||
+  if (!event.isTrusted) return;
+  if (event.type === "pointercancel") return retireGesture(event);
+  if (event.type === "pointerdown" || (event.type === "keydown" && !event.repeat)) gestureNumber++;
+  if (event.defaultPrevented || event.repeat || event.isComposing ||
       event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
   if (event.type === "pointerup") {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -25,9 +33,24 @@ function rememberInput(event) {
   latestInput = {event, number:gestureNumber};
 }
 
-export function trackFileGestures() {
+export function trackFileGestures(source = window, signal) {
+  // A signed app draws into a same-origin, disposable Rune view. The top
+  // page observes that view's native events and keeps ownership of consent.
+  const owner = source === window ? document : source.document;
+  source.addEventListener("pagehide", retireGesture, {signal});
+  owner.addEventListener("visibilitychange", retireGesture, {signal});
   for (const type of ["pointerdown", "pointerup", "pointercancel", "click", "keydown", "keyup"]) {
-    window.addEventListener(type, rememberInput, {capture:true});
+    source.addEventListener(type, rememberInput, {capture:true, signal});
+  }
+  if (source !== window) {
+    const current = () => !signal?.aborted && source.document === owner &&
+      source.parent === window && document.activeElement === source.frameElement &&
+      owner.visibilityState === "visible";
+    return events => {
+      if (!current() || latestInput?.event?.target?.ownerDocument !== owner) return;
+      const gesture = fileGesture(events);
+      if (gesture) return () => current() && gesture();
+    };
   }
 }
 
@@ -43,12 +66,10 @@ export function fileGesture(events) {
   claimedNumber = token.number;
   let used = false;
   return () => {
-    if (used || gestureNumber !== token.number || document.visibilityState !== "visible" ||
-        !navigator.userActivation?.isActive) {
-      return false;
-    }
+    if (used) return false;
     used = true;
-    return true;
+    return gestureNumber === token.number && document.visibilityState === "visible" &&
+      !!navigator.userActivation?.isActive;
   };
 }
 
@@ -61,24 +82,33 @@ export function chooseLocalFile(gesture, extensions = FEED_EXTENSIONS) {
     input.type = "file";
     input.hidden = true;
     input.accept = extensions.map(ext => "." + ext).join(",");
+    const events = new AbortController();
+    const options = {signal:events.signal};
+    const timeout = 120000;
+    const deadline = performance.now() + timeout;
     activeChooser = input;
-    const timer = setTimeout(() => finish({code:"TIMEOUT"}), 120000);
+    const timer = setTimeout(() => finish({code:"TIMEOUT"}), timeout);
     function finish(value) {
       if (activeChooser !== input) return;
       clearTimeout(timer);
+      events.abort();
       activeChooser = undefined;
       input.remove();
       resolve(value);
     }
     cancel = () => finish({code:"CANCELLED"});
-    input.addEventListener("cancel", cancel, {once:true});
+    document.defaultView?.addEventListener("pagehide", cancel, options);
+    input.addEventListener("cancel", cancel, options);
     input.addEventListener("change", () => {
+      // A suspended timer can run after the browser returns the selection.
+      if (performance.now() >= deadline) return finish({code:"TIMEOUT"});
       finish(input.files?.length === 1 ? {file:input.files[0]} : {code:"CANCELLED"});
-    }, {once:true});
+    }, options);
     try {
       document.body.appendChild(input);
-      if (input.showPicker) input.showPicker();
-      else input.click();
+      // WebKit can consume user activation in showPicker without delivering
+      // a file chooser. Use the native input action once, never retry a gesture.
+      input.click();
     } catch {
       finish({code:"DENIED"});
     }
@@ -120,8 +150,11 @@ function confirmRecipient(appId, signal) {
     let choice;
     const on = (node, type, callback) => node.addEventListener(type, callback, {signal:events.signal});
     const finish = result => {
+      if (events.signal.aborted) return;
       events.abort();
-      if (dialog.open) dialog.close();
+      // After handing off to the native chooser the dialog may be reused
+      // before this choice's cancellation callback runs.
+      if (!choice && dialog.open) dialog.close();
       resolve(result);
     };
     on(signal, "abort", () => {
@@ -150,9 +183,14 @@ function confirmRecipient(appId, signal) {
 
 // The Worker completes its current input turn before the chooser opens.
 // Results return via the same generation's serialized command queue.
-export function projectPicker(appId, request, wake, lifetime) {
+export function projectPicker(appId, request, wake, worker, beforeRead) {
+  // A page can leave while its Worker and a queued reply are still alive.
+  const page = new AbortController();
+  const lifetime = AbortSignal.any([worker, page.signal]);
+  window.addEventListener("pagehide", () => page.abort(), {once:true, signal:worker});
   let lastId = 0;
   const replies = [];
+  lifetime.addEventListener("abort", () => { replies.length = 0; }, {once:true});
   const deliver = (requestId, result) => {
     if (lifetime.aborted) return;
     replies.push({type:"file.picker", requestId, result});
@@ -171,7 +209,23 @@ export function projectPicker(appId, request, wake, lifetime) {
       }
       const chosen = await confirmRecipient(appId, signal);
       if (!chosen.file) return {ok:false, code:chosen.code};
-      const result = await readLocalFeed(chosen.file);
+      if (beforeRead && !await beforeRead()) return {ok:false, code:"DENIED"};
+      if (signal.aborted) return {ok:false, code:"TIMEOUT"};
+      const reading = AbortSignal.any([signal, AbortSignal.timeout(6500)]);
+      let onAbort;
+      let result;
+      try {
+        const expired = new Promise(resolve => {
+          onAbort = () => resolve({ok:false, code:"TIMEOUT"});
+          if (reading.aborted) onAbort();
+          else reading.addEventListener("abort", onAbort, {once:true});
+        });
+        // File reads cannot be cancelled. A late read must not finish admission.
+        result = await Promise.race([expired, readLocalFeed(chosen.file)]);
+        if (reading.aborted) return {ok:false, code:"TIMEOUT"};
+      } finally {
+        reading.removeEventListener("abort", onAbort);
+      }
       if (!result.ok) return result;
       const confirmed = await call("finish", result.text);
       cancel = false;
@@ -189,7 +243,7 @@ export function projectPicker(appId, request, wake, lifetime) {
   }
   return {
     accept(reply) {
-      if (!reply) return;
+      if (!reply || lifetime.aborted) return;
       const {picker} = JSON.parse(reply);
       const id = picker?.requestId;
       if (picker?.kind !== "feed" || !Number.isInteger(id) || id <= lastId || id > 0xffffffff) {

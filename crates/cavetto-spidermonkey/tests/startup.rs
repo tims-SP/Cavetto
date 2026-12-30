@@ -151,6 +151,79 @@ fn cache_io_errors_do_not_prevent_activation_or_count_as_invalidations() {
 }
 
 #[test]
+fn occupied_cache_leaf_allows_one_execution_and_recovers_on_reload() {
+    use cavetto_core::storage::StorageSpaces;
+    use cavetto_spidermonkey::StencilCacheFailure;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let spaces = StorageSpaces::unified(dir.path());
+    spaces.ensure_layout().unwrap();
+    let cache = spaces.system_root.join("stencil-cache");
+    fs::write(&cache, b"preserve me").unwrap();
+    let mut runtime = Runtime::new_with_spaces(spaces, Duration::from_secs(3)).unwrap();
+    let source = format!(
+        r#"
+        if (globalThis.executed) throw Error("second execution");
+        globalThis.executed = true;
+        if (__cavettoCapabilityCall("os.health", "probe").status !== "denied")
+            throw Error("unexpected grant");
+        {READY}
+        "#
+    );
+    let target = runtime.activate(bundle(&source), &[]).unwrap();
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    let stats = runtime.stencil_cache_stats();
+    assert_eq!((stats.compiles, stats.misses, stats.hits), (1, 1, 0));
+    assert_eq!((stats.last_decodes, stats.invalidations), (0, 0));
+    assert!(matches!(
+        stats.last_cache_failures.last(),
+        Some(StencilCacheFailure::Write { kind, cleanup_error: None }) if kind == "AlreadyExists"
+    ));
+    assert_eq!(fs::read(&cache).unwrap(), b"preserve me");
+
+    // Only the user removes the obstruction. The same runtime can cache again.
+    let saved = dir.path().join("saved");
+    fs::rename(&cache, &saved).unwrap();
+    fs::create_dir(&cache).unwrap();
+    let target = runtime.reload(target, bundle(&source), &[]).unwrap();
+    let cold = runtime.stencil_cache_stats();
+    assert!(cold.last_cache_failures.is_empty());
+    assert_eq!((cold.compiles, cold.hits, cold.last_decodes), (2, 0, 0));
+    let path = runtime.stencil_cache_path("startup");
+    assert!(path.starts_with(&cache) && path.is_file());
+    let target = runtime.reload(target, bundle(&source), &[]).unwrap();
+    let warm = runtime.stencil_cache_stats();
+    assert!(warm.last_cache_failures.is_empty());
+    assert_eq!((warm.compiles, warm.hits, warm.last_decodes), (2, 1, 1));
+    assert_eq!(runtime.scene(target).unwrap().text_content(1), "running");
+    assert_eq!(fs::read(saved).unwrap(), b"preserve me");
+    runtime.close(target).unwrap();
+}
+
+#[test]
+fn occupied_storage_root_still_prevents_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("system");
+    std::fs::write(&root, b"not a directory").unwrap();
+    assert!(Runtime::new(root.clone(), Duration::from_secs(3)).is_err());
+    assert_eq!(std::fs::read(root).unwrap(), b"not a directory");
+}
+
+#[cfg(unix)]
+#[test]
+fn link_to_a_file_is_not_a_recoverable_cache_leaf() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("original");
+    std::fs::write(&file, b"preserve me").unwrap();
+    let link = dir.path().join("stencil-cache");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(Runtime::new(dir.path().into(), Duration::from_secs(3)).is_err());
+    assert_eq!(std::fs::read_link(link).unwrap(), file);
+    assert_eq!(std::fs::read(file).unwrap(), b"preserve me");
+}
+
+#[test]
 fn incompatible_stencil_is_rebuilt_once_after_header_verification() {
     use cavetto_spidermonkey::StencilCacheFailure;
 

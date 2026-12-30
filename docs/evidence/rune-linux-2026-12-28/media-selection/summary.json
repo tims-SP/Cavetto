@@ -1,0 +1,292 @@
+{
+  "task": "M1-SELECTION",
+  "date": "2026-12-28",
+  "scope": "Linux Xvfb 原生窗口与 Chromium Web Preview。两次启动共用各自数据目录，第二次未重置书库。使用 release 应用包与开发宿主。",
+  "revisions": {
+    "hostAndApps": "0fed881de6814437f09d5cf00cb59b8fd53ead37",
+    "webAssembly": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+    "priorDriver": "7c42e6022251cb737d5bf63aedcf20cb1172d5b0",
+    "sharedDriver": "e6a7cf20ca049b345af00ef3a591a6cf131f7bf6"
+  },
+  "host": {
+    "engine": "JavaScript-C153.9.0",
+    "linux": "X11 XTEST",
+    "chromium": "156.0.8078.79"
+  },
+  "runs": [
+    {
+      "scenario": "beforeExtraction",
+      "host": "linux",
+      "storage": "local",
+      "launches": 2,
+      "committedClicks": 27,
+      "verifiedPngs": 5,
+      "pngSetSha256": "3daa1a5f504b3b173f7f135dca4c729bfa6d8ae726f5238fecc29e9e29c1ce70"
+    },
+    {
+      "scenario": "removal",
+      "host": "linux",
+      "storage": "local",
+      "launches": 2,
+      "committedClicks": 27,
+      "verifiedPngs": 5,
+      "pngSetSha256": "5aea4e41e46a378cd935b8dd1e625cfd5024412ecc9940c22bc01decb104aeb5"
+    },
+    {
+      "scenario": "removal",
+      "host": "preview",
+      "storage": "OPFS",
+      "launches": 2,
+      "committedClicks": 27,
+      "verifiedPngs": 5,
+      "pngSetSha256": "af8eb279307026354dddb5101cc124c5aad91cd9e9c69e80085d679a142b128a"
+    },
+    {
+      "scenario": "removal",
+      "host": "preview",
+      "storage": "IndexedDB",
+      "launches": 2,
+      "committedClicks": 27,
+      "verifiedPngs": 5,
+      "pngSetSha256": "c90872305d4d4c72c4158acba072bcbd3cd9d3afc06ba14a341a51d1bc9f9ab3"
+    },
+    {
+      "scenario": "media",
+      "host": "linux",
+      "storage": "local",
+      "launches": 2,
+      "committedClicks": 63,
+      "verifiedPngs": 17,
+      "pngSetSha256": "240b5abc6cbf06bc6b66beea82563f18d195bbe50d87be2b61e5fc20e8b0d606",
+      "actionsSha256": "8bc991cffd34216729663bae610f4209131c5fad0dc092cb132d78c2af82b16d"
+    },
+    {
+      "scenario": "media",
+      "host": "preview",
+      "storage": "OPFS",
+      "launches": 2,
+      "committedClicks": 62,
+      "verifiedPngs": 10,
+      "pngSetSha256": "c38a31e03ce799798eb417599482b296a55980a74efd655105eddd93aaa563f8",
+      "actionsSha256": "7bfd803c84ea83f32841658ab12377b791c282a27ba9a5ba314259bf4511140e"
+    },
+    {
+      "scenario": "media",
+      "host": "preview",
+      "storage": "IndexedDB",
+      "launches": 2,
+      "committedClicks": 62,
+      "verifiedPngs": 10,
+      "pngSetSha256": "27985c9615339f1cdad6af713c2ee7278737a90dc521b46969574166b14050f9",
+      "actionsSha256": "7bfd803c84ea83f32841658ab12377b791c282a27ba9a5ba314259bf4511140e"
+    }
+  ],
+  "checks": [
+    "两本书均有书签。换文件和浏览其他候选都会清除移除确认。重新打开第二本并确认后只剩第一本，它的书签保留，四个原件均未改变。",
+    "重启后可导出第二本的摘录，路径、内容与摘要一致。重新导入从第一段开始，旧书签未恢复。",
+    "独立媒体用例检查图像和书籍导出、播放恢复与切换释放。两种浏览器存储均拒绝撤权后的重放及不兼容的反应器。"
+  ],
+  "removal": {
+    "actions": "有序数组元素为操作控件和观察到的控件。四次检查序列完全相同。",
+    "idAndObserved": [
+      [
+        "nav-books",
+        "book-candidate"
+      ],
+      [
+        "book-import",
+        "book-passage"
+      ],
+      [
+        "book-page-next",
+        "book-passage"
+      ],
+      [
+        "book-bookmark",
+        "book-bookmark"
+      ],
+      [
+        "book-import",
+        "book-passage"
+      ],
+      [
+        "book-page-next",
+        "book-passage"
+      ],
+      [
+        "book-bookmark",
+        "book-bookmark"
+      ],
+      [
+        "book-excerpt",
+        "book-excerpt-text"
+      ],
+      [
+        "book-remove",
+        "book-warning"
+      ],
+      [
+        "book-file-next",
+        "book-candidate"
+      ],
+      [
+        "book-file-prev",
+        "book-candidate"
+      ],
+      [
+        "book-remove",
+        "book-warning"
+      ],
+      [
+        "book-browse",
+        "book-source-pick-1"
+      ],
+      [
+        "book-source-pick-1",
+        "book-candidate"
+      ],
+      [
+        "book-prev",
+        "book-selection"
+      ],
+      [
+        "book-select",
+        "book-passage"
+      ],
+      [
+        "book-next",
+        "book-selection"
+      ],
+      [
+        "book-select",
+        "book-passage"
+      ],
+      [
+        "book-remove",
+        "book-warning"
+      ],
+      [
+        "book-remove-confirm",
+        "book-count"
+      ],
+      [
+        "excerpt-pick-0",
+        "book-excerpt-missing"
+      ],
+      [
+        "nav-books",
+        "book-passage"
+      ],
+      [
+        "excerpt-pick-0",
+        "book-excerpt-missing"
+      ],
+      [
+        "book-export",
+        "book-status"
+      ],
+      [
+        "book-file-next",
+        "book-candidate"
+      ],
+      [
+        "book-import",
+        "book-passage"
+      ],
+      [
+        "book-excerpt-return",
+        "book-passage"
+      ]
+    ],
+    "confirmAt": 20
+  },
+  "receipts": {
+    "removal": {
+      "bytes": 119,
+      "sha256": "f6d058304653b628af1f56bc83d5c2cf0af9b3032504b0a458458c2ea3e480b9"
+    },
+    "media": {
+      "bytes": 130,
+      "sha256": "6fe9cbc150881586daed3989e6eca49e540603d93d798bc1038864736b062daa"
+    },
+    "image_linux": {
+      "bytes": 77,
+      "sha256": "01fe2575645f0e2eb26dbb08edcabc90fefe2c7d0cd03e033bd16edd4848776a"
+    },
+    "image_preview": {
+      "bytes": 111,
+      "sha256": "d46ae69e1076fe2a6d94ed71c2275427e823df1585f350a8c7da2874709b36af"
+    }
+  },
+  "tests": {
+    "typescript": {
+      "tests/ts/run-foundation-media.ts": "11322c7dbf2e91cbfe49856a1ad243ad8c2c29fe50e6aafbb4bd185468be3a30",
+      "tests/ts/run-foundation-images-selection.ts": "b06befc5b04cd9311f868532ee4797a104d698061060d24de7601dc23c43f9b9",
+      "tests/ts/run-video-subtitle-selection.ts": "0b7acb471c0fdd2ffb201a886a0a3295452b6eb50dfed970d3308cd24bb38bca"
+    },
+    "foundationHost": {
+      "binarySha256": "2266e8d75454996efce9196c255f2e6be72d781329ec10662b1899b689e3a361",
+      "passed": 28,
+      "names": [
+        "permissions::provider_storage_tests::books_idle_poll_reloads_after_revoke_and_regrant_in_one_turn",
+        "permissions::provider_storage_tests::books_regrant_between_polls_rejects_the_old_book_before_an_action",
+        "permissions::provider_storage_tests::books_regrant_keeps_a_bad_index_hidden_until_a_valid_retry",
+        "permissions::provider_storage_tests::books_regrant_reloads_the_changed_index_and_rejects_the_old_book",
+        "providers::tests::adjacent_chapter_offsets_follow_the_reopened_publication",
+        "providers::tests::book_fragment_reads_preserve_long_unicode_passages_and_revision_bound_locations",
+        "providers::tests::book_legacy_annotation_is_retained_and_explicitly_not_applied",
+        "providers::tests::book_rendered_context_matches_shared_web_fixture",
+        "providers::tests::books_restore_only_missing_bytes_and_keep_the_saved_checkpoint",
+        "providers::tests::books_state_machine_supports_pages_bookmarks_excerpts_and_restart",
+        "providers::tests::excerpt_projection_survives_same_bytes_reimported_as_markdown",
+        "providers::tests::failed_index_update_preserves_selected_media_and_its_original",
+        "providers::tests::failed_playlist_writes_preserve_the_current_selection_and_position",
+        "providers::tests::home_recovery_notice_survives_failed_writes_and_clears_after_edits",
+        "providers::tests::home_removes_incompatible_widgets_together_and_keeps_the_good_backup",
+        "providers::tests::home_state_machine_saves_previous_and_recovers",
+        "providers::tests::images_state_machine_persists_and_respects_conflicts",
+        "providers::tests::imported_names_cannot_hide_the_second_half_of_image_candidates",
+        "providers::tests::incomplete_or_inconsistent_indexes_do_not_become_empty_libraries",
+        "providers::tests::invalid_legacy_subtitles_do_not_lock_the_playlist_or_reach_playback",
+        "providers::tests::invalid_media_records_never_choose_a_private_delete_target",
+        "providers::tests::media_rejects_links_in_both_library_and_private_collections",
+        "providers::tests::provider_indexes_enforce_limits_on_both_reads_and_writes",
+        "providers::tests::provider_indexes_reject_links_and_do_not_replace_them_during_saves",
+        "providers::tests::reading_cache_follows_selection_and_refuses_changed_copies",
+        "providers::tests::same_bytes_different_book_format_retires_old_context_actions_and_keeps_excerpts",
+        "providers::tests::video_state_machine_validates_media_and_subtitles",
+        "video_binding_tests::video_invalid_regrant_and_denied_actions_preserve_index_bytes"
+      ]
+    }
+  },
+  "hashes": "集合摘要使用 UTF-8 JSON、键名升序、无额外空格。截图集合映射采集名到 PNG 的 SHA-256。操作序列为控件对数组。Web 使用实际 Bridge 可执行文件摘要，省略本地启动脚本。",
+  "inputs": {
+    "linux": {
+      "count": 12,
+      "setSha256": "0709a0cc51e44915936cd9d89bb25bffa0b86e5821c66133abdbc7197a792d65",
+      "artifacts": {
+        "books.js": "e1058ec7572f9a4804a6f4d7d371e0edbec5e0317bd45b01b3eda0feb55f8b78",
+        "cavetto-dev": "ced7358e29d2c3ee55de2c9d95e4a7a46e34b8543abd61305b07dec788d19000",
+        "cavetto-dev-host": "ae1fd3db8782ae964135c9fd0244f9d9d0644f071b74a1a4ded88ace99ee27e5",
+        "images.js": "3165fb99bf5780f7ac2c6b935f90b2522b39760e7cbec75ddd92a7620c0e8f07",
+        "video.js": "fedd92e7e0dd5a63e57c1e48efdc13400aa2811d58e4cbbba995a5bf09abb683"
+      }
+    },
+    "preview": {
+      "count": 47,
+      "setSha256": "08eaec5ebbf654e2a3147a384b8282ff04489431afb8b949be85e08fef71053f",
+      "artifacts": {
+        "books.js": "e1058ec7572f9a4804a6f4d7d371e0edbec5e0317bd45b01b3eda0feb55f8b78",
+        "cavetto-dev": "ced7358e29d2c3ee55de2c9d95e4a7a46e34b8543abd61305b07dec788d19000",
+        "cavetto-web-bridge": "8047bb5e4402d4a65ff2370d0693800a90756778cdf8975ba25f5cfbf043c23a",
+        "cavetto-web-runtime.html": "56c2a272fd6e3f3ab6d12a6e45122690f0f0873c4a2ce81649361a8c312c836c",
+        "cavetto_rune_web_host_bg.wasm": "911b4385b019f9d822cd7608391fa0d6112f9b080c8b0c17103fff1c0731f144",
+        "cavetto_spidermonkey.wasm": "fba1d9fad47f12602087ac2fbb06e0890e58b64aa11eccde2cda6fefd524bed9",
+        "cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+        "images.js": "3165fb99bf5780f7ac2c6b935f90b2522b39760e7cbec75ddd92a7620c0e8f07",
+        "video.js": "fedd92e7e0dd5a63e57c1e48efdc13400aa2811d58e4cbbba995a5bf09abb683"
+      }
+    }
+  },
+  "limits": "未验 Windows、macOS、Android、iOS 和 Web 发布环境。未覆盖全部解码器或设备。Linux 与 Web 的图像编码输出分别记录。"
+}

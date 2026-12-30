@@ -83,12 +83,20 @@ impl Browser {
     /// # Errors
     /// Requires a loaded catalog with no selected release or pending request.
     pub fn toggle_updates(&mut self, installed: &[model::Entry]) -> Result<()> {
-        ensure!(
-            !self.busy() && self.selected.is_none(),
-            "Return to the catalog first."
-        );
+        if self.busy() || self.selected.is_some() {
+            // The manager has already refreshed its inventory. Reject the
+            // switch without leaving the active filter on the old inventory.
+            if self.updates_only() {
+                self.set_updates(installed, true)?;
+            }
+            bail!("Return to the catalog first.");
+        }
+        self.set_updates(installed, !self.updates_only())
+    }
+
+    pub(super) fn set_updates(&mut self, installed: &[model::Entry], enabled: bool) -> Result<()> {
         let list = self.list().context("Connect to the registry first.")?;
-        self.updates = if self.updates_only() {
+        let updates = if !enabled {
             None
         } else {
             // The listing only claims this identity. Review still verifies
@@ -111,7 +119,12 @@ impl Browser {
                     .collect(),
             )
         };
-        self.start = 0;
+        // An unrelated app can close while a release is selected. Keep the
+        // user's page when the same catalog rows are still eligible.
+        if self.updates != updates {
+            self.updates = updates;
+            self.start = 0;
+        }
         Ok(())
     }
 
@@ -121,6 +134,16 @@ impl Browser {
 
     pub fn choice(&self) -> Option<&Entry> {
         self.list()?.get(self.selected?)
+    }
+
+    // Keep showing the original selection after an inventory refresh. Never
+    // reinterpret its index as another row or download a retired update.
+    pub fn eligible(&self) -> bool {
+        self.selected.is_some_and(|index| {
+            self.updates
+                .as_ref()
+                .is_none_or(|rows| rows.contains(&index))
+        })
     }
 
     pub fn has_key(&self) -> bool {
@@ -135,7 +158,7 @@ impl Browser {
         !self.busy()
             && match kind {
                 InstallationFile::RegistryAccess => self.selected.is_none(),
-                InstallationFile::PublisherKey => self.selected.is_some(),
+                InstallationFile::PublisherKey => self.eligible(),
                 InstallationFile::Package => false,
             }
     }
@@ -188,9 +211,8 @@ impl Browser {
         }
         match action {
             Action::Connect if self.selected.is_none() => {
-                self.catalog = None;
-                self.updates = None;
-                self.start = 0;
+                // The busy view hides the previous page. Keep it intact if
+                // the user cancels before accepting a refresh result.
                 self.request(Request::List)?;
             }
             Action::Previous if self.selected.is_none() && self.start >= PAGE_SIZE => {
@@ -210,6 +232,7 @@ impl Browser {
                 self.selected = None;
             }
             Action::Download => {
+                ensure!(self.eligible(), "Select an available release.");
                 let entry = self.choice().context("Select a release.")?.clone();
                 let key = self
                     .key
@@ -226,12 +249,19 @@ impl Browser {
         if !self.work.as_ref().is_some_and(Work::finished) {
             return Ok(Update::Pending);
         }
-        match self
+        let result = self
             .work
             .take()
             .context("Registry request expired.")?
-            .finish()?
-        {
+            .finish();
+        // Only a catalog request runs without a selection. Retire its old
+        // rows on completion, including denials and invalid responses.
+        if self.selected.is_none() {
+            self.catalog = None;
+            self.updates = None;
+            self.start = 0;
+        }
+        match result? {
             Reply::List(mut list) => {
                 list.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| b.version.cmp(&a.version)));
                 self.catalog = Some(list);
@@ -239,8 +269,10 @@ impl Browser {
             }
             Reply::Download(download, key) => {
                 ensure!(
-                    self.choice()
-                        .is_some_and(|entry| entry.matches(&download.info))
+                    self.eligible()
+                        && self
+                            .choice()
+                            .is_some_and(|entry| entry.matches(&download.info))
                         && self.key.as_ref() == Some(&key),
                     "The selection changed. Download the release again."
                 );

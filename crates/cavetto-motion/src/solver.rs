@@ -106,6 +106,31 @@ pub fn step_vector_spring(
     let n = start_scalars.len().min(target_scalars.len());
     let mut positions = Vec::with_capacity(n);
     let mut velocities = Vec::with_capacity(n);
+    let all_settled = step_vector_spring_into(
+        spring,
+        start_scalars,
+        start_velocities,
+        target_scalars,
+        dt_s,
+        epsilon,
+        |_, res| {
+            positions.push(res.position);
+            velocities.push(res.velocity);
+        },
+    );
+    (positions, velocities, all_settled)
+}
+
+pub(crate) fn step_vector_spring_into(
+    spring: PhysicalSpring,
+    start_scalars: &[f32],
+    start_velocities: &[f32],
+    target_scalars: &[f32],
+    dt_s: f32,
+    epsilon: f32,
+    mut write: impl FnMut(usize, SpringStepResult),
+) -> bool {
+    let n = start_scalars.len().min(target_scalars.len());
     let mut all_settled = true;
     for i in 0..n {
         let v0 = start_velocities.get(i).copied().unwrap_or(0.0);
@@ -120,10 +145,9 @@ pub fn step_vector_spring(
         if !res.settled {
             all_settled = false;
         }
-        positions.push(res.position);
-        velocities.push(res.velocity);
+        write(i, res);
     }
-    (positions, velocities, all_settled)
+    all_settled
 }
 
 /// Solves 1D cubic bezier `y(x)` for easing curves.

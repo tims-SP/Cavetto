@@ -25,7 +25,17 @@
 
 原生 [Worker](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::start) 启动时，创建 VM、执行宿主引导和处理未执行的 Stencil 共用 30 秒总时限。工作线程在即将执行应用脚本时开始计算首轮预算，并取首轮截止时刻与启动总截止时刻中较早者。首轮包括顶层脚本、Promise 任务及首次 Scene 提交。开发宿主采用 3 秒执行预算。原生预打包 Node Worker 的入口以仅驻内存的 Stencil 编译并实例化，沿用启动总时限，执行前启动一秒的首轮预算，不共享应用编译缓存。隔离求值仍从求值 API 调用前计时。超时触发引擎中断并回收 worker，失败的重载不能替换旧代。
 
+首轮之后，[原生命令](../../crates/cavetto-spidermonkey/src/spidermonkey/worker.rs::Worker::send)有单独的 5 秒排队上限。工作线程取出命令时记录执行起点。过期命令不进入 JS，调试暂停和同步子任务等待不延长排队上限。执行时限仍按同一代的策略计算，只扣除原有的调试器等待和受限的原生子任务等待。[多应用批次](../../crates/cavetto-spidermonkey/src/native.rs::Runtime::messages)先向独立 VM 分派全部请求，随后按排队或执行的最近期限收取结果。任一 VM 接单、回执、进入或结束调试等待时，批次重新计算期限。暂停一个 VM 不冻结其他 VM 的执行时限，暂停帧上的求值仍计时。宿主晚取回执时，仍以工作线程记录的开始和完成时刻判定超时，结果按请求顺序返回。
+
 缓存校验或实例化失败时，可以从已验证源码重建一次。进入脚本执行后，应用抛出的错误不得触发二次执行。[原生启动测量方法](../../crates/cavetto-spidermonkey/README.md) 区分编译、缓存读写、解码与求值，首帧和首次交互另在真实窗口测量。
+
+原生单应用 Host 可通过 owner FIFO 的 `JsCmd::ReadLifecycle` 取得当前 Target 与预算快照，再以 `JsCmd::UpdateLifecycle` 提交阶段、Host generation、递增序号、请求时间和显式截止时刻。Target 只在所属 Runtime 内有效，不能跨 owner 队列搬运。owner 与 Runtime 均复核当前实例和代次；过期、乱序、已退役或执行中的更新不改变现态。此入口不自动发现平台前后台事件，Workspace 暂不支持该命令。
+
+`Runtime::update_target_lifecycle` 只在轮次之间修改当前代的执行时限，不重建 VM。显式额度必须为正且不超过该代原启动额度；未指定额度时沿用原启动额度，不推断产品后台分档。原 `set_app_turn_budget` 继续只影响未来代次。快照区分前后台分派轮数、完成轮数、阶段变化数、请求到生效延迟和恢复请求到首个完成轮次的延迟，不包含初始化。完成轮数包含检查器等维护回合，不等于成功业务数。单轮执行时限不是 CPU 配额、后台频率节流或 RSS 上限，恢复延迟不是窗口首帧。引擎耗时和平台真实前后台压力需独立验收。
+
+桌面发行版启动单个已签名应用时，可显式传入 `--app <ID> --runtime-policy '{"turn_ms":500,"unfocused_turn_ms":40,"gc_heap_bytes":33554432,"total_workers":1,"group_workers":1}'`。示例中的窗口失焦时限为 40 毫秒，重新获得焦点后恢复启动时限 500 毫秒。省略 `unfocused_turn_ms` 时不订阅焦点变化。该值必须是 1 到 `turn_ms` 的整数，每个进程单独计数。焦点变化不修改 GC 堆限额、工作线程上限或权限，也不代表系统已挂起该进程。
+
+窗口以创建时的 Host generation 订阅，只有对应的单应用 owner 能将焦点事件转换为该次签名启动的预算变更。连续且同代的焦点事件可以在队尾合并，不能跨越输入和其他任务。早于上次生效时间的事件、未来时间或排队已达 30 秒的事件无效。Linux [签名窗口验收](../../crates/cavetto-dev-host/tests/focus_budget.rs) 检查实际窗口切换、原实例连续交互和旧事件拒绝。
 
 ### 1.1 WASI Worker 调试边界（`CTR-SPIDERMONKEY-RUNTIME`）
 
@@ -57,6 +67,7 @@ Core 只提供协调机制，**不持有应用业务状态**，不维护全局�
   - `System`（安装与系统元数据）、[`App Sandbox`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（按应用摘要隔离的私有目录）、[`Cavetto Home`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified)（用户个人文件区）。
   - 分级卸载（[`UninstallLevel`](../../crates/cavetto-core/src/storage.rs::UninstallLevel)）**永不删除 `Cavetto Home`**；[`storage.sync`](../../crates/cavetto-core/src/storage.rs::StorageSpaces::unified) 当前明确延后并在全平台返回 `UNSUPPORTED_CAPABILITY`。
 - **安装信任（[`InstallStore`](../../crates/cavetto-core/src/install.rs::InstallStore)）**：激活 Release 前校验发布者签名、完整性与兼容基线，原子发布并在崩溃时保留旧有效版本。
+  - Linux 首次安装原签应用时，在写包前于安装索引外持久记录暂存归属和文件身份。只有完整目录才会原子进入索引。同一已验签包重试时，在写租约内只回收可证明是原件且仍未写完的包暂存。旧格式、已写完的就绪件、替换件、陌生文件和活跃事务保留。文件系统不能提供稳定身份时也保留暂存。
   - 桌面应用页通过 [`AppCatalog::scan`](../../crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan) 读取已安装应用。扫描不创建目录、不申请写锁，也不执行恢复。它逐项核对选择和签名，跳过无法核验的条目并提示目录不完整。扫描期间的并发修改可能在下一轮才显示。
   - 只为列表复用相同根目录、发布者、版本、摘要和文件标记的元数据，最多 60 秒。时间戳精度不足时界面可能暂时显示旧信息。点击启动时传递选中版本的摘要，子进程仍须在 Core 租约下验证当前选择和实际签名包。列表不能授予执行权限。
   - [管理器清单](../../crates/cavetto-core/src/install/status.rs::Core::installation_inventory) 区分根目录读失败和单条记录无效。前者禁止对旧列表操作，后者明确计数并保留其他应用的管理入口。要求完整视图的调用继续使用严格的 `installations()`。

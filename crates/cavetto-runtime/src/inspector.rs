@@ -5,15 +5,25 @@ use chrono::Utc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use uuid::Uuid;
+
+const HISTORY_CAPACITY: usize = 256;
+const WATCH_CAPACITY: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DebugValue {
     Null,
-    Boolean { value: bool },
-    Number { value: f64 },
-    String { value: String },
+    Boolean {
+        value: bool,
+    },
+    Number {
+        value: f64,
+    },
+    String {
+        value: String,
+    },
     Object {
         handle_id: String,
         type_name: String,
@@ -82,11 +92,56 @@ struct StoredObject {
     raw: Value,
 }
 
+struct InspectorWatch {
+    principal_id: String,
+    generation_id: String,
+    module_id: String,
+    delivered_through: u64,
+    overflowed: bool,
+}
+
+impl InspectorWatch {
+    fn pending(&self, record: &ChangeRecord) -> bool {
+        record.generation_id == self.generation_id
+            && record.module_id == self.module_id
+            && record.change_id > self.delivered_through
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InspectorWatchPage {
+    events: Vec<ChangeRecord>,
+    has_more: bool,
+}
+
+#[derive(Debug)]
+pub(crate) enum InspectorWatchError {
+    ModuleNotFound,
+    WatchNotFound,
+    Limit,
+    Overflow,
+}
+
+impl InspectorWatchError {
+    pub(crate) fn into_operation_error(self) -> (&'static str, String, bool) {
+        let (code, message) = match self {
+            Self::ModuleNotFound => ("NOT_FOUND", "no inspectable module with this moduleId in the current generation"),
+            Self::WatchNotFound => ("NOT_FOUND", "no active inspector watch with this watchId"),
+            Self::Limit => ("INSPECT_WATCH_LIMIT", "the active inspector watch limit was reached"),
+            Self::Overflow => ("INSPECT_WATCH_OVERFLOW", "unread inspector changes were evicted; stop and start a new watch"),
+        };
+        (code, message.into(), false)
+    }
+}
+
 struct InspectorInner {
     modules: BTreeMap<String, (ModuleSummary, Value)>,
     handles: BTreeMap<String, StoredObject>,
     redact_keys: Vec<String>,
     watched_modules: Vec<String>,
+    watches: BTreeMap<String, InspectorWatch>,
+    retired_generations: BTreeSet<String>,
     history: VecDeque<ChangeRecord>,
     next_seq: u64,
 }
@@ -116,7 +171,9 @@ impl InspectorRegistry {
                     "authorization".into(),
                 ],
                 watched_modules: Vec::new(),
-                history: VecDeque::with_capacity(256),
+                watches: BTreeMap::new(),
+                retired_generations: BTreeSet::new(),
+                history: VecDeque::with_capacity(HISTORY_CAPACITY),
                 next_seq: 1,
             }),
         }
@@ -142,14 +199,6 @@ impl InspectorRegistry {
         let mut g = self.inner.lock();
         g.next_seq += 1;
         let handle_id = format!("h-{}-{}", generation_id, g.next_seq);
-        let prev = g.modules.get(&mid).map(|(_, v)| v.clone());
-        g.handles.insert(
-            handle_id.clone(),
-            StoredObject {
-                generation_id: generation_id.to_string(),
-                raw: value.clone(),
-            },
-        );
         let summary = ModuleSummary {
             module_id: mid.clone(),
             owner_kind: owner_kind.into(),
@@ -157,9 +206,25 @@ impl InspectorRegistry {
             root_handle_id: handle_id,
             capability_note: capability_note.into(),
         };
-        g.modules.insert(mid.clone(), (summary.clone(), value.clone()));
+        if g.retired_generations.contains(generation_id) {
+            return summary;
+        }
+        let previous = g.modules.get(&mid);
+        let unchanged = previous.is_some_and(|(module, previous_value)| {
+            module.generation_id == generation_id && previous_value == &value
+        });
+        let prev = previous.map(|(_, value)| value.clone());
+        g.handles.insert(
+            summary.root_handle_id.clone(),
+            StoredObject {
+                generation_id: generation_id.to_string(),
+                raw: value.clone(),
+            },
+        );
+        g.modules
+            .insert(mid.clone(), (summary.clone(), value.clone()));
 
-        if g.watched_modules.contains(&mid) || prev.is_some() {
+        if !unchanged && (g.watched_modules.contains(&mid) || prev.is_some()) {
             let mut diff_keys = Vec::new();
             if let (Some(Value::Object(old_m)), Value::Object(new_m)) = (&prev, &value) {
                 for (k, nv) in new_m {
@@ -167,11 +232,21 @@ impl InspectorRegistry {
                         diff_keys.push(k.clone());
                     }
                 }
+                diff_keys.extend(
+                    old_m
+                        .keys()
+                        .filter(|key| !new_m.contains_key(*key))
+                        .cloned(),
+                );
+                diff_keys.sort();
             }
             let cid = g.next_seq;
             g.next_seq += 1;
-            if g.history.len() >= 256 {
-                g.history.pop_front();
+            if g.history.len() == HISTORY_CAPACITY {
+                let evicted = g.history.pop_front().expect("full history");
+                for watch in g.watches.values_mut().filter(|watch| watch.pending(&evicted)) {
+                    watch.overflowed = true;
+                }
             }
             g.history.push_back(ChangeRecord {
                 change_id: cid,
@@ -222,7 +297,13 @@ impl InspectorRegistry {
                     }
                 } else {
                     let bounded = if s.len() > 2048 {
-                        format!("{}...(truncated)", &s[..2048])
+                        {
+                            let mut end = 2048;
+                            while !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            format!("{}...(truncated)", &s[..end])
+                        }
                     } else {
                         s.clone()
                     };
@@ -295,7 +376,13 @@ impl InspectorRegistry {
                 summary.generation_id
             ));
         }
-        Ok(Self::to_debug_value(&mut g, current_generation, None, &val, 0))
+        Ok(Self::to_debug_value(
+            &mut g,
+            current_generation,
+            None,
+            &val,
+            0,
+        ))
     }
 
     pub fn expand_handle(
@@ -360,6 +447,71 @@ impl InspectorRegistry {
         }
     }
 
+    pub(crate) fn start_watch(
+        &self,
+        module_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+    ) -> Result<String, InspectorWatchError> {
+        let mut g = self.inner.lock();
+        if !g.modules.get(module_id).is_some_and(|(module, _)| module.generation_id == generation_id) {
+            return Err(InspectorWatchError::ModuleNotFound);
+        }
+        if g.watches.len() >= WATCH_CAPACITY {
+            return Err(InspectorWatchError::Limit);
+        }
+        let watch_id = format!("watch-{}", Uuid::new_v4());
+        let delivered_through = g.next_seq;
+        g.watches.insert(watch_id.clone(), InspectorWatch {
+            principal_id: principal_id.into(),
+            generation_id: generation_id.into(),
+            module_id: module_id.into(),
+            delivered_through,
+            overflowed: false,
+        });
+        Ok(watch_id)
+    }
+
+    pub(crate) fn read_watch(
+        &self,
+        watch_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+        limit: usize,
+    ) -> Result<InspectorWatchPage, InspectorWatchError> {
+        let mut g = self.inner.lock();
+        let InspectorInner { watches, history, .. } = &mut *g;
+        let watch = watches.get_mut(watch_id)
+            .filter(|watch| watch.generation_id == generation_id && watch.principal_id == principal_id)
+            .ok_or(InspectorWatchError::WatchNotFound)?;
+        if watch.overflowed {
+            return Err(InspectorWatchError::Overflow);
+        }
+        let mut pending = history.iter().filter(|entry| watch.pending(entry));
+        let events: Vec<_> = pending.by_ref().take(limit).cloned().collect();
+        let has_more = pending.next().is_some();
+        if let Some(last) = events.last() {
+            watch.delivered_through = last.change_id;
+        }
+        Ok(InspectorWatchPage { events, has_more })
+    }
+
+    pub(crate) fn stop_watch(
+        &self,
+        watch_id: &str,
+        generation_id: &str,
+        principal_id: &str,
+    ) -> Result<(), InspectorWatchError> {
+        let mut g = self.inner.lock();
+        if !g.watches.get(watch_id).is_some_and(|watch| {
+            watch.generation_id == generation_id && watch.principal_id == principal_id
+        }) {
+            return Err(InspectorWatchError::WatchNotFound);
+        }
+        g.watches.remove(watch_id);
+        Ok(())
+    }
+
     pub fn history(&self, module_id: Option<&str>, limit: usize) -> Vec<ChangeRecord> {
         self.inner
             .lock()
@@ -374,7 +526,104 @@ impl InspectorRegistry {
 
     pub fn teardown_generation(&self, old_generation: &str) {
         let mut g = self.inner.lock();
-        g.handles.retain(|_, obj| obj.generation_id != old_generation);
-        g.modules.retain(|_, (s, _)| s.generation_id != old_generation);
+        g.retired_generations.insert(old_generation.into());
+        g.watches.retain(|_, watch| watch.generation_id != old_generation);
+        g.handles
+            .retain(|_, obj| obj.generation_id != old_generation);
+        g.modules
+            .retain(|_, (s, _)| s.generation_id != old_generation);
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn utf8_boundary_and_deleted_keys_are_inspectable() {
+        let registry = InspectorRegistry::new();
+        let summary = registry.register_module(
+            "module",
+            "app",
+            "g1",
+            json!({"text":"甲".repeat(684),"removed":1,"token":"private"}),
+            "",
+        );
+        let page = registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .unwrap();
+        assert!(page.entries.iter().any(|(k,v)| k=="text" && matches!(v,DebugValue::String{value} if value.starts_with('甲') && value.ends_with("...(truncated)"))));
+        assert!(page
+            .entries
+            .iter()
+            .any(|(k, v)| k == "token" && matches!(v, DebugValue::Redacted)));
+        registry.register_module(
+            "module",
+            "app",
+            "g1",
+            json!({"text":"changed","token":"private"}),
+            "",
+        );
+        assert!(registry.history(Some("module"), 1)[0]
+            .diff_keys
+            .iter()
+            .any(|k| k == "removed"));
+    }
+    #[test]
+    fn unchanged_same_generation_snapshot_does_not_append_history() {
+        let registry = InspectorRegistry::new();
+        registry.register_module("m", "app", "g1", json!({"value": 1}), "");
+        registry.watch("m");
+        let changed = json!({"value": 2});
+        registry.register_module("m", "app", "g1", changed.clone(), "");
+        let change_id = registry.history(Some("m"), 10)[0].change_id;
+        registry.register_module("m", "app", "g1", changed.clone(), "");
+        let history = registry.history(Some("m"), 10);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].change_id, change_id);
+        assert_eq!(history[0].diff_keys, ["value"]);
+
+        registry.register_module("m", "app", "g2", changed, "");
+        let history = registry.history(Some("m"), 10);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].generation_id, "g2");
+        assert_eq!(history[1].change_id, change_id);
+    }
+
+    #[test]
+    fn deletion_without_other_changes_is_in_history() {
+        let registry = InspectorRegistry::new();
+        registry.register_module("m", "app", "g1", json!({"keep":1,"removed":2}), "");
+        registry.register_module("m", "app", "g1", json!({"keep":1}), "");
+        assert_eq!(registry.history(Some("m"), 1)[0].diff_keys, vec!["removed"]);
+    }
+    #[test]
+    fn fifty_one_entries_page_without_duplicates_and_reject_stale_handles() {
+        let registry = InspectorRegistry::new();
+        let summary =
+            registry.register_module("array", "app", "g1", json!((0..51).collect::<Vec<_>>()), "");
+        let first = registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .unwrap();
+        let last = registry
+            .expand_handle(&summary.root_handle_id, "g1", 50, 50)
+            .unwrap();
+        assert_eq!(first.total_items, 51);
+        assert_eq!(last.entries.len(), 1);
+        let keys = first
+            .entries
+            .iter()
+            .chain(last.entries.iter())
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, (0..51).map(|i| i.to_string()).collect::<Vec<_>>());
+        assert!(registry
+            .expand_handle(&summary.root_handle_id, "g2", 0, 50)
+            .unwrap_err()
+            .contains("stale"));
+        registry.teardown_generation("g1");
+        assert!(registry
+            .expand_handle(&summary.root_handle_id, "g1", 0, 50)
+            .is_err());
     }
 }

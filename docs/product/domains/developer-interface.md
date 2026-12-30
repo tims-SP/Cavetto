@@ -15,6 +15,7 @@ Owns the shared versioned Cavetto [Dev Runtime](../../specs/dev-runtime-control-
 
 ### Shared Control Protocol
 - [`FTR-IFC-001`](../feature-catalog.md#ftr-ifc-001): Authenticated JSON Runtime control protocol with typed request/receipt, method-specific MCP schemas, shared client/Scenario types and on-demand artifact retrieval (DT0/DT5).
+  - Inspect the [discovery payload offline](../../../crates/cavetto-dev-mcp/README.md) and use the [query example](../../specs/dev-runtime-control-plane.md) against a live target. The [inventory test](../../../crates/cavetto-dev-mcp/src/schema/tests.rs::every_listed_tool_has_an_explicit_input_contract) distinguishes tools with no operation arguments from missing input descriptions. The [query test](../../../crates/cavetto-dev-mcp/src/lib.rs::listed_ui_query_fields_match_the_shared_runtime) checks both discovery and an actual read through the runtime.
 
 ### Agent & Developer Entrypoints
 - [`FTR-IFC-002`](../feature-catalog.md#ftr-ifc-002): cavetto-dev CLI for session, observe, inspect, act, wait, trace, Test Control, recording/replay/coverage and doctor. Expanded live execution and configurable long jobs use the same Runtime; consult catalog status.

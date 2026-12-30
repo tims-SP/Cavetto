@@ -112,6 +112,11 @@ pub fn run_window(
     let app = app.on_frame_drawn(move |runtime| {
         let drawn = Instant::now();
         frame_drawn(runtime);
+        // The compositor can present a base while requesting a rebuild.
+        // Keep the publication pending until its actual draw.
+        if runtime.state.rendered.get() != crate::DrawState::Presented {
+            return;
+        }
         let Some((tree_started, tree_finished)) = TREE.take() else {
             return;
         };

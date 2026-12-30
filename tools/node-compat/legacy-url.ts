@@ -15,7 +15,7 @@ type UrlLike = {
   pathname: string | null;
   path: string | null;
   href: string | null;
-  parse(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
+  parse(url: unknown, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
   format(): string;
   resolve(relative: string): string;
   resolveObject(relative: UrlLike | string): UrlLike;
@@ -24,7 +24,7 @@ type UrlLike = {
 
 type UrlModule = {
   Url: { new (): UrlLike; prototype: UrlLike };
-  parse(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
+  parse(url: string | UrlLike, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
   format(obj: UrlLike | string): string;
   resolve(source: string, relative: string): string;
   resolveObject(source: string | null, relative: UrlLike | string): UrlLike | string | null;
@@ -58,14 +58,14 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
   const resolveObject = proto.resolveObject;
   proto.parse = function parse(
     this: UrlLike,
-    url: string,
+    input: unknown,
     parseQueryString?: boolean,
     slashesDenoteHost?: boolean,
   ): UrlLike {
-    if (typeof url !== "string") {
-      throw Object.assign(new TypeError('The "url" argument must be of type string. Received '+received(url)),{code:"ERR_INVALID_ARG_TYPE"});
+    if (typeof input !== "string") {
+      throw Object.assign(new TypeError('The "url" argument must be of type string. Received '+received(input)),{code:"ERR_INVALID_ARG_TYPE"});
     }
-    url = url.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
+    const url = input.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "")
       .replace(/^[a-z][a-z0-9+.-]*:/i, protocol=>protocol.toLowerCase());
     const query = url.search(/[?#]/);
     let normalized = query < 0 ? url : url.slice(0, query) + url.slice(query).replaceAll("\\","%5C");
@@ -99,16 +99,12 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
       if (host && /^\u00ad+$/.test(host)) throw invalidUrl(url);
     }
     const result = original.call(this, normalized, false, slashesDenoteHost);
-    if (result.hostname && !result.pathname && (result.protocol === "ws:" || result.protocol === "wss:")) {
-      result.pathname = "/";
-      result.path = "/" + (result.search ?? "");
-      result.href = result.format();
-    }
     if (parseQueryString) result.query = querystring.parse(result.search?.slice(1) ?? "");
     return result;
   };
   mod.parse = function(input, parseQueryString, slashesDenoteHost) {
     warnParse();
+    if (input instanceof mod.Url) return input;
     return new mod.Url().parse(input, parseQueryString, slashesDenoteHost);
   };
   const resolve = mod.resolve;
@@ -124,10 +120,14 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
   proto.resolveObject = function(relative) {
     const target = typeof relative === "string" ? mod.parse(relative, false, true) : relative;
     if (target.protocol === "file:" && target.slashes && this.protocol !== "file:") return target;
-    const changed = target.host != null && this.host !== target.host;
+    // The resolver copies all relative fields for a protocol switch or
+    // a network-path reference, including an explicitly empty auth.
+    const replaced = target.protocol ? target.protocol !== this.protocol : target.slashes;
+    const changed = (target.host != null && this.host !== target.host) ||
+      (target.hostname != null && this.hostname !== target.hostname);
     const result = resolveObject.call(this,target);
     if (target.host != null && result.host === target.host) result.port = target.port;
-    if (changed && !target.auth) {
+    if (!replaced && changed && !target.auth) {
       result.auth = null;
       result.href = result.format();
     }

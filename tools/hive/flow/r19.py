@@ -1,0 +1,31 @@
+"""Trace substantive Reader ownership questions anchored in the denied lifecycle review."""
+F,R,D,U,S,T,E,X,A,B,C,V,G,L,H,O,P=["crates/cavetto-foundation-host/src/feed.rs","crates/cavetto-foundation-host/src/feed/resources.rs","crates/cavetto-foundation-host/src/feed/resources/delivery.rs","crates/cavetto-foundation-host/src/feed/upgrade.rs","crates/cavetto-foundation-host/src/feed/subscription_lifecycle.rs","crates/cavetto-foundation-host/src/feed/tests.rs","crates/cavetto-foundation-host/src/feed/resources/tests.rs","crates/cavetto-dev-host/src/sm_host/desktop/resource_dialog.rs","apps/foundation/reader-resource-review.ts","apps/foundation/reader-online-subscriptions.ts","apps/foundation/reader-subscriptions.ts","apps/foundation/feed-reader.tsx","docs/product/features/FTR-ECO-003-article-save.md","AGENTS.md","crates/cavetto-foundation-host/src/lib.rs","crates/cavetto-foundation-host/src/feed/opml.rs","crates/cavetto-foundation-host/src/feed/persistence.rs"]
+TASKS={}
+def job(k,q,*parts,t='M1-SAVE',r=5):TASKS[k]=(r,t,q,*parts)
+job('upgrade-owner','区分本地文件升级和增量订阅升级。新 ReviewUpdate / ConfirmUpdate 在哪个既有入口可复用？给出不能合并的语义边界。',(F,37,58),(F,365,386),(F,428,452),(U,35,98))
+job('confirm-identity','如果统一 Confirm 与 ConfirmUpdate，能否让错误目标确认了另一个版本？按点击和确认两阶段说明需要保存的事实。',(F,427,510),(F,593,646),(U,50,89))
+job('review-identity','比较入口阶段的升级目标校验，错误版本或未展示按钮是否会误触本机升级？给出负控。',(F,426,502),(T,442,492),(T,820,857))
+job('site-owner','站点允许与撤销只是一个布尔值吗？查清原生确认与界面命令职责。选择已经存在的单一承载点。',(F,36,116),(X,116,173),(A,1,39))
+job('read-owner','取消请求如何只针对该次已展示读取？如改用资源模块承载请求，哪些校验在 dialog 与 Workspace 仍必要？',(F,63,112),(X,71,122),(D,74,128))
+job('gate-block','忙碌时使用 StopRead 的例外，移出 Intent 时如何保持其他动作拒绝？给出可观测的状态序列。',(F,425,455),(F,486,557),(E,125,174))
+job('role-boundary','按 AGENTS 历史偏差限制评价把整个 Intent 原封不动移入新文件。更小的真实职责变更是什么？',(L,22,37),(F,36,113),(R,1,45))
+job('replay','从请求生成到真正调度，哪一段重新核对资格，怎样让过期展示在确认前失效？举已有测试和反例。',(F,456,511),(F,524,572),(X,70,111))
+job('url-scope','新资源请求拆分时怎样复用来源目录绑定，保留旧请求失效与无目录降级？',(F,67,119),(R,17,106),(E,34,78))
+job('event-shape','Reader 的资源事件和应用按钮动作分别由谁发起？不改变公共 FeedRequest API 的最小内部边界是什么？',(R,1,35),(D,1,71),(F,33,108))
+job('review-api','从原生窗口看公开方法的所有权和寿命。若移到子模块，分析 Rust 可见性、借用返回值和名字可达性。',(F,53,113),(X,80,163),(R,1,32))
+job('selection','资源请求与文件选择路径在哪些分支共用对象？重构时如何保证文件选择器仍能正常取消和重试？',(F,428,453),(F,570,636),(T,366,403))
+job('opml','如果把站点/停止动作装入专门类型，OPML 导入和导出是否会掉入同一分支？说明不应改变的回执。',(F,426,446),(F,534,569),(F,603,633),(O,1,48))
+job('persist','升级与恢复过程中，哪个时点必须保留已保存文件和阅读进度？迁移意图时哪些写入路径不应变？',(U,59,131),(P,1,41),(T,820,870))
+job('android-upgrade','Android 旧版 Reader 的升级分几步，哪些确认不可与在线授权合并？提出定向测试选择器。',(T,596,692),(U,25,69),(F,372,385),t='M1-RECOVERY')
+job('ios-local','iOS 旧选择和临时来源对资源动作是否应该分开处理？解释 iOS 真实未覆盖范围。',(T,343,392),(T,415,442),(F,309,364),t='M1-RECOVERY')
+job('no-update','安装没有升级资格时，注册来源、原生读取和确认入口如何明确拒绝？指出错误共用升级分支的负例。',(F,349,386),(T,1076,1150))
+job('full-gesture','哪些真实手势已测、哪些只检查函数？给出保持注册源身份与确认边界的端到端验收。',(T,1200,1288),(F,460,510),(G,54,69))
+job('host-workspace','核实 resources 的 Workspace 扩展是复核能力还是业务策略。为每个新职责找到已有边界，并列出必须保持的上层依赖方向。',(R,1,63),(R,99,130),(L,22,38),(A,9,36))
+job('resource-result','迁走取消请求数据后，如何确认已取消的较晚交付不能替换缓存？比较已测路径和仍需测试的路径。',(E,138,216),(D,205,264))
+job('older-branch','旧式 HTTP 复核能否与站点动作共用同一原生确认？列明相同之处和不可交换的结果。',(X,110,172),(F,67,107),(D,37,92))
+job('typed-source','从应用 Reader 状态到宿主请求的 sourceId、requestId 对应关系有哪些必要约束？避免复制来源目录或新增业务策略。',(A,1,39),(F,477,552),(R,75,116))
+job('offline-source','本地和在线 Reader 的职责有什么不同？指出把在线更新判断迁入交付层可能影响离线行为的具体例子。',(B,34,94),(G,14,42),(F,349,386),r=4)
+job('policy-risk','以下既有协作模块能否作为新增请求承载点？请根据实际调用辨别仅有测试用途的模块，避免接入另一套状态机。',(S,1,54),(S,119,171),(F,1,58),(R,15,51))
+job('acceptance','选出能证伪同一次确认被复用的 Rust 试验和调用顺序。标注需要 Linux VM 的用例、不可声称通过的平台。',(T,442,486),(T,871,952),(G,9,27),r=4)
+def witness(k):
+    return '8baa0518 相对基线 63fe26a9，旧混合边界 feed.rs 增加四个 Intent 和公开方法。独立复核已指出升级、站点与停止读取的职责分配待修。只读，基于真实调用给出必要技术边界和可运行的反例。不允许放松原测试、移动例外范围或扩大上层业务进入 Rust。'

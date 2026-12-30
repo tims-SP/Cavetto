@@ -151,17 +151,59 @@ function run(version){
     rec("stat.tell.denied",i.fd_tell(1,newoffset));
     const folder="preopen-"+version;
     fs.mkdirSync(folder);
-    const w2=new WASI({version,stdin:a,preopens:{"/app":folder},returnOnExit:true});
+    const sub=folder+"/sub";
+    fs.mkdirSync(sub);
+    fs.writeFileSync(sub+"/猫","x");
+    const w2=new WASI({version,stdin:a,preopens:{"/app":folder,"/sub":sub},returnOnExit:true});
     w2.initialize({exports:{memory}});
     const again=w2.wasiImport;
+    const buf=alloc(64),used=alloc(4);
+    function list(label,descriptor,length=64,cookie=0n,ptr=buf,count=used){
+      u8().fill(0xaa,buf,buf+64);
+      view().setUint32(used,0xaaaaaaaa,true);
+      const status=again.fd_readdir(descriptor,ptr,length,cookie,count);
+      rec("dir."+label,[status,view().getUint32(used,true),hex(buf,64)]);
+    }
+    list("directory",3);
+    list("file",4);
+    list("end",4,64,view().getBigUint64(buf,true));
+    list("wide",4,64,1n<<32n);
+    for(const n of [0,23,24,25,27])list("size"+n,4,n);
+    list("regular",0);
+    list("bad",99);
+    list("bounds",4,8,0n,memory.buffer.byteLength-7);
+    list("out",4,64,0n,buf,memory.buffer.byteLength-3);
+    rec("dir.restrict",again.fd_fdstat_set_rights(4,1n<<14n,0n));
+    list("only",4);
     rec("stat.preopen.get",again.fd_fdstat_get(3,fsStat));
     rec("stat.preopen.type",view().getUint8(fsStat));
     rec("stat.preopen.base",view().getBigUint64(fsStat+8,true));
     rec("stat.preopen.inherit",view().getBigUint64(fsStat+16,true));
     rec("stat.preopen.restrict",again.fd_fdstat_set_rights(3,0n,1n));
+    list("denied",3);
     rec("stat.preopen.restore",again.fd_fdstat_set_rights(3,0n,3n));
     rec("stat.preopen.after",again.fd_fdstat_get(3,fsStat));
     rec("stat.preopen.after.inherit",view().getBigUint64(fsStat+16,true));
+    rec("dir.move",again.fd_renumber(4,3));
+    list("moved",3);
+    list("old",4);
+    rec("dir.close",again.fd_close(3));
+    list("closed",3);
+    // Provider order is unspecified. Resume at the first returned cookie.
+    fs.writeFileSync(sub+"/dog","y");
+    const next=new WASI({version,preopens:{"/sub":sub}});
+    next.initialize({exports:{memory}});
+    let cookie=0n;
+    const names=[];
+    for(let page=0;page<3;page++){
+      const status=next.wasiImport.fd_readdir(3,buf,27,cookie,used);
+      rec("dir.page"+page,[status,view().getUint32(used,true)]);
+      if(page<2){
+        cookie=view().getBigUint64(buf,true);
+        names.push(hex(buf+24,3));
+      }
+    }
+    rec("dir.names",names.sort());
     rec("stat.reuse.get0",w2.wasiImport.fd_fdstat_get(0,fsStat));
     rec("stat.reuse.get0.rights",view().getBigUint64(fsStat+8,true));
     rec("stat.reuse.get0.flags",view().getUint16(fsStat+2,true));
@@ -317,6 +359,24 @@ try{
     assert.equal(v["stat.get0.oob"],61);
     assert.equal(v["stat.get0.badfd"],8);
     assert.equal(v["stat.get0.badfd.hex"],"ab".repeat(24));
+    assert.deepEqual(v["dir.page0"],[0,27]);
+    assert.deepEqual(v["dir.page1"],[0,27]);
+    assert.deepEqual(v["dir.page2"],[0,0]);
+    assert.deepEqual(v["dir.names"],["646f67","e78cab"]);
+    const untouched="aa".repeat(64);
+    const file="010000000000000000000000000000000300000004aaaaaae78cab";
+    assert.deepEqual(v["dir.file"],[0,27,file+"aa".repeat(37)]);
+    assert.deepEqual(v["dir.directory"],[0,27,file.slice(0,40)+"03aaaaaa737562"+"aa".repeat(37)]);
+    for(const n of [0,23,24,25,27]){
+      const bytes=n<24?untouched:file.slice(0,n*2)+"aa".repeat(64-n);
+      assert.deepEqual(v["dir.size"+n],[0,n,bytes]);
+    }
+    for(const name of ["end","wide"])assert.deepEqual(v["dir."+name],[0,0,untouched]);
+    for(const name of ["restrict","move","close"])assert.equal(v["dir."+name],0);
+    for(const name of ["only","moved"])assert.deepEqual(v["dir."+name],v["dir.file"]);
+    for(const [name,code] of Object.entries({bad:8,regular:76,denied:76,bounds:61,out:61,old:8,closed:8})){
+      assert.deepEqual(v["dir."+name],[code,0xaaaaaaaa,untouched],name);
+    }
     assert.equal(v["stat.preopen.type"],3);
     assert.equal(v["stat.preopen.base"],String(0xfbffe98));
     assert.equal(v["stat.preopen.restore"],76);

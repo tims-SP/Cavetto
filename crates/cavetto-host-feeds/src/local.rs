@@ -15,13 +15,18 @@ pub fn read_local_feed(bytes: &[u8]) -> Result<Channel, String> {
     }
     let text = std::str::from_utf8(bytes).map_err(|_| INVALID)?;
     let content = text.strip_prefix('\u{feff}').unwrap_or(text);
-    if !content
-        .trim_start_matches([' ', '\t', '\n', '\r'])
-        .starts_with('<') || content.chars().any(|ch| {
-        matches!(
-            ch, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
-        )
-    }) {
+    // The general subscription parser trims Unicode whitespace. At a local
+    // XML document boundary only the four XML whitespace characters count.
+    let xml = content.trim_matches([' ', '\t', '\n', '\r']);
+    if !xml.starts_with('<')
+        || !xml.ends_with('>')
+        || xml.chars().any(|ch| {
+            matches!(
+                ch,
+                '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
+            )
+        })
+    {
         return Err(INVALID.into());
     }
     let (title, articles) = read_data("feed.xml", bytes).map_err(|_| INVALID)?;
@@ -67,6 +72,18 @@ mod tests {
         ] {
             assert!(read_local_feed(format!("{prefix}{ATOM}").as_bytes()).is_err());
         }
+    }
+
+    #[test]
+    fn xml_accepts_trailing_misc_but_not_unicode_padding() {
+        for suffix in ["\u{a0}", " \u{2003}\r\n", "\u{85}", "\u{feff}"] {
+            assert!(read_local_feed(format!("{ATOM}{suffix}").as_bytes()).is_err());
+        }
+        let valid = format!("{ATOM}\n<!-- note --><?end ok?> \t\r\n");
+        assert_eq!(
+            read_local_feed(valid.as_bytes()).unwrap().stories[0].text,
+            "茶"
+        );
     }
 
     #[test]

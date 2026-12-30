@@ -55,6 +55,19 @@ class ExportTraceTest(unittest.TestCase):
         return subprocess.run([sys.executable, ROOT / "tools/export_trace.py", self.path, *args],
                               capture_output=True, text=True, timeout=10)
 
+    def test_executable_events_remain_private_while_action_summary_exports(self):
+        doc = journal()
+        doc["data"]["entries"][0]["payload"] = {
+            "action": "click", "targetId": "private-target",
+            "events": [{"event_type": "click", "value": "PRIVATE_EVENT_CONTENT"}],
+        }
+        self.write(doc)
+        prefix, _, index = export_trace.export_trace(self.path, [], 1, 1)
+        self.assertEqual(index["entries"][0]["action"], "click")
+        self.assertNotIn(b"PRIVATE_EVENT_CONTENT", prefix)
+        self.assertNotIn(b"private-target", prefix)
+        self.assertNotIn(b"recorded_sdk_manifest", prefix)
+
     def test_real_capture_pairs_range_deduplication_and_redaction(self):
         for platform, source in [("linux", "window_frame"), ("web", "canvas_readback")]:
             with self.subTest(platform=platform):

@@ -2,6 +2,8 @@
 use super::node_server::{NodeServer, LISTEN_CAPABILITY, UNIX_LISTEN};
 #[cfg(feature = "node-compat")]
 use super::node_tasks::{NodeTasks, DNS_CAPABILITY, FS_CAPABILITY};
+mod admission;
+pub(crate) use admission::Delivery;
 mod picker;
 mod worker_limits;
 use super::spidermonkey::{self, Input, Worker};
@@ -19,7 +21,8 @@ use super::{
 };
 #[cfg(feature = "node-compat")]
 use cavetto_capability_gateway::{
-    network::HttpScope, CapabilityDescriptor, CapabilitySupport, GrantScope, CAP_NET_HTTP,
+    network::{HttpEvidence, HttpScope},
+    CapabilityDescriptor, CapabilitySupport, GrantScope, CAP_NET_HTTP,
 };
 use cavetto_core::{
     execution::{Execution, SourceGeneration},
@@ -33,9 +36,27 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
+
+// Storage providers tag only data/I/O failures after normal admission. Never
+// infer permission from an OS error kind, or forward private store diagnostics.
+pub(super) fn capability_response(
+    capability: &str,
+    result: Result<serde_json::Value, String>,
+) -> serde_json::Value {
+    match result {
+        Ok(reply) => reply,
+        Err(error) if capability == "storage.app" && error.starts_with("STORAGE_ERROR:") => {
+            serde_json::json!({"status":"error", "code":"STORAGE_ERROR"})
+        }
+        Err(error) => serde_json::json!({"status":"denied", "error":error}),
+    }
+}
 
 /// Identity is assigned by the host. JS never supplies an instance or generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,10 +65,20 @@ pub struct Target {
     generation: u64,
 }
 
+/// Consumption and committed Scene revision from one completed application turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputDispatchReceipt {
+    /// The JavaScript dispatch entry explicitly reported that a listener ran.
+    pub consumed: bool,
+    /// The logical Scene revision after this turn and its pending jobs committed.
+    pub scene_revision: u64,
+}
+
 pub(super) struct Host {
     pub(super) gc_heap_bytes: u32,
     execution: Execution,
-    confirmed_install: bool,
+    pub(super) confirmed_install: bool,
+    pub(super) delivery: std::cell::Cell<Option<Box<Delivery>>>,
     #[cfg(feature = "node-compat")]
     pub(super) node: Option<std::cell::RefCell<NodeHost>>,
 }
@@ -190,7 +221,6 @@ impl MessagePort<'_> {
     }
 
     /// Last completed scene, including any mutations from a drain.
-    #[cfg(feature = "devtools")]
     pub fn scene(&self) -> &Scene {
         &self.0.scene
     }
@@ -200,16 +230,18 @@ impl MessagePort<'_> {
     /// # Errors
     /// Returns the same execution and reply errors as [`Runtime::message`].
     pub fn message(&mut self, data: &serde_json::Value) -> Result<serde_json::Value, String> {
-        let start = self.0.send_message(data)?;
-        self.0.receive_message(start)
+        let queued = self.0.send_message(data, None)?;
+        self.0.receive_message(queued)
     }
 
     /// Dispatch input for this generation's painted snapshot off the UI thread.
     ///
     /// # Errors
     /// Rejects stale snapshots, invalid listeners and failed worker turns.
-    #[cfg(feature = "devtools")]
     pub fn dispatch(&mut self, origin: &Scene, events: &[HostEvent]) -> Result<&Scene, String> {
+        if !self.0.generation.subject().is_live() {
+            return Err("retired generation".into());
+        }
         if !self.0.scene.same_snapshot(origin) {
             return Err("stale input snapshot".into());
         }
@@ -261,11 +293,16 @@ extern "C" {
     fn atexit(func: extern "C" fn()) -> std::os::raw::c_int;
 }
 
-// SAFETY: Registered as the global SpiderMonkey build-id callback; it matches
-// the C ABI, never touches the output pointer, and always reports success so
-// SpiderMonkey accepts its built-in build id.
-unsafe extern "C" fn cavetto_build_id_op(_build_id: *mut mozjs::jsapi::BuildIdCharVector) -> bool {
-    true
+// Prepare the ASCII identifier outside the FFI callback, before engine startup.
+static STENCIL_BUILD_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+unsafe extern "C" fn cavetto_build_id_op(build_id: *mut mozjs::jsapi::BuildIdCharVector) -> bool {
+    let Some(id) = STENCIL_BUILD_ID.get() else {
+        return false;
+    };
+    // SAFETY: SpiderMonkey supplies a writable vector for this callback.
+    // SetBuildId copies the static ASCII bytes and reports allocation failure.
+    unsafe { mozjs::glue::SetBuildId(build_id, id.as_ptr().cast(), id.len()) }
 }
 
 fn shared_engine_handle() -> Result<JSEngineHandle, String> {
@@ -275,9 +312,11 @@ fn shared_engine_handle() -> Result<JSEngineHandle, String> {
     if let Some(holder) = guard.as_ref() {
         return Ok(holder.0.handle());
     }
+    STENCIL_BUILD_ID
+        .get_or_init(|| format!("{:x}", super::stencil::engine_tag(&spidermonkey::version())));
     // SAFETY: The shared engine mutex guarantees this process-global callback is
     // installed once before `JSEngine::init`, and `cavetto_build_id_op` matches
-    // the C ABI without dereferencing its output parameter.
+    // the C ABI and uses the initialized, process-lifetime identifier.
     unsafe {
         mozjs::jsapi::SetProcessBuildIdOp(Some(cavetto_build_id_op));
     }
@@ -305,6 +344,8 @@ struct NodeAppHost {
 pub struct Runtime {
     #[cfg(feature = "node-compat")]
     node_apps: Option<NodeAppHost>,
+    #[cfg(feature = "node-compat")]
+    node_http_evidence: Option<HttpEvidence>,
     // Workers must join before releasing their JSEngineHandle clones.
     instances: BTreeMap<u64, Instance>,
     engine: JSEngineHandle,
@@ -353,6 +394,8 @@ impl Runtime {
             reactor: None,
             #[cfg(feature = "node-compat")]
             node_apps: None,
+            #[cfg(feature = "node-compat")]
+            node_http_evidence: None,
         })
     }
 
@@ -407,6 +450,41 @@ impl Runtime {
             .as_ref()
             .map(Worker::turn_budget)
             .ok_or_else(|| "failed application requires reload".into())
+    }
+
+    /// Read the current worker's phase, effective allowance and completed-turn counters.
+    ///
+    /// # Errors
+    /// Rejects a stale, closed or failed Target.
+    pub fn target_lifecycle(&self, target: Target) -> Result<crate::LifecycleSnapshot, String> {
+        self.subject(target)?;
+        let worker = self
+            .lookup(target)?
+            .worker
+            .as_ref()
+            .ok_or("application worker unavailable")?;
+        Ok(worker.lifecycle())
+    }
+
+    /// Update this live generation between turns. No VM is recreated. The
+    /// allowance cannot exceed this generation's original launch limit.
+    /// This is an execution-time cap, not CPU quota or timer-frequency throttling.
+    ///
+    /// # Errors
+    /// Rejects retired Targets, stale update sequences, an in-flight turn,
+    /// invalid timestamps and allowances outside the original launch limit.
+    pub fn update_target_lifecycle(
+        &mut self,
+        target: Target,
+        update: crate::LifecycleUpdate,
+    ) -> Result<crate::LifecycleSnapshot, String> {
+        self.subject(target)?;
+        let worker = self
+            .lookup_mut(target)?
+            .worker
+            .as_mut()
+            .ok_or("application worker unavailable")?;
+        worker.update_lifecycle(update)
     }
 
     /// Cumulative CPU time of this generation's main VM thread at the last
@@ -491,6 +569,13 @@ impl Runtime {
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
         let storage = AppStorage::Standalone(self.app_sandbox_dir(&bundle));
         self.activate_with_storage(bundle, declarations, storage)
+    }
+
+    /// Bind the host session for future managed Node generations. Existing
+    /// generations keep their evidence destination and immutable HTTP scopes.
+    #[cfg(feature = "node-compat")]
+    pub fn set_node_http_evidence(&mut self, evidence: HttpEvidence) {
+        self.node_http_evidence = Some(evidence);
     }
 
     /// Install the trusted configuration factory and the owner's nonblocking wake
@@ -945,7 +1030,11 @@ impl Runtime {
                 } else {
                     Vec::new()
                 };
-                gateway.grant_http_scopes(generation.subject().generation(), allowed)?;
+                let generation_id = generation.subject().generation();
+                if let Some(evidence) = &self.node_http_evidence {
+                    gateway.bind_http_evidence(generation_id, evidence.clone())?;
+                }
+                gateway.grant_http_scopes(generation_id, allowed)?;
             }
             let permissions = gateway.permissions().clone();
             let context = gateway.execution_context().clone();
@@ -1202,6 +1291,7 @@ impl Runtime {
                 .copied()
                 .unwrap_or(spidermonkey::APP_GC_HEAP_BYTES),
             execution: endpoint,
+            delivery: Default::default(),
             confirmed_install: matches!(&sandbox_dir, AppStorage::Signed(_, app) if !app.needs_confirmation),
             #[cfg(feature = "node-compat")]
             node,
@@ -1293,8 +1383,53 @@ impl Runtime {
 
     /// Synchronous headless entry point. Do not block a UI thread on JS.
     pub fn dispatch(&mut self, target: Target, events: &[HostEvent]) -> Result<(), String> {
+        self.dispatch_with_receipt(target, events).map(|_| ())
+    }
+
+    /// Dispatch input and report consumption with the Scene revision from its turn.
+    ///
+    /// # Errors
+    /// Rejects stale or closed targets, invalid events and failed worker turns.
+    pub fn dispatch_with_receipt(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<InputDispatchReceipt, String> {
         self.scene(target)?;
         self.lookup_mut(target)?.dispatch(events)
+    }
+
+    /// Dispatch one native Debug input and take the dependency requests on each
+    /// side of the synchronous listener, before the VM runs pending jobs.
+    #[cfg(feature = "devtools")]
+    pub fn dispatch_with_dependency_calls(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<[String; 2], String> {
+        self.dispatch_with_dependency_receipt(target, events)
+            .map(|(calls, _)| calls)
+    }
+
+    /// Return synchronous dependency calls and the receipt from the same input turn.
+    ///
+    /// # Errors
+    /// Rejects invalid events, failed worker turns and malformed internal replies.
+    #[cfg(feature = "devtools")]
+    pub fn dispatch_with_dependency_receipt(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+    ) -> Result<([String; 2], InputDispatchReceipt), String> {
+        let payload = encode_events(self.scene(target)?, events)?;
+        let result = self.turn(target, Input::DependencyEvents(payload))?;
+        let (calls, consumed) =
+            serde_json::from_str(&result).map_err(|error| error.to_string())?;
+        let receipt = InputDispatchReceipt {
+            consumed,
+            scene_revision: self.scene(target)?.revision(),
+        };
+        Ok((calls, receipt))
     }
 
     /// Execute one benchmark step in the live standalone benchmark bundle (`__cavettoDispatchEvent`).
@@ -1327,7 +1462,7 @@ impl Runtime {
     /// an idle port leaves the generation running.
     ///
     /// # Errors
-    /// Rejects duplicate, stale or closed targets before submitting any work.
+    /// Rejects duplicate, stale, retired or closed targets before submitting any work.
     pub fn message_ports<const N: usize>(
         &mut self,
         targets: [Target; N],
@@ -1335,6 +1470,10 @@ impl Runtime {
         let mut ports = targets.map(|_| None);
         for app in self.instances.values_mut() {
             if let Some(index) = targets.iter().position(|target| *target == app.target) {
+                // Failed instances retain their target for reload only.
+                if !app.generation.subject().is_live() {
+                    return Err("retired generation".into());
+                }
                 ports[index] = Some(MessagePort(app));
             }
         }
@@ -1352,33 +1491,73 @@ impl Runtime {
         &mut self,
         inputs: [(Target, &serde_json::Value); N],
     ) -> [Result<serde_json::Value, String>; N] {
-        let mut index = 0;
-        let mut pending = inputs.map(|(target, data)| {
-            let i = index;
-            index += 1;
-            let result = if inputs[..i].iter().any(|(other, _)| *other == target) {
-                Err("duplicate target in one turn".to_string())
-            } else {
-                self.lookup_mut(target).and_then(|app| app.send_message(data))
+        // A VM start, reply or debugger clock change can move a deadline.
+        // One shared wake-up is enough because each wake causes a fresh scan.
+        let (wake, changes) = (N > 1).then(|| sync_channel(1)).unzip();
+        let mut pending = [None; N];
+        let mut replies: [_; N] = std::array::from_fn(|i| {
+            let (target, data) = inputs[i];
+            if inputs[..i].iter().any(|(other, _)| *other == target) {
+                return Some(Err("duplicate target in one turn".to_string()));
+            }
+            match self
+                .lookup_mut(target)
+                .and_then(|app| app.send_message(data, wake.clone()))
+            {
+                Ok(queued) => {
+                    pending[i] = Some((target, queued));
+                    None
+                }
+                Err(error) => Some(Err(error)),
+            }
+        });
+        drop(wake);
+        while let Some(index) = self.next_message(&pending, changes.as_ref()) {
+            let (target, queued) = pending[index].take().expect("selected pending turn");
+            replies[index] = Some(
+                self.lookup_mut(target)
+                    .and_then(|app| app.receive_message(queued)),
+            );
+        }
+        replies.map(|reply| reply.expect("all submitted turns drained"))
+    }
+
+    fn next_message(
+        &self,
+        pending: &[Option<(Target, Instant)>],
+        mut changes: Option<&Receiver<()>>,
+    ) -> Option<usize> {
+        let mut active = pending
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_some());
+        let (first, _) = active.next()?;
+        if active.next().is_none() {
+            return Some(first);
+        }
+        loop {
+            let now = Instant::now();
+            let (remaining, index) = pending
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    let (target, queued) = (*item)?;
+                    let worker = self
+                        .lookup(target)
+                        .ok()
+                        .and_then(|app| app.worker.as_ref())
+                        .expect("submitted worker is still installed");
+                    Some((worker.pending_limit(queued, now), i))
+                })
+                .min()?;
+            let Some(rx) = changes.filter(|_| !remaining.is_zero()) else {
+                return Some(index);
             };
-            (i, target, result)
-        });
-        // Drain earlier deadlines first, then restore caller order. Actual
-        // completion times and debugger pauses are still checked by Worker.
-        let now = Instant::now();
-        pending.sort_unstable_by_key(|(_, target, result)| match result {
-            Ok(start) => self
-                .app_turn_budget(*target)
-                .expect("submitted worker is still installed")
-                .saturating_sub(now.saturating_duration_since(*start)),
-            Err(_) => Duration::ZERO,
-        });
-        let mut replies = pending.map(|(i, target, result)| {
-            let reply = result.and_then(|start| self.lookup_mut(target)?.receive_message(start));
-            (i, reply)
-        });
-        replies.sort_unstable_by_key(|(i, _)| *i);
-        replies.map(|(_, result)| result)
+            if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(remaining) {
+                // Re-read the last replies before choosing the next owner.
+                changes = None;
+            }
+        }
     }
 
     /// Trusted host maintenance only; no app-facing capability exposes a GC
@@ -1441,8 +1620,8 @@ impl Runtime {
         self.lookup_mut(target)?.send(payload)
     }
 
-    fn receive(&mut self, target: Target, start: Instant) -> Result<String, String> {
-        self.lookup_mut(target)?.receive(start)
+    fn receive(&mut self, target: Target, queued: Instant) -> Result<String, String> {
+        self.lookup_mut(target)?.receive(queued)
     }
 
     pub fn close(&mut self, target: Target) -> Result<(), String> {
@@ -1459,24 +1638,36 @@ impl Instance {
         serde_json::from_str(&self.receive(start)?).map_err(|e| e.to_string())
     }
 
-    fn dispatch(&mut self, events: &[HostEvent]) -> Result<(), String> {
-        if events.is_empty() {
-            return Ok(());
-        }
-        let payload = encode_events(&self.scene, events)?;
-        let start = self.send(Input::Events(payload))?;
-        self.receive(start).map(|_| ())
-    }
-
-    fn send_message(&mut self, data: &serde_json::Value) -> Result<Instant, String> {
-        self.send(Input::Call {
-            name: c"__cavettoReceive",
-            argument: data.to_string(),
+    fn dispatch(&mut self, events: &[HostEvent]) -> Result<InputDispatchReceipt, String> {
+        let consumed = if events.is_empty() {
+            false
+        } else {
+            let payload = encode_events(&self.scene, events)?;
+            let start = self.send(Input::Events(payload))?;
+            self.receive(start)? == "true"
+        };
+        Ok(InputDispatchReceipt {
+            consumed,
+            scene_revision: self.scene.revision(),
         })
     }
 
-    fn receive_message(&mut self, start: Instant) -> Result<serde_json::Value, String> {
-        let reply = self.receive(start)?;
+    fn send_message(
+        &mut self,
+        data: &serde_json::Value,
+        batch: Option<SyncSender<()>>,
+    ) -> Result<Instant, String> {
+        self.submit(
+            Input::Call {
+                name: c"__cavettoReceive",
+                argument: data.to_string(),
+            },
+            batch,
+        )
+    }
+
+    fn receive_message(&mut self, queued: Instant) -> Result<serde_json::Value, String> {
+        let reply = self.receive(queued)?;
         #[cfg(feature = "node-compat")]
         if self.exit_code.is_some() {
             return Err("application exited before replying".into());
@@ -1485,6 +1676,10 @@ impl Instance {
     }
 
     fn send(&mut self, payload: Input) -> Result<Instant, String> {
+        self.submit(payload, None)
+    }
+
+    fn submit(&mut self, payload: Input, batch: Option<SyncSender<()>>) -> Result<Instant, String> {
         #[cfg(feature = "node-compat")]
         if self.exit_code.is_some() {
             return Err("application exited".into());
@@ -1494,7 +1689,7 @@ impl Instance {
             .worker
             .as_ref()
             .ok_or("failed application requires reload")?;
-        let result = worker.send(std::mem::take(&mut self.scene), payload);
+        let result = worker.send(std::mem::take(&mut self.scene), payload, batch);
         if result.is_err() {
             self.generation.retire();
             self.worker.take();
@@ -1502,10 +1697,10 @@ impl Instance {
         result
     }
 
-    fn receive(&mut self, start: Instant) -> Result<String, String> {
+    fn receive(&mut self, queued: Instant) -> Result<String, String> {
         // Each send/receive pair holds exclusive access to this instance.
         let worker = self.worker.as_ref().unwrap();
-        match worker.receive(start) {
+        match worker.receive(queued) {
             Ok(completed) => {
                 self.thread_cpu = completed.thread_cpu;
                 self.scene = completed.scene;
@@ -1524,5 +1719,22 @@ impl Instance {
                 Err(error)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod storage_response_tests {
+    use super::capability_response;
+    use serde_json::json;
+
+    #[test]
+    fn storage_failures_are_redacted_without_reclassifying_authorization() {
+        assert_eq!(capability_response("storage.app", Err("STORAGE_ERROR: synthetic private path or bytes".into())),
+            json!({"status":"error","code":"STORAGE_ERROR"}));
+        for denial in ["capability not declared by this release", "retired generation", "app permission revoked"] {
+            assert_eq!(capability_response("storage.app", Err(denial.into())), json!({"status":"denied","error":denial}));
+        }
+        assert_eq!(capability_response("clipboard", Err("STORAGE_ERROR: other provider".into()))["status"], "denied");
+        assert_eq!(capability_response("storage.app", Ok(json!({"key":"note","value":"saved"}))), json!({"key":"note","value":"saved"}));
     }
 }

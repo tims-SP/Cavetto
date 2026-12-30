@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
-import {invalidArgType, outOfRange} from "./buffer-read.ts";
+import {invalidArgType, outOfRange, rawBytes} from "./buffer-read.ts";
 
 const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")!.get!;
 const MAX = Number.MAX_SAFE_INTEGER;
@@ -48,7 +48,7 @@ export function installBufferFill(Buffer: typeof import("node:buffer").Buffer) {
       return this;
     }
     const pattern = typeof value === "string" ? Buffer.from(value, (encoding || "utf8") as BufferEncoding)
-      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      : rawBytes(value);
     if (pattern.length === 0) {
       throw Object.assign(new TypeError(
         `The argument 'value' is invalid. Received ${inspect(value)}`),

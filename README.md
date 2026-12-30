@@ -28,12 +28,30 @@ The dependency check verifies the pinned upstream commit across Cargo targets. T
 
 The [Linux installation check](.github/workflows/cavetto-linux-desktop.yml) uses private X11 and headless Wayland sessions. It installs both formats in disposable directories, opens the portable desktop entry and saves a story through Reader and Board. It checks Files after restart, verifies the saved bytes after each uninstall and exercises the signed app manager. Hardware graphics and system-wide desktop registration require separate testing.
 
-For an independent upgrade check, set `PREVIOUS_DIR` and `CURRENT_DIR` to two trusted, extracted portable packages with distinct desktop binaries. Use a current installer that supports repair. The [upgrade test](tools/e2e/run-portable-upgrade.py) runs as an ordinary user with the X11 dependencies from the Linux workflow. It saves an article, rejects a truncated update, interrupts a real installer copy and retries. It then repairs the menu, opens the desktop again, rolls back and checks the saved file through removal and reinstallation. Use a fresh output directory each time.
+For an independent upgrade check, set `PREVIOUS_DIR` and `CURRENT_DIR` to two trusted, extracted portable packages with distinct desktop binaries. Use a current installer that supports repair. The [upgrade test](tools/e2e/run-portable-upgrade.py) runs as an ordinary user with the X11 dependencies from the Linux workflow. It interrupts the first installation mid-copy, checks that no launcher or profile appeared, then retries and uninstalls. It installs the previous release, saves an article, rejects a truncated update and retries an interrupted upgrade. It then repairs the menu, opens the desktop again, rolls back and checks the saved file through removal and reinstallation. Use a fresh output directory each time.
 
 ```sh
 python3 tools/e2e/run-portable-upgrade.py --previous "$PREVIOUS_DIR" \
   --current "$CURRENT_DIR" --out target/reports/portable-upgrade
 ```
+
+## Read, collect and save an article
+
+On the installed Linux desktop, follow the [Linux first steps](platforms/linux/README.txt). From Home, open Reader, select an article and choose **Add to board**. Open Board and choose **Save as…**; in Files, select **Documents** or **Archive**, then **Show receipt** to check the saved filename. Close and reopen Cavetto with the same user profile and find the copy in Files.
+
+If collection or saving is unavailable, use the desktop's **Apps → App connections → Review access** and confirm the named connection. After restoring access, start **Save as…** again; the old destination choice has expired. The [article workflow](docs/product/features/FTR-ECO-003-article-save.md#confirmed-local-saves) describes permission changes, cancellation and recovery. For your own RSS or Atom file, follow [local sources and consent](docs/product/features/FTR-ECO-003-article-save.md#local-sources-and-consent).
+
+## Use the standalone Web site
+
+The standalone site is separate from the [Web Preview development bridge](#browser-development). To build it from source, first install the [source prerequisites](#run-cavetto-from-source) and [Web toolchain](#browser-development), run `npm ci`, and set `WASI_SDK_PATH`. Choose a new output directory:
+
+```sh
+python3 tools/package_web.py --out target/web-site
+```
+
+Host that directory at `/` on a dedicated HTTPS origin and apply its supplied `_headers`; a file URL or a server that ignores those headers is insufficient. Open the site and follow the Reader → Board → Files steps above. Keep the same browser profile and origin when reopening. Browser library entries are separate from Linux files; see [platform storage](docs/product/features/FTR-ECO-003-article-save.md#platform-storage-and-animation) for retention and storage limits. Optional remote saving has a separate [WebDAV opt-in and consent flow](docs/product/features/FTR-ECO-003-article-save.md#optional-webdav-destination-on-the-standalone-web-site).
+
+These are operating instructions. Linux, standalone Web and Web Preview have separate [verification scopes and outstanding delivery checks](docs/product/feature-catalog.md#六端选型与验收); a Preview run does not establish standalone Web acceptance.
 
 ## Run Cavetto from source
 

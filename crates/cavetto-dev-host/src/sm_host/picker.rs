@@ -58,17 +58,17 @@ impl Picker {
         target: Target,
         events: &[HostEvent],
         trusted: bool,
-    ) -> Result<(), String> {
+    ) -> Result<Option<cavetto_spidermonkey::InputDispatchReceipt>, String> {
         let Some(profile) = self
             .protected
             .as_deref()
             .filter(|_| trusted && !self.pending())
         else {
-            return runtime.dispatch(target, events);
+            return runtime.dispatch_with_receipt(target, events).map(Some);
         };
-        let request = runtime.dispatch_with_picker(target, events, profile, validate_feed)?;
+        let (request, turn) = runtime.dispatch_with_picker_receipt(target, events, profile, validate_feed)?;
         self.pending = request.map(|request| (Instant::now(), request));
-        Ok(())
+        Ok(turn)
     }
 
     /// A single fixed message delivers the result to the same generation.
@@ -111,7 +111,7 @@ impl Picker {
     }
 }
 
-fn validate_feed(bytes: &[u8]) -> Result<(), LibraryError> {
+pub(super) fn validate_feed(bytes: &[u8]) -> Result<(), LibraryError> {
     if bytes.len() > cavetto_host_feeds::LIMIT {
         return Err(LibraryError::SizeLimit);
     }

@@ -54,3 +54,9 @@ console.log(result.data.receipt.stages.FrameComplete?.status);
 ## 记录测试结果
 
 `runDebugFirstTest` 使用 `test.start` 创建的首次尝试。每个已开始的步骤只发送一次 `test.step_end`。步骤主体抛错、宿主拒绝确认或调用方捕获了步骤异常，都会使测试以失败结束。宿主若已断开连接，SDK 无法保证最终记录写入。请在恢复连接后通过 `test.inspect` 核实状态。只有主动重试才使用 `test.attempt`。
+
+## 运行重启场景
+
+普通场景继续使用 `client.runScenario(scenario)`。若场景指定 `lifecycle_policy: "restart_app"`，监督程序需等待旧宿主退出，在同一测试数据目录启动新宿主并重新取得控制租约。随后将 `client.runScenario(scenario, { restartFrom: previous })` 作为新会话的第一次场景调用。传入的 `previous` 包含旧宿主的 `pid`、`sessionId`、`processInstanceId`，可附带旧租约的 `leaseEpoch`。
+
+SDK 只传递这些字段，运行时会核实进程退出与连续租约。重载页面不能代替进程重启。可参照 [Settings 重启与导航测试](../../tools/e2e/run-sdk-and-replay.mjs) 检查拒绝回执与每次场景的 `outcome`。

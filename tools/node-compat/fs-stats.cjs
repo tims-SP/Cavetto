@@ -34,8 +34,14 @@ class BigIntStats extends StatsBase {
   for(const [key,value] of Object.entries(this)){
     if(typeof value==='string'||typeof value==='number')this[key]=BigInt(value);
   }
+  const positionalNs=(typeof metadata==='number'||typeof metadata==='bigint')&&values.length===13;
   for(const [i,time] of ['atime','mtime','ctime','birthtime'].entries()){
-    this[time+'Ns']??=values[13+i]??(this[time+'Ms']??0n)*1000000n;
+    if(positionalNs){
+      this[time+'Ns']=this[time+'Ms'];
+      this[time+'Ms']=this[time+'Ns']/1000000n;
+    }else{
+      this[time+'Ns']??=values[13+i]??(this[time+'Ms']??0n)*1000000n;
+    }
   }
  }
 }
@@ -47,8 +53,17 @@ for(const proto of [Stats.prototype,BigIntStats.prototype])for(const key of ['at
    return value;
  }
  Object.defineProperty(proto,key,{enumerable:true,configurable:true,
-   get(){return cache.call(this,new Date(Number(this[key+'Ms'])))},set:cache});
+   get(){return cache.call(this,new Date(Math.round(Number(this[key+'Ms']))))},set:cache});
 }
 Object.defineProperty(Stats,'name',{value:'Stats',configurable:true});
 Object.defineProperty(BigIntStats,'name',{value:'BigIntStats',configurable:true});
-module.exports={Stats,BigIntStats};
+let statsWarned=false;
+function LegacyStats(...args){
+ if(!statsWarned){
+   statsWarned=true;
+   process.emitWarning('fs.Stats constructor is deprecated.','DeprecationWarning','DEP0180');
+ }
+ return new Stats(...(args.length?args:[0]));
+}
+LegacyStats.prototype=Stats.prototype;
+module.exports={Stats,BigIntStats,LegacyStats};

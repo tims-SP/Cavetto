@@ -10,6 +10,7 @@ const BLOCK: usize = 16 * 1024;
 
 pub(super) struct Session {
     pub(super) client: Option<mpsc::Sender<Command>>,
+    server: Option<mpsc::Sender<crate::node_hpack::settings::Change>>,
     input: mpsc::Sender<Option<Vec<u8>>>,
     ack: Option<oneshot::Sender<()>>,
     cancel: watch::Sender<bool>,
@@ -110,10 +111,12 @@ impl NodeIo {
         &mut self,
         server: Option<&super::super::node_server::NodeServer>,
         encrypted: bool,
+        h2_options: &Value,
     ) -> Result<u64, String> {
         if self.duplex.len() >= 32 {
             return Err("ENOBUFS: HTTP/2 duplex session budget".into());
         }
+        let settings = crate::node_hpack::settings::Settings::decode(h2_options, server.is_some())?;
         let id = self.next;
         self.next += 1;
         let (input, rx) = mpsc::channel(2); // one block and optional EOF
@@ -130,31 +133,33 @@ impl NodeIo {
             eof: false,
             ack: None,
         };
-        let client = if let Some(server) = server {
+        let (client, server) = if let Some(server) = server {
+            let (tx, changes) = mpsc::channel(16);
             let serve =
-                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush);
+                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush, settings, changes);
             self.runtime.spawn(async move {
                 serve.await;
                 emitter.send(Event::DuplexClosed(id, String::new()));
             });
-            None
+            (None, Some(tx))
         } else {
             let (tx, mut commands) = mpsc::channel(32);
             self.runtime.spawn(async move {
                 let stream = Stream::Accepted(Box::new(wire));
                 let error = tokio::select! {
                     _ = cancelled(&mut cancelled_rx) => return,
-                    result = http2::drive(id, &emitter, stream, &mut commands) =>
+                    result = http2::drive(id, &emitter, stream, &mut commands, settings) =>
                         result.err().map(|e| e.to_string()).unwrap_or_default(),
                 };
                 emitter.send(Event::DuplexClosed(id, error));
             });
-            Some(tx)
+            (Some(tx), None)
         };
         self.duplex.insert(
             id,
             Session {
                 client,
+                server,
                 input,
                 ack: None,
                 cancel,
@@ -162,6 +167,14 @@ impl NodeIo {
             },
         );
         Ok(id)
+    }
+
+    pub fn duplex_update(&self, id: u64, change: crate::node_hpack::settings::Change) -> Result<(), String> {
+        self.duplex.get(&id)
+            .and_then(|session| session.server.as_ref())
+            .ok_or("ERR_HTTP2_INVALID_SESSION: no supplied server")?
+            .try_send(change)
+            .map_err(|_| "ENOBUFS: HTTP/2 session unavailable".into())
     }
 
     pub fn duplex_control(&mut self, id: u64, action: &str) -> bool {

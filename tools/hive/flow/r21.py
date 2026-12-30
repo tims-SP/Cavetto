@@ -1,0 +1,33 @@
+"""Independent, source-grounded challenges for three findings on 002fedd3."""
+A,B,T,U,L,K,C,H,M,G,R=["packages/ui-kit/solid/data_content.tsx","apps/settings-solid/App.tsx","tools/tests/test_settings_solid.mjs","tools/e2e/foundation_task.py","tools/e2e/run-foundation-cli.py","packages/ui-kit/tokens.ts","packages/ui-kit/solid/base.tsx","apps/uikit-showcase/App.tsx","crates/cavetto-dev-mcp/src/schema/ui.rs","crates/cavetto-runtime/src/golden.rs","crates/cavetto-runtime/src/lib.rs"]
+TASKS={}
+def attachment(key,goal,*parts):TASKS[key]=(4,'M1-SHELL',goal,*parts)
+def recovery(key,goal,*parts):TASKS[key]=(5,'M1-SAVE',goal,*parts)
+def golden(key,goal,*parts):TASKS[key]=(4,'M1-DEBUG',goal,*parts)
+attachment('prop','复查只传 theme 给 Attachment 的建议。追踪公开类型和 JSX 是否消费该参数，判断仅调用处改动是否有用。',(A,1,10),(A,57,68),(A,387,405),(B,251,286))
+attachment('default','无主题的展示程序应保留什么行为和输入？比较改用 Button 与默认保留原生小按钮的实际差别，给出兼容性对照。',(H,363,384),(A,386,404),(C,35,79))
+attachment('recipe','定位主题与 outline 小按钮的颜色、边框和交互态的唯一来源。如何避免重复定义调色板或固化十六进制值？',(K,72,178),(C,36,79),(A,388,403))
+attachment('filename','区分附件按钮颜色与文件名标签颜色。如何验证选择后的名称随明暗变化且没有更改文件业务？',(K,6,60),(A,385,403),(B,107,132),(B,261,289))
+attachment('remount','切换主题后控件会不会因重建丢失名称、丢失点击或重复触发？给出覆盖实际业务状态与组件状态的观察。',(B,52,72),(B,106,151),(B,252,287),(A,386,403))
+attachment('peer','选出同一页面可作为真实明暗对照的稳定元素。检查比较其他元素的何种属性才有意义，哪些比较会共同出错。',(B,215,288),(T,20,78),(K,118,150))
+attachment('interaction','保持原有 id 及选择动作的交互。找出当前 node 查找能否直接点击附件按钮，给出最小可运行测试。',(T,8,22),(A,388,403),(B,107,120),(B,266,294))
+attachment('integration','从示例现有的明暗回归中定位加入附件检查的最小测试范围。避免改变分页、重置、错误恢复的既有断言。',(T,15,38),(T,57,85),(T,97,134),(B,267,283))
+attachment('transport','通过 __cavettoReceive 转入配置与手动选择有何不同？限定本次样式测试只需要模拟哪条，哪条必须保留原有校验。',(B,107,151),(B,257,282),(T,12,22))
+attachment('outline','对照 Button 组件实际输出，判断只修改文件名颜色是否留有未跟随页面的状态。列出与原生标签相关的观察边界。',(C,36,78),(A,387,402),(K,130,167))
+attachment('showcase','现有展示页如何构造 Attachment，能否用来证明设置页跟随主题？给出一条不影响未传主题调用者的验证路径。',(H,347,392),(A,388,403),(B,261,282))
+attachment('cancel','真实选择未成功时示例设置文件名和能力结果的行为是什么？此次主题修复如何避免把示意交互说成真实文件交付？',(B,97,149),(B,338,367),(A,385,403))
+recovery('artifact','列出中断返回的五项含义，判断 publication_unchanged 字段目前实际绑定的是哪一次读取。',(U,97,163),(L,606,622),(L,661,675))
+recovery('crash-boundary','比较应用热重载与进程重新启动，有哪些实体保留、哪些允许改变？明确无法证明的时间窗口。',(U,128,163),(L,609,648),(L,656,679))
+recovery('snapshot','提出一个可以独立触发阶段性误报的本地临时文件反例，保留 id、revision、Failed 状态三项已有检查。',(U,123,163),(L,657,676))
+recovery('conflict','验证发布记录时要读原始回执还是导出目标内容？梳理刻意替换文件和后续冲突检查对身份的影响。',(L,594,648),(U,99,143),(L,654,676))
+recovery('timepoint','何时保存待比较的字节，何时更新下一次显式保存？定位可能合法改写 last-save.json 的操作，避免不恰当扩大断言。',(U,122,163),(L,610,685))
+recovery('removed','重启后旧回执文件丢失的行为应如何在验收工具呈现？提出失败断言并给出避免生成成功报告的方法。',(U,127,163),(L,654,672),(L,764,792))
+recovery('same-json','对象语义相同但字节变化的情况是否应被现有 publication_unchanged 语义接受？结合上下文说明对照。',(U,123,163),(L,651,683))
+recovery('claims','梳理 native_recovery 如何进入最终输出。识别真实执行需要的目标与安装前提，排除 Web 或模拟路径。',(L,538,561),(L,599,624),(L,650,681),(L,768,790))
+recovery('replay','给出使用单独的 journal 和 proof 来构造最小正例所需的 snapshot 条件。逐个隔离错误状态、错 id、未推进 revision、错回执。',(U,106,163),(L,661,676))
+recovery('trials','对照试用失败回滚和发布记录两次校验，指出两次之间是否发生新的授权保存，信息不足时列出必须实测的步骤。',(L,610,690),(U,142,163))
+golden('update','仅从实际 update 调用和集成测试复核强制提供一项 actual 是否破坏合法请求。指出准确调用点、成功断言和支持证据。',(M,113,148),(G,298,326),(G,445,476),(R,9566,9596))
+golden('capture','梳理基线存在、缺图、宿主截图路径的尺寸及来源约束。哪些错误应当由运行时处理，而非由可选输入 schema 一概拒绝？',(G,248,269),(G,298,345),(G,445,476),(M,112,154))
+golden('assert','集成测试的更新请求与更新后再比对是否足够证明空 actual 的合法性？检查 controller 前提及误报边界，给出独立证据。',(R,9338,9378),(R,9556,9604),(G,446,470),(M,129,151))
+def witness(key):
+    return '同版本有 103 项本地回归。审查意见需用调用点和独立实验反证。限定分配的功能，未实测的情况不能标记已通过。'

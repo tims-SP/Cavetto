@@ -46,6 +46,26 @@ const payload = (() => {
   for (const api of [path.posix, path.win32]) {
     valid.push(api.join("a", "b", "..", "c"), api.relative("/a/b", "/a/c"), api.basename("a.txt", ".txt"));
   }
+  // The reference process and the application have different mount roots.
+  // Feed both the same two directory snapshots without accessing host files.
+  const originalCwd = process.cwd;
+  try {
+    for (const dir of ["/library/notes", "/export/tmp"]) {
+      process.cwd = () => dir;
+      valid.push(path.win32.resolve("D:/base", "C:foo"),
+        path.win32.resolve("//host/share/root", "C:foo"),
+        path.win32.resolve("c:/base", "D:/other", "C:foo"));
+      for (const api of [path.posix, path.win32]) {
+        valid.push(api.resolve(), api.resolve("book", "first.txt"),
+          api.resolve("..", "shared"), api.relative("book", "/archive/entry"));
+      }
+    }
+    process.cwd = () => { throw new Error("unexpected cwd lookup"); };
+    valid.push(path.resolve("/fixed"), path.win32.resolve("C:/fixed"),
+      path.win32.resolve(null, "C:book", "/fixed"), path.win32.resolve("/fixed", "C:book"));
+  } finally {
+    process.cwd = originalCwd;
+  }
   return { invalid, valid };
 })();
 

@@ -2,10 +2,20 @@
 // Pure preflight shared by the repository, the packaged CLI and Web staging.
 // No application, wasm-bindgen or decoder code is instantiated here.
 import { createRequire } from "node:module";
-import { inspectWebHost } from "../platforms/web/cavetto-wasi.js";
+import { hasWasiCommandExports, inspectWebHost } from "../platforms/web/cavetto-wasi.js";
 
 /** @param {string} name */
 const bare = name => name.replace(/_[0-9a-f]{16}$/, "");
+
+/** @param {Uint8Array<ArrayBuffer>} bytes */
+export function verifyWorkerABI(bytes) {
+  try {
+    if (hasWasiCommandExports(bytes)) return;
+  } catch (cause) {
+    throw new Error("Invalid SpiderMonkey Worker WASM", { cause });
+  }
+  throw new Error("SpiderMonkey Worker must export the _start function and memory");
+}
 
 /** @param {string} text @param {string} error */
 function moduleBody(text, error) {

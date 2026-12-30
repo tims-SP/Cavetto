@@ -151,7 +151,7 @@ def published_releases(events):
     return key, signed
 
 
-def verify_downloads(files, events, cli):
+def verify_downloads(files, events, cli, *, archived=False):
     """Verify archived downloads without installing or executing the sample applications."""
     publisher, signed = published_releases(events)
     key = files / "publisher.pub"
@@ -162,16 +162,17 @@ def verify_downloads(files, events, cli):
     require(sha256(key) == publisher, "publisher fingerprint mismatch")
     rejected = [e for e in events if e["target"] == "registry" and e["event"] == "downgrade-rejected"]
     require(len(rejected) == 1, "missing or ambiguous downgrade")
-    registry.check_downgrade(rejected[0], publisher)
+    registry.check_downgrade(rejected[0], publisher, archived=archived)
     for version, archive in archives.items():
         require(sha256(archive) == signed[version], "download digest mismatch")
         info = package(cli, files, control_env(), "verify", "--package", archive, "--public", key)
-        require(info["id"] == registry.APP and info["version"] == version and info["publisher"] == publisher
-                and info["digest"] == signed[version] and info["capabilities"] == ["storage.app"],
+        require(info["id"] == registry.APP and info.get("name") == "Cavetto 笔记" and info["version"] == version
+                and info["publisher"] == publisher and info["digest"] == signed[version]
+                and info["capabilities"] == ["storage.app"],
                 "signed download differs from publication")
 
 
-def verify_recipients(events):
+def verify_recipients(events, *, reinstalled=False):
     """Correlate the GUI selections (including restarts) with this publisher."""
     def desktop_events(event):
         return [item for item in events if item["target"] == "registry-manager" and item["event"] == event]
@@ -182,36 +183,67 @@ def verify_recipients(events):
     expected = [(v, signed[v]) for v in (1, 3)]
     require([(r["version"], r["signed_sha256"]) for r in desktop_events("download-verified")] == expected,
             "download differs from publication")
-    require([(r["version"], r["sha256"]) for r in desktop_events("trusted-fingerprint")] == [(1, key), (3, key)],
+    reviews = [1, 3] + ([3, 3] if reinstalled else [])
+    require([(r["version"], r["sha256"]) for r in desktop_events("trusted-fingerprint")] == [(v, key) for v in reviews],
             "publisher changed during review")
     opened = [(r["id"], r["version"], r["digest"]) for r in desktop_events("opened-selection")]
-    require(opened == [(registry.APP, v, signed[v]) for v in (1, 1, 3, 3)], "wrong app opened or restored")
+    versions = [1, 1, 3, 3] + ([3, 3] if reinstalled else [])
+    require(opened == [(registry.APP, v, signed[v]) for v in versions], "wrong app opened or restored")
+    checks = desktop_events("reinstall-checked")
+    require(len(checks) == (2 if reinstalled else 0), "missing or unexpected reinstall receipt")
+    for session, check in enumerate(checks, 4):
+        name = f"recipient-{session}-reinstalled-opened.png"
+        frames = [e["sha256"] for e in desktop_events("frame") if e["image"] == name]
+        require(check["retained"] is (session == 4) and check["version"] == 3 and check["digest"] == signed[3]
+                and check["image"] == name and frames == [check["sha256"]]
+                and re.fullmatch(r"[0-9a-f]{64}", check["sha256"]), "wrong reinstalled note or frame")
+    if checks:
+        require(checks[0]["sha256"] != checks[1]["sha256"], "retained and empty screens are identical")
     require([r["version"] for r in desktop_events("saved")] == [1, 3], "missing edit")
     require([(r["session"], r["exit"]) for r in desktop_events("desktop-closed")]
-            == [(f"recipient-{n}", 0) for n in (1, 2, 3)], "desktop exit missing or abnormal")
+            == [(f"recipient-{n}", 0) for n in range(1, 6 if reinstalled else 4)], "desktop exit missing or abnormal")
     removed = desktop_events("downloaded-app-complete")
     require(len(removed) == 1 and removed[0]["app_removed"] is True and removed[0]["private_data_removed"] is True,
             "incomplete removal")
 
 
-def verify_handoff(events):
+def verify_reinstall_frames(root, events):
+    """Verify recorded bytes locally, without following paths supplied by a receipt."""
+    for trial in (e for e in events if e["event"] == "trial-timeout"):
+        frame = root / "blank-trial.png"
+        require(not frame.is_symlink() and frame.is_file() and sha256(frame) == trial["screenshot_sha256"],
+                "missing or changed blank trial capture")
+    checks = [e for e in events if e["event"] == "reinstall-checked" and e["target"] == "registry-manager"]
+    for session, check in enumerate(checks, 4):
+        frame = root / f"recipient-{session}-reinstalled-opened.png"
+        require(frame.name == check["image"] and not frame.is_symlink() and frame.is_file()
+                and sha256(frame) == check["sha256"], "missing or changed reinstall capture")
+
+
+def verify_handoff(events, *, require_reinstall=False):
     """Check the order across CLI recovery, desktop restarts and the final receipt."""
-    verify_recipients(events)
+    reinstalled = bool(events and events[-1].get("desktop_reinstalled") is True)
+    require(reinstalled or not require_reinstall, "missing desktop reinstall proof")
+    verify_recipients(events, reinstalled=reinstalled)
     cli = ["first-release", "provisioned", "published", "installed", "closed", "closed", "launch-rejected",
            "published", "installed", "launch-rejected", "closed",
-           "published", "installed", "closed", "closed", "launch-rejected", "closed",
+           "published", "installed", "closed", "closed", "launch-rejected",
+           "closed", "closed", "trial-timeout", "launch-rejected", "closed", "parallel", "closed",
            "downgrade-rejected", "installed", "closed", "deleted", "installed", "closed", "deleted", "complete"]
     gui = ["verified", "download-verified", "download-verified",
            "trusted-fingerprint", "opened-selection", "saved", "desktop-closed",
            "opened-selection", "trusted-fingerprint", "opened-selection", "saved", "desktop-closed",
-           "opened-selection", "desktop-closed", "downloaded-app-complete"]
+           "opened-selection", "desktop-closed"]
+    if reinstalled:
+        gui.extend(["trusted-fingerprint", "opened-selection", "reinstall-checked", "desktop-closed"] * 2)
+    gui.append("downloaded-app-complete")
     phases = [("native", ["shared-revision"] * 2), ("registry", cli), ("registry-manager", gui),
               ("registry", ["ecosystem-complete"])]
     expected = [(target, name) for target, names in phases for name in names]
-    names = {name for _, name in expected}
-    # Only the notes app belongs to this release chain. A sibling launches during the concurrency test.
+    names = {name for _, name in expected} | {"trial-user-close"}
+    # Exclude the developer hosts' own closes. Both signed apps must remain in the timeline.
     steps = [e for e in events if e["event"] in names
-             and (e["event"] not in ("closed", "launch-rejected") or e.get("app_id") == registry.APP)]
+             and not (e["event"] == "closed" and e["target"] in ("native", "web") and "app_id" not in e)]
     require([(e["target"], e["event"]) for e in steps] == expected and events[-1] is steps[-1],
             "invalid ecosystem event order")
     for step in steps:
@@ -220,18 +252,31 @@ def verify_handoff(events):
                 require(type(step[field]) is int, "expected integer " + field)
     installs = [(e["version"], e["previous"]) for e in steps if e["event"] == "installed"]
     require(installs == [(1, None), (2, 1), (3, 1), (3, None), (3, None)], "unexpected installation history")
-    closed = [(e["version"], e["highest"]) for e in steps if e["event"] == "closed"]
-    require(closed == [(1, 1), (1, 1), (1, 2), (3, 3), (3, 3), (1, 3), (3, 3), (3, 3)],
+    notes, journal = registry.APP, registry.JOURNAL
+    closed = [(e.get("app_id"), e.get("version"), e.get("highest"), e["previous"])
+              for e in steps if e["event"] == "closed"]
+    require(closed == [(notes, 1, 1, None), (notes, 1, 1, None), (notes, 1, 2, None),
+                       (notes, 3, 3, 1), (notes, 3, 3, 1),
+                       (journal, 4, 4, None), (journal, 4, 4, None), (journal, 4, 5, None),
+                       (notes, 1, 3, None), (notes, 3, 3, None), (notes, 3, 3, None)],
             "unexpected recovery or rollback")
+    trial = next(e for e in steps if e["event"] == "trial-timeout")
+    elapsed, capture = trial.get("elapsed_s"), trial.get("screenshot_sha256")
+    require(trial.get("app_id") == journal and type(elapsed) in (int, float) and 30 <= elapsed < float("inf")
+            and isinstance(capture, str) and re.fullmatch(r"[0-9a-f]{64}", capture), "invalid blank trial timeout")
+    parallel = next(e for e in steps if e["event"] == "parallel")
+    require(parallel.get("primary") == notes and parallel.get("removed") == journal,
+            "unexpected parallel installation")
     cli_end = next(e for e in steps if e["event"] == "complete")
-    require(cli_end["last_release"] == 3 and cli_end["uninstalled"] is True and steps[-2]["restarts"] == 2,
+    require(cli_end["last_release"] == 3 and cli_end["uninstalled"] is True and steps[-2]["restarts"] == (4 if reinstalled else 2),
             "incomplete CLI removal or desktop restarts")
     builds = [e for e in events if e["event"] == "shared-revision"]
     release = next(e for e in events if e["event"] == "first-release")
     published = [e for e in events if e["event"] == "published"]
-    reasons = [e["reason"] for e in steps if e["event"] == "launch-rejected"]
+    reasons = [(e.get("app_id"), e.get("reason")) for e in steps if e["event"] == "launch-rejected"]
     require(all(e["failing_trial"] is (e["version"] == 2) for e in published)
-            and reasons == ["disabled", registry.TRIAL_FAILURE, "application busy"],
+            and reasons == [(notes, "disabled"), (notes, registry.TRIAL_FAILURE), (notes, "application busy"),
+                            (journal, "No usable frame")],
             "missing staged write rejection or wrong trial")
     first, end = published[0], events[-1]
     require(all(builds[-1][k] == release[k] == first[k] for k in ("source_sha256", "config_sha256"))
@@ -262,8 +307,10 @@ def deliver(project, executable, build, portal_prefix):
     captures = {name: sha256(project.output / (name + ".png")) for name in
                 ("linux", "linux-saved", "linux-reopened", "web-build-failed", "web-validation", "web-restored")}
     receipt = dict(debug_revision=build["revision"], first_signed_sha256=first[0]["signed_sha256"],
-                   recipients=["cli", "desktop"], developer_captures=captures)
-    verify_handoff([*project.report["events"], dict(event="ecosystem-complete", target=project.target, **receipt)])
+                   recipients=["cli", "desktop"], developer_captures=captures, desktop_reinstalled=True)
+    verify_handoff([*project.report["events"], dict(event="ecosystem-complete", target=project.target, **receipt)],
+                   require_reinstall=True)
+    verify_reinstall_frames(project.output, project.report["events"])
     project.record("ecosystem-complete", **receipt)
 
 
@@ -284,7 +331,8 @@ def main():
         root = args.out.resolve(strict=True)
         events = json.loads((root / "summary.json").read_text())["events"]
         verify_handoff(events)
-        verify_downloads(root / "downloads", events, args.dev_home.resolve(strict=True) / "bin/cavetto-dev")
+        verify_reinstall_frames(root, events)
+        verify_downloads(root / "downloads", events, args.dev_home.resolve(strict=True) / "bin/cavetto-dev", archived=True)
         print("Verified three signed downloads, downgrade rejection and desktop receipts")
         return
     if not args.sdk or not args.desktop:

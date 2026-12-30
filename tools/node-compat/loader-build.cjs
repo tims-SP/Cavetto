@@ -36,7 +36,7 @@ async function loaderBuild(entries,cwd=process.cwd()){
     });
   }};
   const {workerSource}=require('./build.cjs');
-  const source=await workerSource(virtual,{plugins:[virtualPlugin]});
+  const source=await workerSource(virtual,{plugins:[virtualPlugin],internalLoader:true});
   const makePlugin=(mainFile='', recordInput)=>({name:'cavetto-dynamic-import',setup(build){
     build.onLoad({filter:/[.][cm]?[jt]s$/, namespace:'file'},args=>{
       const real=fs.realpathSync(args.path);

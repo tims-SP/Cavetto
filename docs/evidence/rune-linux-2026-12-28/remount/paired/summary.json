@@ -1,0 +1,187 @@
+{
+  "runtime": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "source": "804e739582dd0ef9b51eab746cfe66c8f91ef259",
+  "driverBase": "dd38a29f1fa794dbf328c438d95d151c8b18b888",
+  "native": {
+    "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2"
+  },
+  "early": {
+    "intermediate": "8f742a4790d3bd4939ad170ca0ee982026af775975933291d4e8630a410f88d9",
+    "solid": "f549d05042f8e6cc341149d851d5149bbe48b73f07fab06f006cfe9a7c18411d",
+    "baseline": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+    "parent": {
+      "status": "unavailable",
+      "line": 583,
+      "same_file": true,
+      "same_rev": true,
+      "stale": false
+    }
+  },
+  "inputs": {
+    "bundle": "be1ab80a11cc8d5535fbb24ef9c96261dce68e8ffbaa2d5f82208e9769dacd33",
+    "map": "9280334d71e4cf5fad292e23e4451efa73589c08bb32f0a2b7b59af74b108196",
+    "manifest": "aeb0279665aa4e3b207291eb3f6cc768d25588cc5dcb8fec876d24f10e8d5cfe",
+    "app": "28bcb62262ad3a1fd35793de21740f644a3935b3cc681d59921578818c10b5ad",
+    "solid": "c62fb757c3c72c300b2082a5772c94de9f43ab8a26d8b71766bef9185059be23",
+    "worker": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "webHost": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1"
+  },
+  "drivers": {
+    "uikit_remount.py": "99db19ccd0265822bd9dd06ea88f04a5ecc54f35532ac1b353b9017ff9bd2456",
+    "uikit_remount_sources.py": "986c9b1973ab13e9d3c210c46ad13a271f7743f689b508e461da72d6c21232a7",
+    "run-uikit-cli-suite.py": "755b22be2220b3f77a9eb27352489c4282a2bea3d209dc37585a4b5cbfdd6682",
+    "uikit_remount_trace.py": "c6f3451539f41f57434d875345e34ef7ede2a6b62f0b85ae0903b2596e003436",
+    "browser_metrics.py": "651106a8a6bd25a8c2c612f41b49dd25513b999ac7b11b87282c466d7ed6c4ab"
+  },
+  "observer": "20710116175d574c7a3556a5080216d4d93657fb083b98597ff6da1cf7ed2805",
+  "linux": {
+    "report": "945994b4c4dbf81d662f606384227dc45eee580bc200140b9651e858fc1dc929",
+    "proofCount": 424,
+    "memory": "cfc231161c4ae18899ad21e1661e089cd226f52fb788b7288a14d09e19727f67",
+    "observations": "a24179000f03b1a3ae4eea76cf8718512a64981321e447542f9622c027068554",
+    "geometry": [
+      {
+        "group": [
+          26.0,
+          213.25,
+          1228.0,
+          48.0
+        ],
+        "box": [
+          26.0,
+          213.25,
+          240.0,
+          28.0
+        ],
+        "thumb": [
+          382.0,
+          213.25,
+          110.0,
+          32.0
+        ],
+        "detail": [
+          502.0,
+          213.25,
+          220.0,
+          48.0
+        ],
+        "proxy": [
+          402.9729614257813,
+          213.25,
+          129.2252197265625,
+          34.79639434814453
+        ],
+        "progress": 0.17477469146251678
+      },
+      {
+        "group": [
+          26.0,
+          213.25,
+          1228.0,
+          48.0
+        ],
+        "box": [
+          26.0,
+          213.25,
+          120.0,
+          28.0
+        ],
+        "thumb": [
+          262.0,
+          213.25,
+          110.0,
+          32.0
+        ],
+        "detail": [
+          382.0,
+          213.25,
+          220.0,
+          48.0
+        ],
+        "proxy": [
+          361.0270385742187,
+          213.25,
+          200.7747802734375,
+          45.20360565185547
+        ],
+        "progress": 0.17477469146251678
+      }
+    ]
+  },
+  "web": {
+    "report": "feee380cd9ebe36e3577d9e839390dc8761446409b3119218375ebeeb18bead0",
+    "proofCount": 425,
+    "memory": "059e638649143aea953304af0fbaef62d6606e8c82087322869689d750f51f0d",
+    "observations": "783440d2cf21600aa79c4349e6d23f0678bf471a8ae94ac0a6e4e315c74c638a",
+    "geometry": [
+      {
+        "group": [
+          26.0,
+          253.25,
+          1228.0,
+          48.0
+        ],
+        "box": [
+          26.0,
+          253.25,
+          240.0,
+          28.0
+        ],
+        "thumb": [
+          382.0,
+          253.25,
+          110.0,
+          32.0
+        ],
+        "detail": [
+          502.0,
+          253.25,
+          220.0,
+          48.0
+        ],
+        "proxy": [
+          402.9729614257813,
+          253.25,
+          129.2252197265625,
+          34.79639434814453
+        ],
+        "progress": 0.17477469146251678
+      },
+      {
+        "group": [
+          26.0,
+          253.25,
+          1228.0,
+          48.0
+        ],
+        "box": [
+          26.0,
+          253.25,
+          120.0,
+          28.0
+        ],
+        "thumb": [
+          262.0,
+          253.25,
+          110.0,
+          32.0
+        ],
+        "detail": [
+          382.0,
+          253.25,
+          220.0,
+          48.0
+        ],
+        "proxy": [
+          361.0270385742187,
+          253.25,
+          200.7747802734375,
+          45.20360565185547
+        ],
+        "progress": 0.17477469146251678
+      }
+    ]
+  }
+}

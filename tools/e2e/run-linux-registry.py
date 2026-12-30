@@ -156,7 +156,10 @@ class Recipient(manager.Manager):
 
     def order(self, versions):
         positions = self.screen.positions
-        rows = [positions.get(words(f"Choose v{version}"), []) for version in versions]
+        labels = [words(f"Choose v{version}") for version in versions]
+        require({label for label in positions if label.startswith("choose v ")} == set(labels),
+                "Unexpected release choices on the current page")
+        rows = [positions[label] for label in labels]
         require(all(len(points) == 1 for points in rows), "Expected one choice per release")
         ys = [points[0][1] for points in rows]
         require(all(a < b for a, b in zip(ys, ys[1:])), "Releases were not ordered newest first")
@@ -180,14 +183,37 @@ class Recipient(manager.Manager):
                   missing=("Choose v2", "Choose v1", "Next", "Previous"))
         self.order([10, 9])
 
-    def review_pages(self):
+    def older(self, stage):
+        self.read(stage, "Previous", "Choose v1", "Refresh catalog", "Show updates",
+                  conditions=("Listed version 1", "Installed version 2"),
+                  missing=("Next", "All releases", "Choose v2", "Choose v9", "Choose v10"))
+        self.order([1])
+
+    def denied(self, stage):
+        self.read(stage, "Back", "Choose access file", "Connect", conditions=("HTTP 401",),
+                  missing=("Refresh catalog", "Show updates", "All releases", "Previous", "Next",
+                           "Choose v1", "Choose v2", "Choose v9", "Choose v10"))
+
+    def review_pages(self, server):
         for version in (9, 10):
             self.service.publish(version)
         self.connect("pages")
         self.latest("latest")
         self.click("Next")
-        self.read("older", "Previous", "Choose v1", conditions=("Listed version 1",),
-                  missing=("Next", "Choose v2", "Choose v10"))
+        self.older("older")
+        # Cancellation must restore the same page before the listener resumes.
+        with suspended(server):
+            self.click("Refresh catalog")
+            self.read("refresh-pending", "Cancel", conditions=("Getting the app list",),
+                      missing=("Refresh catalog", "Previous", "Next",
+                               "Choose v1", "Choose v2", "Choose v9", "Choose v10"))
+            self.click("Cancel")
+            self.older("refresh-cancelled")
+        self.state(2, previous=1)
+        self.click("Refresh catalog")
+        self.latest("refresh-retried")
+        self.click("Next")
+        self.older("older-retried")
         self.click("Show updates")
         self.updates("updates")
         self.click("Choose v9")
@@ -198,7 +224,7 @@ class Recipient(manager.Manager):
         self.click("All releases")
         self.latest("restored")
         self.click("Next")
-        self.read("older-restored", "Choose v1", "Previous", missing=("Choose v2", "Choose v10"))
+        self.older("older-restored")
         self.click("Choose v1")
         self.read("older-selected", "Choose public key", conditions=("Listed version 1",),
                   missing=("Download and verify",))
@@ -208,18 +234,15 @@ class Recipient(manager.Manager):
                   missing=("Trust and update", "Trust and install"))
         self.state(2, previous=1)
         self.click("Back")
-        self.read("older-again", "Previous", "Choose v1")
+        self.older("older-again")
         self.click("Previous")
         self.latest("latest-again")
-        self.click("Back")
-        self.read("verified-library", "Open", "Manage", "Browse registry")
 
     def finish(self):
         with self.service.serving(access=self.access, same_address=True) as server:
             try:
                 self.connect("expired", expired=True)
-                self.read("expired-rejected", "Back", "Choose access file", conditions=("HTTP 401",),
-                          missing=("Choose v2", "Refresh catalog"))
+                self.denied("expired-rejected")
                 self.state(1)
             finally:
                 self.expired.unlink()
@@ -237,8 +260,19 @@ class Recipient(manager.Manager):
             self.state(1)
             self.review_release("updated", 2)
         self.open("updated", 2, note=manager.FIRST, edit=manager.SECOND, previous=1)
-        with self.service.serving(access=self.access):
-            self.review_pages()
+        with self.service.serving(access=self.access) as server:
+            self.review_pages(server)
+        # A completed denial retires the old rows, unlike a cancelled refresh.
+        with self.service.serving(access=self.access, same_address=True):
+            self.click("Refresh catalog")
+            self.denied("refresh-denied")
+            self.state(2, previous=1)
+            self.click("Back")
+            self.read("refresh-library", "Browse registry", "Open")
+            self.connect("reconnected")
+            self.latest("reconnected-latest")
+            self.click("Back")
+            self.read("verified-library", "Open", "Manage", "Browse registry")
         self.change("rollback", "Restore previous version", "Restore version", "Previous version restored")
         self.state(1)
         self.open("rolled-back", 1, note=manager.SECOND)

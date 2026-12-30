@@ -7,10 +7,14 @@ type Callback = (this: unknown, ...args: unknown[]) => unknown;
 const scopes = new AsyncLocalStorage();
 const stack = (): Domain[] => scopes.getStore() ?? [];
 let entered = false;
-const current = () => stack().at(-1) ?? (entered ? undefined : null);
+const parentScopes = new WeakSet<Domain[]>();
+const current = () => {
+  const active = stack();
+  return active.at(-1) ?? (entered && !parentScopes.has(active) ? undefined : null);
+};
 
 function setDomain(member: Member, domain: Domain | null) {
-  Object.defineProperty(member, "domain", {value: domain, writable: true, configurable: true});
+  Object.defineProperty(member, "domain", {value: domain, writable: true, configurable: true, enumerable: false});
 }
 
 export class Domain extends EventEmitter {
@@ -52,14 +56,15 @@ export class Domain extends EventEmitter {
     function runBound(this: unknown, ...args: unknown[]) {
       return owner.run(() => Reflect.apply(fn, this, args));
     }
-    Object.defineProperty(runBound, "domain", {value: owner});
+    Object.defineProperty(runBound, "domain", {value: owner, writable: true, configurable: true, enumerable: false});
     return runBound;
   }
   intercept(fn: Callback) {
     const owner = this;
     return function runIntercepted(this: unknown, err: unknown, ...args: unknown[]) {
       if (err instanceof Error) {
-        Object.assign(err, {domain: owner, domainBound: fn, domainThrown: false});
+        Object.assign(err, {domainBound: fn, domainThrown: false});
+        setDomain(err as Member, owner);
         owner.emit("error", err);
         return;
       }
@@ -81,11 +86,25 @@ export function installDomains() {
   };
   events.prototype.emit = function(this: EventEmitter & Member, name: string | symbol, ...args: unknown[]): boolean {
     const domain = this.domain;
-    if (!domain) return emit.call(this, name, ...args);
-    if (name === "error" && this.listenerCount(name) === 0) {
-      const error = args[0] || new Error("Unhandled error.");
-      if (error instanceof Error) Object.assign(error, {domain, domainEmitter: this, domainThrown: false});
-      domain.emit(name, error);
+    if ((name === "error" && this.listenerCount(name) > 0) || domain == null || Object.is(this, process)) {
+      return emit.call(this, name, ...args);
+    }
+    if (name === "error") {
+      const error = args[0] || Object.assign(new Error("Unhandled error."), {code: "ERR_UNHANDLED_ERROR"});
+      if (typeof error === "object" && error !== null) {
+        Object.assign(error, {domainEmitter: this});
+        setDomain(error as Member, domain);
+        Object.assign(error, {domainThrown: false});
+      }
+      // Bound callbacks can share the current array. Give the parent
+      // handler a separate stack and restore the caller on throw as well.
+      const original = stack();
+      const active = current();
+      let length = original.length;
+      while (length > 0 && original[length - 1] === active) length--;
+      const parent = original.slice(0,length);
+      if (!length) parentScopes.add(parent);
+      scopes.run(parent, () => domain.emit(name, error));
       return false;
     }
     domain.enter();

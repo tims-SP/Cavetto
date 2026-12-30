@@ -33,17 +33,21 @@ def check_navigation(report):
         raise ValueError("jump at retarget")
     for name in NAMES:
         track = "indicator-" + name + "-width"
-        events = [e for e in report["events"] if e["track_id"] == track
-                  and e["frame_index"] == rows[1]["frame"]
-                  and e["kind"] in ("track_interrupted", "track_started")]
-        if ([e["kind"] for e in events] != ["track_interrupted", "track_started"]
+        changes = [e for e in report["events"] if e["track_id"] == track
+                   and rows[1]["frame"] <= e["frame_index"] <= rows[-1]["frame"]
+                   and e["kind"] in ("track_interrupted", "track_started", "track_completed",
+                                     "track_cancelled", "track_unsupported")]
+        turn = [e for e in changes if e["frame_index"] == rows[1]["frame"]
+                and e["kind"] in ("track_interrupted", "track_started")]
+        if ([e["kind"] for e in turn] != ["track_interrupted", "track_started"]
                 or any(not math.isclose(e["value"]["value"], rows[1]["resolved"][name], abs_tol=0.01)
-                       for e in events)):
+                       for e in turn)):
             raise ValueError(f"missing continuous retarget for {track}")
-        if not any(e["track_id"] == track and e["kind"] == "track_completed"
-                   and rows[-2]["frame"] < e["frame_index"] <= rows[-1]["frame"]
-                   for e in report["events"]):
-            raise ValueError(f"{track} did not complete")
+        # The previous run can end in the same frame, before this track starts again.
+        after_start = changes[changes.index(turn[1]) + 1:]
+        if ([e["kind"] for e in after_start] != ["track_completed"]
+                or after_start[0]["frame_index"] <= rows[-2]["frame"]):
+            raise ValueError(f"{track} did not complete exactly once in the final interval")
     a, b, c, d, e = [row["resolved"]["board"] for row in rows]
     if not (0 < a < b < 34 and b > c > d > e and e <= 0.01):
         raise ValueError("expected a continuous change of direction and a settled Reader")

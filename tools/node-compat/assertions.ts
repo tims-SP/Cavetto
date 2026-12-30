@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {inspect} from "node:util";
+import {inspect, types} from "node:util";
 import {formatStringAssertion,installStringInspection} from "./assert-string.ts";
 import {installMatchValidation} from "./assert-match.ts";
 import {installStrictMessages} from "./assert-messages.ts";
@@ -100,7 +100,12 @@ export function installAssertions(strictEqual: Compare) {
       if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
       if (activeExpected.has(b)) return activeExpected.get(b) === a;
       if (activeActual.has(a)) return false;
-      if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
+      const date = !partial && types.isDate(a);
+      if (date) {
+        if (!types.isDate(b) || Reflect.get(a,Symbol.toStringTag) !== Reflect.get(b,Symbol.toStringTag) ||
+            !Object.is(Date.prototype.getTime.call(a), Date.prototype.getTime.call(b))) return false;
+      } else if ((!partial && types.isDate(b)) ||
+                 Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
       activeActual.set(a, b);
       activeExpected.set(b, a);
       try {
@@ -134,15 +139,17 @@ export function installAssertions(strictEqual: Compare) {
             if (Object.is(left[k],right[next])) next++;
           }
           if (next !== right.length) return false;
-        } else if (Object.prototype.toString.call(a) !== "[object Object]") {
+        } else if (!date && Object.prototype.toString.call(a) !== "[object Object]") {
           return strictEqual(a,b);
         }
         const keys = (obj: object) => Reflect.ownKeys(obj).filter(key =>
           Object.prototype.propertyIsEnumerable.call(obj,key) &&
-          !((Array.isArray(obj) || ArrayBuffer.isView(obj)) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)));
+          !((Array.isArray(obj) || ArrayBuffer.isView(obj)) && typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) &&
+            Number(key) < 0xffffffff));
         const expectedKeys = keys(b);
         return (partial || keys(a).length === expectedKeys.length) &&
-          expectedKeys.every(key => Object.hasOwn(a,key) && equal(Reflect.get(a,key),Reflect.get(b,key)));
+          expectedKeys.every(key => (date || Array.isArray(a) ? Object.prototype.propertyIsEnumerable.call(a,key) : Object.hasOwn(a,key)) &&
+            equal(Reflect.get(a,key),Reflect.get(b,key)));
       } finally {
         activeActual.delete(a);
         activeExpected.delete(b);
@@ -186,7 +193,9 @@ export function installAssertions(strictEqual: Compare) {
         }
         return Reflect.apply(method,assert,args);
       } catch (error) {
-        if (error instanceof assert.AssertionError && error!==args[2]) {
+        if (error instanceof assert.AssertionError && error!==args[2] &&
+            !(key === "ok" && error === args[1]) &&
+            !(key === "fail" && args.length === 1 && error === args[0])) {
           const diff=settings?.diff ?? "simple";
           Object.assign(error,{diff});
           formatStringAssertion(error,diff);

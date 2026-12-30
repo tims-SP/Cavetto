@@ -1,0 +1,174 @@
+{
+  "platform": "web",
+  "inputs": {
+    "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "settings-solid.debug.js": "e8ceacfe0c00222db18bc9fa00c061063c2cf7e7908bd1b5ee5d9900edc0a705",
+    "settings-solid.debug.js.map": "002adea3c03d9855452bf2d3d5afa06973fc8cf952eeead1763248fcaa027b0c",
+    "settings-solid.debug.js.manifest.json": "b9dd5abc3c1eecc6c80e2fd8472f7a6f392be4f1cc326f88160c4ae912d3bc37",
+    "probe.mjs": "0cfa799b163b04747508ace7af656327543b88f3132ada98dd8a181528b2ffc2",
+    "index.mjs": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+    "cavetto-test-sdk-0.1.0.tgz": "ce0a149fef553822143efd1cd091a96563b142bc2b4175a17a094ef9e7ee07a1",
+    "cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+    "cavetto_spidermonkey.wasm": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "cavetto-web-runtime.js": "122c8df7bcb73e9ab4bf1315182b23dc0110dfb4e549ffe7ad6f3a7442436456"
+  },
+  "ok": true,
+  "browserVersion": "156.0.8078.79",
+  "receipts": {
+    "platform": "web",
+    "checks": [
+      "before",
+      "initialWindow",
+      "localRefusal",
+      "sdkRejected",
+      "cliRejected",
+      "mcpRejected",
+      "sdkRender",
+      "mcpRender",
+      "cliRender",
+      "existingPair",
+      "finalWindow",
+      "after"
+    ],
+    "failures": [],
+    "before": {
+      "sameSession": true,
+      "sameGeneration": true,
+      "executionMode": "web-wasi-worker",
+      "backend": "rune",
+      "engine": "spidermonkey",
+      "revision": 1,
+      "frame": 3,
+      "nodes": 175,
+      "title": "Light Mode",
+      "root": "theme-toggle-btn"
+    },
+    "initialWindow": {
+      "kind": "frame_png",
+      "source": "canvas_readback",
+      "width": 1100,
+      "height": 770,
+      "bytes": 79471,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+      "sameSession": true,
+      "sameGeneration": true
+    },
+    "localRefusal": {
+      "before": "c7a295e9b687af1e8faf5eb8250306fc625d60307a2c0f7567636a446a34d9ac",
+      "exit": 1,
+      "emptyStdout": true,
+      "reasonMatched": true,
+      "after": "c7a295e9b687af1e8faf5eb8250306fc625d60307a2c0f7567636a446a34d9ac",
+      "noPng": true
+    },
+    "sdkRejected": {
+      "ok": false,
+      "code": "INVALID_ARGUMENT",
+      "retryable": false,
+      "noArtifact": true
+    },
+    "cliRejected": {
+      "ok": false,
+      "code": "INVALID_ARGUMENT",
+      "retryable": false,
+      "noArtifact": true,
+      "exit": 2,
+      "noPair": true
+    },
+    "mcpRejected": {
+      "exit": 0,
+      "isError": true,
+      "textEqual": true,
+      "ok": false,
+      "code": "INVALID_ARGUMENT",
+      "retryable": false,
+      "noArtifact": true
+    },
+    "sdkRender": {
+      "kind": "render_png",
+      "source": "canvas_readback",
+      "width": 1100,
+      "height": 770,
+      "bytes": 79471,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+      "sameSession": true,
+      "sameGeneration": true
+    },
+    "mcpRender": {
+      "exit": 0,
+      "isError": false,
+      "textEqual": true,
+      "kind": "render_png",
+      "source": "canvas_readback",
+      "width": 1100,
+      "height": 770,
+      "bytes": 79471,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+      "sameSession": true,
+      "sameGeneration": true
+    },
+    "cliRender": {
+      "exit": 0,
+      "kind": "render_png",
+      "source": "canvas_readback",
+      "width": 1100,
+      "height": 770,
+      "bytes": 79471,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+      "sameSession": true,
+      "sameGeneration": true
+    },
+    "existingPair": {
+      "ok": false,
+      "code": "INVALID_ARGUMENT",
+      "retryable": false,
+      "noArtifact": true,
+      "exit": 2,
+      "pngEqual": true,
+      "jsonEqual": true
+    },
+    "finalWindow": {
+      "exit": 0,
+      "kind": "frame_png",
+      "source": "canvas_readback",
+      "width": 1100,
+      "height": 770,
+      "bytes": 79471,
+      "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512",
+      "sameSession": true,
+      "sameGeneration": true,
+      "newOperation": true
+    },
+    "after": {
+      "sameSession": true,
+      "sameGeneration": true,
+      "executionMode": "web-wasi-worker",
+      "backend": "rune",
+      "engine": "spidermonkey",
+      "revision": 1,
+      "frame": 15,
+      "nodes": 175,
+      "title": "Light Mode",
+      "root": "theme-toggle-btn",
+      "placeholderEqual": true,
+      "noUnexpectedOutputs": true
+    },
+    "ok": true
+  },
+  "probeExit": 0,
+  "blockedRequests": 0,
+  "cliPng": {
+    "width": 1100,
+    "height": 770,
+    "sampleColors": 164,
+    "sha256": "df487ec937fd1bbf5cbdde90eaada0c15435c86dd0b42399f5d3ed3481da1512"
+  },
+  "ordinaryFiles": [
+    "reserved.json",
+    "screen.json",
+    "screen.png"
+  ],
+  "hostExited": true,
+  "inputsUnchanged": true
+}

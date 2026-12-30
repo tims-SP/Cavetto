@@ -84,15 +84,24 @@ export default function App() {
   const palette = () => (snap().theme === "light" ? themes.light : themes.dark);
 
   return (
-    <column id="settings-redux-root" padding={16} gap={12} background={palette().background}>
+    <column
+      id="settings-redux-root"
+      theme={snap().theme}
+      background={palette().background}
+      color={palette().foreground}
+      width="full"
+      height="full"
+      padding={16}
+      gap={12}
+    >
       <row id="header-bar" gap={12} align="center">
         <Typography id="app-title" variant="h2">
           {`Cavetto Settings (Redux Toolkit v${hmrVersion()})`}
         </Typography>
-        <Badge id="save-state-badge" variant={snap().saveState === "fault" ? "destructive" : "default"}>
+        <Badge id="save-state-badge" theme={snap().theme} variant={snap().saveState === "fault" ? "destructive" : "default"}>
           {`save:${snap().saveState}`}
         </Badge>
-        <Badge id="race-mode-badge" variant={snap().raceMode === "racy" ? "destructive" : "secondary"}>
+        <Badge id="race-mode-badge" theme={snap().theme} variant={snap().raceMode === "racy" ? "destructive" : "secondary"}>
           {`race:${snap().raceMode}`}
         </Badge>
         <Button id="theme-toggle-btn" theme={snap().theme} onClick={() => reduxApp.store.dispatch(toggleTheme())}>
@@ -103,7 +112,7 @@ export default function App() {
       <Separator />
 
       <Show when={snap().saveState === "fault"}>
-        <Alert id="fault-alert" variant="destructive" title="Save Fault Detected">
+        <Alert id="fault-alert" theme={snap().theme} variant="destructive" title="Save Fault Detected">
           {snap().lastError || "Transient gateway fault occurred."}
         </Alert>
       </Show>
@@ -111,16 +120,18 @@ export default function App() {
       <row gap={12}>
         <column flex={1} gap={10}>
           <Card id="redux-settings-card" theme={snap().theme} title="RTK Gateway Settings">
-            <Field id="endpoint-field" label="Network Gateway Endpoint">
+            <Field id="endpoint-field" theme={snap().theme} label="Network Gateway Endpoint">
               <Input
                 id="endpoint-input"
+                theme={snap().theme}
                 value={snap().endpoint}
                 onInput={(value: string) => reduxApp.store.dispatch(setEndpoint(value))}
               />
             </Field>
-            <Field id="env-field" label="Environment">
+            <Field id="env-field" theme={snap().theme} label="Environment">
               <Select
                 id="env-select"
+                theme={snap().theme}
                 value={snap().env}
                 options={["staging", "canary", "production"]}
                 onChange={(v: string) => reduxApp.store.dispatch(setEnv(v))}
@@ -128,28 +139,30 @@ export default function App() {
             </Field>
             <Switch
               id="telemetry-switch"
+              theme={snap().theme}
               checked={snap().telemetryEnabled}
               label="Capture Boundary Telemetry"
-              onChange={(v: boolean) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
+              onCheckedChange={(v: boolean) => reduxApp.store.dispatch(setTelemetryEnabled(v))}
             />
             <label id="retries-label">{`Retries: ${snap().retries} | Attempts: ${snap().saveAttemptCount}`}</label>
             <row gap={8}>
               <Button
                 id="retries-inc-btn"
+                theme={snap().theme}
                 variant="secondary"
                 onClick={() => reduxApp.store.dispatch(setRetries(snap().retries + 1))}
               >
                 + Retry Budget
               </Button>
-              <Button id="save-btn" onClick={() => void reduxApp.saveWithRetry(false)}>
+              <Button id="save-btn" theme={snap().theme} onClick={() => void reduxApp.saveWithRetry(false)}>
                 Save Settings
               </Button>
               <Show when={snap().saveState === "fault"}>
-                <Button id="retry-save-btn" variant="destructive" onClick={() => void reduxApp.saveWithRetry(true)}>
+                <Button id="retry-save-btn" theme={snap().theme} variant="destructive" onClick={() => void reduxApp.saveWithRetry(true)}>
                   Retry Save
                 </Button>
               </Show>
-              <Button id="reset-btn" variant="outline" onClick={() => reduxApp.store.dispatch(resetAll())}>
+              <Button id="reset-btn" theme={snap().theme} variant="outline" onClick={() => reduxApp.store.dispatch(resetAll())}>
                 Reset
               </Button>
             </row>
@@ -165,6 +178,7 @@ export default function App() {
             <row gap={8}>
               <Button
                 id="race-mode-btn"
+                theme={snap().theme}
                 variant="outline"
                 onClick={() => reduxApp.store.dispatch(setRaceMode(snap().raceMode === "guarded" ? "racy" : "guarded"))}
               >
@@ -172,6 +186,7 @@ export default function App() {
               </Button>
               <Button
                 id="trigger-race-btn"
+                theme={snap().theme}
                 variant="secondary"
                 onClick={() => reduxApp.dispatchOutOfOrderSearchRace("fast-fresh", "slow-stale")}
               >
@@ -183,7 +198,7 @@ export default function App() {
       </row>
 
       <Show when={snap().saveState === "saved"}>
-        <Toast id="saved-toast" open={true} title="RTK Settings Committed" description={`Endpoint ${snap().endpoint} saved.`} />
+        <Toast id="saved-toast" theme={snap().theme} open={true} title="RTK Settings Committed" description={`Endpoint ${snap().endpoint} saved.`} />
       </Show>
     </column>
   );

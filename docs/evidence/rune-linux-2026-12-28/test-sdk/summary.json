@@ -1,0 +1,142 @@
+{
+  "privatePackage": "@cavetto/test-sdk@0.1.0",
+  "packages": [
+    {
+      "archive": "9402c415a86207be2a1b61302e697ccc0a34559cfc518c1a8eb44d8682b43073",
+      "files": {
+        "README.md": "cf26a4edb5340c0a5b8eef1ed1615d2cbd8728f3d93a7a9a9ff6115dc9c39377",
+        "index.d.mts": "239fae8560d0d567e887e451a86351c340e792a12c4666cf2ade026c801d4b32",
+        "index.d.ts": "50e17a8fd339a62d844adcdc2522e8c5175eb60118bf9ad55afd575375bc7581",
+        "index.mjs": "c3a4d23221be2dd9f1cd81d59b13ab66a919ff4140b35852784ef11d05ac82db",
+        "package.json": "efc55ad0fc8d984a55b9e6303ddd9883330b3dce62873724bd098def846780ba",
+        "src/index.ts": "14fc71613f75a2bb74421a40a4a2a1710da9700ebfa1dfae02606575baae5f0e"
+      }
+    },
+    {
+      "archive": "ce0a149fef553822143efd1cd091a96563b142bc2b4175a17a094ef9e7ee07a1",
+      "files": {
+        "README.md": "b5654eda3d9d47e76a13d92e309e84fe80a414a0c29a7e8617cfec36725adae9",
+        "index.d.mts": "836c6edd82408ea44d24aea026072d1d31932b0fbf87672c09cddef1f5899c58",
+        "index.d.ts": "e260674465e12c06d19c78f0936757129066e087c3945bacfe7a1e272ad4d078",
+        "index.mjs": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+        "package.json": "efc55ad0fc8d984a55b9e6303ddd9883330b3dce62873724bd098def846780ba",
+        "src/index.ts": "dee065a41b82868d826dcec48d9499a317eefb9c3f2583b3d08f6561146e4f36"
+      }
+    }
+  ],
+  "base": "8f0b3c5424224092519840e2de490e4e0c74c47f",
+  "sdkPatch": "010b7e3cc2c57ec4163afedf648c56c49a9fc06d5c0d116d4d7aa2463f063487",
+  "linuxHostSource": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "inputs": {
+    "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+    "settings-solid.debug.js.map": "002adea3c03d9855452bf2d3d5afa06973fc8cf952eeead1763248fcaa027b0c",
+    "settings-solid.debug.js.manifest.json": "b9dd5abc3c1eecc6c80e2fd8472f7a6f392be4f1cc326f88160c4ae912d3bc37",
+    "settings-solid.debug.js": "e8ceacfe0c00222db18bc9fa00c061063c2cf7e7908bd1b5ee5d9900edc0a705"
+  },
+  "settingsSolidModules": 31,
+  "solidRendererSource": "804e739582dd0ef9b51eab746cfe66c8f91ef259",
+  "driver": "c083cec06dd254370934c7b274e3e954c2d8b521a29c19ec054bd2e3ec63fb09",
+  "checks": {
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "typescript": "7.0.2",
+    "typesBefore": 12,
+    "typesAfter": 13,
+    "methods": 72,
+    "runtimeExports": 2,
+    "legacyErrors": [
+      "TS2322",
+      "TS2554",
+      "TS2353"
+    ],
+    "legacyWireMissing": "restartFrom"
+  },
+  "linux": [
+    {
+      "case": "first-install",
+      "driverRun": "d0f1de779dcb3269d0810eafec152564c168f135399c06dff3efbef11577488c",
+      "module": "c3a4d23221be2dd9f1cd81d59b13ab66a919ff4140b35852784ef11d05ac82db",
+      "exit": 1,
+      "elapsed_ms": 1224,
+      "reason": "restart/navigation failed on run 0",
+      "details": [
+        "AssertionError",
+        "undefined",
+        "ERR_ASSERTION"
+      ]
+    },
+    {
+      "case": "green-install",
+      "driverRun": "d0f1de779dcb3269d0810eafec152564c168f135399c06dff3efbef11577488c",
+      "module": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+      "exit": 0,
+      "elapsed_ms": 9490,
+      "result": {
+        "ok": true,
+        "replays": 20,
+        "eventsRecorded": 40
+      }
+    },
+    {
+      "case": "green-direct",
+      "driverRun": "c083cec06dd254370934c7b274e3e954c2d8b521a29c19ec054bd2e3ec63fb09",
+      "module": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+      "exit": 0,
+      "elapsed_ms": 8895,
+      "result": {
+        "ok": true,
+        "replays": 20,
+        "eventsRecorded": 40
+      }
+    },
+    {
+      "case": "smoke1",
+      "driverRun": "777dc3dc033c459de2429364a2aea4c9ab349d3d20547cdd5deb9cfd14616bec",
+      "module": "f16a32ec30bcd5a1e0f31ffff367e642afaf2345df34da3cc3f815ccce5eef53",
+      "exit": 0,
+      "elapsed_ms": 579,
+      "result": {
+        "ok": true,
+        "facts": {
+          "capabilityCount": 16,
+          "reported": {
+            "live_session": true,
+            "test_run_step": true,
+            "debugger_pause_scope": true,
+            "debugger_eval_in_frame": true,
+            "fresh_vm_replay": true,
+            "recording_capture": true
+          },
+          "nodes": 175,
+          "before": {
+            "title": "Light Mode",
+            "revision": 1,
+            "frame": 2
+          },
+          "sameSessionAndGeneration": true,
+          "routed": "theme-toggle-btn",
+          "FrameComplete": "complete",
+          "LayoutComplete": "complete",
+          "after": {
+            "title": "Dark Mode",
+            "revision": 2,
+            "frame": 5
+          },
+          "passed": {
+            "run": "passed",
+            "attempts": 1,
+            "steps": 3
+          },
+          "missingRoute": "UNSUPPORTED_CAPABILITY",
+          "missingRoot": "NODE_NOT_FOUND",
+          "missingRestart": "UNSUPPORTED_CAPABILITY",
+          "controlled": {
+            "run": "failed",
+            "attempts": 1,
+            "steps": 1
+          }
+        }
+      }
+    }
+  ]
+}

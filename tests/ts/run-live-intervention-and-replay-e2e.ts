@@ -43,6 +43,7 @@ async function main() {
   let replayId = "";
   let forkReplayId = "";
   let hmrStatus = "";
+  let nativeInput = false;
 
   const report = await client.runDebugFirstTest(
     { suiteName: "pr20-pr21-live-e2e", testName: "settings-redux-intervention-hmr-replay" },
@@ -50,7 +51,9 @@ async function main() {
       await step("l0_capabilities", async () => {
         const caps = await client.sessionCapabilities();
         assert.equal(caps.ok, true);
-        assert.ok(Array.isArray((caps.data as { capabilities?: unknown } | undefined)?.capabilities));
+        const inventory = caps.data as { capabilities?: unknown; execution_mode?: string } | undefined;
+        assert.ok(Array.isArray(inventory?.capabilities));
+        nativeInput = inventory?.execution_mode === "native-window";
       });
 
       await step("l2_provider_sync_edit_and_rollback", async () => {
@@ -124,17 +127,55 @@ async function main() {
           reason: "verify settings fault/retry UX under storage fault",
         });
         assert.equal(mInst.ok, true, `mock.install failed: ${JSON.stringify(mInst)}`);
+        const removeStorage = async () => {
+          const result = await client.mockRemove("ov-settings-storage-fault");
+          assert.equal(result.ok, true, `mock.remove failed: ${JSON.stringify(result)}`);
+        };
+
+        if (nativeInput) {
+          const api = await client.mockInstall({
+            override_id: "ov-settings-api-stub",
+            port_id: "settings.api",
+            provider_id: "api.fake",
+            provider_kind: "stub",
+            scope: "session",
+            stub_response: { ok: true },
+          });
+          assert.equal(api.ok, true, `mock.install failed: ${JSON.stringify(api)}`);
+        }
 
         const clickSave = await client.act("save-btn", "click");
         assert.equal(clickSave.ok, true, `act(save-btn) failed: ${JSON.stringify(clickSave)}`);
         await client.waitForId("fault-alert", 6000);
-
-        const mRem = await client.mockRemove("ov-settings-storage-fault");
-        assert.equal(mRem.ok, true, `mock.remove failed: ${JSON.stringify(mRem)}`);
+        if (!nativeInput) await removeStorage();
 
         const clickRetry = await client.act("retry-save-btn", "click");
         assert.equal(clickRetry.ok, true, `act(retry-save-btn) failed: ${JSON.stringify(clickRetry)}`);
         await client.waitForId("saved-toast", 6000);
+
+        if (nativeInput) {
+          for (const [click, expectedStatus] of [[clickSave, "error"], [clickRetry, "ok"]] as const) {
+            const receipt = click.data?.receipt;
+            assert.ok(receipt);
+            const trace = await client.trace({ operationId: receipt.operation_id, afterSeq: 0 });
+            assert.equal(trace.ok, true);
+            const evidence = trace.data as {
+              spans: { span_kind: string; name: string; status: string; trace_id: string; parent_span_id: string }[];
+            };
+            const hits = evidence.spans.filter((span) =>
+              span.span_kind === "dependency_call" && span.name === "settings.storage"
+            );
+            assert.equal(hits.length, 1);
+            const [hit] = hits;
+            assert.ok(hit, "Missing settings.storage dependency span");
+            assert.equal(hit.trace_id, receipt.trace_id);
+            assert.equal(hit.parent_span_id, receipt.span_id);
+            assert.equal(hit.status, expectedStatus);
+          }
+          await removeStorage();
+          const api = await client.mockRemove("ov-settings-api-stub");
+          assert.equal(api.ok, true, `mock.remove failed: ${JSON.stringify(api)}`);
+        }
       });
 
       await step("u3_eval_source_module_hmr", async () => {

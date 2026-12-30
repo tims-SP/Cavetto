@@ -1,0 +1,33 @@
+"""Follow real Save lifecycle callers and the intentional export retry fixture."""
+M,D,C,B,G,P,W,S,T,X,R,V,L=["crates/cavetto-dev-host/src/desktop/managed/mounted.rs","crates/cavetto-dev-host/src/desktop/managed.rs","crates/cavetto-dev-host/src/desktop/managed/continuation.rs","crates/cavetto-dev-host/src/desktop/managed/task_binding.rs","crates/cavetto-foundation-host/src/generation.rs","crates/cavetto-foundation-host/src/provider_access.rs","crates/cavetto-foundation-host/src/workspace.rs","crates/cavetto-foundation-host/src/save_mounts.rs","crates/cavetto-foundation-host/src/permissions/provider_storage_tests.rs","crates/cavetto-foundation-host/src/storage.rs","crates/cavetto-dev-host/tests/registered_save.rs","crates/cavetto-dev-host/src/desktop/managed/tests.rs","crates/cavetto-foundation-host/src/lib.rs"]
+TASKS={}
+def save(k,g,*p):TASKS[k]=(5,'M1-SAVE',g,*p)
+def recovery(k,g,*p):TASKS[k]=(5,'M1-RECOVERY',g,*p)
+def media(k,g,*p):TASKS[k]=(4,'M4-MEDIA',g,*p)
+save('pair-timing','追踪正常启动时成对通知的来源与子进程退出时的消费。哪一步能确认最新一代已经到达？仅分析可靠性。',(M,88,104),(M,145,168),(M,190,241),(D,202,226))
+save('backlog','对照发送和接收端是否阻塞。如何在自己的测试进程模拟正常积压的发送失败，避免依赖墙钟和真实工作区？',(D,195,260),(D,427,461),(M,242,279))
+save('close-tail','分别定义最后一条已经进入队列和最后一次发送没有完成的结果。现有快速关闭测试可以证明哪一项？',(M,203,242),(M,291,379))
+save('retire','若失败通知发生在上一个成功之后，说明此前配对的生命周期；查找下游使用 RetiredLaunch 的实际前置条件，缺调用链时明确指出。',(M,100,150),(M,204,241),(C,13,100))
+save('successive','比较第一次未发送、下一次同代重新发送、最后一次失败后关闭。为三种情况分别写出可观察条件。',(M,84,100),(M,240,287),(D,429,458))
+save('owner','管理器收到同代重复消息后应如何处理？从实际数据结构判断是否影响可观察结果及对测试时序的要求。',(M,185,244),(M,263,331),(D,237,275))
+save('handshake','区分任务操作轮询与挂载登记两种职责，评估现有等待机制能否直接用于可靠交付，避免提交无关变动。',(M,144,169),(B,48,101),(D,226,266))
+save('normal-close','查现有正常关闭与崩溃测试所证明的行为，判断是否包含最后一次发送失败，设计不改变用户数据的对照。',(R,1,132),(M,185,244))
+save('timeout','如果采用有限重试，哪些线程不能被长期阻塞？根据真实等待周期提出可验证的上限和超时行为。',(M,140,168),(M,181,242),(D,199,226))
+save('settle','证据缺失或不完整时，列举现有调用链允许的不自动恢复情况。提出清晰的失败回退和适配层责任。',(M,99,165),(M,199,239),(D,243,285))
+save('reload','明确区分重复观察和不同代次重新装载。找出两种角色各自变化的覆盖与需要补充的失败对照。',(M,242,283),(V,108,181),(S,976,1032))
+recovery('definition','按真实定义区分统一挂载和带 profile 的内置挂载，说明 shares_verified_generation 谓词在运行时哪些分支成立。',(G,15,35),(G,199,262),(L,58,86))
+recovery('custom-name','核对 APPS[BOARD] 与 APPS[FILES] 是否代表所有受支持签名安装的 ID。对比测试中真实挂载名称，不能假设必须同名。',(L,54,84),(S,16,96),(S,927,984))
+recovery('source-of-id','可信安装在激活过程中使用的应用标识从何处进入结构体？如何在支持不同安装名时区分内置挂载和真实安装？',(G,195,287),(S,59,141),(P,190,225))
+recovery('live','同一个应用 ID 的两次重载与已退役 VM 应满足哪些正常运行时不变式？结合现有测试指定能证伪错误实现的断言。',(G,15,36),(S,970,1046))
+recovery('appearance','沿用户可见的版本和应用名显示路径追踪 shares_verified_generation。区分显示信息和实际能力判定，列出测试前提。',(W,823,886),(G,14,33),(L,58,85))
+recovery('bundled','对照带 profile 后缀的常规内置工作流，查调用方是否早已做分类。若已有检查，说明冗余比较的处理方案与兼容性观测。',(P,165,237),(G,17,37),(W,841,874))
+recovery('roles','列出挂载索引、安装标识和实际代次分别负责什么不变式。在既有 Board/Files 两个角色以外如何验证不会被错误归类？',(L,53,84),(G,17,40),(S,90,138),(G,278,310))
+recovery('swap','核对两次快照替换后，旧挂载与新 VM 的名称相同是否足够比较。给出最小的否定对照。',(S,941,1048),(G,13,34))
+media('injection','沿 block_next_replace 到 write_private_checked 逐行跟踪第二次还原前是否已经重新生成 backup 与目录。给出可运行的 Rust 测试名。',(T,621,701),(X,139,181))
+media('photos','分开分析图片和书籍导出重试的准备动作，指出各自对原索引可读性的要求。',(T,580,655),(T,676,710),(X,117,161))
+media('one-shot','测试钩子何时被消费，跨线程和跨路径是否会影响相邻用例？列出正常情况下旧索引内容应如何验证。',(X,134,184),(T,630,698))
+media('handover','第一次不可读、第二次回执 warning 和第三次 conflict 三个阶段如何用不同结果证明没有覆盖用户修改？',(T,618,706))
+media('state-retry','设计最小对照去掉一次故障注入，仅在临时副本运行。指出应该首先失败的断言，不更改原始测试。',(T,626,706),(X,148,181))
+media('boundary','重试时 backup 的存在是预先创建还是测试钩子产生？判断再次删除目录的前提和哪个错误将被测试捕获。',(T,634,701),(X,145,178))
+def witness(key):
+    return '候选 002fedd3。前次版本的 Linux 注册保存测试通过，当前三项审查意见需要按同版代码及独立试验查证。只分析公开行为、正常迁移与本地测试，勿扩展范围。'

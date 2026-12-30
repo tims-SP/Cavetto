@@ -2,6 +2,7 @@
 // JavaScript is bundled ahead of time. Synchronous hooks can redirect a
 // request to a registered builtin or supply JSON data.
 import {mainEntry} from "./module-main.ts";
+import {commonJSConditions as conditions} from "./module-exports.ts";
 import {findModuleFile,parseJSON,readJSON} from "./module-json.ts";
 import {hasHooks,resolveHooks,loadHooks,type ResolveResult,type LoadResult} from "./module-hooks.ts";
 export {registerHooks} from "./module-hooks.ts";
@@ -10,24 +11,10 @@ import {fileURLToPath,pathToFileURL} from "./url-helpers.ts";
 import {invalidType} from "./module-errors.ts";
 import {inspect} from "node:util";
 import {tracingChannel} from "./diagnostics.ts";
-declare const __CAVETTO_BUILTINS__: string[];
+import {canonical, getBuiltinModule, isBuiltin} from "./module-builtins.ts";
+export {builtinModules, isBuiltin} from "./module-builtins.ts";
 
 const moduleRequireTrace = tracingChannel("module.require");
-
-const names = new Set(__CAVETTO_BUILTINS__);
-export const builtinModules = Object.freeze([...names]);
-function canonical(id: string): string | undefined {
-  if (names.has(id)) return id;
-  if (id.startsWith("node:")) {
-    const name = id.slice(5);
-    if (!name.startsWith("node:") && names.has(name)) return name;
-  }
-  return undefined;
-}
-
-export function isBuiltin(id: unknown): boolean {
-  return typeof id === "string" && canonical(id) !== undefined;
-}
 
 // No host prefix or home directory is inherited by the application.
 let searchRoots:string[] = [];
@@ -38,29 +25,39 @@ export function _initPaths() {
 }
 _initPaths();
 
-function lookupPaths(filename:string, request:string) {
-  if (typeof request !== "string") throw invalidType("request", "string", request);
-  if (isBuiltin(request)) return null;
+function moduleDirectory(filename: string) {
   const file = filename.startsWith("file:") ? fileURLToPath(filename) : filename;
-  let dir = posix.dirname(file.endsWith("/") ? file+"index.js" : file);
-  if (/^\.{1,2}(?:\/|$)/.test(request)) return [dir];
-  const paths:string[] = [];
+  return posix.dirname(file.endsWith("/") ? file + "index.js" : file);
+}
+
+function localPaths(filename: string) {
+  let dir = posix.resolve(moduleDirectory(filename));
+  const paths: string[] = [];
   for (;;) {
     if (posix.basename(dir) !== "node_modules") paths.push(posix.join(dir, "node_modules"));
-    if (dir === posix.dirname(dir)) break;
+    if (dir === posix.dirname(dir)) return paths;
     dir = posix.dirname(dir);
   }
+}
+
+function lookupPaths(filename: string, request: string, parent?: Module) {
+  if (typeof request !== "string") throw invalidType("request", "string", request);
+  if (isBuiltin(request)) return null;
+  if (/^\.{1,2}(?:\/|$)/.test(request)) return [moduleDirectory(filename)];
+  // User edits to module.paths affect bare requests. Keep NODE_PATH separate
+  // so _initPaths() takes effect without mutating any existing module.
+  const paths = parent ? parent.paths ?? [] : localPaths(filename);
   return paths.concat(searchRoots);
 }
 
 // require.resolve(id, {paths}) searches the supplied roots instead of the
 // caller's directory chain. Relative requests resolve against each root and
 // bare requests are looked up inside each root's node_modules directory.
-function resolvePaths(id:string, options:unknown, file:string):string[] {
-  if(options===undefined || options===null)return lookupPaths(file,id)??[];
+function resolvePaths(id:string, options:unknown, file:string, parent?: Module):string[] {
+  if(options===undefined || options===null)return lookupPaths(file,id,parent)??[];
   if(typeof options!=="object" || Array.isArray(options))throw invalidType("options","object",options);
   const paths=(options as {paths?:unknown}).paths;
-  if(paths===undefined)return lookupPaths(file,id)??[];
+  if(paths===undefined)return lookupPaths(file,id,parent)??[];
   if(!Array.isArray(paths))throw Object.assign(new TypeError("The property 'options.paths' is invalid. Received "+inspect(paths)),{code:"ERR_INVALID_ARG_VALUE"});
   const roots:string[]=[];
   for(const entry of paths){
@@ -69,32 +66,67 @@ function resolvePaths(id:string, options:unknown, file:string):string[] {
     if(!roots.includes(resolved))roots.push(resolved);
   }
   if(/^\.{1,2}(?:\/|$)/.test(id) || posix.isAbsolute(id))return roots;
-  return roots.flatMap(root=>lookupPaths(posix.join(root,"index.js"),id)??[]);
+  return [...new Set(roots.flatMap(root=>lookupPaths(posix.join(root,"index.js"),id)??[]))];
 }
 
 const cache:Record<string,Module> = Object.create(null);
-// Repeated requires from the same directory can reuse a resolved file. The
-// module cache remains authoritative when a caller explicitly deletes a key.
-const aliases=new Map<string,string>();
-const conditions=Object.freeze(["require","node","node-addons","module-sync"]);
+// Two callers in one directory may have different module.paths. Share
+// loaded modules by filename, but keep request shortcuts local to the caller.
+const aliases = new WeakMap<Module, Map<string, string>>();
+const firstParents = new WeakMap<Module, Module | null | undefined>();
 
-function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false) {
+function requireStackOf(parent: Module | undefined) {
+  const stack: string[] = [];
+  const seen = new Set<Module>();
+  // module.parent is writable, so even a cycle must produce a finite error.
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    stack.push(parent.filename || parent.id);
+    parent = firstParents.get(parent) ?? undefined;
+  }
+  return stack;
+}
+
+// Synthetic filenames support ordinary path lookup only. For the two
+// filename-less Node entry points the working directory can supply a
+// package scope, but preload has no package-private import privileges.
+type PackageParent = {parent: Module; file?: string; imports: boolean};
+function packageParent(parent:Module):PackageParent {
+  const file=parent.filename;
+  if(file)return {parent,file,imports:true};
+  const repl=parent.id==="<repl>";
+  if(repl || parent.id==="internal/preload"){
+    try {return {parent,file:posix.join(process.cwd(),"/"),imports:repl};} catch { /* No package scope. */ }
+  }
+  return {parent, imports: false};
+}
+
+function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unknown,isMain=false,origin?:PackageParent) {
   if(typeof id!=="string")throw invalidType(onlyResolve?"request":"id","string",id);
   if(!onlyResolve && !id)throw Object.assign(new TypeError("The argument 'id' must be a non-empty string. Received ''"),{code:"ERR_INVALID_ARG_VALUE"});
-  const roots=options===undefined?undefined:resolvePaths(id,options,file);
-  function fallback(request:string):ResolveResult {
+  const parent = origin?.parent;
+  function fallback(request:string,context?:{conditions?:readonly string[]}):ResolveResult {
     if(typeof request!=="string")throw invalidType("path","string",request);
+    const active=context?.conditions===undefined?conditions:context.conditions;
+    if(!Array.isArray(active)){
+      throw Object.assign(new TypeError("The property 'context.conditions' expected an array. Received "+inspect(active)),{code:"ERR_INVALID_ARG_VALUE"});
+    }
     let url:string,format:string|undefined;
     if(isBuiltin(request)){
       url=request.startsWith("node:")?request:"node:"+request;
       if(!onlyResolve && request.startsWith("node:"))format="builtin";
     } else {
-      const target=request && findModuleFile(request,roots??lookupPaths(file,request)??[]);
+      const base=request.startsWith("#") && !origin?.imports?undefined:origin?.file;
+      // A resolve hook may change a bare request into a relative path (or
+      // vice versa). Choose roots for the request that reaches the fallback.
+      const roots = resolvePaths(request, options, file, parent);
+      const target = request && findModuleFile(request, roots, active, base);
       if(!target){
         if(!onlyResolve && request.startsWith("node:"))throw Object.assign(new Error("No such built-in module: "+request),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
         let message="Cannot find module '"+request+"'";
-        if(!isMain)message+=("\nRequire stack:\n- "+file);
-        throw Object.assign(new Error(message),{code:"MODULE_NOT_FOUND",requireStack:isMain?[]:[file]});
+        const requireStack = requireStackOf(parent);
+        if (requireStack.length) message += "\nRequire stack:\n- " + requireStack.join("\n- ");
+        throw Object.assign(new Error(message), {code: "MODULE_NOT_FOUND", requireStack});
       }
       format=mainEntry(target)?.format;
       url=pathToFileURL(target).href;
@@ -102,12 +134,13 @@ function resolveRequest(id:string,file:string,onlyResolve:boolean,options?:unkno
     return Object.setPrototypeOf({url,format,importAttributes:undefined},null);
   }
   if(!hasHooks())return fallback(id);
-  return resolveHooks(id,{parentURL:isMain?undefined:pathToFileURL(file).href,importAttributes:undefined,conditions},fallback);
+  const parentURL = !isMain && parent?.filename ? pathToFileURL(file).href : undefined;
+  return resolveHooks(id, {parentURL, importAttributes: undefined, conditions}, fallback);
 }
 
 function resolvedName(request:string,url:string){
   if(url.startsWith("file:"))return fileURLToPath(url);
-  if(url.startsWith("node:") && url!==request && names.has(url.slice(5)))return url.slice(5);
+  if(url.startsWith("node:") && url!==request && canonical(url)===url.slice(5))return url.slice(5);
   return url;
 }
 
@@ -127,27 +160,29 @@ function loadRequest(resolution:ResolveResult, mod?:Module){
     if(context.format==="json" || target.endsWith(".json"))return readJSON(target);
     throw Object.assign(new Error("Unsupported module format for "+target),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
   }
-  const result=hasHooks()?loadHooks(url,{format,importAttributes,conditions},fallback):fallback(url,{format});
-  if((result.format??format)==="builtin"){
-    const key=canonical(url);
-    const host=globalThis as typeof globalThis & {__cavettoNodeModules:Record<string,unknown>};
-    if(!key || !Object.hasOwn(host.__cavettoNodeModules,key)){
+  const {format:loadedFormat,source}=hasHooks()
+    ? loadHooks(url,{format,importAttributes,conditions},fallback)
+    : fallback(url,{format});
+  const effectiveFormat=loadedFormat??format;
+  if(effectiveFormat==="builtin"){
+    const builtin = getBuiltinModule(url);
+    if (builtin === undefined) {
       throw Object.assign(new Error("No such built-in module: "+url),{code:"ERR_UNKNOWN_BUILTIN_MODULE"});
     }
-    return host.__cavettoNodeModules[key];
+    return builtin;
   }
-  if((result.format??format)==="addon" && mod?.filename && url.startsWith("file:") && result.source==null){
+  if(effectiveFormat==="addon" && mod?.filename && url.startsWith("file:") && source==null){
     process.dlopen(mod,mod.filename);
     return mod.exports;
   }
-  if(selected && compiled && mod?.filename && result.source==null && (result.format??format)===compiled.format){
+  if(selected && compiled && mod?.filename && source==null && effectiveFormat===compiled.format){
     // Only the build-time factory may execute. A hook supplying source text
     // cannot turn a runtime string into an executable JavaScript module.
-    const local=createRequire(mod.filename);
+    const local=makeRequire(mod,mod.filename);
     compiled.factory.call(mod.exports,mod.exports,local,mod,mod.filename,posix.dirname(mod.filename));
     return mod.exports;
   }
-  if((result.format??format)==="json")return parseJSON(resolvedName("",url),result.source);
+  if(effectiveFormat==="json")return parseJSON(resolvedName("",url),source);
   throw Object.assign(new Error("Unsupported module format for "+url),{code:"ERR_UNKNOWN_MODULE_FORMAT"});
 }
 
@@ -158,33 +193,48 @@ function requireFrom(parent:Module,file:string,id:string):unknown {
 }
 
 function requireFromImpl(parent:Module,file:string,id:string):unknown {
-  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id]):"";
-  const previous=aliases.get(alias);
+  // Hooks may turn any request into a package import. Key the shortcut by
+  // the same parent used by fallback(), even for an apparently bare name.
+  const origin=packageParent(parent);
+  const alias=typeof id==="string"?JSON.stringify([posix.dirname(file),id,origin.file,origin.imports]):"";
+  let shortcuts = aliases.get(parent);
+  const previous = shortcuts?.get(alias);
   if(previous!==undefined){
     const existing=cache[previous];
     if(existing){
       if(!parent.children.includes(existing))parent.children.push(existing);
       return existing.exports;
     }
-    aliases.delete(alias);
+    shortcuts?.delete(alias);
   }
-  const resolution=resolveRequest(id,file,false);
-  if(resolution.url.startsWith("node:"))return loadRequest(resolution);
-  const filename=resolvedName(id,resolution.url);
+  const resolution=resolveRequest(id,file,false,undefined,false,origin);
+  // Node permits an explicit local cache entry to shadow a bare builtin.
+  // A node: request, a redirected hook or an unregistered name never gets
+  // that shortcut. The host's builtin registry is independent of this cache.
+  const builtin=resolution.url.startsWith("node:");
+  if(builtin && (id.startsWith("node:") || resolution.url!=="node:"+id || !isBuiltin(id) || !Object.hasOwn(cache,id))){
+    return loadRequest(resolution);
+  }
+  const filename=builtin?id:resolvedName(id,resolution.url);
   const existing=cache[filename];
   if(existing){
     if(!parent.children.includes(existing))parent.children.push(existing);
     return existing.exports;
   }
+  if(builtin)return loadRequest(resolution);
   const mod=new Module(filename,parent);
   cache[filename]=mod;
-  aliases.set(alias,filename);
+  if (!shortcuts) {
+    shortcuts = new Map();
+    aliases.set(parent, shortcuts);
+  }
+  shortcuts.set(alias,filename);
   try {
     initialize(mod,filename,resolution);
     return mod.exports;
   } catch(error) {
     delete cache[filename];
-    aliases.delete(alias);
+    shortcuts.delete(alias);
     const index=parent.children.indexOf(mod);
     if(index>=0)parent.children.splice(index,1);
     throw error;
@@ -194,9 +244,24 @@ function requireFromImpl(parent:Module,file:string,id:string):unknown {
 function initialize(mod:Module,filename:string,resolution:ResolveResult) {
   if(mod.loaded)throw Object.assign(new Error("Module already loaded"),{code:"ERR_INTERNAL_ASSERTION"});
   mod.filename=filename;
-  mod.paths=lookupPaths(posix.resolve(filename),"package")??[];
+  mod.paths ??= localPaths(posix.resolve(filename));
   mod.exports=loadRequest(resolution,mod);
   mod.loaded=true;
+}
+
+function createMainModule(filename: string) {
+  const main = new Module(filename, null);
+  Object.defineProperty(main, "id", {value: ".", enumerable: true, configurable: true, writable: true});
+  main.filename = filename;
+  main.paths = localPaths(filename);
+  Object.assign(process, {mainModule: main});
+  return main;
+}
+
+// Bootstrap consumes this factory privately. The global require, require.main
+// and process.mainModule must all use the same caller and local search paths.
+export function createMainRequire(filename: string) {
+  return makeRequire(createMainModule(filename), filename);
 }
 
 const startedESM = new Set<string>();
@@ -216,10 +281,8 @@ export function runMain(main:unknown=process.argv[1]):void {
     return;
   }
   if(cache[target])return;
-  const mod=new Module(target,null);
-  Object.defineProperty(mod,"id",{value:".",enumerable:true,configurable:true,writable:true});
+  const mod = createMainModule(target);
   cache[target]=mod;
-  Object.assign(process,{mainModule:mod});
   try {
     initialize(mod,target,resolution);
   } catch(error) {
@@ -243,21 +306,25 @@ export function createRequire(filename: string | URL) {
   if(file.endsWith("/"))file+="noop.js";
   const parent=new Module(file);
   parent.filename=file;
-  parent.paths=lookupPaths(file,"package")??[];
+  parent.paths=localPaths(file);
+  return makeRequire(parent,file);
+}
+
+function makeRequire(parent:Module,file:string) {
   const load=(id:string)=>requireFrom(parent,file,id);
   const resolve=(id:string,options?:unknown)=>{
     if(typeof id!=="string")throw invalidType("request","string",id);
-    return resolvedName(id,resolveRequest(id,file,true,options).url);
+    return resolvedName(id,resolveRequest(id,file,true,options,false,packageParent(parent)).url);
   };
-  return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id)})});
+  return Object.assign(load,{main:process.mainModule,cache,resolve:Object.assign(resolve,{paths:(id:string)=>lookupPaths(file,id,parent)})});
 }
 
 import {posix} from "node:path";
 export {SourceMap} from "./source-map.ts";
 import {call as callCompileCacheHost} from "./compile-cache-host.ts";
-export const constants = Object.assign(Object.create(null), {
-  compileCacheStatus:Object.assign(Object.create(null), {FAILED:0, ENABLED:1, ALREADY_ENABLED:2, DISABLED:3}),
-});
+export const constants = Object.freeze(Object.assign(Object.create(null), {
+  compileCacheStatus:Object.freeze(Object.assign(Object.create(null), {FAILED:0, ENABLED:1, ALREADY_ENABLED:2, DISABLED:3})),
+}));
 
 // Compile cache state is realm-local. The native bridge owns the on-disk
 // cache; this module validates options and forwards the virtual directory.
@@ -281,30 +348,44 @@ function compileCacheDirectoryValue(value: unknown): string {
   return value;
 }
 
-function compileCacheOptions(options: unknown): string | undefined {
-  if (options === undefined) return undefined;
-  if (typeof options === "string") return options;
-  if (typeof options !== "object" || options === null) {
-    throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+let compileCacheTmpdir: string | undefined;
+
+function defaultCompileCacheDirectory(): string {
+  if (compileCacheTmpdir === undefined) {
+    const os = process.getBuiltinModule("os") as {tmpdir?: () => string} | undefined;
+    compileCacheTmpdir = os?.tmpdir?.() ?? "/tmp";
   }
-  const record = options as {directory?: unknown};
-  return record.directory === undefined ? undefined : compileCacheDirectoryValue(record.directory);
+  return posix.join(compileCacheTmpdir, "node-compile-cache");
+}
+
+function compileCacheOptions(options: unknown): {directory: string; portable: unknown} {
+  let directory: unknown;
+  let portable: unknown;
+  if (typeof options === "string") {
+    directory = options;
+  } else if (options !== undefined) {
+    if (typeof options !== "object" || options === null) {
+      throw Object.assign(new TypeError("cacheDir should be a string"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const record = options as {directory?: unknown; portable?: unknown};
+    directory = record.directory;
+    portable = record.portable;
+  }
+  if (directory === undefined) {
+    directory = process.env.NODE_COMPILE_CACHE || defaultCompileCacheDirectory();
+  }
+  if (portable === undefined) portable = process.env.NODE_COMPILE_CACHE_PORTABLE === "1";
+  return {directory: compileCacheDirectoryValue(directory), portable};
 }
 
 export function enableCompileCache(options?: unknown): CompileCacheResult {
+  const {directory: requested} = compileCacheOptions(options);
   if (compileCacheDir !== undefined) {
     return {status: COMPILE_CACHE_STATUS.ALREADY_ENABLED, directory: compileCacheDir};
   }
   if (compileCacheDisabled()) {
     return {status: COMPILE_CACHE_STATUS.DISABLED, message: "Disabled by NODE_DISABLE_COMPILE_CACHE"};
   }
-  const directory = compileCacheOptions(options);
-  let requested = directory;
-  if (requested === undefined || requested.length === 0) {
-    const env = process.env.NODE_COMPILE_CACHE;
-    if (typeof env === "string" && env.length > 0) requested = env;
-  }
-  if (requested === undefined || requested.length === 0) requested = "/tmp/node-compile-cache";
   const resolvedBase = posix.resolve(process.cwd(), requested);
   const versioned = posix.join(resolvedBase, "v24.24.0-" + process.arch + "-spidermonkey");
   try {
@@ -347,14 +428,14 @@ export class Module {
   loaded = false;
   declare paths?:string[];
   readonly children: Module[] = [];
-  #parent: Module | null | undefined;
   constructor(id = "", parent?: Module | null) {
     this.id = id;
     this.path = posix.dirname(id);
-    this.#parent = parent;
+    firstParents.set(this, parent);
     parent?.children.push(this);
   }
-  get parent() {return this.#parent;}
+  get parent() { return firstParents.get(this); }
+  set parent(parent: Module | null | undefined) { firstParents.set(this, parent); }
   require(id:string) {return requireFrom(this,this.filename??"/index.js",id);}
   load(filename:string) {
     if(typeof filename!=="string")throw invalidType("path","string",filename);

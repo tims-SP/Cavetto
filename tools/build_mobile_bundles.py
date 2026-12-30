@@ -80,9 +80,13 @@ def build_all(
             )
 
     feed_override = os.environ.get("CAVETTO_DEV_FEED_XML")
-    feed = Path(feed_override).resolve() if feed_override else (ROOT / "apps/foundation/welcome.xml").resolve()
-    if feed.is_file():
-        env_map["CAVETTO_DEV_FEED_XML"] = str(feed)
+    if not feed_override:
+        welcome = ROOT / "apps/foundation/welcome.xml"
+        if welcome.is_file():
+            env_map["CAVETTO_DEV_WELCOME_XML"] = str(welcome.resolve())
+    else:
+        # Keep an explicit override across build steps even when its input is missing.
+        env_map["CAVETTO_DEV_FEED_XML"] = str(Path(feed_override).resolve())
     return env_map
 
 

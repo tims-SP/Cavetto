@@ -1,4 +1,21 @@
 // Spec: docs/specs/node-compat.md
+export const editKey = Symbol("editKey");
+export const submittedCursor = Symbol("submittedCursor");
+export const commandErrored = Symbol("commandErrored");
+export const continueLine = Symbol("continueLine");
+export function completionPrefix(hits: string[]): string {
+  let prefix: string | undefined;
+  for (const hit of hits) {
+    if (!hit) continue;
+    if (prefix === undefined) { prefix = hit; continue; }
+    let i = 0;
+    while (i < prefix.length && prefix[i] === hit[i]) i++;
+    prefix = prefix.slice(0, i);
+    if (!prefix) break;
+  }
+  return prefix ?? "";
+}
+
 export class TerminalEditor {
   line = "";
   #cursor = 0;
@@ -8,6 +25,7 @@ export class TerminalEditor {
   #yankStart = -1;
   #yankEnd = -1;
   #yankIndex = -1;
+  cancelYank() { this.#resetYank(); }
   get cursor() { return this.#cursor; }
   set cursor(value: number) {
     const max = this.line.length;
@@ -18,14 +36,12 @@ export class TerminalEditor {
     this.#cursor = line.length;
     this.#undo.length = 0;
     this.#redo.length = 0;
-    this.#yankStart = -1;
-    this.#yankEnd = -1;
-    this.#yankIndex = -1;
+    this.#resetYank();
   }
   #snapshot() {
     return { line: this.line, cursor: this.#cursor };
   }
-  #record() {
+  record() {
     this.#undo.push(this.#snapshot());
     if (this.#undo.length > 2048) this.#undo.shift();
     this.#redo.length = 0;
@@ -37,10 +53,24 @@ export class TerminalEditor {
   insert(text: string) {
     if (!text.length) return;
     this.#resetYank();
-    this.#record();
+    this.record();
     const at = this.#cursor;
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;
+  }
+  replaceFromHistory(line: string) {
+    // History navigation edits the current command. Keep its previous text
+    // and cursor available to undo instead of resetting the editing session.
+    this.record();
+    this.#resetYank();
+    this.line = line;
+    this.#cursor = line.length;
+  }
+  replaceBeforeCursor(length: number, text: string) {
+    const end = this.#cursor;
+    const start = end - length;
+    this.line = this.line.slice(0, start) + text + this.line.slice(end);
+    this.#cursor = start + text.length;
   }
   #step(pos: number, dir: -1 | 1) {
     if (dir < 0) {
@@ -65,17 +95,16 @@ export class TerminalEditor {
     if (!text.length || text === this.#kill.at(-1)) return;
     this.#kill.push(text);
     if (this.#kill.length > 32) this.#kill.shift();
+    this.#yankIndex = this.#kill.length - 1;
   }
   #delete(a: number, b: number, kill = false) {
     if (a === b) return;
     const removed = this.line.slice(a, b);
-    this.#record();
+    this.record();
     if (kill) this.#pushKill(removed);
     this.line = this.line.slice(0, a) + this.line.slice(b);
     this.#cursor = a;
-    this.#yankStart = -1;
-    this.#yankEnd = -1;
-    this.#yankIndex = -1;
+    this.#resetYank();
   }
   #move(fn: () => void) {
     fn();
@@ -84,18 +113,16 @@ export class TerminalEditor {
   #resetYank() {
     this.#yankStart = -1;
     this.#yankEnd = -1;
-    this.#yankIndex = -1;
   }
   #yank() {
-    const text = this.#kill[this.#kill.length - 1];
+    const text = this.#kill[this.#yankIndex];
     if (!text) return false;
-    this.#record();
+    this.record();
     const at = this.#cursor;
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;
     this.#yankStart = at;
     this.#yankEnd = this.#cursor;
-    this.#yankIndex = this.#kill.length - 1;
     return true;
   }
   #yankPop() {
@@ -143,7 +170,11 @@ export class TerminalEditor {
     if (c && (n === "u" || (key.shift && n === "backspace"))) { this.#delete(0, this.#cursor, true); return true; }
     if (c && (n === "k" || (key.shift && n === "delete"))) { this.#delete(this.#cursor, L, true); return true; }
     if ((c && n === "w") || ((c || m) && n === "backspace")) { this.#delete(this.#wordBackward(this.#cursor), this.#cursor); return true; }
-    if ((m && n === "d") || ((c || m) && n === "delete")) { this.#delete(this.#cursor, this.#wordForward(this.#cursor)); return true; }
+    if ((m && n === "d") || ((c || m) && n === "delete")) {
+      const match = /^(?:\s+|\W+|\w+)\s*/.exec(this.line.slice(this.#cursor));
+      if (match) this.#delete(this.#cursor, this.#cursor + match[0].length);
+      return true;
+    }
     if (c && n === "d") {
       if (!L) return false;
       this.#delete(this.#cursor, this.#step(this.#cursor, 1));

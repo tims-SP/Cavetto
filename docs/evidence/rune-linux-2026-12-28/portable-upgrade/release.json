@@ -1,0 +1,166 @@
+{
+  "previous_revision": "a6000003b2e3a9d94801763748c989111d76b376",
+  "revision": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "runner_revision": "4bdcca21803e90ec5b41655c5f35f03fb5f295ca",
+  "packages": {
+    "a6000003b2e3a9d94801763748c989111d76b376": {
+      "cavetto_0.1.0+local1798418343.7f705510ee_amd64.deb": "dae657bd43c00da7a3cd358b5992c28ed30b06b5eeb661153577bfe332cdfa68",
+      "Cavetto-0.1.0-linux-x86_64.tar.gz": "7f705510ee83b1a365d2fcef73b8c9e0ae85a88ee9c2c29702a09162d8446020"
+    },
+    "38534cf7f33e95603ac70acca93c749ed4f908f6": {
+      "cavetto_0.1.0+local1798425386.47010b3f00_amd64.deb": "e23f5e6bbd773b83200cfd1cd6120a1c37f6c6a9aec63ac01888dfc8e03a3842",
+      "Cavetto-0.1.0-linux-x86_64.tar.gz": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b"
+    }
+  },
+  "portable_trials": [
+    {
+      "first": {
+        "partial_bytes": 327680,
+        "total_bytes": 110257520
+      },
+      "upgrade": {
+        "partial_bytes": 262144,
+        "total_bytes": 110257520
+      },
+      "frames": 9,
+      "launches": 3,
+      "summary_sha256": "a5c6361e3df17c6a787f4a824f7773f8d65e3723f3b6055d4701f366c5dd9047"
+    },
+    {
+      "first": {
+        "partial_bytes": 2490368,
+        "total_bytes": 110257520
+      },
+      "upgrade": {
+        "partial_bytes": 327680,
+        "total_bytes": 110257520
+      },
+      "frames": 9,
+      "launches": 3,
+      "summary_sha256": "1d0d4bf88ea6e0c58b84efa79ece374b361b556dc098f2128c782c68a6bf3ef7"
+    }
+  ],
+  "x11": {
+    "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+    "frames": 11,
+    "launches": [
+      {
+        "entry": "gio-launch",
+        "cpu_first": "only",
+        "vulkan_driver_files": "/dev/null",
+        "visible_ms": 2264.2,
+        "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+        "exit_status": 0,
+        "exit": "Alt+F4"
+      },
+      {
+        "entry": "portable-restart",
+        "cpu_first": "default",
+        "vulkan_driver_files": "/dev/null",
+        "visible_ms": 1704.9,
+        "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+        "exit_status": 0,
+        "exit": "Alt+F4"
+      },
+      {
+        "entry": "dpkg-private-root",
+        "cpu_first": "default",
+        "vulkan_driver_files": "/dev/null",
+        "visible_ms": 2111.6,
+        "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+        "exit_status": 0,
+        "exit": "Alt+F4"
+      },
+      {
+        "entry": "dpkg-x11-fallback",
+        "cpu_first": "default",
+        "vulkan_driver_files": "/dev/null",
+        "wayland": "unavailable",
+        "visible_ms": 1575.5,
+        "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+        "exit_status": 0,
+        "exit": "Alt+F4"
+      }
+    ],
+    "retained": [
+      {
+        "after": "portable uninstall",
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      {
+        "after": "dpkg remove",
+        "file": "article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      }
+    ],
+    "report_sha256": "61d7b0463b0a95e93f5e084e0827dc7b266f9716772019c601513ce85e7e14db"
+  },
+  "wayland": {
+    "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+    "frames": 13,
+    "protocol": "xdg_shell",
+    "physical_present": null,
+    "launches": [
+      {
+        "stage": "save",
+        "app_id": "io.github.tims_sp.Cavetto",
+        "shell": "xdg_shell",
+        "export": {
+          "file": "article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "exit": 0
+      },
+      {
+        "stage": "disconnect",
+        "app_id": "io.github.tims_sp.Cavetto",
+        "shell": "xdg_shell",
+        "export": {
+          "file": "article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "exit": 1,
+        "error": "Cavetto: The application window closed unexpectedly: run: OS windowing error: Wayland display read error: Broken pipe (os error 32)"
+      },
+      {
+        "stage": "reopen",
+        "app_id": "io.github.tims_sp.Cavetto",
+        "shell": "xdg_shell",
+        "export": {
+          "file": "article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "exit": 0
+      },
+      {
+        "stage": "mixed",
+        "app_id": "io.github.tims_sp.Cavetto",
+        "shell": "xdg_shell",
+        "export": {
+          "file": "article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "exit": 0
+      },
+      {
+        "stage": "inherited",
+        "app_id": "io.github.tims_sp.Cavetto",
+        "shell": "xdg_shell",
+        "export": {
+          "file": "article-568220dc3deb9ba8.txt",
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "exit": 0
+      }
+    ],
+    "report_sha256": "fcdfe95d158e3c000d5c6b9343450f8964214d472c04342c380538c83104aad3"
+  }
+}

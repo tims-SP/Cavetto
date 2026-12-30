@@ -192,6 +192,50 @@ mod tests {
     }
 
     #[test]
+    fn h11_mixer_resolves_top_priority_conflict_and_composes_deltas() {
+        use CompositionRule::{Additive, Multiply, Replace};
+
+        let channel = MotionPropertyChannel::Left;
+        let slot = |track_id: &str, priority, submission_order, composition, value, velocity| {
+            ChannelSlotSubmission {
+                track_id: track_id.into(),
+                element_id: "card".into(),
+                channel,
+                priority,
+                submission_order,
+                composition,
+                value: MotionValue::Scalar { value },
+                velocity: vec![velocity],
+            }
+        };
+        let submissions = [
+            slot("winner", 2, 30, Replace, 10.0, 7.0),
+            slot("scale", 2, 50, Multiply, 2.0, 5.0),
+            slot("low", 1, 60, Replace, 100.0, 9.0),
+            slot("alpha", 2, 20, Replace, 20.0, 3.0),
+            slot("nudge", 2, 40, Additive, 3.0, 4.0),
+            slot("zeta", 2, 10, Replace, 30.0, 1.0),
+        ];
+        let (resolved, diagnostics) = PropertyMixer::resolve(&submissions, 1234);
+
+        assert_eq!(diagnostics.len(), 1);
+        let conflict = &diagnostics[0];
+        assert_eq!(conflict.code, "MOTION_PROPERTY_CONFLICT");
+        assert_eq!(conflict.severity, DiagnosticSeverity::Warning);
+        assert_eq!(conflict.element_id, "card");
+        assert_eq!(conflict.channel, Some(channel));
+        assert_eq!(conflict.timestamp_us, 1234);
+        assert_eq!(conflict.track_ids, ["zeta", "alpha", "winner"]);
+
+        assert_eq!(resolved.len(), 1);
+        let output = &resolved[&("card".into(), channel)];
+        assert_eq!(output.winning_track_id, "winner");
+        assert_eq!(output.value, MotionValue::Scalar { value: 26.0 });
+        assert_eq!(output.velocity, [7.0]);
+        assert_eq!(output.contributor_track_ids, ["winner", "nudge", "scale"]);
+    }
+
+    #[test]
     fn h11_property_conflict_detection_vs_additive_composition() {
         let mut domain = MotionDomain::default();
         domain.clock.set_mode(ClockMode::DeterministicTest);
@@ -573,6 +617,30 @@ mod tests {
         domain.advance_ms(900.0);
         let outer_settled = domain.scroll_coordinator.scrolls.get("outer").unwrap();
         assert!(outer_settled.offset[1].abs() < 1.0 && outer_settled.phase == ScrollPhase::Idle);
+    }
+
+    #[test]
+    fn horizontal_scroll_filters_vertical_velocity() {
+        let mut scrolls = ScrollCoordinator::default();
+        scrolls.register(ScrollState::new("row", ScrollAxis::Horizontal, [100.0; 2], [500.0; 2]));
+        scrolls.apply_drag("row", [-20.0, -10.0], [-800.0, -400.0]);
+        assert_eq!(scrolls.scrolls["row"].velocity, [-800.0, 0.0]);
+        scrolls.release("row", [-800.0, -400.0]);
+        let row = &scrolls.scrolls["row"];
+        assert_eq!(row.velocity, [800.0, 0.0]);
+        assert_eq!(row.deceleration_start_vel, [800.0, 0.0]);
+    }
+
+    #[test]
+    fn both_axes_preserve_drag_and_release_velocity() {
+        let mut scrolls = ScrollCoordinator::default();
+        scrolls.register(ScrollState::new("pane", ScrollAxis::Both, [100.0; 2], [500.0; 2]));
+        scrolls.apply_drag("pane", [-20.0, -10.0], [-800.0, -400.0]);
+        assert_eq!(scrolls.scrolls["pane"].velocity, [-800.0, -400.0]);
+        scrolls.release("pane", [-800.0, -400.0]);
+        let pane = &scrolls.scrolls["pane"];
+        assert_eq!(pane.velocity, [800.0, 400.0]);
+        assert_eq!(pane.deceleration_start_vel, [800.0, 400.0]);
     }
 
     #[test]

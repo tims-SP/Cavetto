@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, mapArray, Show } from "solid-js";
+import { choiceName, contentName, controlName, liveChoice } from "./control";
 import type { Element } from "solid-js";
 import { themes } from "../tokens.js";
 import { Button } from "./base.jsx";
@@ -27,6 +28,8 @@ interface AccordionProps {
 
 interface TabItem {
   label: unknown;
+  /** Accessible name for an icon or other custom label. */
+  name?: string | undefined;
   value: string;
   disabled?: boolean | undefined;
   content?: unknown;
@@ -69,13 +72,20 @@ interface SelectProps {
 
 interface CommandItem {
   label: string;
+  disabled?: boolean | undefined;
   onSelect?: (() => unknown) | undefined;
 }
+
+interface CommandRow { item: CommandItem; }
 
 interface CommandProps {
   id?: string | undefined;
   items?: CommandItem[] | undefined;
   placeholder?: string | undefined;
+  /** Prefer the search field when a containing dialog opens. */
+  autoFocus?: boolean | undefined;
+  /** The owner may close its dialog; inline commands clear the search. */
+  onCancel?: (() => void) | undefined;
 }
 
 interface MenuItem {
@@ -85,6 +95,7 @@ interface MenuItem {
 
 interface MenubarProps {
   id?: string | undefined;
+  name?: string | undefined;
   menus?: MenuItem[] | undefined;
 }
 
@@ -95,6 +106,7 @@ interface NavigationItem {
 
 interface NavigationMenuProps {
   id?: string | undefined;
+  name?: string | undefined;
   items?: NavigationItem[] | undefined;
   onNavigate?: ((href?: string) => void) | undefined;
 }
@@ -110,7 +122,7 @@ export function Collapsible(props: CollapsibleProps) {
   };
   return (
     <column id={props.id} gap={4}>
-      <button variant="ghost" onClick={toggle}>{props.title || "Toggle"}</button>
+      <button variant="ghost" expanded={isOpen()} onClick={toggle}>{props.title || "Toggle"}</button>
       <Show when={isOpen() === true}>{props.children}</Show>
     </column>
   );
@@ -139,29 +151,54 @@ export function Accordion(props: AccordionProps) {
 
 /** UI Kit primitive for the `Tabs` component. */
 export function Tabs(props: TabsProps) {
-  const [local, setLocal] = createSignal<string>();
+  const readOnly = () => props.value !== undefined && !props.onValueChange;
   // The JSX getter can create live panel nodes. Evaluate it under this
   // component's owner, once per options change, never inside a click callback.
   const items = createMemo(() => props.items ?? []);
-  const active = createMemo(() => props.value ?? items().find(it => !it.disabled && it.value === local())?.value
-    ?? items().find(it => !it.disabled)?.value);
+  // Read each label once for both rendering and the accessible name.
+  // Rich labels can create live nodes and need their own reactive owner.
+  const labels = mapArray(items, item => createMemo(() => item.label));
+  const names = createMemo(() => {
+    const list = items();
+    const text = labels();
+    const raw = list.map((item, index) => {
+      if (item.name?.trim()) return item.name;
+      const label = text[index]!();
+      if (typeof label === "number") return String(label);
+      if (label != null && typeof label !== "string") return undefined;
+      return choiceName(label ?? "", item.value, index, list.length);
+    });
+    const { seen, duplicates } = repeatedLabels(raw, name => name ?? "");
+    return raw.map((name, index) => name !== undefined && duplicates.has(name.trim())
+      ? positionedName(name.trim(), index, list.length, seen)
+      : name);
+  });
+  const [local, setLocal] = createSignal<string | undefined>(previous => {
+    if (props.value !== undefined) return undefined;
+    const options = items();
+    return options.find(it => !it.disabled && it.value === previous)?.value
+      ?? options.find(it => !it.disabled)?.value;
+  });
+  const active = () => props.value ?? local();
   return (
     <column id={props.id} gap={6}>
       <row role="tablist" name={props.name} gap={4} flexWrap={true}>
-        <For each={items()}>
-          {(it: TabItem) => (
-            <Button role="tab" theme={props.theme} size="sm" disabled={it.disabled}
-              id={props.id ? `${props.id}-${it.value}` : undefined}
-              selected={active() === it.value} variant={active() === it.value ? "default" : "secondary"}
-              onClick={() => {
-                if (active() === it.value) return;
-                if (props.value === undefined) setLocal(it.value);
-                props.onValueChange?.(it.value);
-              }}
-            >
-              {it.label}
-            </Button>
-          )}
+        <For each={items()} keyed={item => item.value}>
+          {(item, index) => {
+            const current = liveChoice(item);
+            function select() {
+              const tab = current();
+              if (!tab || tab.disabled || readOnly() || active() === tab.value) return;
+              if (props.value === undefined) setLocal(tab.value);
+              props.onValueChange?.(tab.value);
+            }
+            return <Button role="tab" name={names()[index()]} theme={props.theme} size="sm" disabled={readOnly() || item().disabled}
+              id={props.id ? `${props.id}-${item().value}` : undefined}
+              selected={active() === item().value} variant={active() === item().value ? "default" : "secondary"}
+              onClick={select}>
+              {labels()[index()]!()}
+            </Button>;
+          }}
         </For>
       </row>
       {items().find((it) => it.value === active())?.content}
@@ -169,22 +206,71 @@ export function Tabs(props: TabsProps) {
   );
 }
 
+function repeatedLabels<T>(items: readonly T[], read: (item: T) => string) {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of items) {
+    const label = read(item).trim();
+    if (seen.has(label)) duplicates.add(label);
+    else seen.add(label);
+  }
+  return { seen, duplicates };
+}
+
+function positionedName(label: string, index: number, count: number, seen: ReadonlySet<string>) {
+  const position = `${index + 1} of ${count}`;
+  let name = label.trim() ? `${label}, ${position}` : position;
+  // Positions are unique, but a literal label may already use the generated name.
+  while (seen.has(name.trim())) name = "Option " + name;
+  return name;
+}
+
+function selectDisabled(props: SelectProps) {
+  return !!props.disabled || (props.value !== undefined && !props.onValueChange && !props.onChange);
+}
+
 /** UI Kit primitive for the `Select` component. */
 export function Select(props: SelectProps) {
+  // Keep the public Select as the owner of its dropdown and options.
+  return SelectMenu(props);
+}
+
+function SelectMenu(props: SelectProps & { matches?: SelectOption[] }) {
   const [open, setOpen] = createSignal(false);
   const [local, setLocal] = createSignal<string>();
   const fallback = createUniqueId();
   const trigger = () => `${props.id ?? "select-" + fallback}-trigger`;
   const value = () => props.value ?? local();
-  const options = () => props.options || [];
-  const disabled = () => !!props.disabled || options().every(optionDisabled);
+  const options = () => props.matches ?? props.options ?? [];
+  const disabled = () => selectDisabled(props) || options().every(optionDisabled);
   createEffect(disabled, blocked => { if (blocked) setOpen(false); });
-  const currentLabel = createMemo(() => {
-    const current = options().find(o => optionValue(o) === value());
-    return current !== undefined ? optionLabel(current) : (props.placeholder || "Select…");
+  const explicitName = createMemo(() => {
+    const name = props.name;
+    return name?.trim() ? name : undefined;
   });
-  function choose(option: SelectOption) {
-    if (disabled() || optionDisabled(option)) return;
+  // Keep the trigger and filtered rows in sync by naming each option in the full list.
+  const choices = createMemo(() => {
+    const list = props.options ?? [];
+    const rows = list.map((option, index) => {
+      const key = optionValue(option);
+      const label = optionLabel(option);
+      return { key, label, name: choiceName(label, key, index, list.length) };
+    });
+    const { seen, duplicates } = repeatedLabels(rows, row => row.name);
+    return new Map(rows.map(({ key, label, name }, index) => {
+      if (duplicates.has(name.trim())) name = positionedName(name.trim(), index, list.length, seen);
+      return [key, { label, name }];
+    }));
+  });
+  const selection = createMemo(() => {
+    const selected = value();
+    const choice = selected === undefined ? undefined : choices().get(selected);
+    if (choice) return choice;
+    const label = props.placeholder || "Select…";
+    return { label, name: label.trim() ? label : "Select…" };
+  });
+  function choose(option: SelectOption | undefined) {
+    if (option === undefined || !open() || disabled() || optionDisabled(option)) return;
     const next = optionValue(option);
     setOpen(false);
     if (props.value === undefined) setLocal(next);
@@ -197,21 +283,24 @@ export function Select(props: SelectProps) {
         role="listbox" theme={props.theme} anchorRef={trigger()}
         open={open() && !disabled()} onOpenChange={setOpen}
         trigger={
-          <Button id={trigger()} theme={props.theme} variant="secondary" name={props.name ?? currentLabel()}
+          <Button id={trigger()} theme={props.theme} variant="secondary" name={explicitName() || selection().name}
+            description={explicitName() ? selection().name : undefined}
             expanded={open() && !disabled()} disabled={disabled()} onClick={() => setOpen(o => !o)}>
-              {currentLabel() + " ⌄"}
+              {selection().label + " ⌄"}
           </Button>
         }>
-        <For each={options()}>
-          {(opt: SelectOption) => (
-            <Button id={props.id ? `${props.id}-option-${optionValue(opt)}` : undefined}
-              role="option" theme={props.theme} name={optionLabel(opt)}
-              selected={value() === optionValue(opt)} disabled={optionDisabled(opt)}
-              variant={value() === optionValue(opt) ? "default" : "ghost"}
-              onClick={() => choose(opt)}>
-              {(value() === optionValue(opt) ? "✓ " : "") + optionLabel(opt)}
-            </Button>
-          )}
+        <For each={options()} keyed={optionValue}>
+          {option => {
+            const current = liveChoice(option);
+            return <Button id={props.id ? `${props.id}-option-${optionValue(option())}` : undefined}
+              role="option" theme={props.theme}
+              name={choices().get(optionValue(option()))?.name}
+              selected={value() === optionValue(option())} disabled={optionDisabled(option())}
+              variant={value() === optionValue(option()) ? "default" : "ghost"}
+              onClick={() => choose(current())}>
+              {(value() === optionValue(option()) ? "✓ " : "") + optionLabel(option())}
+            </Button>;
+          }}
         </For>
       </DropdownMenu>
     </column>
@@ -227,9 +316,9 @@ export function Combobox(props: SelectProps) {
   });
   return (
     <column id={props.id} gap={4}>
-      <Input value={query()} disabled={props.disabled} theme={props.theme} name={props.name}
+      <Input value={query()} disabled={selectDisabled(props)} theme={props.theme} name={props.name}
         placeholder={props.placeholder || "Filter..."} onInput={setQuery} />
-      <Select {...props} id={props.id ? `${props.id}-select` : undefined} options={filtered()} />
+      <SelectMenu {...props} id={props.id ? `${props.id}-select` : undefined} matches={filtered()} />
     </column>
   );
 }
@@ -237,19 +326,85 @@ export function Combobox(props: SelectProps) {
 /** UI Kit primitive for the `Command` component. */
 export function Command(props: CommandProps) {
   const [search, setSearch] = createSignal("");
+  const fallback = createUniqueId();
+  const id = () => props.id ?? `command-${fallback}`;
   const items = createMemo(() => {
     const q = search().toLowerCase();
-    return (props.items || []).filter((it: CommandItem) => it.label.toLowerCase().includes(q));
+    return (props.items ?? []).filter(it => it.label.toLowerCase().includes(q));
   });
+  // Give each occurrence its own identity while Solid tracks reordered objects.
+  const rows = mapArray(items, item => ({ item }));
+  // A refreshed list can reuse the same rows with new labels or disabled states.
+  const labelAt = (index: number) => items()[index]?.label ?? "";
+  const disabled = (index: number) => !!items()[index]?.disabled;
+  const enabled = createMemo(() => rows().filter((_, index) => !disabled(index)));
+  // The first enabled occurrence is active even before keyboard or pointer input.
+  const [active, setActive] = createSignal<CommandRow | undefined>(previous => {
+    const list = enabled();
+    return previous && list.includes(previous) ? previous : list[0];
+  });
+  function resetSearch(value: string) {
+    // An unchanged query does not recompute the list, so pin its first row now.
+    setActive(value === search() ? enabled()[0] : undefined);
+    setSearch(value);
+  }
+  const emptyLabel = "No commands found";
+  const labels = createMemo(() => repeatedLabels(items(), item => item.label));
+  function description(index: number, includePosition: boolean) {
+    const label = labelAt(index);
+    const { seen, duplicates } = labels();
+    if (!includePosition && label.trim() && !duplicates.has(label.trim())) return label;
+    return positionedName(label, index, rows().length, seen);
+  }
+  const activeDescription = createMemo(() => {
+    const row = active();
+    if (!row) return rows().length ? "No enabled commands" : emptyLabel;
+    return description(rows().indexOf(row), true);
+  });
+  const currentRows = liveChoice(enabled);
+  function choose(row: CommandRow) {
+    if (!currentRows()?.includes(row)) return;
+    setActive(row);
+    row.item.onSelect?.();
+  }
+  function command(event: { key?: string }) {
+    const list = currentRows(event);
+    if (!list) return;
+    const row = active();
+    if (event.key === "escape") {
+      resetSearch("");
+      props.onCancel?.();
+    } else if (row && event.key === "enter") {
+      if (!row.item.disabled) row.item.onSelect?.();
+    } else if (row && (event.key === "up" || event.key === "down")) {
+      const step = event.key === "up" ? -1 : 1;
+      setActive(list[(list.indexOf(row) + step + list.length) % list.length]);
+    }
+  }
   return (
-    <column id={props.id} role="listbox" gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
-      <input value={search()} placeholder={props.placeholder || "Type a command..."} onInput={(ev: { value?: string; text?: string }) => setSearch(ev.value ?? ev.text ?? "")} />
-      <scroll maxHeight={180}>
-        <For each={items()}>
-          {(it: CommandItem) => (
-            <button variant="ghost" onClick={() => it.onSelect?.()}>{it.label}</button>
-          )}
+    <column id={id()} gap={6} borderColor={themes.dark.border} borderWidth={1} radius={8} padding={8}>
+      <input id={`${id()}-input`} role="textbox" name={props.placeholder?.trim() ? props.placeholder : "Search commands"}
+        description={activeDescription()}
+        data-command-input={true} autoFocus={props.autoFocus}
+        value={search()} placeholder={props.placeholder || "Type a command..."}
+        onCommand={command}
+        onInput={(ev: { value?: string; text?: string }) => {
+          const value = ev.value ?? ev.text;
+          if (typeof value !== "string" || !currentRows(ev)) return;
+          resetSearch(value);
+        }} />
+      <scroll id={`${id()}-list`} role="listbox" name="Commands" maxHeight={180}>
+        <For each={rows()}>
+          {(row, index) => {
+            const label = () => labelAt(index());
+            return (
+              <Button role="option" tabIndex={-1} name={description(index(), false)}
+                disabled={disabled(index())} selected={active() === row}
+                variant={active() === row ? "secondary" : "ghost"} onClick={() => choose(row)}>{label()}</Button>
+            );
+          }}
         </For>
+        <Show when={items().length === 0}><label>{emptyLabel}</label></Show>
       </scroll>
     </column>
   );
@@ -259,9 +414,18 @@ export function Command(props: CommandProps) {
 export function Menubar(props: MenubarProps) {
   const menus = () => props.menus || [];
   return (
-    <row id={props.id} role="menubar" gap={6}>
+    <row id={props.id} role="menubar" name={controlName(props.name)} gap={6}>
       <For each={menus()}>
-        {(m: MenuItem) => <button variant="ghost" size="sm" onClick={m.onSelect}>{m.label}</button>}
+        {(m: MenuItem) => {
+          const label = createMemo(() => m.label);
+          const name = () => contentName(label());
+          return (
+            <button variant="ghost" size="sm" role={m.onSelect && name() ? "menuitem" : undefined}
+              name={name()} onClick={m.onSelect}>
+              {label()}
+            </button>
+          );
+        }}
       </For>
     </row>
   );
@@ -271,7 +435,7 @@ export function Menubar(props: MenubarProps) {
 export function NavigationMenu(props: NavigationMenuProps) {
   const items = () => props.items || [];
   return (
-    <row id={props.id} role="navigation" gap={8}>
+    <row id={props.id} role="navigation" name={controlName(props.name)} gap={8}>
       <For each={items()}>
         {(it: NavigationItem) => <button variant="ghost" size="sm" onClick={() => props.onNavigate?.(it.href)}>{it.label}</button>}
       </For>

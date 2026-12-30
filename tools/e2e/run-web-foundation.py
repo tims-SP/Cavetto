@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Drive browser file import, split Shell switching and recovery in Web Preview.
 
-The input feed must contain at least two articles. The test uses a disposable
-browser context. Fault injection is isolated from normal product operations and
+The file picker imports --feed as a local feed with at least two articles.
+The test uses a disposable browser context. Fault injection is isolated and
 repairs restore only the original bytes or objects captured from the running app.
 """
 import hashlib
@@ -34,6 +34,13 @@ async ({action, value}) => {
         if (action === "indexes") return {
             board:await library.read("board.json", null), books:await library.read("books.json", null)
         };
+        if (action === "checkpoint") {
+            const source = await library.read("reader-source.json", null);
+            const saved = await library.read("reader-progress.json", null, 4096);
+            const id = source?.records?.[1]?.reader?.id;
+            return typeof id === "string" && /^[0-9a-f]{64}$/.test(id)
+                && saved?.id === id && saved.page === 0 ? saved : null;
+        }
         if (action === "appearance") return library.read("workspace.json", null);
         if (action === "set-appearance") return library.store("workspace.json", value);
         if (action === "write") {
@@ -48,6 +55,9 @@ async ({action, value}) => {
 
 
 def drive(options, browser, *, host, cli, boots, **_):
+    # An explicit bridge --feed is session-only. It must never read or write
+    # a persistent checkpoint, even if the article IDs match a local feed.
+    options.default_feed = True
     canvas = Canvas(options, browser, cli, boots)
     node, click = canvas.node, canvas.click
     invalid = {"board": ["not-an-article-id"], "books": {"shelf": "damaged"}}
@@ -113,9 +123,30 @@ def drive(options, browser, *, host, cli, boots, **_):
             until(lambda: abs(node("cavetto-shell")[0]["bounds"]["width"] - size["width"]) <= 1,
                   "Rune Shell resize", timeout=20)
 
-        def absent(name, minimum=0):
+        def absent_at(name):
             data = canvas.cli("query", "--id", name)
-            return (data["boundsConsistent"] and data["sceneRevision"] >= minimum and not data["matches"])
+            if data["boundsConsistent"] and not data["matches"]:
+                return data["sceneRevision"]
+            return None
+
+        def focused(name, minimum=0):
+            result = canvas.read(name, minimum)
+            if result and result[0].get("bounds") and result[0]["states"].get("focused"):
+                return result
+            return None
+
+        def filtered(value, visible, hidden, label):
+            # The local editor can paint ahead of the application. Even a
+            # prefix can yield the expected results. Use one committed revision.
+            field = focused("find-input")
+            if not field or field[0].get("value") != value:
+                return None
+            revision = field[1]
+            item = canvas.read(visible, revision)
+            if (item and item[1] == revision and label in item[0].get("name", "")
+                    and absent_at(hidden) == revision):
+                return revision
+            return None
 
         resize({"width": 320, "height": 568})
         canvas.snapshot("narrow")
@@ -124,30 +155,54 @@ def drive(options, browser, *, host, cli, boots, **_):
         node("find-board")
         node("find-reader")
         page.keyboard.type("zzz", delay=45)
-        _, empty = node("find-empty", "No matching")
-        assert not canvas.read("find-reader")
+        empty = until(lambda: filtered("zzz", "find-empty", "find-reader", "No matching"),
+                      "complete query with no matches", timeout=20)
         canvas.snapshot("find-empty")
         page.keyboard.press("Escape")
-        until(lambda: absent("find-input", empty + 1), "Escape dismisses search", timeout=20)
-        node("home", minimum=empty + 1)
+        until(lambda: (absent_at("find-input") or 0) > empty, "Escape dismisses search", timeout=20)
+        _, dismissed = node("home", minimum=empty + 1)
         click("workspace-find", "find-reader")
+        page.keyboard.type("s")
+        multiple = until(lambda: filtered("s", "find-apps", "find-home", "Apps"),
+                         "more than one matching page", timeout=20)
+        page.keyboard.press("Tab")
+        until(lambda: focused("find-apps", multiple), "first result focus", timeout=20)
+        page.keyboard.press("Tab")
+
+        def highlighted():
+            current = focused("find-settings", multiple + 1)
+            if not current or not current[0]["states"].get("selected"):
+                return None
+            other = canvas.read("find-apps", current[1])
+            if other and other[1] == current[1] and other[0]["states"].get("selected") is False:
+                return current[1]
+            return None
+
+        tabbed = until(highlighted, "highlight follows Tab without opening a page", timeout=20)
+        canvas.snapshot("find-tab")
         click("find-close", "home")
         assert not canvas.read("find-input")
         click("workspace-find", "find-input")
         page.keyboard.type("Sett", delay=45)
-        until(lambda: canvas.read("find-settings") and absent("find-board"),
-              "Settings search", timeout=20)
+        deadline = time.monotonic() + 20
+        settings = until(lambda: filtered("Sett", "find-settings", "find-board", "Settings"),
+                         "complete Settings search", timeout=20)
         canvas.snapshot("find-filtered")
         page.keyboard.press("Tab")
+        _, selected = until(lambda: focused("find-settings", settings), "Settings result focus",
+                            timeout=deadline - time.monotonic())
         page.keyboard.press("Enter")
-        node("workspace-settings")
+        _, opened = node("workspace-settings", minimum=selected + 1)
         assert not canvas.read("find-input") and not canvas.read("home")
         canvas.snapshot("find-opened")
         resize(original)
         click("nav-home", "home")
         assert not canvas.read("home-recent")
         canvas.report["find"] = {"viewport": [320, 568], "empty": True, "escape": True,
-                                 "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings"}
+                                 "close": True, "keyboard": ["Tab", "Enter"], "opened": "settings",
+                                 "revisions": {"empty": empty, "dismissed": dismissed, "tabbed": tabbed,
+                                               "filtered": settings,
+                                               "focused": selected, "opened": opened}}
 
     def settings_routes():
         click("settings-open-services", "settings-view-services")
@@ -174,7 +229,11 @@ def drive(options, browser, *, host, cli, boots, **_):
         check_boot()
         started = time.monotonic()
         canvas.snapshot("home")
-        find_at_narrow_width()
+        try:
+            find_at_narrow_width()
+        except TimeoutError:
+            canvas.snapshot("find-timeout")
+            raise
         for name in ("apps", "activity", "control", "settings"):
             click("nav-" + name, "workspace-" + name)
             for hidden in ("home", "board", "app-surface", "aux-surface"):
@@ -198,7 +257,12 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert library("appearance") == {"theme": "light"}
         canvas.snapshot("light")
         click("nav-home", "home")
-        first = click("nav-reader", "article-title")["name"]
+        click("nav-reader", "article-title")
+        click("reader-source-menu", "reader-open-feed")
+        click("reader-open-feed", "reader-feed-status", "Local feed saved",
+              files={"name": "reading.xml", "mimeType": "application/xml", "buffer": options.feed.read_bytes()})
+        node("reader-feed-source", "Local feed")
+        first = click("reader-source-menu", "article-title")["name"]
         second = click("article-next", "article-title")["name"]
         assert first and second and first != second, "Use a feed with two distinct titles"
         assert click("nav-control", "control-identity-reader")["name"] == reader
@@ -211,8 +275,16 @@ def drive(options, browser, *, host, cli, boots, **_):
         # Deliberately checkpoint via explicit reader navigation, not openArticle.
         click("article-prev", "article-title", first)
         click("article-next", "article-title", second)
+        checkpoint = until(lambda: library("checkpoint"), "second article checkpoint", timeout=20)
         click("nav-files", "files-import")
         assert not canvas.read("files-open-home")
+        # Intercept the native dialog without resolving its selection. A
+        # second real canvas click must get through the serial Worker queue.
+        with canvas.page.expect_file_chooser(timeout=15000) as pending:
+            click("files-import", "files-cancel-import")
+        assert not pending.value.is_multiple()
+        click("files-cancel-import", "files-import-status", "cancelled")
+        assert not canvas.read("files-cancel-import")
         click("files-import", "files-import-status", "Imported", files=file)
         node("file-list", "Imports/笔记.txt")
         click("files-import", "files-import-status", "Already exists", files={**file, "buffer": b"changed"})
@@ -272,13 +344,16 @@ def drive(options, browser, *, host, cli, boots, **_):
         assert not canvas.read("appearance-error")
         click("nav-home", "home")
         click("nav-reader", "article-title", first)
+        assert library("checkpoint") == checkpoint
         click("article-resume", "article-title", second)
+        canvas.report["readerCheckpoint"] = {"source": "local", "article": 2, "page": checkpoint["page"]}
         click("skin-switch", "skin-deck", "Split deck")
         click("nav-books", "book-passage", "真实文件导入")
         node("book-bookmark", "Remove bookmark")
         assert library("read") == observed
         saved = library("indexes")
-        assert len(saved["board"]) == 1 and len(saved["books"]["shelf"]) == 1
+        assert saved["board"] == {"version": 2, "entries": [{"kind": "article", "id": checkpoint["id"]}]}
+        assert len(saved["books"]["shelf"]) == 1
         canvas.snapshot("restored")
         library("write", invalid)
 
@@ -286,7 +361,11 @@ def drive(options, browser, *, host, cli, boots, **_):
         check_boot()
         click("nav-books", "workspace-apps")
         node("nav-books", "Retry Books")
-        click("nav-books", "shell-status", "Restore the index")
+        click("nav-books", "shell-status", "Books needs attention")
+        node("book-recovery-status", "damaged index will be kept")
+        node("book-restore", "Restore previous version")
+        assert not canvas.read("book-passage") and library("indexes") == invalid
+        canvas.snapshot("books-recovery-offer")
         click("nav-board", "board-unavailable")
         click("board-retry", "shell-status", "Board unavailable")
         click("nav-reader", "article-title", first)

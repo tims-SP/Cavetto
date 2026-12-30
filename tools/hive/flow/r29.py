@@ -1,0 +1,36 @@
+"""Independent renderer contract exercises for a mixed compositor transition."""
+ROOT='crates/cavetto-rune-host-renderer/'
+turns=(ROOT+'tests/compositor_turns.rs',34,126)
+shapes=(ROOT+'tests/compositor_transform.rs',35,145)
+corners=(ROOT+'tests/compositor_transform.rs',148,239)
+contract=(ROOT+'src/renderer.rs',468,552)
+masks=(ROOT+'src/renderer/rounded_clip.rs',6,101)
+context=(ROOT+'src/input.rs',423,468)
+caps=(ROOT+'src/capabilities.rs',100,169)
+publish=(ROOT+'src/lib.rs',157,180)
+attrs=('crates/cavetto-scene-mutation/src/contract.rs',1070,1168)
+TASKS={}
+def case(name,goal,*parts):
+    TASKS[name]=(5,'M1-PAINT',goal,contract,*parts)
+case('cpu-drop','让组从 90° 改成 30°、左上原点平移 (24,16)。CPU 中任选同一次变更的红蓝、裁切、旧位置和正负点击坐标，要求远离边缘。',turns,caps)
+case('gpu-pick','30° 左上原点平移 (24,16)，在 CPU 和 GPU 两分支间选择只有一个分支能命中蓝色子项的两处点，给出数值判据。仅测逻辑命中。',turns,caps)
+case('normalize','比较 390、-330 和 3600030 的投影与准确 90 的差异，指出能抓到不正确四舍五入而不依赖角度近似的断言。',turns,attrs)
+case('pivot-scale','设计像素支点、正等比缩放与降级旋转共同出现的最小场景，给出平移修正与命中预期及反例。',turns,attrs)
+case('anisotropic','非等比缩放与旋转同时出现如何计数？选一个只在错误重复适配下会失败的测试。',shapes,caps,publish)
+case('skew-zero','比较双45度与单45度剪切，检查当前退化分支与既有测试是否覆盖错误可点击回归。',shapes,caps)
+case('enabled-again','同一帧树从不可逆到轻微可逆，再切回 CPU，哪些失效或复用必须用第二次有效点击来确认？',shapes,turns)
+case('quarter-sign','给出只针对负直角的未覆盖变换，保持现有窗口与裁切，列出红、蓝、点击与旧位置样本。',turns)
+case('radius-scale','等比放大带圆角的裁切面板，如何精确验证局部圆角与窗口尺寸不可混用？选有足够裕量的裁切点。',masks,corners)
+case('radius-per-corner','缩放与旋转后只将一个角设为圆角，给出能识别错误角索引的断言及依据。',masks,corners)
+case('nested-hit','内部圆角与外层矩形裁切同时存在时，选择一个仅被一层拒绝的事件，能否由现有场景稳定复现？',masks,corners,turns)
+case('switch-count','比较先单次 CPU 运行和 CPU→GPU→CPU 的渲染路径信息，指出何时能观察计数而不会被前一帧污染。',caps,publish,(ROOT+'src/lib.rs',350,374))
+case('secondary-edge','右键在圆角外按下、角内释放，以及反向路径分别应如何验证？区分键盘合成事件。',context,masks,corners)
+case('touch-hold','触摸长按和右键相同坐标是否走相同门槛？指出一个可达的差异和同一场景的正反控制。',context,masks)
+case('stale-scene','祖先变换在按下与放开之间被替换时，哪一层校验来自同一布局快照？只就能证实的陈旧事件提建议。',context,masks)
+case('ancestor-opacity','半透明组中重叠区域与单色区域的判据应如何区分一次组隔离与逐节点透明？增加 30° 降级后选一对稳定样本。',turns,(ROOT+'src/compositor.rs',30,63))
+case('stale-origin','将第一次直角场景接到第二次 CPU 降级 (24,16) 后，再恢复直角，找出旧位置残留在像素和点击上能同时揭示的点位。',turns,shapes)
+case('clip-outer','降级后同一平移怎么同时压住两层裁切？给出子面板伸出组的像素，以及组超出原始外层却仍在窗口内的像素。',turns)
+case('gpu-scope','根据现有测试，GPU 后端切换能证实哪些交互信息而不能证实哪些视觉信息？给出最小可验收的 GPU 逻辑判据。',shapes,caps)
+case('pixel-origin','输入中的像素支点值如何到达 CPU 和 GPU 的平移计算？校验 90° 和 30° 下支点的相同与不同。',attrs,shapes)
+def witness(key):
+    return '对照 renderer.rs 的实际 CPU 投影、GPU 路径与 RuneView 命中。切换枚举不是物理 GPU 测试。不要改后端契约，不要求 CPU 执行任意仿射。'

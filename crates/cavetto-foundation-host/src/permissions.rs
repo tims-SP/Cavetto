@@ -80,9 +80,15 @@ fn provider_script(
                 ["insert", 1, node, null]);
         });
         cavettoEmit(JSON.stringify(batch));
+        const documentChannel = role === "staging-board" ? "board_document"
+            : role === "books" ? "book_excerpt_document" : null;
+        const documents = documentChannel ? new cavettoBoardDocumentFixture.BoardDocumentTransport() : null;
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => { request = event.value; };
         globalThis.__cavettoReceive = message => {
+            if (role === "books" && message.type === "book_export_excerpt")
+                return JSON.stringify(cavettoBoardDocumentFixture.formatBookExport(message.value));
+            if (documents && message.type === documentChannel) return JSON.stringify(documents.receive(message.value));
             if (message.type === "state") {
                 if (message.value.workspace?.findRequest && role !== "shell")
                     throw Error("Find command leaked to " + role);
@@ -98,7 +104,8 @@ fn provider_script(
             return JSON.stringify(value);
         };
     "#;
-    let script = format!("{setup}\n{script}").replace("ROLE", name)
+    let fixture = if name == APPS[BOARD] || name == APPS[BOOKS] { board_document_fixture() } else { "" };
+    let script = format!("{fixture}\n{setup}\n{script}").replace("ROLE", name)
         .replace("BUTTONS", &json!(buttons).to_string());
     let manifest = json!({
         "node_compat": !setup.is_empty(),
@@ -108,6 +115,19 @@ fn provider_script(
         "installation": installation,
     });
     Bundle::from_trusted_manifest(&manifest.to_string(), script).unwrap()
+}
+
+fn board_document_fixture() -> &'static str {
+    let output = include_str!("../../../tests/fixtures/board-document.runtime.js");
+    let manifest: Value = serde_json::from_str(include_str!("../../../tests/fixtures/board-document.runtime.js.json")).unwrap();
+    assert_eq!(sha256_hex(output.as_bytes()), manifest["digest"], "Board model fixture bytes changed");
+    for (path, source) in [
+        ("tests/fixtures/board-model-entry.ts", include_bytes!("../../../tests/fixtures/board-model-entry.ts").as_slice()),
+        ("apps/foundation/board-document.ts", include_bytes!("../../../apps/foundation/board-document.ts").as_slice()),
+        ("apps/foundation/board-document-transport.ts", include_bytes!("../../../apps/foundation/board-document-transport.ts").as_slice()),
+        ("apps/foundation/source-excerpt.ts", include_bytes!("../../../apps/foundation/source-excerpt.ts").as_slice()),
+    ] { assert_eq!(sha256_hex(source), manifest["modules"][path], "stale Board fixture; run node tools/build-board-model-fixture.mjs"); }
+    output
 }
 
 fn send(
@@ -224,7 +244,7 @@ fn only_the_mounted_provider_can_exercise_its_own_authority() -> Result<(), Stri
         FILES,
         json!({"action":"remove","id":article}),
     );
-    assert_eq!(app.picker.as_ref().map(|p| p.article), Some(0));
+    assert_eq!(app.picker.as_ref().map(|p| p.title.as_str()), Some(app.articles[0].title.as_str()));
     assert_eq!(app.board.as_slice(), std::slice::from_ref(&article));
     assert!(!root.join("board.json").exists());
     assert!(app
@@ -462,6 +482,10 @@ fn cancelled_waiter_preserves_the_last_receipt_and_reload_verifies_it() -> Resul
 }
 
 fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
+    test_skin_bundle_with_state(artifact, include_aux, "")
+}
+
+fn test_skin_bundle_with_state(artifact: &str, include_aux: bool, state: &str) -> Bundle {
     let aux = if include_aux {
         r#"["create", 4, "element", "column", ""], ["attr", 4, "id", "aux-surface"], ["insert", 1, 4, null],"#
     } else {
@@ -481,7 +505,10 @@ fn test_skin_bundle(artifact: &str, include_aux: bool) -> Bundle {
         let request = null;
         globalThis.__cavettoDispatchEvent = ([event]) => {{ request = event.value; }};
         globalThis.__cavettoReceive = message => {{
-            if (message.type === "state") return "null";
+            if (message.type === "state") {{
+                {state}
+                return "null";
+            }}
             if (message.type !== "drain") throw Error("bad message");
             const value = request;
             request = null;
@@ -895,6 +922,25 @@ fn new_apps_actions_persist_export_cleanup_and_retain() -> Result<(), String> {
     assert_eq!(app.media.images.payload(&root)["selected"], second_image.as_str());
     send(&mut app, &mut core, IMAGES, json!({"action":"images_edit","id":second_image,"edit":"bogus"}))
         .expect_err("invalid image edit rejected");
+    assert_eq!(app.media.images.status, "Cannot update this image. Check the selection and free space.");
+    // Reject a valid tag at the private index, then retry on the same image.
+    let index = app.core.data_dir(&app.apps[&IMAGES].subject)?.join("images.json");
+    let saved = index.with_extension("saved");
+    fs::rename(&index, &saved).unwrap();
+    fs::create_dir(&index).unwrap();
+    let toggle = json!({"action":"images_tag","id":second_image,"tag":"travel"});
+    let error = send(&mut app, &mut core, IMAGES, toggle.clone()).unwrap_err();
+    assert!(error.contains("invalid or oversized file"));
+    let notice = "Could not save tags. Your draft is kept. Retry when storage is available.";
+    assert_eq!(app.media.images.status, notice);
+    assert_eq!(app.status, notice);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(&saved, &index).unwrap();
+    send(&mut app, &mut core, IMAGES, toggle)?;
+    assert_eq!(app.media.images.status, "Image tags updated");
+    let images = app.media.images.payload(&root);
+    let item = images["items"].as_array().unwrap().iter().find(|item| item["id"] == second_image).unwrap();
+    assert_eq!(item["tags"], json!(["travel"]));
     send(&mut app, &mut core, IMAGES, json!({"action":"images_tag","id":second_image,"tag":"x".repeat(33)}))
         .expect_err("overlong image tag rejected");
     send(&mut app, &mut core, IMAGES, json!({"action":"images_remove","id":second_image}))?;
@@ -1227,6 +1273,187 @@ fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() 
 }
 
 #[test]
+fn startup_quarantine_skips_only_the_optional_layout_hint() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = || Sources {
+        default_feed: true,
+        bundles: APPS.into_iter().map(provider).collect(),
+        skins: BTreeMap::from([("shell-deck".into(), test_skin_bundle("shell-deck", true))]),
+        articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+            .unwrap(),
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, sources(), root.clone())?;
+    let switch = json!({"action":"switch_skin","skin":"deck"});
+    send(&mut app, &mut runtime, SHELL, switch.clone())?;
+    let record = |role: &str| {
+        root.join("installs")
+            .join(sha256_hex(role.as_bytes()))
+            .join("record.json")
+    };
+    let deck = record("shell-deck");
+    assert!(deck.is_file());
+    fs::write(&deck, b"{").unwrap();
+    // Not yet quarantined. A failed read cannot retire the live shell.
+    let live = app.shell();
+    assert!(app.core.installed_skin("shell-deck").is_err());
+    assert!(app
+        .reload_with(&mut runtime, sources(), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(app.shell(), live);
+    app.close(&mut runtime);
+
+    let mut fallback = Workspace::start(&mut runtime, sources(), root.clone())?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    assert!(fallback.core.install_status("shell-deck").is_err());
+    assert!(!fallback.core.recovery_issues().is_empty());
+    assert!(send(&mut fallback, &mut runtime, SHELL, switch).is_err());
+    send(
+        &mut fallback,
+        &mut runtime,
+        SHELL,
+        json!({"action":"files"}),
+    )?;
+    assert_eq!(fallback.active, FILES);
+    fallback.close(&mut runtime);
+    assert_eq!(fs::read(&deck).unwrap(), b"{");
+
+    let required = record("shell");
+    fs::write(&required, b"{").unwrap();
+    assert!(Workspace::start(&mut runtime, sources(), root).is_err());
+    assert_eq!(fs::read(required).unwrap(), b"{");
+    Ok(())
+}
+
+#[test]
+fn saved_split_layout_belongs_to_the_installation_that_created_it() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = |optional: bool| {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        bundles[SHELL] = test_skin_bundle("shell", true);
+        let mut sources = Sources {
+            default_feed: true,
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        };
+        if optional {
+            sources = sources.with_skin("shell-deck", test_skin_bundle("shell-deck", true));
+        }
+        sources
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let split = json!({"action":"switch_skin","skin":"deck"});
+    let mut deck = Workspace::start(&mut runtime, sources(true), root.clone())?;
+    send(&mut deck, &mut runtime, SHELL, split.clone())?;
+    assert_eq!(deck.apps[&SHELL].subject.app(), "shell-deck");
+    let live = deck.shell();
+    assert!(deck
+        .reload_with(&mut runtime, sources(false), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(deck.shell(), live);
+    assert_eq!(deck.skin(), Skin::deck());
+    send(&mut deck, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(deck.active, FILES);
+    deck.close(&mut runtime);
+
+    // With no running window, the missing optional package falls back
+    // to columns. The standard shell can independently offer split view.
+    let mut standard = Workspace::start(&mut runtime, sources(false), root.clone())?;
+    assert_eq!(standard.skin(), Skin::columns());
+    send(&mut standard, &mut runtime, SHELL, split)?;
+    assert_eq!(standard.skin(), Skin::deck());
+    assert_eq!(standard.apps[&SHELL].subject.app(), "shell");
+    let old = standard.apps[&SHELL].subject.installation().to_owned();
+    standard.close(&mut runtime);
+    let restored = Workspace::start(&mut runtime, sources(true), root.clone())?;
+    assert_eq!(restored.skin(), Skin::deck());
+    assert_eq!(restored.apps[&SHELL].subject.app(), "shell");
+    assert_eq!(restored.apps[&SHELL].subject.installation(), old);
+    restored.close(&mut runtime);
+    {
+        let mut core = Core::open(&root)?;
+        core.uninstall("shell", cavetto_core::install::DataPolicy::Retain)?;
+        install_bundled(&mut core, "shell")?;
+    }
+    let reset = Workspace::start(&mut runtime, sources(true), root)?;
+    assert_ne!(reset.apps[&SHELL].subject.installation(), old);
+    assert_eq!(reset.skin(), Skin::columns());
+    reset.close(&mut runtime);
+    Ok(())
+}
+
+fn check_deck_first_state_failure(state: &str) -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = |deck| {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        bundles[SHELL] = provider_script("shell", &["standard-shell"], None, None, "");
+        Sources {
+            default_feed: true,
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        }
+        .with_skin("shell-deck", deck)
+    };
+    let broken = || sources(test_skin_bundle_with_state("shell-deck", true, state));
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(
+        &mut runtime,
+        sources(test_skin_bundle("shell-deck", true)),
+        root.clone(),
+    )?;
+    send(&mut app, &mut runtime, SHELL, json!({"action":"switch_skin","skin":"deck"}))?;
+    assert_eq!(app.skin(), Skin::deck());
+    let live = app.shell();
+    let revision = app.scene().revision();
+    let reader = app.apps[&READER].target;
+    let board = app.apps[&BOARD].target;
+    let mut staged = false;
+    let result = app.reload_with(&mut runtime, broken(), |_, _| {
+        staged = true;
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(!staged);
+    assert_eq!(app.shell(), live);
+    assert_eq!(app.skin(), Skin::deck());
+    assert_eq!(app.scene().revision(), revision);
+    assert_eq!(app.apps[&READER].target, reader);
+    assert_eq!(app.apps[&BOARD].target, board);
+    assert!(runtime.scene(live)?.find_by_public_id("aux-surface").is_some());
+    send(&mut app, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(app.active, FILES);
+    app.close(&mut runtime);
+
+    let mut fallback = Workspace::start(&mut runtime, broken(), root)?;
+    assert_eq!(fallback.skin(), Skin::columns());
+    assert!(runtime.scene(fallback.shell())?.find_by_public_id("standard-shell").is_some());
+    assert!(runtime.scene(live).is_err());
+    send(&mut fallback, &mut runtime, SHELL, json!({"action":"board"}))?;
+    assert_eq!(fallback.active, BOARD);
+    fallback.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn selected_deck_loses_aux_on_first_state() -> Result<(), String> {
+    check_deck_first_state_failure(
+        r#"cavettoEmit(JSON.stringify([["attr", 4, "id", "lost-aux"]]));"#,
+    )
+}
+
+#[test]
+fn selected_deck_throws_on_first_state() -> Result<(), String> {
+    check_deck_first_state_failure(r#"throw Error("deck first state failed");"#)
+}
+
+#[test]
 fn unreadable_optional_index_is_quarantined_until_a_successful_retry() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
@@ -1395,6 +1622,20 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
     assert!(workspace.board.unavailable());
     assert_eq!(fs::read(&index).unwrap(), truncated);
     fs::write(&index, &saved).unwrap();
+    send(&mut workspace, &mut runtime, BOARD, retry.clone())?;
+    storage::block_next_replace(&index);
+    send(
+        &mut workspace,
+        &mut runtime,
+        BOARD,
+        json!({"action":"remove","id":id}),
+    )
+    .expect_err("a failed publication must retire the old view");
+    assert!(workspace.board.unavailable());
+    let backup = index.with_extension("backup");
+    assert_eq!(fs::read(&backup).unwrap(), saved);
+    fs::remove_dir(&index).unwrap();
+    fs::rename(backup, &index).unwrap();
     send(&mut workspace, &mut runtime, BOARD, retry)?;
     send(
         &mut workspace,
@@ -1402,7 +1643,7 @@ fn board_corruption_does_not_block_reader_or_authorize_replacement() -> Result<(
         BOARD,
         json!({"action":"remove","id":id}),
     )?;
-    assert_eq!(fs::read(&index).unwrap(), b"[]");
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(&index).unwrap()).unwrap(), json!({"version":2,"entries":[]}));
     workspace.close(&mut runtime);
     Ok(())
 }
@@ -1431,6 +1672,15 @@ fn reader_title_anchor_is_private_and_survives_only_matching_articles() -> Resul
     send(&mut app, &mut runtime, READER, anchor(id))?;
     assert_eq!(app.feed_state()["titleAnchor"], *id);
     assert!(!saved.exists(), "coalesce wheel observations");
+    app.articles.push(articles[1].clone());
+    assert!(app.title_anchor().is_none());
+    app.save_title_anchor();
+    assert!(!saved.exists());
+    assert!(app.read_progress(id.clone(), 0).is_err());
+    assert!(app.apply(&mut runtime, READER, Action::Collect { id: id.clone() }).is_err());
+    assert!(app.board.as_slice().is_empty());
+    app.articles.pop();
+    assert_eq!(app.title_anchor().as_ref(), Some(id));
     app.close(&mut runtime);
     assert_eq!(serde_json::from_slice::<String>(&fs::read(&saved).unwrap()).unwrap(), *id);
     assert!(!private.join("reader-progress.json").exists());
@@ -1498,6 +1748,9 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert_eq!(position.id, *id);
     assert_eq!(position.page, 0);
     assert!(Position::load(&private, &articles[..1], false).is_none());
+    let mut repeated = articles.clone();
+    repeated.push(articles[1].clone());
+    assert!(Position::load(&private, &repeated, false).is_none());
     assert_eq!(fs::read(&index).unwrap(), saved);
     workspace.close(&mut runtime);
     fs::write(&index, b"{").unwrap();
@@ -1505,6 +1758,46 @@ fn only_reader_can_checkpoint_a_current_article_and_valid_page() -> Result<(), S
     assert!(Position::load(&private, &articles, false).is_none());
     assert_eq!(fs::read(&index).unwrap(), b"{");
     workspace.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn private_view_preferences_follow_the_current_storage_lease() -> Result<(), String> {
+    let temp = tempfile::tempdir().unwrap();
+    let spaces = Workspace::native_spaces(temp.path().join("home"), temp.path().join("system"))?;
+    let mut runtime = Runtime::new_with_spaces(spaces.clone(), Duration::from_secs(30))?;
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces.clone())?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    let read = |app: &mut Workspace| -> Result<Value, String> {
+        let payload = app.provider_payload(BOOKS)?.ok_or("no surface")?;
+        Ok(payload.get("viewPreferences").cloned().unwrap_or(Value::Null))
+    };
+    let change = |expected: Value, value: &str| {
+        serde_json::from_value::<Action>(json!({
+            "action":"store_view_preferences", "expected":expected, "value":value
+        })).unwrap()
+    };
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":null}));
+    app.apply(&mut runtime, BOOKS, change(Value::Null, "first"))?;
+    assert!(app.apply(&mut runtime, BOOKS, change(Value::Null, "stale")).is_err());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), &"界".repeat(200))).is_err());
+    assert!(app.apply(&mut runtime, FILES, change(json!("first"), "foreign")).is_err());
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.close(&mut runtime);
+
+    let mut app = Workspace::start_with_spaces(&mut runtime, dashboard_sources(), spaces)?;
+    app.apply(&mut runtime, SHELL, Action::Books)?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    let owner = app.apps[&BOOKS].subject.clone();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(read(&mut app)?.is_null());
+    assert!(app.apply(&mut runtime, BOOKS, change(json!("first"), "denied")).is_err());
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"first"}));
+    app.apply(&mut runtime, BOOKS, change(json!("first"), "second"))?;
+    assert_eq!(read(&mut app)?, json!({"version":1,"value":"second"}));
+    app.close(&mut runtime);
     Ok(())
 }
 
@@ -1550,8 +1843,9 @@ pub(super) fn dashboard_sources() -> Sources {
 pub(super) fn gesture(app: &Workspace, id: &str, request: Value) -> HostEvent {
     let scene = app.scene();
     let node = scene.find_by_public_id(id).expect("control mounted");
+    // Native input carries both identities. A serialized null is anonymous.
     serde_json::from_value(json!({
-        "event_id": 1, "event_type": "click", "target_node_id": node,
+        "event_id": 1, "event_type": "click", "target_node_id": node, "public_id": id,
         "window_id": "test", "scene_revision": scene.revision(), "phase": "target",
         "value": request, "pointer_capture": false, "sequence": 1, "timestamp_monotonic_ns": 0
     }))
@@ -1626,6 +1920,8 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         catalog_incomplete: true,
         control_available: false,
         provider_access_available: false,
+        android_connections_available: false,
+        ios_connections_available: false,
         file_picker_available: false,
         installed: selected,
     };
@@ -1807,6 +2103,27 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
     assert!(app.set_desktop_context(&mut runtime, context).is_err());
     assert_eq!(app.scene.revision(), revision);
     app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn home_visit_changes_only_after_an_absent_frame() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, dashboard_sources(), dir.path().join("library"))?;
+    let initial = app.home_state();
+    assert!(initial["visit"].is_string());
+    app.publish(&mut runtime)?;
+    assert_eq!(app.home_state()["visit"], initial["visit"]);
+    app.open_section(workspace::Section::Apps)?;
+    app.publish(&mut runtime)?;
+    app.open_app(HOME)?;
+    app.publish(&mut runtime)?;
+    let resumed = app.home_state();
+    assert_ne!(resumed["visit"], initial["visit"]);
+    assert_eq!(resumed["placements"], initial["placements"]);
+    app.publish(&mut runtime)?;
+    assert_eq!(app.home_state()["visit"], resumed["visit"]);
     Ok(())
 }
 

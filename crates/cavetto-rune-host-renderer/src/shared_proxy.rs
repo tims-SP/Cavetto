@@ -12,7 +12,7 @@ use cavetto_scene_mutation::{
     },
     Scene, SceneNode,
 };
-use rune::{col, El};
+use rune::{col, Align, El, Side};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const PREFIX: &str = "cavetto-live-";
@@ -26,14 +26,23 @@ pub(super) struct Layer {
 
 impl Layer {
     pub(super) fn paint(&self, view: &RuneView, font: renderer::Type) -> Option<El> {
-        // Rune positions absolute children relative to the surface. The
-        // public Motion snapshot (and all input) stays window-relative.
-        let [x, y] = view.surface_origin.get();
+        // Motion already solved this box in window points. A surface can
+        // move during this layout, before its next origin is observable.
+        // Keep the exact sample even when it crosses a viewport edge.
         let content = renderer::project(view, self.source, font)?;
         Some(
             col()
                 .key(format!("{PREFIX}{}-{}", view.generation, self.source))
-                .absolute(self.rect.x - x, self.rect.y - y)
+                .anchored_rect(
+                    [self.rect.x, self.rect.y, 0., 0.],
+                    Side::Bottom,
+                    Align::Start,
+                    0.,
+                )
+                .anchored_flip(false)
+                .anchored_flip_align(false)
+                .anchored_shift(false)
+                .anchored_margin(0.)
                 .size(self.rect.width, self.rect.height)
                 .layer_opacity(self.opacity)
                 .clip_rounded(0.)
@@ -93,10 +102,15 @@ fn source_tree(
     scene: &Scene,
     item: &SceneNode,
     depth: usize,
-    covered: &mut BTreeSet<u64>,
+    covered: &BTreeSet<u64>,
+    pending: &mut BTreeSet<u64>,
 ) -> Result<(), &'static str> {
     // At most one extra rendering of any Scene node in a single frame.
-    if depth > 128 || item.id > u64::from(u32::MAX) || !covered.insert(item.id) {
+    if depth > 128
+        || item.id > u64::from(u32::MAX)
+        || covered.contains(&item.id)
+        || !pending.insert(item.id)
+    {
         return Err("nested, repeated or mounted proxy content");
     }
     let category = NodeCategory::from_node(&item.kind, &item.name);
@@ -123,6 +137,7 @@ fn source_tree(
             scene.node(*child).ok_or("missing proxy child")?,
             depth + 1,
             covered,
+            pending,
         )?;
     }
     Ok(())
@@ -152,12 +167,16 @@ fn project(
     {
         return Err("live transition needs two visible, distinct layout endpoints");
     }
+    // A rejected subtree must not reserve nodes for the rest of this frame.
+    let mut pending = BTreeSet::new();
     source_tree(
         scene,
         scene.node(source).ok_or("missing source")?,
         0,
         covered,
+        &mut pending,
     )?;
+    covered.extend(pending);
     Ok(Layer {
         source,
         rect,
@@ -166,24 +185,7 @@ fn project(
     })
 }
 
-pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
-    layers.clear();
-    let mut sessions = domain
-        .sessions
-        .values()
-        .filter(|session| {
-            matches!(
-                session.status,
-                SessionStatus::Active | SessionStatus::Interrupting | SessionStatus::Settling
-            ) && session
-                .proxy
-                .as_ref()
-                .is_some_and(|p| p.kind == ProxyKind::LiveProxy)
-        })
-        .peekable();
-    if sessions.peek().is_none() {
-        return;
-    }
+fn root_ids(scene: &Scene) -> BTreeMap<String, Option<u64>> {
     let mut ids = BTreeMap::new();
     for (&id, node) in scene.nodes().range(..=u64::from(u32::MAX)) {
         if let Some(name) = extract_public_id(&node.attrs) {
@@ -192,10 +194,70 @@ pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<
                 .or_insert(Some(id));
         }
     }
+    ids
+}
+
+fn live_sessions(domain: &MotionDomain) -> impl Iterator<Item = &TransitionSession> {
+    domain.sessions.values().filter(|session| {
+        matches!(
+            session.status,
+            SessionStatus::PendingCapture
+                | SessionStatus::Active
+                | SessionStatus::Interrupting
+                | SessionStatus::Settling
+        ) && session
+            .proxy
+            .as_ref()
+            .is_some_and(|p| p.kind == ProxyKind::LiveProxy)
+    })
+}
+
+fn retired_endpoints<'a>(
+    session: &'a TransitionSession,
+    domain: &'a MotionDomain,
+) -> impl Iterator<Item = &'a str> {
+    session
+        .source_snapshot
+        .iter()
+        .chain(&session.target_snapshot)
+        .map(|snap| snap.element_id.as_str())
+        .filter(move |name| !domain.layout_snapshots.contains_key(*name))
+}
+
+// An ordinary detach is handled by EvictElement. If the same publication
+// gives the name to another node, report the conflict before that command
+// ends the old session and before any new transition can start.
+pub(super) fn reject_replacements(scene: &Scene, domain: &mut MotionDomain) {
+    let mut ids = None;
+    let rejected: Vec<_> = live_sessions(domain)
+        .filter(|session| {
+            retired_endpoints(session, domain).any(|name| {
+                ids.get_or_insert_with(|| root_ids(scene))
+                    .contains_key(name)
+            })
+        })
+        .map(|session| session.session_id.clone())
+        .collect();
+    for session in rejected {
+        domain.reject_proxy(&session, "live proxy endpoint replaced");
+    }
+}
+
+pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
+    layers.clear();
+    let mut ids = None;
     let mut covered = BTreeSet::new();
     let mut rejected = Vec::new();
-    for session in sessions {
-        match project(scene, session, &ids, &mut covered) {
+    for session in live_sessions(domain) {
+        if retired_endpoints(session, domain).next().is_some() {
+            rejected.push((session.session_id.clone(), "live proxy endpoint retired"));
+            continue;
+        }
+        if session.status == SessionStatus::PendingCapture {
+            continue;
+        }
+        let ids = ids.get_or_insert_with(|| root_ids(scene));
+        match project(scene, session, ids, &mut covered) {
             Ok(layer) => layers.push(layer),
             Err(reason) => rejected.push((session.session_id.clone(), reason)),
         }

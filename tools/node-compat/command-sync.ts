@@ -5,17 +5,7 @@ import {commandLine,decode,failure,normalize,signalName,type Options,type Result
 
 export function spawnSync(file:string,args:string[]|Options=[],options:Options={}) {
   const self=file==="/cavetto";
-  const requested=Array.isArray(args)?options:args;
-  const stdio=requested?.stdio;
-  let redirect:number|undefined;
-  if(Array.isArray(stdio)){
-    if(stdio.length!==3||stdio[0]!=="ignore"||stdio[2]!=="pipe"||!Number.isSafeInteger(stdio[1])||stdio[1]<3)
-      throw failure("EACCES");
-    redirect=stdio[1];
-    options={...requested,stdio:"pipe"};
-    if(!Array.isArray(args)) args=[];
-  }
-  const {argv,options:opts}=normalize(self?"cavetto":file,args,options,self);
+  const {argv,options:opts,redirect}=normalize(self?"cavetto":file,args,options,self);
   let result:Result;
   try {
     result=runSync(file,argv,opts,redirect);

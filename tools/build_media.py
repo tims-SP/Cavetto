@@ -35,7 +35,7 @@ PINS = {
 }
 LIBS = ("avformat", "avcodec", "swresample", "swscale", "avutil")
 EXPORTS = ("open", "close", "next", "seek", "duration_us", "has_audio", "pts_us",
-           "data", "len", "width", "height")
+           "video_end_us", "data", "len", "width", "height")
 # Keep one format/codec list for every target. No file, network, playlist or
 # dynamic plugin fallback. A consumer only supplies already authorized bytes.
 COMMON = (
@@ -142,7 +142,7 @@ def select_target(triple: str, host: str | None = None) -> Target:
         return Target(triple, cc, (
             "--disable-asm", "--disable-runtime-cpudetect", "--arch=wasm32", "--target-os=none",
             "--enable-cross-compile", f"--cc={cc}", *llvm_options(binary),
-            "--extra-cflags=-Wno-deprecated-declarations"))
+            "--extra-cflags=-Wno-deprecated-declarations"), in_tree=True)
     if arch not in ("x86_64", "aarch64", "i686", "armv7"):
         raise ValueError(f"Unsupported media architecture {arch}")
     ffarch = {"i686": "x86", "armv7": "arm"}.get(arch, arch)

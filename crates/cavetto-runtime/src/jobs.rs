@@ -21,6 +21,23 @@ pub struct DevBudgets {
     pub max_memory_mb: u64,
 }
 
+// The CLI uses explicit null for an omitted limit. A present value must fit
+// the host's counter type, including on 32-bit targets.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BudgetPatch {
+    #[serde(alias = "max_duration_ms")]
+    max_duration_ms: Option<u64>,
+    #[serde(alias = "max_steps")]
+    max_steps: Option<usize>,
+    #[serde(alias = "max_output_bytes")]
+    max_output_bytes: Option<usize>,
+    #[serde(alias = "max_concurrency")]
+    max_concurrency: Option<usize>,
+    #[serde(alias = "max_memory_mb")]
+    max_memory_mb: Option<u64>,
+}
+
 impl Default for DevBudgets {
     fn default() -> Self {
         Self {
@@ -121,37 +138,35 @@ impl JobManager {
     }
 
     pub fn update_budgets(&self, patch: &Value) -> Result<DevBudgets, String> {
+        if !patch.is_object() {
+            return Err("expected a budget object".into());
+        }
+        let patch = BudgetPatch::deserialize(patch).map_err(|e| e.to_string())?;
+        if patch.max_duration_ms == Some(0) {
+            return Err("maxDurationMs must be > 0".into());
+        }
+        if patch.max_steps == Some(0) {
+            return Err("maxSteps must be > 0".into());
+        }
+        if patch.max_output_bytes.is_some_and(|v| v < 64) {
+            return Err("maxOutputBytes must be >= 64".into());
+        }
+        if patch.max_concurrency == Some(0) {
+            return Err("maxConcurrency must be > 0".into());
+        }
+        if patch.max_memory_mb == Some(0) {
+            return Err("maxMemoryMb must be > 0".into());
+        }
+        // Read the latest limits after validation, then publish one whole patch.
         let mut g = self.inner.0.lock();
-        if let Some(v) = patch.get("maxDurationMs").or_else(|| patch.get("max_duration_ms")).and_then(Value::as_u64) {
-            if v == 0 {
-                return Err("maxDurationMs must be > 0".into());
-            }
-            g.budgets.max_duration_ms = v;
-        }
-        if let Some(v) = patch.get("maxSteps").or_else(|| patch.get("max_steps")).and_then(Value::as_u64) {
-            if v == 0 {
-                return Err("maxSteps must be > 0".into());
-            }
-            g.budgets.max_steps = v as usize;
-        }
-        if let Some(v) = patch.get("maxOutputBytes").or_else(|| patch.get("max_output_bytes")).and_then(Value::as_u64) {
-            if v < 64 {
-                return Err("maxOutputBytes must be >= 64".into());
-            }
-            g.budgets.max_output_bytes = v as usize;
-        }
-        if let Some(v) = patch.get("maxConcurrency").or_else(|| patch.get("max_concurrency")).and_then(Value::as_u64) {
-            if v == 0 {
-                return Err("maxConcurrency must be > 0".into());
-            }
-            g.budgets.max_concurrency = v as usize;
-        }
-        if let Some(v) = patch.get("maxMemoryMb").or_else(|| patch.get("max_memory_mb")).and_then(Value::as_u64) {
-            if v == 0 {
-                return Err("maxMemoryMb must be > 0".into());
-            }
-            g.budgets.max_memory_mb = v;
-        }
+        let old = &g.budgets;
+        g.budgets = DevBudgets {
+            max_duration_ms: patch.max_duration_ms.unwrap_or(old.max_duration_ms),
+            max_steps: patch.max_steps.unwrap_or(old.max_steps),
+            max_output_bytes: patch.max_output_bytes.unwrap_or(old.max_output_bytes),
+            max_concurrency: patch.max_concurrency.unwrap_or(old.max_concurrency),
+            max_memory_mb: patch.max_memory_mb.unwrap_or(old.max_memory_mb),
+        };
         Ok(g.budgets.clone())
     }
 

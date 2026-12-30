@@ -38,6 +38,10 @@
 - Linux 没有图形会话配置时，系统剪贴板报告 `temporarily_unavailable`。此时保留单个 Provider 内的文本，响应额外注明 `backend: "cavetto-host-clipboard"`。Android、iOS、Web 和 Web Preview 不使用此桌面适配。
 - Linux 装好 `xvfb-run`、`xauth` 和 `xclip` 后执行 `cargo test --locked -p cavetto-runtime --lib clipboard_tests -- --include-ignored`。测试使用独立 X11 会话和无桌面子进程，覆盖跨进程双向传输、实例隔离及录制脱敏。Wayland、macOS 和 Windows 需在对应桌面另验。
 
+## 私有键值的条件保存
+
+原生应用使用[私有键值存储](../../crates/cavetto-capability-gateway/src/persistence.rs::kv_app_storage) 时，可由调用方提供预期的旧值。宿主将该值作为 `storage.app` 的 `set` 参数 `expected` 传给存储实现。存储实现在同一个安装目录的写锁内读取、比较和发布。若当前值与预期不同，保留原文件并返回失败。首次写入可用 `expected: null`，与读取缺失键时的返回值一致。省略 `expected` 时仍按原有方式写入。调用仍须由当前代次的网关授权。
+
 ## 第三方应用单次选择订阅文件
 
 [应用清单](../../crates/cavetto-core/src/app/artifact.rs) 只接受由 `storage.app`、`file.picker`、`notifications` 与 `clipboard` 组成的无重复列表，可为空。清单顺序随构建和签名保存。声明 `file.picker` 允许请求系统对话框，不授予路径读取权。应用通过 [SDK](../../packages/cavetto-sdk/README.md) 的 `picker.pickText({ kind: "feed" })` 发起单次选择。
@@ -56,13 +60,15 @@
 - `file_dialog.support` 标识该目标是否接入交互适配器。`select_file` 和 `open_folder` 分别报告当前能否发起请求。Linux 的 `available` 只说明已配置图形会话与候选处理器，系统门户可能在调用时拒绝或无响应。缺少会话或处理器时返回 `temporarily_unavailable`。非交互查询不能证明部署就绪，`deployment` 为 `unknown`。
 - [运行时](../../crates/cavetto-runtime/src/lib.rs)的 `capability.invoke` 要求有效控制租约。它拒绝直调 `file.picker`，也拒绝由调用者在参数顶层或 `args` 直接提供 `picked_path`。只有宿主能把用户的实际选择交给 Provider。拒绝发生在权限裁决和录制参数之前，错误消息不包含路径。普通业务对象的嵌套字段仍原样传递。`capability.grant` 拒绝调用者提供的 `user_picked_path` 授权范围，无法解析的范围也会被拒绝。
 
+Linux 进程如果只继承了预连接的 Wayland 套接字，宿主和安装管理器须在 libwayland 使用 `WAYLAND_SOCKET` 前记录此配置。只保留布尔值，窗口仍独占连接。每次判断可用性都要检查当前会话总线。此模式仅允许通过系统门户选择文件，不启动外部选择器，也不提供打开目录。详见[安装版实测](../evidence/rune-linux-2026-12-28/display/README.md)。
+
 | 目标 | 交互式文件选择与目录打开 | 验收边界 |
 |---|---|---|
 | Linux | 桌面启用 `linux-file-portal`，系统选择器和打开文件夹分别探测 | X11 与 GTK 门户的实窗证据只适用于相应构建与会话 |
 | Windows | Windows PowerShell 通过系统 OpenFileDialog 选择单个本地文件，使用系统文件管理器打开已核验的 Home 目录 | 需 Windows 实窗、取消、系统策略与路径隔离验证 |
 | macOS | 系统 choose file 选择单个文件，open 打开已核验的 Home 目录 | 需 macOS 实窗、取消和沙箱验证 |
-| Android | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
-| iOS | 尚未接入系统文档选择器及目录打开 | 需宿主接线与设备验证 |
+| Android | 内置 Reader v2 通过系统文档选择器单选本地订阅文件。通用第三方选源、目录打开和多选仍未开放 | 已有 JVM 回调与编译 Reader 证据，Android 安装包的选取、取消及重开待真机验证 |
+| iOS | 正式包仅为默认来源的内置 Reader 接线单文件选择。逐次经系统授权，在安全作用域内协调读取。通用文件选择与目录打开保持关闭 | 待 Apple 构建与真机验证授权、取消重选、场景退出和撤权 |
 | Web | 预览桥的原生对话框为 `unsupported`。浏览器页面按安全上下文、协议、主体与用户手势独立协商文件选择，不提供系统目录打开 | 预览验收仅覆盖已测页面和浏览器。正式部署待验 |
 
 ## Linux 桌面通知
@@ -84,6 +90,8 @@
 ## 3. Network Gateway（`CTR-NETWORK-GATEWAY`）
 
 - **唯一 HTTP/HTTPS 出站边界**：应用网络请求（含第一方 RTK Query）必须经 [`NetworkGateway`](../../crates/cavetto-capability-gateway/src/network.rs::NetworkGateway)；原生端复用 `reqwest::Client` 连接池，Web 端经浏览器 `Fetch API`（不经原生代理绕过 CORS/CSP）。
+- 已安装角色可单独声明 `network.http.create-review`，默认关闭。宿主在核验角色和代次后先确认站点，再分别就精确地址的条件 PUT 和独立 GET 取得用户同意。站点授权可以持久化，单次确认只对当前安装、代次和操作有效。该声明与常驻 `network.http` 互斥，不改变 `resourceReview` v1 的只读权限。
+- 受信宿主通过 [Core](../../crates/cavetto-core/src/execution/transfer.rs) 申请[单次传输](../../crates/cavetto-capability-gateway/src/app_gateway/confirmed_read/transfer.rs)。只接受无凭据、无查询和片段的规范 HTTPS 地址。PUT 固定 `If-None-Match: *`，仅返回状态码。GET 只交付完整 UTF-8。请求正文和读回分别限 1 MiB，单次限 10 秒，禁止重定向和自动重试。宿主在交付前复核原授权，撤权、取消和重启后需要重新确认。取消不能撤回已经发送的写入。
 - **逐跳校验与防绕过**：
   - 按 `scheme`、严格标签边界 `hostname`、端口、路径前缀、HTTP 方法校验 URL Scope。
   - **每次 Redirect 必须重新鉴权**，禁止将初始 URL 授权延续至重定向目标，显式阻断未经授权的 HTTPS→HTTP 降级、跨源凭据转发，并隔离本地回环/私网与 DevTools 控制端口（防 SSRF）。

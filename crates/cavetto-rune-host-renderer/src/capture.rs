@@ -71,15 +71,21 @@ pub(super) fn render(
     runtime.set_renderer_kind(rune::RendererKind::Cpu);
     // Only layout materializes virtual rows. Wait for their actual handles
     // here in the isolated CPU snapshot, never on the live window thread.
-    runtime.frame(0.);
-    if super::images::Images::reserve_snapshot(&runtime) {
-        runtime.update(|_, tx| tx.instant());
+    // A failed decoder can release the only free slot. Allow a reservation
+    // and a decode per candidate, plus the initial layout and final paint.
+    let mut remaining = scene.node_count().saturating_mul(2).saturating_add(2);
+    loop {
         runtime.frame(0.);
-    }
-    runtime.state.images.settle_offscreen();
-    if runtime.state.images.completed() {
+        let reserved = super::images::Images::reserve_snapshot(&runtime);
+        runtime.state.images.settle_offscreen();
+        if !runtime.state.images.completed() && !reserved {
+            break;
+        }
+        remaining -= 1;
+        if remaining == 0 {
+            return Err("offscreen image layout did not settle".into());
+        }
         runtime.update(|_, tx| tx.instant());
-        runtime.frame(0.);
     }
     let pixels = runtime.capture_subtree_pixels("cavetto-surface")?;
     let (width, height) = pixels.size();

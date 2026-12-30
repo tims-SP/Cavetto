@@ -57,6 +57,11 @@ const script=String.raw`'use strict';
     const genFn=function*(){};
     const asyncGenFn=async function*(){};
     const asyncArrow=async()=>{};
+    const detachedArrow=Object.setPrototypeOf(async (a = (b = ")") => b) /* ) */ => a, null);
+    const detachedEmpty=Object.setPrototypeOf(async () => {}, Function.prototype);
+    const ordinary=Object.setPrototypeOf({async(x = () => "=>") { return x; }}.async,
+      Object.getPrototypeOf(asyncArrow));
+    const bareArrow=Object.setPrototypeOf(async /* ( */ ({value = 'it\'s )'}) => value, null);
     const asyncMethod={async m(){}}.m;
     const genMethod={*m(){}}.m;
     const commentFn=function(/* async */){};
@@ -84,6 +89,8 @@ const script=String.raw`'use strict';
     const throwingProxy=new Proxy({},{get(){throw Error("get");},getPrototypeOf(){throw Error("proto");}});
     const rows=[
       ["ordinary async name",{async(){}}.async], ["async parameter",async=>async],
+      ["detached async arrow",detachedArrow], ["detached empty async arrow",detachedEmpty],
+      ["ordinary with async prototype",ordinary], ["detached async pattern",bareArrow],
       ["async arrow parameter",async arg=>arg], ["async generator method",{async *items(){}}.items],
       ["generator comments",function /* before */ /* middle */ * (){}],
       ["async generator comments",async /* keyword */ function /* star */ *(){}],

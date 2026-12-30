@@ -16,14 +16,14 @@ function joinPath(parent,leaf){
  return Buffer.concat(slash?[base,bytes]:[base,Buffer.from('/'),bytes]);
 }
 function createDirents(fs,Dirent){
- function getDirent(parent,leaf,type,cb,encode){
+ function getDirent(parent,leaf,type,cb,encode,lookup=parent){
   let name,path,dirent;
   try{
    checkPath(parent);
    checkPath(leaf);
    name=encode?encode(leaf):leaf;
    if(type!==0)dirent=new Dirent(name,type,parent);
-   else path=joinPath(parent,leaf);
+   else path=joinPath(checkPath(lookup),leaf);
   }catch(error){
    if(cb)return cb(error);
    throw error;
@@ -35,8 +35,8 @@ function createDirents(fs,Dirent){
    cb(null,new Dirent(metadata,parent,name));
   });
  }
- function getDirents(parent,[names,types],cb,encode){
-  if(!cb)return names.map((leaf,i)=>getDirent(parent,leaf,types[i],null,encode));
+ function getDirents(parent,[names,types],cb,encode,lookup=parent){
+  if(!cb)return names.map((leaf,i)=>getDirent(parent,leaf,types[i],null,encode,lookup));
   const result=new Array(names.length);
   let remaining=names.length,done=false;
   if(!remaining)return cb(null,result);
@@ -46,9 +46,9 @@ function createDirents(fs,Dirent){
     if(error){done=true;return cb(error)}
     result[i]=entry;
     if(--remaining===0)cb(null,result);
-   },encode);
+   },encode,lookup);
   }
  }
  return {getDirent,getDirents};
 }
-module.exports={createDirents};
+module.exports={createDirents,joinPath};

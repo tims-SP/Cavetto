@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {EventTarget,MessageEvent} from "./message-events.ts";
+import {EventTarget,receivedMessage,scheduleMessage,setMessageHandler,type MessageEvent} from "./message-events.ts";
 import {DomError} from "./dom-exception.ts";
 import {checkGraph} from "./clone-policy.ts";
 import {encodeMessage} from "./thread-message.ts";
@@ -21,8 +21,10 @@ function reference(s:ChannelState,ref:boolean) {
 }
 let scheduled=false;
 export type BroadcastRequest={kind:"join";name:string;id:number}|{kind:"leave";id:number}|{kind:"broadcast";name:string;value:unknown};
-let send:(frame:BroadcastRequest)=>void;
-export function connectBroadcast(route:typeof send) { send=route; }
+// Delivery to other local channel instances never needs a thread transport.
+type Relay = (frame:BroadcastRequest)=>void;
+let send: Relay | undefined;
+export function connectBroadcast(route:Relay) { send=route; }
 export function activeBroadcasts() {
   return references>0;
 }
@@ -48,16 +50,18 @@ function schedule() {
     scheduled=false;
     for (const channel of [...channels.values()]) {
       const s=state(channel);
-      const batch=s.inbox.splice(0,256);
-      if (s.inbox.length) schedule();
+      const batch=s.inbox.slice(0,256);
+      if (s.inbox.length>batch.length) schedule();
       for(const item of batch) {
         if(!s.active) break;
-        channel.dispatchEvent(new MessageEvent("message",{data:item.message}));
+        if(s.inbox[0]!==item) continue;
+        s.inbox.shift();
+        channel.dispatchEvent(receivedMessage("message",item.message));
       }
     }
   };
-  if(typeof setImmediate==="function") setImmediate(drain);
-  else void Promise.resolve().then(drain);
+  try { scheduleMessage(drain); }
+  catch (error) { scheduled=false; throw error; }
 }
 export function enqueueBroadcast(id:number,message:unknown) {
   const channel=channels.get(id);
@@ -67,12 +71,21 @@ export function enqueueBroadcast(id:number,message:unknown) {
   s.inbox.push({message});
   schedule();
 }
+// A closed BroadcastChannel has already dropped its MessagePort handle.
+export function isOpenBroadcastChannel(value:unknown):value is BroadcastChannel {
+  return states.get(value as BroadcastChannel)?.active === true;
+}
 export function receiveBroadcast(channel:BroadcastChannel) { return state(channel).inbox.shift(); }
+// Property handlers keep their position when reassigned and do not consume
+// an independent addEventListener registration of the same callback.
+function dispatchHandler(this:BroadcastChannel,event:MessageEvent) {
+  const type = event.type === "message" ? "message" : "messageerror";
+  return state(this)[type]?.call(this,event);
+}
 function setHandler(channel:BroadcastChannel,type:"message"|"messageerror",fn:Handler) {
   const s=state(channel);
-  if (s[type]) channel.removeEventListener(type,s[type]);
   s[type]=typeof fn==="function" ? fn : null;
-  if (s[type]) channel.addEventListener(type,s[type]);
+  setMessageHandler(channel,type,dispatchHandler,!!s[type]);
 }
 export class BroadcastChannel extends EventTarget {
   constructor(name:string) {
@@ -81,8 +94,9 @@ export class BroadcastChannel extends EventTarget {
     if(typeof name==="symbol") throw new TypeError("Cannot convert a Symbol value to a string");
     if(channels.size>=4096) throw Object.assign(new Error("Channel limit reached"),{code:"ENOBUFS"});
     name=`${name}`;
+    if(channels.size>=4096) throw Object.assign(new Error("Channel limit reached"),{code:"ENOBUFS"});
     const id=next++;
-    send({kind:"join",id,name});
+    send?.({kind:"join",id,name});
     states.set(this,{id,name,active:true,ref:false,inbox:[],message:null,messageerror:null});
     channels.set(id,this);
     reference(state(this),true);
@@ -97,7 +111,7 @@ export class BroadcastChannel extends EventTarget {
   close() {
     const s=state(this);
     if (!s.active) return;
-    send({kind:"leave",id:s.id});
+    send?.({kind:"leave",id:s.id});
     reference(s,false);
     s.active=false;
     s.inbox.length=0;
@@ -108,7 +122,8 @@ export class BroadcastChannel extends EventTarget {
     if(!arguments.length) throw Object.assign(new TypeError('The "message" argument must be specified'),{code:"ERR_MISSING_ARGS"});
     if(!s.active) throw new DomError("BroadcastChannel is closed.","InvalidStateError");
     const copied=clone(value);
-    send({kind:"broadcast",name:s.name,value:copied});
+    if(!s.active) throw new DomError("Message could not be posted.","Error");
+    send?.({kind:"broadcast",name:s.name,value:copied});
     for (const [id,channel] of channels) {
       if (channel!==this && state(channel).name===s.name) enqueueBroadcast(id,clone(copied));
     }
@@ -118,4 +133,7 @@ export class BroadcastChannel extends EventTarget {
     return depth<0 ? "BroadcastChannel" : `BroadcastChannel { name: ${inspect(name)}, active: ${active} }`;
   }
   get [Symbol.toStringTag]() { return "BroadcastChannel"; }
+}
+for (const key of ["name","close","postMessage","onmessage","onmessageerror"]) {
+  Object.defineProperty(BroadcastChannel.prototype,key,{enumerable:true});
 }

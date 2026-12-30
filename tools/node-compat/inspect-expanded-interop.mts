@@ -65,6 +65,59 @@ function run(){
     result[k]=inspect(v,opts);
   }
 
+  const map = new Map([["x",1],["y",2],["z",3]]);
+  const set = new Set([3,2,1]);
+  const loop = new Map();
+  loop.set("self", loop);
+  const getter = new Set([1]);
+  Object.defineProperty(getter, "note", {enumerable:true,get(){throw Error("unexpected getter");}});
+  const labelled = new Set([1]);
+  Object.defineProperty(labelled, inspect.custom, {value(depth, options) {
+    return "label(" + depth + "," + options.depth + ")";
+  }});
+  const self = new Map([["x",1]]);
+  Object.defineProperty(self, inspect.custom, {value(){return this;}});
+  const parent = new Set([new Map()]);
+  Object.defineProperty([...parent][0], inspect.custom, {value(){return parent;}});
+  const styled = new Set([1]);
+  Object.defineProperty(styled, inspect.custom, {value(depth, options, formatter) {
+    return options.stylize("mark(" + depth + "," + options.depth + "," + (formatter === inspect) + ")", "special");
+  }});
+  const redirect = new Map();
+  Object.defineProperty(redirect, inspect.custom, {value(){return styled;}});
+  const ancestor = new Set([new Map()]);
+  const via = new Set();
+  Object.defineProperty([...ancestor][0], inspect.custom, {value(){return via;}});
+  Object.defineProperty(via, inspect.custom, {value(){return ancestor;}});
+  const owner = new Map();
+  owner.set("child", {[inspect.custom](){return owner;}});
+  const nested = {[inspect.custom](depth, options){return depth + ":" + options.depth;}};
+  const symbolCycle = {};
+  symbolCycle[Symbol("back")] = symbolCycle;
+  result.collections = [
+    inspect(map), inspect(set), inspect(loop), inspect(getter),
+    inspect(map,{maxArrayLength:1}), inspect(set,{maxArrayLength:0}),
+    inspect(map,{maxArrayLength:null,compact:false}), inspect(set,{sorted:true,maxArrayLength:2}),
+    inspect(new Set([map]),{depth:0}),
+    process.getBuiltinModule("util").format("%s",new Set([labelled])),
+    process.getBuiltinModule("util").format("%s",labelled),
+    inspect(new Map([[labelled,self]]),{depth:null}),
+    inspect(new Set([labelled]),{depth:0,customInspect:false}),
+    inspect(parent),
+    inspect(ancestor),
+    inspect(owner, {depth:null}),
+    inspect(new Set([nested]), {depth:3}),
+    inspect({[inspect.custom](){return redirect;}}),
+    process.getBuiltinModule("util").format("%s", {map, set}),
+    process.getBuiltinModule("util").formatWithOptions({customInspect:false},"%s",symbolCycle),
+    inspect(new Set([redirect]),{depth:0}),
+    inspect(new Map([[1,styled]]),{colors:true,depth:null}),
+    inspect(redirect,{stylize:(text,kind)=>kind+"<"+text+">"}),
+    process.getBuiltinModule("util").format("%s",new Set([redirect])),
+    process.getBuiltinModule("util").formatWithOptions({customInspect:false},"%s",new Set([styled])),
+    process.getBuiltinModule("util").formatWithOptions({maxArrayLength:1},"%s",map),
+  ];
+
   // deepStrictEqual comparisons to surface inspect output in error messages
   const a1=[1,2];
   a1.extra=1;

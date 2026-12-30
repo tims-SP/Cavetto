@@ -1,9 +1,9 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, flush, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
-import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
+import { WorkspaceAction as Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
 import { WorkspaceFind } from "./workspace-find.tsx";
-import { RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
+import { createActivityPages, RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
 
 interface ShellProps extends PaneProps {
@@ -11,7 +11,10 @@ interface ShellProps extends PaneProps {
 }
 
 function Navigation(props: PaneProps) {
-  const current = () => props.state.workspace?.section || "home";
+  const current = () => {
+    const section = props.state.workspace?.section ?? "home";
+    return section === "home" && props.state.selected !== "home" ? undefined : section;
+  };
   return (
     <row id="workspace-nav" role="tablist" width="full" align="center" justify="center"
       gap={2} flexShrink={0} flexWrap={true}>
@@ -89,6 +92,17 @@ function Canvas(props: ShellProps) {
   const home = () => props.state.selected === "home";
   const split = () => home() || props.deck || props.state.skin === "deck";
   const rail = () => props.state.rail && !props.deck && !home();
+  // Rune retains a scroll offset by node. Replace just the scrollports on
+  // destination changes, keeping the navigation, layout and running apps.
+  function Surface(slot: { id: "app-surface" | "aux-surface" }) {
+    return <Show when={props.state.selected} keyed>
+      {selected => <column id={slot.id} flex={selected === "home" ? undefined : 1}
+        height={selected === "home" ? undefined : 0} minHeight={0} minWidth={0}
+        background={theme().surface} borderColor={theme().line} borderWidth={1}
+        radius={14} padding={slot.id === "app-surface" && rail() ? 4 : 14}
+        overflow={selected === "home" ? undefined : "scroll"} />}
+    </Show>;
+  }
   return (
     <panel id="shell-layout" direction={rail() ? "row" : "column"} minWidth={0} minHeight={0}
       align={home() ? "center" : "stretch"}
@@ -96,36 +110,35 @@ function Canvas(props: ShellProps) {
       <Show when={!home() && !props.deck}>
         <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
       </Show>
-      {/* A rail moves the main axis from vertical to horizontal. Zero the
-          main-axis basis only, keeping the actual drawing area stretched. */}
-      <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
-        width={home() ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}
-        maxWidth={home() ? 1190 : undefined}
-        align={home() ? "start" : "stretch"} flexWrap={split()} overflow={split() ? "scroll" : undefined}>
-        {/* Home forms one continuous canvas, including a wrapped Board.
-            Split applications retain independent scroll positions. */}
-        <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
-          gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
-          <column id="app-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
-            minHeight={0} minWidth={0}
-            background={theme().surface} borderColor={theme().line} borderWidth={1}
-            radius={14} padding={rail() ? 4 : 14} overflow={home() ? undefined : "scroll"} />
-          <Show when={home() && props.state.workspace}>
-            <RecentSaves state={props.state} request={props.request} />
-          </Show>
-        </column>
-        <Show when={split()}>
-          <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
-            <column id="aux-surface" flex={home() ? undefined : 1} height={home() ? undefined : 0}
-              minHeight={0} minWidth={0}
-              background={theme().surface} borderColor={theme().line} borderWidth={1}
-              radius={14} padding={14} overflow={home() ? undefined : "scroll"} />
-            <Show when={home() && props.state.workspace}>
-              <SessionSummary state={props.state} request={props.request} />
+      {/* A wrapped deck can scroll the whole row past the main app. Give
+          each destination its own row only where that outer scroll exists.
+          A rail flips the main axis. Only zero the basis on that axis. */}
+      <Show when={split() ? props.state.selected : "apps"} keyed>
+        {mode => (
+          <row id="shell-workspace" flex={1} minWidth={0} minHeight={0} gap={12}
+            width={mode === "home" ? "full" : rail() ? 0 : undefined} height={rail() ? undefined : 0}
+            maxWidth={mode === "home" ? 1190 : undefined}
+            align={mode === "home" ? "start" : "stretch"} flexWrap={split()} overflow={split() ? "scroll" : undefined}>
+            {/* Home forms one continuous canvas, including a wrapped Board.
+                Split applications retain independent scroll positions. */}
+            <column minWidth={split() ? 254 : 0} minHeight={split() && !home() ? 162 : 0}
+              gap={home() ? 12 : 0} width={split() ? (home() ? 430 : 260) : undefined} flexGrow={2} flexShrink={1}>
+              <Surface id="app-surface" />
+              <Show when={home() && props.state.workspace}>
+                <RecentSaves state={props.state} request={props.request} />
+              </Show>
+            </column>
+            <Show when={split()}>
+              <column width={home() ? 294 : 260} minWidth={254} minHeight={162} flexGrow={1} flexShrink={1} gap={12}>
+                <Surface id="aux-surface" />
+                <Show when={home() && props.state.workspace}>
+                  <SessionSummary state={props.state} request={props.request} />
+                </Show>
+              </column>
             </Show>
-          </column>
-        </Show>
-      </row>
+          </row>
+        )}
+      </Show>
       <Show when={!home() && props.deck}>
         <column id="shell-dock" flexShrink={0}>
           <AppSwitcher deck={props.deck} state={props.state} request={props.request} />
@@ -136,6 +149,14 @@ function Canvas(props: ShellProps) {
 }
 
 function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void }) {
+  // A press is valid only for the layout change shown when it began.
+  const layout = () => props.deck ? "standard" : props.state.rail ? "tabs" : "sidebar";
+  const pane = () => props.state.skin === "deck" ? "columns" : "deck";
+  const review = () => {
+    const { selected, workspace } = props.state;
+    return workspace?.section === "home" && workspace.blockedConnection
+      && JSON.stringify([selected, workspace.blockedConnection]);
+  };
   return (
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
@@ -146,22 +167,28 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
           {props.state.status || "Ready"}
         </label>
       </column>
-      <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection}>
-        <Action id="shell-connections" compact onClick={() => props.request("workspace", { section: "apps" })}>
-          {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
-        </Action>
+      <Show when={review()} keyed>
+        {target => (
+          <Action id="shell-connections" compact onClick={() => {
+            flush();
+            if (review() === target) props.request("workspace", { section: "apps" });
+          }}>
+            {props.state.workspace?.blockedConnection === "save" ? "Review saving access" : "Review sharing access"}
+          </Action>
+        )}
       </Show>
       <WorkspaceFind state={props.state} request={props.request} onInstalledSearch={props.onInstalledSearch} />
-      <Action id="skin-switch" quiet compact onClick={() => props.deck
-        ? props.request("switch_skin", { skin: "columns" })
-        : props.request("switch_skin")}>
-        {props.deck ? "Standard Shell" : props.state.rail ? "Top tabs" : "Sidebar"}
-      </Action>
-      <Show when={!props.deck}>
-        <Action id="skin-deck" compact onClick={() =>
-          props.request("switch_skin", { skin: props.state.skin === "deck" ? "columns" : "deck" })}>
-          {props.state.skin === "deck" ? "Single pane" : "Split deck"}
-        </Action>
+      <Show when={layout()} keyed>
+        {target => <Action id="skin-switch" quiet compact onClick={() => {
+          if (target !== layout()) return;
+          if (props.deck) props.request("switch_skin", { skin: "columns" });
+          else props.request("switch_skin");
+        }}>{target === "standard" ? "Standard Shell" : target === "tabs" ? "Top tabs" : "Sidebar"}</Action>}
+      </Show>
+      <Show when={!props.deck && pane()} keyed>
+        {skin => <Action id="skin-deck" compact onClick={() => {
+          if (!props.deck && skin === pane()) props.request("switch_skin", { skin });
+        }}>{skin === "columns" ? "Single pane" : "Split deck"}</Action>}
       </Show>
     </row>
   );
@@ -169,6 +196,7 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
 
 export function startWorkspace(deck: boolean) {
   start<ShellState>({ rail: false, skin: deck ? "deck" : "columns", selected: "home" }, (state, send) => {
+    const activity = createActivityPages();
     // Keep the term local to Shell. Only the existing Apps navigation
     // request crosses to the Host, which owns catalog visibility and launch.
     const [search, setSearch] = createSignal<{ term: string } | null>(previous => {
@@ -181,7 +209,8 @@ export function startWorkspace(deck: boolean) {
       send("workspace", { section: "apps" });
     };
     const request: PaneProps["request"] = (action, data) => {
-      if (action === "workspace" && data?.section === "apps") setSearch(null);
+      if (action === "workspace" && data?.section === "apps"
+          && state().workspace?.section !== "apps") setSearch(null);
       send(action, data);
     };
     const mobile = () => ["android", "ios"].includes(state().workspace?.platform || "");
@@ -193,7 +222,7 @@ export function startWorkspace(deck: boolean) {
         </Show>
         <column id={deck ? "shell-deck" : "workspace"} flex={1} minWidth={0} minHeight={0} gap={8}>
           <Show when={!state().workspace || state().workspace?.section === "home"}
-            fallback={<WorkspaceSection state={state()} request={request}
+            fallback={<WorkspaceSection state={state()} request={request} activity={activity}
               installedSearch={search()} clearSearch={() => setSearch(null)} />}>
             <Canvas deck={deck} state={state()} request={request} />
           </Show>

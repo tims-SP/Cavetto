@@ -19,7 +19,8 @@ use contract::{
     NodeCategory,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A trimmed prefix makes even the surviving commands unsafe to replay.
@@ -305,6 +306,38 @@ pub struct SceneNode {
     pub listeners: BTreeMap<String, ListenerRegistration>,
 }
 
+impl SceneNode {
+    /// An editable element can retain native editor state without a listener.
+    pub fn is_text_field(&self) -> bool {
+        self.kind == "element" && matches!(self.name.as_str(), "input" | "textarea")
+    }
+
+    fn is_toggle(&self) -> bool {
+        matches!(
+            contract::NodeCategory::from_node(&self.kind, &self.name),
+            contract::NodeCategory::Checkbox | contract::NodeCategory::Switch
+        )
+    }
+
+    /// Text displayed for a label, preserving its original attribute type.
+    pub fn label_text(&self) -> Option<Cow<'_, str>> {
+        match self.attrs.get("label")? {
+            Value::String(text) => Some(Cow::Borrowed(text)),
+            Value::Number(value) => Some(Cow::Owned(value.to_string())),
+            _ => None,
+        }
+    }
+
+    /// Explicit names take precedence over the visible label. Hosts may
+    /// still derive a name from children when neither attribute is present.
+    pub fn accessible_name(&self) -> Option<Cow<'_, str>> {
+        match self.attrs.get("name") {
+            Some(value) => value.as_str().map(Cow::Borrowed),
+            None => self.label_text(),
+        }
+    }
+}
+
 /// A complete immutable revision. Cloning for Host publication, paint or
 /// a callback only retains this revision. Mutations stage a private candidate.
 #[derive(Clone, Debug, Default)]
@@ -329,6 +362,8 @@ struct SceneData {
     // but never crosses serialization or a fresh producer/listener registration.
     producer: Arc<()>,
     input_bindings: BTreeMap<u64, Arc<()>>,
+    drag_bindings: BTreeMap<u64, Arc<()>>,
+    context_bindings: BTreeMap<u64, Arc<()>>,
     nodes: BTreeMap<u64, Arc<SceneNode>>,
     root: Option<u64>,
     operations: usize,
@@ -339,6 +374,9 @@ struct SceneData {
     motion_policy: Option<cavetto_motion::ReduceMotionPolicy>,
     motion_log: Vec<(u64, Option<u64>, Arc<MotionOp>)>,
     motion_tracks: BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)>,
+    // Requested clip targets may outlive the latest descriptor when its
+    // replacement fails admission. These are candidates, never grants.
+    clip_requests: BTreeMap<(u64, String), BTreeSet<String>>,
     // Explicit numeric owner, or a public-name reference from a global command.
     motion_elements: BTreeMap<String, Option<u64>>,
     motion_groups: motion::GroupOwners,
@@ -361,28 +399,36 @@ impl Scene {
         // No half-applied visible batch on malformed bridge input.
         let mut candidate = (*self.data).clone();
         let mut removed_candidates: Vec<u64> = Vec::new();
+        let mut renamed_motion = BTreeMap::new();
         let mut needs_diag_recompute = false;
+        let mut changed_attrs = BTreeSet::new();
         for mutation in batch {
-            match mutation {
-                Mutation::Create { .. } => {
-                    needs_diag_recompute = true;
+            if !needs_diag_recompute {
+                match mutation {
+                    Mutation::Create { .. } => needs_diag_recompute = true,
+                    Mutation::Attribute { key, .. }
+                        if contract::PUBLIC_ID_KEYS.contains(&key.as_str()) =>
+                    {
+                        needs_diag_recompute = true;
+                    }
+                    _ if candidate.changes_text_context(mutation) => needs_diag_recompute = true,
+                    Mutation::Attribute { id, key, .. } => {
+                        // Ordinary typing updates a value and its acknowledgement.
+                        // Only range roles validate the value itself.
+                        if key != "inputEpoch"
+                            && (key != "value"
+                                || candidate.nodes.get(id).is_some_and(|n| contract::validates_value(&n.attrs)))
+                        {
+                            changed_attrs.insert(*id);
+                        }
+                    }
+                    _ => {}
                 }
-                Mutation::Attribute { key, .. }
-                    if matches!(
-                        key.as_str(),
-                        "id" | "testId" | "test_id" | "publicId" | "color" | "background" | "borderColor" | "selectable"
-                    ) =>
-                {
-                    needs_diag_recompute = true;
-                }
-                _ if !needs_diag_recompute && candidate.changes_text_context(mutation) => {
-                    needs_diag_recompute = true;
-                }
-                _ => {}
             }
             if let Mutation::Remove { id, .. } = mutation {
                 removed_candidates.push(*id);
             }
+            self.data.note_motion_rename(mutation, &mut renamed_motion);
             candidate.apply(mutation)?;
         }
         let mut detached_names = BTreeMap::new();
@@ -398,12 +444,17 @@ impl Scene {
                 pruned = true;
             }
         }
-        if pruned {
-            candidate.prune_motion(&detached_names);
+        if pruned || !renamed_motion.is_empty() {
+            candidate.prune_motion(&detached_names, renamed_motion, batch);
+        }
+        if candidate.next_motion_seq != self.data.next_motion_seq && !candidate.clip_requests.is_empty() {
+            candidate.project_clip_declarations(batch, &self.data);
         }
         candidate.revision += 1;
         if needs_diag_recompute {
             candidate.recompute_diagnostics();
+        } else if !changed_attrs.is_empty() {
+            candidate.refresh_attributes(&changed_attrs);
         }
         self.data = Arc::new(candidate);
         Ok(())
@@ -437,7 +488,10 @@ impl SceneData {
         self.requires_root_motion |= match &op {
             MotionOp::RegisterIdentity { identity, .. } => identity.shared_id.is_some(),
             MotionOp::SubmitTrack { track } => track.group_id.is_some() || track.identity.shared_id.is_some(),
-            MotionOp::ControlTrack { .. } | MotionOp::EvictElement { .. } => false,
+            MotionOp::ControlTrack { .. }
+            | MotionOp::ControlAcceptedClip { .. }
+            | MotionOp::EvictAcceptedClip { .. }
+            | MotionOp::EvictElement { .. } => false,
             _ => true,
         };
         self.next_motion_seq += 1;
@@ -455,6 +509,8 @@ impl SceneData {
         while let Some(id) = stack.pop() {
             if let Some(node) = self.nodes.remove(&id) {
                 self.input_bindings.remove(&id);
+                self.drag_bindings.remove(&id);
+                self.context_bindings.remove(&id);
                 if let Some(group_id) = self.motion_groups.unbind(id) {
                     self.push_motion_log(Some(id), MotionOp::RetireGroup { group_id });
                 }
@@ -482,20 +538,59 @@ impl SceneData {
         match mutation {
             Mutation::Event { id, event, enabled }
             | Mutation::EventV2 { id, event, enabled, .. }
-                if event == "input"
-                    || (event == "click" && self.nodes.get(id).is_some_and(|node| {
-                        contract::NodeCategory::from_node(&node.kind, &node.name)
-                            == contract::NodeCategory::Button
+                if matches!(event.as_str(), "drag" | "contextmenu") =>
+            {
+                // Rebinding a menu must not retire a separate primary click.
+                let bindings = if event == "drag" {
+                    &mut self.drag_bindings
+                } else {
+                    &mut self.context_bindings
+                };
+                if *enabled {
+                    bindings.insert(*id, Arc::new(()));
+                } else {
+                    bindings.remove(id);
+                }
+            }
+            Mutation::Event { id, event, enabled }
+            | Mutation::EventV2 {
+                id, event, enabled, ..
+            } if event == "input"
+                || (matches!(event.as_str(), "click" | "change")
+                    && self.nodes.get(id).is_some_and(|node| {
+                        node.is_toggle() || (event == "click" && edit::tracks_click(node))
                     })) =>
             {
-                if *enabled {
+                // Detaching a field listener starts a fresh local edit session.
+                // A toggle can still have a click fallback after losing change.
+                let local = self
+                    .nodes
+                    .get(id)
+                    .filter(|n| n.is_text_field() || n.is_toggle());
+                if *enabled || local.is_some_and(|n| n.listeners.contains_key(event)) {
                     self.input_bindings.insert(*id, Arc::new(()));
-                } else {
+                } else if local.is_none() {
                     self.input_bindings.remove(id);
                 }
             }
             Mutation::Remove { id, .. } | Mutation::Insert { id, .. } => {
+                // Reordering a local editor among siblings keeps its draft.
+                // Existing listener and drag identities still retire on moves.
                 if let Some(binding) = self.input_bindings.get_mut(id) {
+                    let reorder = matches!(mutation, Mutation::Insert { parent, .. }
+                    if self.nodes.get(id).is_some_and(|node| {
+                        node.parent == Some(*parent)
+                            && node.is_text_field()
+                            && !node.listeners.contains_key("input")
+                    }));
+                    if !reorder {
+                        *binding = Arc::new(());
+                    }
+                }
+                if let Some(binding) = self.drag_bindings.get_mut(id) {
+                    *binding = Arc::new(());
+                }
+                if let Some(binding) = self.context_bindings.get_mut(id) {
                     *binding = Arc::new(());
                 }
             }
@@ -517,19 +612,20 @@ impl SceneData {
                 if kind == "fragment" && self.root.is_none() {
                     self.root = Some(*id);
                 }
-                self.nodes.insert(
-                    *id,
-                    Arc::new(SceneNode {
-                        id: *id,
-                        kind: kind.clone(),
-                        name: name.clone(),
-                        data: text.clone(),
-                        attrs: Map::new(),
-                        parent: None,
-                        children: vec![],
-                        listeners: BTreeMap::new(),
-                    }),
-                );
+                let node = SceneNode {
+                    id: *id,
+                    kind: kind.clone(),
+                    name: name.clone(),
+                    data: text.clone(),
+                    attrs: Map::new(),
+                    parent: None,
+                    children: vec![],
+                    listeners: BTreeMap::new(),
+                };
+                if node.is_text_field() {
+                    self.input_bindings.insert(*id, Arc::new(()));
+                }
+                self.nodes.insert(*id, Arc::new(node));
             }
             Mutation::Insert { parent, id, before } => {
                 let parent = *parent;
@@ -692,35 +788,64 @@ impl SceneData {
                     });
                 }
             }
-            let cat = NodeCategory::from_node(&node.kind, &node.name);
-            if cat == NodeCategory::Unsupported {
-                diags.push(HostDiagnostic {
-                    code: DiagnosticCode::UnsupportedElement,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node.id),
-                    public_id: public_id.clone(),
-                    target: node.name.clone(),
-                    explanation: format!(
-                        "element '{}' (kind='{}') is not in Host Contract v0.1",
-                        node.name, node.kind
-                    ),
-                });
-            }
-            if cat == NodeCategory::Image && !node.attrs.contains_key("src") {
-                diags.push(HostDiagnostic {
-                    code: DiagnosticCode::MissingImageSource,
-                    severity: DiagnosticSeverity::Warning,
-                    scene_node_id: Some(node.id),
-                    public_id: public_id.clone(),
-                    target: "src".into(),
-                    explanation: "image element missing required 'src' attribute".into(),
-                });
-            }
-            let _ = self.parse_node_layout(node, public_id.as_deref(), &mut diags);
+            self.diagnose_node(node, public_id, &mut diags);
         }
         self.diagnostics = diags;
     }
 
+    // Attribute-only batches can change several related properties (for example,
+    // a slider's role and range). Parse the final node once, never the whole tree.
+    fn refresh_attributes(&mut self, changed: &BTreeSet<u64>) {
+        let mut diags = std::mem::take(&mut self.diagnostics);
+        // Changes to public IDs always take the full path. Keep the cross-node
+        // warning before that node's local diagnostics, as on a fresh parse.
+        diags.retain(|d| {
+            d.code == DiagnosticCode::DuplicatePublicId
+                || !d.scene_node_id.is_some_and(|id| changed.contains(&id))
+        });
+        let retained = diags.len();
+        for id in changed {
+            let node = &self.nodes[id];
+            self.diagnose_node(node, extract_public_id(&node.attrs), &mut diags);
+        }
+        if retained > 0 && diags.len() > retained {
+            diags.sort_by_key(|d| d.scene_node_id);
+        }
+        self.diagnostics = diags;
+    }
+
+    fn diagnose_node(
+        &self,
+        node: &SceneNode,
+        public_id: Option<String>,
+        diags: &mut Vec<HostDiagnostic>,
+    ) {
+        let cat = NodeCategory::from_node(&node.kind, &node.name);
+        if cat == NodeCategory::Unsupported {
+            diags.push(HostDiagnostic {
+                code: DiagnosticCode::UnsupportedElement,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node.id),
+                public_id: public_id.clone(),
+                target: node.name.clone(),
+                explanation: format!(
+                    "element '{}' (kind='{}') is not in Host Contract v0.1",
+                    node.name, node.kind
+                ),
+            });
+        }
+        if cat == NodeCategory::Image && !node.attrs.contains_key("src") {
+            diags.push(HostDiagnostic {
+                code: DiagnosticCode::MissingImageSource,
+                severity: DiagnosticSeverity::Warning,
+                scene_node_id: Some(node.id),
+                public_id: public_id.clone(),
+                target: "src".into(),
+                explanation: "image element missing required 'src' attribute".into(),
+            });
+        }
+        let _ = self.parse_node_layout(node, public_id.as_deref(), diags);
+    }
 }
 
 impl Scene {
@@ -779,6 +904,8 @@ impl Scene {
             .collect())
     }
 
+    /// Requested descriptors for this immutable Scene. A renderer can still
+    /// reject a request. Only its MotionDomain knows the admitted tracks.
     pub fn motion_tracks(&self) -> &BTreeMap<String, (Option<u64>, cavetto_motion::MotionTrackDescriptor)> {
         &self.data.motion_tracks
     }
@@ -894,12 +1021,7 @@ impl Scene {
             .and_then(Value::as_str)
             .unwrap_or_else(|| cat.default_role())
             .to_string();
-        let mut name = node
-            .attrs
-            .get("name")
-            .or_else(|| node.attrs.get("label"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let mut name = node.accessible_name().map(Cow::into_owned);
         if name.is_none() && matches!(cat, NodeCategory::Button | NodeCategory::Text) {
             let txt = self.text_content(id);
             if !txt.trim().is_empty() {
@@ -1447,6 +1569,69 @@ mod tests {
         assert!(scene.apply_mutations(&failing).is_err());
         assert_eq!(scene.operations(), ops_before);
         assert_eq!(scene.snapshot().unwrap(), snap_before);
+    }
+
+    #[test]
+    fn numeric_labels_reach_observation_without_overriding_names() {
+        let mut scene = Scene::default();
+        scene
+            .apply_batch(&[
+                json!(["create", 1, "element", "checkbox", ""]),
+                json!(["attr", 1, "label", 0]),
+            ])
+            .unwrap();
+        let name = |scene: &Scene| {
+            scene
+                .to_gcp_element(1, None, &BTreeMap::new(), None)
+                .unwrap()
+                .name
+        };
+        assert_eq!(name(&scene).as_deref(), Some("0"));
+        assert_eq!(scene.node(1).unwrap().attrs["label"], 0);
+        scene
+            .apply_batch(&[json!(["attr", 1, "label", -2.5])])
+            .unwrap();
+        assert_eq!(name(&scene).as_deref(), Some("-2.5"));
+        scene
+            .apply_batch(&[json!(["attr", 1, "name", "Keep"])])
+            .unwrap();
+        assert_eq!(name(&scene).as_deref(), Some("Keep"));
+    }
+
+    #[test]
+    fn incremental_attribute_diagnostics_match_one_atomic_publication() {
+        let mut history = vec![
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "image", ""]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "row", ""]),
+            json!(["insert", 1, 3, null]),
+            json!(["attr", 3, "id", "target"]),
+        ];
+        let mut live = Scene::default();
+        live.apply_batch(&history).unwrap();
+        for batch in [
+            vec![json!(["attr", 2, "src", "image"]), json!(["attr", 3, "role", "slider"])],
+            vec![json!(["attr", 2, "testid", "target"])],
+            vec![
+                json!(["attr", 3, "min", 0]),
+                json!(["attr", 3, "max", 10]),
+                json!(["attr", 3, "value", 5]),
+                json!(["attr", 3, "step", 1]),
+            ],
+            vec![json!(["attr", 3, "value", 11])],
+            vec![json!(["attr", 3, "value", 3])],
+            vec![json!(["attr", 2, "src", null]), json!(["attr", 3, "width", "bad"])],
+            vec![json!(["attr", 3, "step", 0]), json!(["attr", 3, "unexpected", 1])],
+            vec![json!(["attr", 3, "width", 120]), json!(["attr", 3, "unexpected", null])],
+            vec![json!(["attr", 2, "testid", null])],
+        ] {
+            live.apply_batch(&batch).unwrap();
+            history.extend(batch);
+            let mut fresh = Scene::default();
+            fresh.apply_batch(&history).unwrap();
+            assert_eq!(live.diagnostics(), fresh.diagnostics());
+        }
     }
 
     #[test]

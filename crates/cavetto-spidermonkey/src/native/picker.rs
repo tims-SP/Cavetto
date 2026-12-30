@@ -1,5 +1,5 @@
 //! Native file selection is separate from ordinary input and debugger turns.
-use super::{encode_events, HostEvent, Input, Runtime, Target};
+use super::{encode_events, HostEvent, Input, InputDispatchReceipt, Runtime, Target};
 use cavetto_core::file_import::{
     feed_limit, DocumentCheck, LibraryError, LibraryRequest, LibraryResult,
 };
@@ -59,18 +59,33 @@ impl Runtime {
         profile: &Path,
         validate: DocumentCheck,
     ) -> Result<Option<PickerRequest>, String> {
+        self.dispatch_with_picker_receipt(target, events, profile, validate)
+            .map(|(request, _)| request)
+    }
+
+    /// Keep the ordinary dispatch receipt when no picker activation is granted.
+    /// The protected picker turn itself exposes only its asynchronous request.
+    ///
+    /// # Errors
+    /// Returns the same dispatch and activation errors as `dispatch_with_picker`.
+    pub fn dispatch_with_picker_receipt(
+        &mut self,
+        target: Target,
+        events: &[HostEvent],
+        profile: &Path,
+        validate: DocumentCheck,
+    ) -> Result<(Option<PickerRequest>, Option<InputDispatchReceipt>), String> {
         let source = &self.lookup(target)?.generation;
         if !source.subject().is_live()
             || !source.declares("file.picker")
             || !crate::picker::direct_button(self.scene(target)?, events)
         {
-            self.dispatch(target, events)?;
-            return Ok(None);
+            return self.dispatch_with_receipt(target, events).map(|turn| (None, Some(turn)));
         }
         let payload = encode_events(self.scene(target)?, events)?;
         let reply = self.turn(target, Input::PickerEvents(payload))?;
         if reply.is_empty() {
-            return Ok(None);
+            return Ok((None, None));
         }
         // This tiny reply was constructed in Rust by PickerTurn after JS
         // returned successfully. Never interpret the application's return.
@@ -83,10 +98,6 @@ impl Runtime {
         let source = &self.lookup(target)?.generation;
         let request = LibraryRequest::begin_read_only(source, profile, feed_limit)
             .map(|request| request.with_document_validation(validate));
-        Ok(Some(PickerRequest {
-            target,
-            id,
-            request,
-        }))
+        Ok((Some(PickerRequest { target, id, request }), None))
     }
 }

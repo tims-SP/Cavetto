@@ -1,0 +1,20 @@
+{
+  "name": "same.txt",
+  "source": "# Heading\n\nBody **bold** text.\n",
+  "projection": {
+    "title": "same.txt",
+    "author": "",
+    "chapters": [
+      [
+        0,
+        "same.txt"
+      ]
+    ],
+    "passages": [
+      "# Heading",
+      "Body **bold** text."
+    ]
+  },
+  "expectedRawRevision": "9e70054994a9d4ba0e3c6f1ef36ff9d149b7f1403a9a9e46b9767ee83c2de0cf",
+  "expectedContext": "326a1a2dc94990bbd8e53d1d11f881bae603fa05e12ac4085f4e5c0c40a88e32"
+}

@@ -25,6 +25,17 @@ pub struct WebStorageGrant {
     granted: bool,
 }
 
+/// A separate page-only request channel. A storage grant cannot enable
+/// this channel, and permission to ask never authorizes reading a file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebPickerGrant {
+    scope: Scope,
+    version: u64,
+    source_digest: String,
+    protocol: u8,
+}
+
 #[derive(Clone)]
 pub(crate) struct Storage {
     scope: Scope,
@@ -42,8 +53,14 @@ fn digest(s: &str) -> bool {
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
-impl WebStorageGrant {
-    pub(crate) fn bind(self, manifest: &str) -> Result<Storage, String> {
+impl Scope {
+    fn validate(
+        &self,
+        manifest: &str,
+        version: u64,
+        source_digest: &str,
+        capability: &str,
+    ) -> Result<(), String> {
         #[derive(Deserialize)]
         struct Release {
             artifact_id: String,
@@ -56,9 +73,8 @@ impl WebStorageGrant {
             capabilities: Vec<String>,
         }
         let release: Release = serde_json::from_str(manifest).map_err(|_| DENIED)?;
-        let scope = self.scope;
-        if !self.granted
-            || !digest(&scope.publisher)
+        let scope = self;
+        if !digest(&scope.publisher)
             || !digest(&scope.digest)
             || !(1..=MAX_SAFE).contains(&scope.generation)
             || scope.installation.is_empty()
@@ -78,25 +94,48 @@ impl WebStorageGrant {
                         .bytes()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
             })
-            || !(1..=MAX_SAFE).contains(&self.version)
-            || self.version != release.version
-            || !digest(&self.source_digest)
-            || release.artifact_digest != self.source_digest
-            || release.code_revision != format!("rev-{}", &self.source_digest[..12])
+            || !(1..=MAX_SAFE).contains(&version)
+            || version != release.version
+            || !digest(source_digest)
+            || release.artifact_digest != source_digest
+            || release.code_revision != format!("rev-{}", &source_digest[..12])
             || release.build_profile != "release"
             || release.framework != "solid"
             || release.artifact_format != "source_js"
             || release
                 .capabilities
                 .iter()
-                .filter(|s| *s == "storage.app")
+                .filter(|s| *s == capability)
                 .count()
                 != 1
         {
             return Err(DENIED.into());
         }
+        Ok(())
+    }
+}
+
+impl WebPickerGrant {
+    pub(crate) fn bind(self, manifest: &str, storage: Option<&Storage>) -> Result<u64, String> {
+        if self.protocol != 1 || storage.is_some_and(|grant| grant.scope != self.scope) {
+            return Err("picker denied".into());
+        }
+        self.scope
+            .validate(manifest, self.version, &self.source_digest, "file.picker")
+            .map_err(|_| "picker denied")?;
+        Ok(self.scope.generation)
+    }
+}
+
+impl WebStorageGrant {
+    pub(crate) fn bind(self, manifest: &str) -> Result<Storage, String> {
+        if !self.granted {
+            return Err(DENIED.into());
+        }
+        self.scope
+            .validate(manifest, self.version, &self.source_digest, "storage.app")?;
         Ok(Storage {
-            scope,
+            scope: self.scope,
             active: Cell::new(false),
             sequence: Cell::new(0),
             revoked: Cell::new(false),

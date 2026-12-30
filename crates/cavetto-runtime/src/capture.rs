@@ -101,9 +101,14 @@ impl crate::CavettoRuntime {
         request: &crate::RuntimeRequest,
     ) -> Option<RecordingCapture> {
         let session = self.session_snapshot();
-        let cursor = self
-            .recording
-            .capture_cursor(&session.session_id, &session.generation_id)?;
+        let _stable = self.code_change.try_lock()?;
+        let code_revision = self.update_manager.active_code_revision();
+        let cursor = self.recording.capture_cursor(
+            &session.session_id,
+            &session.generation_id,
+            session.lease_epoch,
+            &code_revision,
+        )?;
         session
             .require_role(
                 &request.principal_id,
@@ -111,13 +116,12 @@ impl crate::CavettoRuntime {
                 request.lease_epoch,
             )
             .ok()?;
-        let _stable = self.code_change.try_lock()?;
         let scene = self.capture_scene(&session, cursor.scene_revision)?;
         Some(RecordingCapture {
             cursor,
             scene,
             lease_epoch: session.lease_epoch,
-            code_revision: self.update_manager.active_code_revision(),
+            code_revision,
         })
     }
 
@@ -164,8 +168,13 @@ impl crate::CavettoRuntime {
         if !pending.scene.same_snapshot(&current) {
             return None;
         }
-        self.recording
-            .link_capture(pending.cursor, artifact, source)
+        self.recording.link_capture(
+            pending.cursor,
+            artifact,
+            source,
+            pending.lease_epoch,
+            &pending.code_revision,
+        )
     }
 }
 
@@ -247,6 +256,86 @@ mod tests {
             journal["recording"]["manifest"]["capture_links_v1"],
             json!([link])
         );
+    }
+
+    #[test]
+    fn stopped_capture_is_persisted_and_bound_to_stop_identity() {
+        let (_dir, rt) = crate::tests::make_runtime(true);
+        rt.session.lock().session_id = rt.host.target_descriptor().session_id;
+        let request = |method: &str, params: Value| crate::RuntimeRequest {
+            request_id: String::new(),
+            principal_id: "owner".into(),
+            lease_epoch: None,
+            method: method.into(),
+            params,
+        };
+        let call = |method, params| {
+            let result = rt.handle_request(request(method, params));
+            assert_eq!(result["ok"], true, "{result}");
+            result["data"].clone()
+        };
+        call("session.lease.acquire", json!({}));
+        let start = call("record.start", json!({}));
+        let rev = rt.host.snapshot_scene().revision();
+        call("record.ingest", json!({"expectedSceneRev": rev}));
+        call("record.stop", json!({}));
+        let data = call("ui.capture_frame", json!({}));
+        let link = &data["recordingStep"];
+        assert_eq!(link["rec_seq"], 1);
+        assert_eq!(link["recording_id"], start["recording"]["recording_id"]);
+        let inspected = call(
+            "record.inspect",
+            json!({"recordingId": link["recording_id"]}),
+        );
+        assert_eq!(
+            inspected["recording"]["manifest"]["capture_links_v1"],
+            json!([link])
+        );
+        let capture = request("ui.capture_frame", json!({}));
+        let mut duplicate = capture.clone();
+        duplicate.request_id = link["operation_id"].as_str().unwrap().into();
+        assert!(rt.handle_request(duplicate)["data"]["recordingStep"].is_null());
+        let pending = rt.begin_recording_capture(&capture).unwrap();
+        let artifact = serde_json::from_value(data["artifact"].clone()).unwrap();
+        let session = rt.session_snapshot();
+        let code = rt.update_manager.active_code_revision();
+        assert!(rt
+            .recording
+            .capture_cursor(
+                &session.session_id,
+                &session.generation_id,
+                session.lease_epoch,
+                "changed"
+            )
+            .is_none());
+        assert!(rt
+            .recording
+            .capture_cursor(&session.session_id, "changed", session.lease_epoch, &code)
+            .is_none());
+        rt.session.lock().lease_epoch += 1;
+        assert!(rt.begin_recording_capture(&capture).is_none());
+        assert!(rt
+            .finish_recording_capture(&capture, Some(pending), &artifact, "host_frame")
+            .is_none());
+        rt.session.lock().lease_epoch = session.lease_epoch;
+        let pending = rt.begin_recording_capture(&capture).unwrap();
+        let bind_code = |revision: &str| {
+            rt.update_manager.bind_host_artifact(serde_json::from_value(json!({
+            "artifact_id":"test", "artifact_digest":"test-digest", "code_revision":revision, "framework":"solid"
+        })).unwrap())
+        };
+        bind_code("changed");
+        assert!(rt.begin_recording_capture(&capture).is_none());
+        assert!(rt
+            .finish_recording_capture(&capture, Some(pending), &artifact, "host_frame")
+            .is_none());
+        bind_code(&code);
+        let pending = rt.begin_recording_capture(&capture).unwrap();
+        call("record.start", json!({}));
+        assert!(rt
+            .finish_recording_capture(&capture, Some(pending), &artifact, "host_frame")
+            .is_none());
+        assert!(rt.begin_recording_capture(&capture).is_none());
     }
 
     #[test]

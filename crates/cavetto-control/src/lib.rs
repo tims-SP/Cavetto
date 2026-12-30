@@ -5,11 +5,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 mod discovery;
+mod storage;
 pub use discovery::{
     default_ready_dir, discover_ready_targets, is_local_endpoint, load_ready_file,
     local_credential, runtime_dir, write_private_record, write_ready_descriptor,
     ControlPublication,
 };
+pub use storage::{validate_home_export_paths, validate_storage_app};
 
 /// Authenticated RPC and MCP routes relative to the same target.
 pub const RPC_PATH: &str = "/runtime/v1/rpc";

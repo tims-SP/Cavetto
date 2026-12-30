@@ -18,18 +18,24 @@
       <h1>Cavetto</h1>
       <p role="status" id="status">Opening your workspace…</p>
       <noscript>Turn on JavaScript to open your workspace.</noscript>
+      <p id="startup-help">Still waiting? Check your connection and <a href="/">try again</a>.</p>
       <button id="retry" hidden>Try again</button>
     </section>
   </main>
   <dialog id="package-review" aria-labelledby="package-title">
-    <h2 id="package-title">Install a signed app</h2>
+    <h2 id="package-title">Manage packages</h2>
     <p>Choose a Cavetto package and the publisher’s public key from a separate, trusted source.</p>
     <button id="package-file">Choose package</button>
+    <button id="package-browse" aria-controls="package-catalog" hidden>Browse site apps</button>
+    <section id="package-catalog" aria-label="Site app catalog" hidden></section>
     <button id="package-key" hidden>Choose public key</button>
+    <section id="package-list" aria-label="Installed apps and retained data" hidden></section>
     <dl hidden></dl>
     <p role="status"></p>
     <footer>
       <button id="package-close" autofocus>Close</button>
+      <button id="package-cancel" hidden>Cancel</button>
+      <button id="package-confirm" hidden></button>
       <button id="package-deny-storage" hidden>Install without storage</button>
       <button id="package-approve" hidden>Trust publisher and install</button>
     </footer>
@@ -43,6 +49,17 @@
     <footer>
       <button id="installed-permission" hidden></button>
       <button id="installed-cancel" hidden>Cancel</button>
+    </footer>
+  </dialog>
+  <dialog id="cavetto-picker-dialog" aria-labelledby="cavetto-picker-title" aria-describedby="cavetto-picker-scope">
+    <h2 id="cavetto-picker-title">Share a feed with this app?</h2>
+    <div id="cavetto-picker-scope">
+      <p><strong id="cavetto-picker-app"></strong> will receive the full text of one RSS or Atom file, up to 2 MiB.</p>
+      <p>Cavetto checks the file on this computer. The app receives no file path or permission to open other files.</p>
+    </div>
+    <footer>
+      <button id="cavetto-picker-cancel" type="button" autofocus>Cancel</button>
+      <button id="cavetto-picker-open" type="button">Choose file…</button>
     </footer>
   </dialog>
   <aside id="notice" hidden>

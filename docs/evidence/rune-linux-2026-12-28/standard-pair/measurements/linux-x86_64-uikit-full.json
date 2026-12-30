@@ -1,0 +1,651 @@
+{
+  "schema": "cavetto-standard-suite/v2",
+  "mode": "full",
+  "platform": "linux",
+  "arch": "x86_64",
+  "backend": "rune",
+  "execution_mode": "native-window",
+  "framework": "uikit",
+  "db5_backend": "native_sqlite_wal",
+  "lease_epoch": 2,
+  "post_reload_generation": null,
+  "frame_capture_ok": true,
+  "effects_frame": {
+    "backend": "rune",
+    "drawn_backdrop_blur_nodes": 1,
+    "drawn_content_blur_nodes": 3,
+    "drawn_frames": 61,
+    "drawn_group_opacity_nodes": 3,
+    "drawn_nodes": 78,
+    "first_frame_ms": 2771.539334,
+    "generation": 2,
+    "last_paint_gap_us": 29152,
+    "motion_gaps": 0,
+    "render_path": {
+      "adapted_transforms": 0,
+      "cpu_content_blurs": 0,
+      "drawn_live_proxies": 0,
+      "omitted_content_blurs": 0,
+      "renderer": "gpu",
+      "tier": "SoftwareGpu"
+    },
+    "revision": 5,
+    "virtual_lists": [],
+    "visible_scene_nodes": 69
+  },
+  "os_smoke": {
+    "xdotool_click": [
+      140,
+      77
+    ],
+    "screenshot": {
+      "sha256": "de11b9a08e66619d84d90e3135a37a567dde501e63032a4bc89505789224ee68",
+      "width": 960,
+      "height": 680,
+      "max_stddev": 20.05
+    },
+    "mcp_verified": true,
+    "scope_debug_verified": false,
+    "compositor_e2e": {
+      "rotated_hit_verified": true,
+      "untransformed_decoy_missed": true,
+      "render_stats": {
+        "backend": "rune",
+        "drawn_backdrop_blur_nodes": 1,
+        "drawn_content_blur_nodes": 3,
+        "drawn_frames": 21,
+        "drawn_group_opacity_nodes": 3,
+        "drawn_nodes": 78,
+        "first_frame_ms": 2771.539334,
+        "generation": 1,
+        "last_paint_gap_us": 18606,
+        "motion_gaps": 0,
+        "render_path": {
+          "adapted_transforms": 0,
+          "cpu_content_blurs": 0,
+          "drawn_live_proxies": 0,
+          "omitted_content_blurs": 0,
+          "renderer": "gpu",
+          "tier": "SoftwareGpu"
+        },
+        "revision": 5,
+        "virtual_lists": [],
+        "visible_scene_nodes": 69
+      },
+      "requested_renderer": "gpu",
+      "drawn_renderers": [
+        {
+          "renderer": "gpu",
+          "tier": "SoftwareGpu",
+          "drawn_frames": 21
+        },
+        {
+          "renderer": "gpu",
+          "tier": "SoftwareGpu",
+          "drawn_frames": 23
+        },
+        {
+          "renderer": "gpu",
+          "tier": "SoftwareGpu",
+          "drawn_frames": 26
+        }
+      ],
+      "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+      "sample_bounds": {
+        "transform-stage": {
+          "coordinateSpace": "window-logical",
+          "height": 136,
+          "scaleFactor": 1,
+          "width": 240,
+          "x": 30,
+          "y": 459
+        },
+        "crisp-sibling": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 30,
+          "y": 198.5
+        },
+        "content-blur-auto": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 158,
+          "y": 198.5
+        },
+        "backdrop-stage": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 30,
+          "y": 277.5
+        },
+        "opacity-group": {
+          "coordinateSpace": "window-logical",
+          "height": 48,
+          "scaleFactor": 1,
+          "width": 112,
+          "x": 158,
+          "y": 277.5
+        }
+      },
+      "screenshot": {
+        "sha256": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7",
+        "width": 960,
+        "height": 680,
+        "max_stddev": 29.71
+      },
+      "samples": {
+        "reference_edge": 224,
+        "filtered_edges": {
+          "content-blur-auto": {
+            "near": 84.34,
+            "far": 224
+          },
+          "backdrop-stage": {
+            "near": 94.67,
+            "far": 224
+          }
+        },
+        "rotation": {
+          "background": [
+            27,
+            28,
+            26
+          ],
+          "original": [
+            27,
+            28,
+            26
+          ],
+          "transformed": [
+            130,
+            157,
+            137
+          ]
+        },
+        "group_opacity": {
+          "red": [
+            147,
+            20,
+            19
+          ],
+          "overlap": [
+            19,
+            20,
+            147
+          ],
+          "blue": [
+            19,
+            20,
+            147
+          ]
+        }
+      }
+    },
+    "scroll_view": {
+      "viewport": {
+        "coordinateSpace": "window-logical",
+        "height": 496.5,
+        "scaleFactor": 1,
+        "width": 932,
+        "x": 14,
+        "y": 131.5
+      },
+      "content-blur-auto": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 158,
+        "y": 198.5
+      },
+      "crisp-sibling": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 30,
+        "y": 198.5
+      },
+      "blend-stage": null,
+      "transform-stage": {
+        "coordinateSpace": "window-logical",
+        "height": 136,
+        "scaleFactor": 1,
+        "width": 240,
+        "x": 30,
+        "y": 459
+      },
+      "backdrop-stage": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 30,
+        "y": 277.5
+      },
+      "opacity-group": {
+        "coordinateSpace": "window-logical",
+        "height": 48,
+        "scaleFactor": 1,
+        "width": 112,
+        "x": 158,
+        "y": 277.5
+      }
+    },
+    "scroll_frames": [
+      {
+        "gpu_blur_culled": true,
+        "translation_y": -115,
+        "samples": {
+          "green": [
+            128,
+            255,
+            0
+          ],
+          "multiply": [
+            64,
+            128,
+            0
+          ],
+          "purple": [
+            128,
+            0,
+            128
+          ],
+          "screen": [
+            192,
+            128,
+            128
+          ]
+        },
+        "frame": "frame-22",
+        "file": "linux-x86_64-uikit-scrolled.png",
+        "screenshot": {
+          "sha256": "a4e80a6857783ec2f4e943a7deeb70b9f03989f0609076d1500650ca5deda670",
+          "width": 960,
+          "height": 680,
+          "max_stddev": 29.71
+        },
+        "view": {
+          "viewport": {
+            "coordinateSpace": "window-logical",
+            "height": 496.5,
+            "scaleFactor": 1,
+            "width": 932,
+            "x": 14,
+            "y": 131.5
+          },
+          "content-blur-auto": null,
+          "crisp-sibling": null,
+          "blend-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 62,
+            "scaleFactor": 1,
+            "width": 220,
+            "x": 30,
+            "y": 550
+          },
+          "transform-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 136,
+            "scaleFactor": 1,
+            "width": 240,
+            "x": 30,
+            "y": 344
+          },
+          "backdrop-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 162.5
+          },
+          "opacity-group": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 162.5
+          }
+        },
+        "stats": {
+          "backend": "rune",
+          "drawn_backdrop_blur_nodes": 1,
+          "drawn_content_blur_nodes": 0,
+          "drawn_frames": 23,
+          "drawn_group_opacity_nodes": 3,
+          "drawn_nodes": 74,
+          "first_frame_ms": 2771.539334,
+          "generation": 1,
+          "last_paint_gap_us": 47710,
+          "motion_gaps": 0,
+          "render_path": {
+            "adapted_transforms": 0,
+            "cpu_content_blurs": 0,
+            "drawn_live_proxies": 0,
+            "omitted_content_blurs": 0,
+            "renderer": "gpu",
+            "tier": "SoftwareGpu"
+          },
+          "revision": 5,
+          "virtual_lists": [],
+          "visible_scene_nodes": 65
+        }
+      },
+      {
+        "gpu_blur_culled": false,
+        "translation_y": 0,
+        "samples": {
+          "reference_edge": 224,
+          "filtered_edges": {
+            "content-blur-auto": {
+              "near": 84.34,
+              "far": 224
+            },
+            "backdrop-stage": {
+              "near": 94.67,
+              "far": 224
+            }
+          },
+          "rotation": {
+            "background": [
+              27,
+              28,
+              26
+            ],
+            "original": [
+              27,
+              28,
+              26
+            ],
+            "transformed": [
+              130,
+              157,
+              137
+            ]
+          },
+          "group_opacity": {
+            "red": [
+              147,
+              20,
+              19
+            ],
+            "overlap": [
+              19,
+              20,
+              147
+            ],
+            "blue": [
+              19,
+              20,
+              147
+            ]
+          }
+        },
+        "frame": "frame-24",
+        "file": "linux-x86_64-uikit-returned.png",
+        "screenshot": {
+          "sha256": "dcc0b88c4a4d4101416d1e2761c40c1b433b53afc060cedb279f0f9621ff81e7",
+          "width": 960,
+          "height": 680,
+          "max_stddev": 29.71
+        },
+        "view": {
+          "viewport": {
+            "coordinateSpace": "window-logical",
+            "height": 496.5,
+            "scaleFactor": 1,
+            "width": 932,
+            "x": 14,
+            "y": 131.5
+          },
+          "content-blur-auto": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 198.5
+          },
+          "crisp-sibling": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 198.5
+          },
+          "blend-stage": null,
+          "transform-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 136,
+            "scaleFactor": 1,
+            "width": 240,
+            "x": 30,
+            "y": 459
+          },
+          "backdrop-stage": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 30,
+            "y": 277.5
+          },
+          "opacity-group": {
+            "coordinateSpace": "window-logical",
+            "height": 48,
+            "scaleFactor": 1,
+            "width": 112,
+            "x": 158,
+            "y": 277.5
+          }
+        },
+        "stats": {
+          "backend": "rune",
+          "drawn_backdrop_blur_nodes": 1,
+          "drawn_content_blur_nodes": 3,
+          "drawn_frames": 26,
+          "drawn_group_opacity_nodes": 3,
+          "drawn_nodes": 78,
+          "first_frame_ms": 2771.539334,
+          "generation": 1,
+          "last_paint_gap_us": 13944,
+          "motion_gaps": 0,
+          "render_path": {
+            "adapted_transforms": 0,
+            "cpu_content_blurs": 0,
+            "drawn_live_proxies": 0,
+            "omitted_content_blurs": 0,
+            "renderer": "gpu",
+            "tier": "SoftwareGpu"
+          },
+          "revision": 5,
+          "virtual_lists": [],
+          "visible_scene_nodes": 69
+        }
+      }
+    ],
+    "scroll_stage_y": [
+      459,
+      344,
+      459
+    ],
+    "slice2_rune_host_input": {
+      "blank_point_not_required": true,
+      "blank_point_frame": "complete"
+    }
+  },
+  "first_frame_ms": 2771.539334,
+  "process_rss_kib": 346040,
+  "sdk_action_rtt_us": {
+    "samples": 25,
+    "min_us": 74738,
+    "p50_us": 94383,
+    "p90_us": 130131,
+    "p95_us": 143871,
+    "p99_us": 148503,
+    "max_us": 148503,
+    "mean_us": 100889,
+    "stddev_us": 20407.9
+  },
+  "host_benchmark": {
+    "mode": "sdk_ui_act_fallback",
+    "framework": "uikit",
+    "steps": 20,
+    "confirmed_frames": [
+      {
+        "event_sequence": 9,
+        "store_sequence": 92,
+        "scene_revision": 7,
+        "frame_id": "frame-70",
+        "rtt_us": 104572
+      },
+      {
+        "event_sequence": 10,
+        "store_sequence": 102,
+        "scene_revision": 8,
+        "frame_id": "frame-75",
+        "rtt_us": 118358
+      },
+      {
+        "event_sequence": 11,
+        "store_sequence": 112,
+        "scene_revision": 9,
+        "frame_id": "frame-79",
+        "rtt_us": 81781
+      },
+      {
+        "event_sequence": 12,
+        "store_sequence": 122,
+        "scene_revision": 10,
+        "frame_id": "frame-84",
+        "rtt_us": 93456
+      },
+      {
+        "event_sequence": 13,
+        "store_sequence": 132,
+        "scene_revision": 11,
+        "frame_id": "frame-89",
+        "rtt_us": 128596
+      },
+      {
+        "event_sequence": 14,
+        "store_sequence": 142,
+        "scene_revision": 12,
+        "frame_id": "frame-93",
+        "rtt_us": 123764
+      },
+      {
+        "event_sequence": 15,
+        "store_sequence": 152,
+        "scene_revision": 13,
+        "frame_id": "frame-97",
+        "rtt_us": 106695
+      },
+      {
+        "event_sequence": 16,
+        "store_sequence": 162,
+        "scene_revision": 14,
+        "frame_id": "frame-101",
+        "rtt_us": 84348
+      },
+      {
+        "event_sequence": 17,
+        "store_sequence": 172,
+        "scene_revision": 15,
+        "frame_id": "frame-105",
+        "rtt_us": 94383
+      },
+      {
+        "event_sequence": 18,
+        "store_sequence": 182,
+        "scene_revision": 16,
+        "frame_id": "frame-109",
+        "rtt_us": 77417
+      },
+      {
+        "event_sequence": 19,
+        "store_sequence": 192,
+        "scene_revision": 17,
+        "frame_id": "frame-113",
+        "rtt_us": 82629
+      },
+      {
+        "event_sequence": 20,
+        "store_sequence": 202,
+        "scene_revision": 18,
+        "frame_id": "frame-117",
+        "rtt_us": 74738
+      },
+      {
+        "event_sequence": 21,
+        "store_sequence": 212,
+        "scene_revision": 19,
+        "frame_id": "frame-121",
+        "rtt_us": 130131
+      },
+      {
+        "event_sequence": 22,
+        "store_sequence": 222,
+        "scene_revision": 20,
+        "frame_id": "frame-125",
+        "rtt_us": 94556
+      },
+      {
+        "event_sequence": 23,
+        "store_sequence": 232,
+        "scene_revision": 21,
+        "frame_id": "frame-130",
+        "rtt_us": 143871
+      },
+      {
+        "event_sequence": 24,
+        "store_sequence": 242,
+        "scene_revision": 22,
+        "frame_id": "frame-135",
+        "rtt_us": 106588
+      },
+      {
+        "event_sequence": 25,
+        "store_sequence": 252,
+        "scene_revision": 23,
+        "frame_id": "frame-139",
+        "rtt_us": 85275
+      },
+      {
+        "event_sequence": 26,
+        "store_sequence": 262,
+        "scene_revision": 24,
+        "frame_id": "frame-143",
+        "rtt_us": 83959
+      },
+      {
+        "event_sequence": 27,
+        "store_sequence": 272,
+        "scene_revision": 25,
+        "frame_id": "frame-147",
+        "rtt_us": 87262
+      },
+      {
+        "event_sequence": 28,
+        "store_sequence": 282,
+        "scene_revision": 26,
+        "frame_id": "frame-152",
+        "rtt_us": 92155
+      }
+    ],
+    "dropped_or_overwritten": 0,
+    "t4_gpu_present_latency_ms": null
+  },
+  "scenario_replay": null,
+  "t4_gpu_present_latency_ms": null
+}

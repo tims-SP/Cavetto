@@ -292,24 +292,59 @@ impl PointerArbitrator {
 }
 
 #[derive(Debug, Default, Clone)]
+struct ScrollDrag {
+    participants: Vec<String>,
+    consumers: [Option<String>; 2],
+    invalidated: bool,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct ScrollCoordinator {
     pub scrolls: BTreeMap<String, ScrollState>,
 }
 
 impl ScrollCoordinator {
+    fn axis_velocity(axis: ScrollAxis, velocity: [f32; 2]) -> [f32; 2] {
+        match axis {
+            ScrollAxis::Vertical => [0.0, velocity[1]],
+            ScrollAxis::Horizontal => [velocity[0], 0.0],
+            ScrollAxis::Both => velocity,
+        }
+    }
+
     pub fn register(&mut self, state: ScrollState) {
         self.scrolls.insert(state.scroll_id.clone(), state);
     }
 
     /// Applies pointer drag delta with nested scroll chaining and rubber-band overscroll.
     pub fn apply_drag(&mut self, scroll_id: &str, delta: [f32; 2], vel: [f32; 2]) {
+        self.apply_drag_inner(scroll_id, delta, vel, None);
+    }
+
+    fn apply_drag_inner(
+        &mut self,
+        scroll_id: &str,
+        delta: [f32; 2],
+        vel: [f32; 2],
+        mut drag: Option<&mut ScrollDrag>,
+    ) {
+        if let Some(drag) = drag.as_deref_mut() {
+            drag.consumers = [None, None];
+        }
         let mut remaining = delta;
         let mut current = Some(scroll_id.to_string());
         let mut guard = 0usize;
+        // A valid parent chain visits at most every registered scroll once.
+        // Bound cycles without truncating deep gestures or changing legacy apply_drag.
+        let limit = if drag.is_some() {
+            self.scrolls.len()
+        } else {
+            8
+        };
 
         while let Some(id) = current {
             guard += 1;
-            if guard > 8 {
+            if guard > limit {
                 break;
             }
             let Some(s) = self.scrolls.get_mut(&id) else {
@@ -317,6 +352,7 @@ impl ScrollCoordinator {
             };
             let max_off = s.max_offset();
             let parent = s.parent_scroll_id.clone();
+            let mut consumed_axes = [false; 2];
 
             for axis_idx in 0..2 {
                 let allowed = matches!(s.axis, ScrollAxis::Both)
@@ -351,9 +387,28 @@ impl ScrollCoordinator {
                     s.offset[axis_idx] = proposed;
                     remaining[axis_idx] = 0.0;
                 }
+                consumed_axes[axis_idx] = s.offset[axis_idx] != prev;
             }
 
-            s.velocity = vel;
+            if let Some(drag) = drag.as_deref_mut() {
+                if !consumed_axes[0] && !consumed_axes[1] {
+                    if remaining[0].abs() < 1e-4 && remaining[1].abs() < 1e-4 {
+                        break;
+                    }
+                    current = parent;
+                    continue;
+                }
+                if !drag.participants.contains(&id) {
+                    drag.participants.push(id.clone());
+                }
+                for (axis_idx, consumed) in consumed_axes.iter().enumerate() {
+                    if *consumed {
+                        drag.consumers[axis_idx] = Some(id.clone());
+                    }
+                }
+            }
+
+            s.velocity = Self::axis_velocity(s.axis, vel);
             s.phase = if s.offset[0] < 0.0
                 || s.offset[1] < 0.0
                 || s.offset[0] > max_off[0]
@@ -376,7 +431,7 @@ impl ScrollCoordinator {
             return;
         };
         let max_off = s.max_offset();
-        s.velocity = [-release_velocity[0], -release_velocity[1]];
+        s.velocity = Self::axis_velocity(s.axis, [-release_velocity[0], -release_velocity[1]]);
         s.deceleration_elapsed_ms = 0.0;
         s.deceleration_start_offset = s.offset;
         s.deceleration_start_vel = s.velocity;
@@ -554,6 +609,9 @@ pub struct MotionDomain {
     pub environment_revision: u64,
     pub display_scale_factor: f64,
     pub identities: BTreeMap<String, MotionIdentity>,
+    // Element names are reusable. Scene tracks transfer numeric ownership
+    // only after the renderer and solver have both admitted the request.
+    scene_owners: BTreeMap<String, u64>,
     pub tracks: BTreeMap<String, RuntimeTrack>,
     pub groups: BTreeMap<String, CompositionNode>,
     pub state_machines: BTreeMap<String, StateMachineSpec>,
@@ -561,6 +619,7 @@ pub struct MotionDomain {
     pub sessions: BTreeMap<String, TransitionSession>,
     pub scroll_coordinator: ScrollCoordinator,
     pub pointer_arbitrator: PointerArbitrator,
+    scroll_drag: ScrollDrag,
     pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
@@ -590,6 +649,7 @@ impl MotionDomain {
             environment_revision: 0,
             display_scale_factor: 1.0,
             identities: BTreeMap::new(),
+            scene_owners: BTreeMap::new(),
             tracks: BTreeMap::new(),
             groups: BTreeMap::new(),
             state_machines: BTreeMap::new(),
@@ -597,6 +657,7 @@ impl MotionDomain {
             sessions: BTreeMap::new(),
             scroll_coordinator: ScrollCoordinator::default(),
             pointer_arbitrator: PointerArbitrator::default(),
+            scroll_drag: ScrollDrag::default(),
             resolved_channels: BTreeMap::new(),
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
@@ -606,6 +667,66 @@ impl MotionDomain {
             trace: BoundedTraceBuffer::new(4096),
             next_order: 1,
         }
+    }
+
+    fn finish_scroll_drag(&mut self, velocity: [f32; 2]) {
+        let drag = std::mem::take(&mut self.scroll_drag);
+        for id in drag.participants {
+            let mut release_velocity = [0.0; 2];
+            for axis_idx in 0..2 {
+                if drag.consumers[axis_idx].as_deref() == Some(id.as_str()) {
+                    release_velocity[axis_idx] = velocity[axis_idx];
+                }
+            }
+            self.scroll_coordinator.release(&id, release_velocity);
+        }
+    }
+
+    pub fn register_scroll(&mut self, state: ScrollState) {
+        let id = state.scroll_id.as_str();
+        if self.pointer_arbitrator.pointer_down
+            && (self.pointer_arbitrator.active_owner_id.as_deref() == Some(id)
+                || self
+                    .scroll_drag
+                    .participants
+                    .iter()
+                    .any(|participant| participant == id))
+        {
+            // Finish the old participants before replacement and keep capture until up.
+            self.finish_scroll_drag([0.0; 2]);
+            self.scroll_drag.invalidated = true;
+            self.pointer_arbitrator.velocity = [0.0; 2];
+        }
+        self.scroll_coordinator.register(state);
+    }
+
+    pub fn begin_scroll_drag(&mut self, owner: &str, pos: [f32; 2]) {
+        self.finish_scroll_drag([0.0; 2]);
+        self.pointer_arbitrator
+            .begin_drag(owner, "scroll_drag", pos, self.clock.now_us);
+    }
+
+    pub fn move_scroll_drag(&mut self, owner: &str, pos: [f32; 2]) {
+        // Only the current live scroll gesture may update pointer position and velocity.
+        if self.scroll_drag.invalidated
+            || !self.pointer_arbitrator.pointer_down
+            || self.pointer_arbitrator.active_owner_id.as_deref() != Some(owner)
+            || self.pointer_arbitrator.active_gesture_kind.as_deref() != Some("scroll_drag")
+        {
+            return;
+        }
+        let delta = self.pointer_arbitrator.move_drag(pos, self.clock.now_us);
+        self.scroll_coordinator.apply_drag_inner(
+            owner,
+            delta,
+            self.pointer_arbitrator.velocity,
+            Some(&mut self.scroll_drag),
+        );
+    }
+
+    pub fn end_scroll_drag(&mut self) {
+        let velocity = self.pointer_arbitrator.end_drag(self.clock.now_us);
+        self.finish_scroll_drag(velocity);
     }
 
     fn host_policy_mut(&mut self) -> &mut ReduceMotionPolicy {
@@ -689,6 +810,31 @@ impl MotionDomain {
             .insert(identity.element_id.clone(), identity);
     }
 
+    pub fn scene_owner(&self, element_id: &str) -> Option<u64> {
+        self.scene_owners.get(element_id).copied()
+    }
+
+    fn bind_scene_owner(&mut self, element_id: &str, node: u64) -> bool {
+        let previous = self.scene_owner(element_id);
+        if previous == Some(node) {
+            return false;
+        }
+        if previous.is_some() {
+            self.evict_motion(Some(element_id), "motion owner replaced");
+        }
+        self.scene_owners.insert(element_id.to_owned(), node);
+        previous.is_some()
+    }
+
+    /// Unlike a conditional track submission, an explicit registration
+    /// transfers its element immediately, even without a follow-up track.
+    pub fn register_scene_identity(&mut self, node: Option<u64>, identity: MotionIdentity) {
+        if node.is_some_and(|id| self.bind_scene_owner(&identity.element_id, id)) {
+            self.resolve_frame_channels();
+        }
+        self.register_identity(identity);
+    }
+
     pub fn register_group(&mut self, group: CompositionNode) {
         self.groups.insert(group.group_id.clone(), group);
     }
@@ -753,6 +899,7 @@ impl MotionDomain {
 
     fn retain_motion(&mut self, keep: impl Fn(&str) -> bool) {
         self.identities.retain(|id, _| keep(id));
+        self.scene_owners.retain(|id, _| keep(id));
         self.layout_snapshots.retain(|id, _| keep(id));
         self.tracks.retain(|id, _| keep(id));
         self.detached_tracks.retain(|id| keep(id));
@@ -773,6 +920,7 @@ impl MotionDomain {
     pub fn cancel_discontinuous_motion(&mut self, reason: String) {
         self.evict_motion(None, &reason);
         self.identities.clear();
+        self.scene_owners.clear();
         self.tracks.clear();
         self.detached_tracks.clear();
         self.groups.clear();
@@ -800,6 +948,7 @@ impl MotionDomain {
         if let Some(element_id) = element_id {
             self.layout_snapshots.remove(element_id);
             self.identities.remove(element_id);
+            self.scene_owners.remove(element_id);
         }
 
         for track in self.tracks.values_mut() {
@@ -861,7 +1010,7 @@ impl MotionDomain {
     }
 
     pub fn submit_track(&mut self, desc: MotionTrackDescriptor) -> Result<(), MotionError> {
-        let result = self.stage_track(desc);
+        let result = self.stage_track(desc, None, None).map(drop);
         self.resolve_frame_channels();
         result
     }
@@ -870,18 +1019,79 @@ impl MotionDomain {
     /// retarget order and per-track diagnostics, but mix only the visible state.
     pub fn submit_tracks(&mut self, tracks: impl IntoIterator<Item = MotionTrackDescriptor>) {
         for track in tracks {
-            // Unsupported channels and invalid paths report diagnostics in stage_track.
-            let _ = self.stage_track(track);
+            let _ = self.stage_track(track, None, None);
         }
         self.resolve_frame_channels();
     }
 
-    fn stage_track(&mut self, mut desc: MotionTrackDescriptor) -> Result<(), MotionError> {
+    /// Bind approved numeric targets in submission order. A rejected track
+    /// can leave the previous track live, so commit its owner only on success.
+    pub fn submit_tracks_with_clip_rect_targets(
+        &mut self,
+        tracks: impl IntoIterator<Item = (MotionTrackDescriptor, Option<u64>)>,
+        owners: &mut BTreeMap<String, u64>,
+    ) {
+        for (track, node) in tracks {
+            let target = node.filter(|_| track.channel == MotionPropertyChannel::ClipRect);
+            if let Ok(key) = self.stage_track(track, node, Some(&*owners)) {
+                if let Some(owner) = target {
+                    owners.insert(key, owner);
+                } else {
+                    owners.remove(&key);
+                }
+            }
+        }
+        self.resolve_frame_channels();
+    }
+
+    /// A renderer can withdraw target-specific ClipRect support without
+    /// evicting the element's other channels, layout or shared transitions.
+    pub fn retire_clip_rect_tracks(&mut self, ids: impl IntoIterator<Item = String>) {
+        let mut changed = false;
+        for id in ids {
+            let Some(track) = self.tracks.get(&id) else {
+                continue;
+            };
+            if track.descriptor.channel != MotionPropertyChannel::ClipRect {
+                continue;
+            }
+            if track.state == TrackState::Completed {
+                // Completed fills survive ordinary cancel. Retire them just
+                // as on element eviction, without rewriting their terminal.
+                let element = track.descriptor.identity.element_id.clone();
+                self.tracks.remove(&id);
+                self.refresh_capability_key(&id);
+                self.refresh_capability_key(&format!("{element}.ClipRect"));
+            } else if track.state.is_active() {
+                let _ = self.stage_control(&id, TrackControlOp::Cancel);
+            } else {
+                continue;
+            }
+            changed = true;
+        }
+        if changed {
+            self.resolve_frame_channels();
+        }
+    }
+
+    fn stage_track(
+        &mut self,
+        mut desc: MotionTrackDescriptor,
+        node: Option<u64>,
+        clip_owners: Option<&BTreeMap<String, u64>>,
+    ) -> Result<String, MotionError> {
+        let clip_target = node.filter(|_| desc.channel == MotionPropertyChannel::ClipRect);
         let now_us = self.clock.now_us;
         // Capability negotiation (H13/H14)
-        let capability = self
-            .capabilities
-            .check_channel(desc.channel, desc.declared_fallback.as_deref());
+        let capability = if clip_target.is_some()
+            && matches!(desc.channel, MotionPropertyChannel::ClipRect)
+            && !self.capabilities.supports_clip_rect
+        {
+            CapabilityStatus::Supported
+        } else {
+            self.capabilities
+                .check_channel(desc.channel, desc.declared_fallback.as_deref())
+        };
         // Negotiating a fallback informs the caller. An unsupported channel
         // must never run merely because a fallback was named in the request.
         if let CapabilityStatus::Unsupported { ref reason }
@@ -912,6 +1122,17 @@ impl MotionDomain {
                 capability: Some(capability.clone()),
                 message: Some(msg.clone()),
             });
+            // A rejected clip may reuse a non-clip key. Preserve its current
+            // contributor or completed fill, just as for an approved clip.
+            // Unoccupied keys retain the usual Unsupported state.
+            if clip_owners.is_some_and(|owners| {
+                desc.channel == MotionPropertyChannel::ClipRect || owners.contains_key(&desc.track_id)
+            }) && self.tracks.get(&desc.track_id).is_some_and(|old| {
+                old.state.is_active() || old.state == TrackState::Completed
+            }) {
+                self.record_track_failure(diag);
+                return Err(MotionError::UnsupportedCapability { reason: msg });
+            }
             let order = self.next_order;
             self.next_order += 1;
             self.store_track(RuntimeTrack {
@@ -958,16 +1179,33 @@ impl MotionDomain {
             }
         }
 
+        // Admission is complete. Retire a prior owner before inheriting any
+        // state or writing the new track, including when its key is reused.
+        if let Some(node) = node {
+            self.bind_scene_owner(&desc.identity.element_id, node);
+        }
+
         // A shared track id only transfers state between compatible channels.
         // Concurrent distinct tracks are resolved by the PropertyMixer (H11).
         let mut inherited_from: Option<MotionValue> = None;
         let mut inherited_vel: Vec<f32> = desc.initial_velocity.clone();
         let mut prev_interrupts = 0u32;
+        // A recycled element name must not inherit another node's sample
+        // or velocity, even when the adapter reuses the same track ID.
+        let same_target = |key: &str| {
+            clip_target.is_none_or(|owner| clip_owners.and_then(|map| map.get(key)) == Some(&owner))
+        };
 
-        if let Some(prev) = self.tracks.get_mut(&desc.track_id) {
+        // Detached history is inspectable, but cannot mask a new owner's
+        // channel cancellation when the track ID is reused.
+        let previous = self.tracks.get_mut(&desc.track_id);
+        if let Some(prev) = previous.filter(|track| {
+            !track.state.is_terminal() || !self.detached_tracks.contains(&desc.track_id)
+        }) {
             if prev.state.is_active() {
                 prev.state = TrackState::Interrupted;
-                let compatible = prev.descriptor.identity == desc.identity
+                let compatible = same_target(&prev.descriptor.track_id)
+                    && prev.descriptor.identity == desc.identity
                     && prev.descriptor.channel == desc.channel
                     && std::mem::discriminant(&prev.current_value) == std::mem::discriminant(&desc.from);
                 if compatible {
@@ -1013,8 +1251,10 @@ impl MotionDomain {
                     && prev.state.is_active()
                 {
                     prev.state = TrackState::Cancelled;
-                    inherited_from = Some(prev.current_value.clone());
-                    inherited_vel = prev.current_velocity.clone();
+                    if same_target(&prev.descriptor.track_id) {
+                        inherited_from = Some(prev.current_value.clone());
+                        inherited_vel = prev.current_velocity.clone();
+                    }
                 }
             }
         }
@@ -1088,7 +1328,7 @@ impl MotionDomain {
             message: None,
         });
 
-        Ok(())
+        Ok(desc.track_id)
     }
 
     pub fn control_track(&mut self, track_id: &str, op: TrackControlOp) -> Result<(), MotionError> {
@@ -1363,18 +1603,20 @@ impl MotionDomain {
     }
 
     pub fn advance_ms(&mut self, delta_ms: f64) -> PresentationSnapshot {
-        let clamped_ms = delta_ms.max(0.0);
-        // Sub-step deterministic advance in 16.667ms steps if large delta so analytical springs,
-        // settle checks, scroll decay & trace samples remain rich and exact
-        let mut remaining = clamped_ms;
-        if remaining <= 0.001 {
+        // Round the whole interval once. Rounding six fractional frames
+        // independently would place the 100 ms sample at 100,002 us.
+        const MAX_STEP_US: u64 = 16_667;
+        let delta_us = (delta_ms.max(0.0) * 1000.0).round();
+        let mut remaining_us = (delta_us as u64).min(u64::MAX - self.clock.now_us);
+        if !delta_us.is_finite() || remaining_us == 0 {
             return self.tick_to_us(self.clock.now_us);
         }
-        while remaining > 0.001 {
-            let step = remaining.min(16.6667);
-            self.clock.step_frame(Some(step));
-            self.step_at_clock(step);
-            remaining -= step;
+        while remaining_us > 0 {
+            let step_us = remaining_us.min(MAX_STEP_US);
+            let step_ms = step_us as f64 / 1000.0;
+            self.clock.step_frame(Some(step_ms));
+            self.step_at_clock(step_ms);
+            remaining_us -= step_us;
         }
         self.presentation_snapshot()
     }
@@ -1408,6 +1650,7 @@ impl MotionDomain {
         let now_us = self.clock.now_us;
         let frame_idx = self.clock.frame_index;
         let reduce_motion = self.reduce_motion;
+        let mut decay_positions = Vec::new();
 
         let track_ids: Vec<String> = self.tracks.keys().cloned().collect();
         for tid in track_ids {
@@ -1502,23 +1745,24 @@ impl MotionDomain {
                     config,
                     initial_velocity,
                 } => {
-                    let mut next_pos = Vec::with_capacity(track.start_scalars.len());
-                    let mut next_vel = Vec::with_capacity(track.start_scalars.len());
+                    decay_positions.clear();
+                    decay_positions.reserve(track.start_scalars.len());
+                    track.current_velocity.clear();
+                    track.current_velocity.reserve(track.start_scalars.len());
                     let mut all_settled = true;
                     for (idx, &p0) in track.start_scalars.iter().enumerate() {
                         let v0 = initial_velocity.get(idx).copied().unwrap_or(0.0);
                         let (pos, vel, settled) =
                             step_inertial_decay(*config, p0, v0, active_elapsed_ms as f32);
-                        next_pos.push(pos);
-                        next_vel.push(vel);
+                        decay_positions.push(pos);
+                        track.current_velocity.push(vel);
                         if !settled {
                             all_settled = false;
                         }
                     }
-                    if let Ok(val) = track.effective_from.from_scalars(&next_pos) {
+                    if let Ok(val) = track.effective_from.from_scalars(&decay_positions) {
                         track.current_value = val;
                     }
-                    track.current_velocity = next_vel;
                     completed_pass = all_settled;
                 }
                 DriverKind::GestureDriven { .. } | DriverKind::ExternalValue => {}
@@ -1613,10 +1857,23 @@ impl MotionDomain {
             let dt_s = ((now_us.saturating_sub(sess.started_at_us)) as f32 / 1_000_000.0).max(0.0);
             let s0 = [src.rect.x, src.rect.y, src.rect.width, src.rect.height];
             let s1 = [dst.rect.x, dst.rect.y, dst.rect.width, dst.rect.height];
-            let (pos, vel, settled) = if reduce_motion.enabled {
-                (s1.to_vec(), vec![0.0; 4], true)
+            let mut pos = s1;
+            let mut vel = [0.0; 4];
+            let settled = if reduce_motion.enabled {
+                true
             } else {
-                step_vector_spring(phys, &s0, &sess.initial_velocity, &s1, dt_s, 0.25)
+                crate::solver::step_vector_spring_into(
+                    phys,
+                    &s0,
+                    &sess.initial_velocity,
+                    &s1,
+                    dt_s,
+                    0.25,
+                    |i, res| {
+                        pos[i] = res.position;
+                        vel[i] = res.velocity;
+                    },
+                )
             };
             let rect = RectValue {
                 x: pos[0],
@@ -1624,7 +1881,7 @@ impl MotionDomain {
                 width: pos[2].max(0.0),
                 height: pos[3].max(0.0),
             };
-            sess.velocity = [vel[0], vel[1], vel[2], vel[3]];
+            sess.velocity = vel;
             // Size-only changes move edges too. Project the entire bounds
             // vector so overshoot and reversal have the correct sign.
             let delta = (0..4).map(|i| (s1[i] - s0[i]).powi(2)).sum::<f32>();
@@ -1651,7 +1908,7 @@ impl MotionDomain {
                     channel: Some(MotionPropertyChannel::Rect),
                     state: None,
                     value: Some(MotionValue::Rect(rect)),
-                    velocity: vel,
+                    velocity: vel.to_vec(),
                     interruption_policy: None,
                     capability: sess.proxy.as_ref().map(|p| p.capability.clone()),
                     message: Some(format!("shared session '{}' completed", sess.shared_id)),
@@ -1855,6 +2112,7 @@ impl MotionDomain {
     pub fn reset_all(&mut self) {
         self.set_scene_reduce_motion(None);
         self.identities.clear();
+        self.scene_owners.clear();
         self.tracks.clear();
         self.detached_tracks.clear();
         self.groups.clear();
@@ -1863,6 +2121,7 @@ impl MotionDomain {
         self.clear_sessions();
         self.scroll_coordinator.scrolls.clear();
         self.pointer_arbitrator = PointerArbitrator::default();
+        self.scroll_drag = ScrollDrag::default();
         self.resolved_channels.clear();
         self.capability_reports.clear();
         self.diagnostics.clear();

@@ -113,6 +113,7 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 ### 运行时会话与移动端证据
 
 - 桌面及 Web 的 [Foundation](../../apps/foundation/app.tsx)、[UI Kit](../../apps/uikit-showcase/App.tsx) 验收用 `--ready-file` 选择会话。CLI 从当前用户的私有目录读取匹配凭据。需要直连的 Node 测试为每次启动生成独立凭据，以子进程环境变量传给对应 Host、CLI 和 Test SDK。禁止把令牌写进命令行、截图、日志或报告。CLI 与 SDK 连续控制同一测试时使用同一主体，接管后重新申请租约。
+- 本地 Android 构建先用 `python3 -B tools/e2e/run-android-e2e.py --preflight-only --package-abis arm64-v8a,x86_64` 检查两个 ABI。预检只检查已配置的工具和依赖，失败时报告首个缺项，不生成报告、JS、JNI 库或 APK，也不安装 SDK 或接受许可。实际构建使用同一预检。Gradle 必须生成或更新预期 APK 才能报告 `BUILT`。已有 APK 可用 `--build-only --apk` 和适用的 `--release-apk` 验证所选 ABI，输出 `ABI_VERIFIED`，跳过本地构建工具检查。ABI 校验不覆盖生产签名或设备启动。
 - [Android 标准套件](../../tools/e2e/run-android-e2e.py) 在全新 AVD 上执行 `python3 tools/e2e/run-android-e2e.py --all --abi x86_64 --profile release`。预构建时同时传 `--apk` 指向 Gradle debug 包、`--release-apk` 指向 Gradle release 包。脚本核对指定 ABI 的 Rust 动态库摘要相同。已有 Cavetto 安装时停止，测试完成后只移除本次安装。
 - `os_smoke.release_smoke` 记录不可调试 APK 的启动、前台窗口、Rune 绘制、截图和拒绝 `run-as` 的结果。触摸、场景变化和 TS 套件使用 Gradle debug 包，`adb run-as` 只读取其当前进程的应用私有会话。两类结果都来自模拟器。该 release 变体仍使用调试签名，生产签名、真机交互和商店交付需单独验收。
 
@@ -121,6 +122,8 @@ python3 tools/collect_perf_baseline.py results/rune-perf --expected-platforms li
 ### 同一 UI Kit 的原生和浏览器输入
 
 在 Linux 安装下节的 X11 测试依赖和 Chromium，按[目标工作流](../../.github/workflows/cavetto-core-target.yml)生成桌面 Host、CLI、Web Bridge、Rune Web 和 SpiderMonkey WASI 资源。两个进程都加载同一个 `dist/uikit-showcase.debug.js`。分别写入不同目录，保留失败时的截图。
+
+完整套件与重挂载验收都依赖 Python 断言。请关闭 `-O`、`-OO` 和 `PYTHONOPTIMIZE`。断言被禁用时，脚本会在启动宿主前退出，不生成通过报告。
 
 ```sh
 python3 tools/e2e/run-uikit-cli-suite.py --native-host target/debug/cavetto-dev-host \
@@ -138,6 +141,39 @@ python3 tools/e2e/run-uikit-cli-suite.py --bridge-bin target/debug/cavetto-web-b
 输入保留当时的帧号与阶段回执。若布局与绘制仍为 `pending`，只查询 `render stats`，将同代次且覆盖该次修订的新帧另记为 `paint`。不重发输入，不覆盖原始帧号。日历根据界面当前日期选中当月 8 日，已选中时改选 7 日，再验证次月 9 日。
 
 [离线校验](../../tools/verify_core_targets.py)逐项核对动作、修订、帧号和截图会话，并检查共享转场输入是否落在前后两次绘制记录之间。读取 `anchored-press.json` 后，重算开关前后四幅 PNG 的摘要与文字位置，拒绝未关闭、贴边、锚点重叠或复用旧修订的证据。含有独立物理按压记录的 Linux 和 Web 证据各有 18 幅截图。其他桌面核对 14 幅截图和相同的 CLI 序列。历史 v2、v3 记录可用 `check_uikit(..., legacy=True)` 单独复核，当前联合验收只接收 v4。
+
+### Linux 便携包中断恢复
+
+用两个不同版本的 Release 便携包分别演练首次安装和升级。观察到目标文件已写入部分字节后终止安装进程，重试后通过 GIO 启动，记录实际运行的 ELF 摘要。把公共入口指回旧版本后，确认 `--status` 和 `--repair` 都拒绝该错配，且入口内容保持原样。恢复托管入口后，再核对回退读回、卸载、重装和用户文件保留。
+
+见[两轮安装记录与包摘要](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)和[第二轮操作与截图](../evidence/rune-linux-2026-12-28/portable-upgrade/summary.json)。这些记录覆盖用户目录下的进程中断，整机掉电后的文件系统持久性仍需单独验证。
+
+### 正式安装后的文件保存与恢复
+
+复查[便携包的保存记录](../evidence/rune-linux-2026-12-28/save/README.md)时，区分任务历史和文件当前状态。先取消等待写入的任务，释放锁后重启并核对输出目录。再用同一来源保存，在应用退出后将副本等长改写、恢复、移出，每次重启都要独立核对文件内容和 Files 状态。同名文件即使内容相同也应报告冲突，不能根据已传输的字节数推断保存成功。
+
+窗口异常退出另看[安装包记录中的 Wayland 启动序列](../evidence/rune-linux-2026-12-28/portable-upgrade/release.json)。核对断开诊断、退出状态与再次打开后的文章摘要。[回执配色对照](../evidence/rune-web-2026-12-28/receipt-theme/README.md)来自 Chromium 的本地组合站点，桌面包须在重建后另验。
+
+### 静态 Web 停服重启与 Preview 启动
+
+按 [Web 构建说明](../../README.md)准备工具链和全新的站点目录。安装 Playwright 与对应浏览器后，在仓库根目录运行以下命令。输出目录必须尚未创建。
+
+```sh
+python3 tools/package_web.py --out target/web-site
+for engine in chromium firefox webkit
+do
+  python3 tools/e2e/run-web-product.py --site target/web-site \
+    --browser "$engine" --out "target/reports/web-site-$engine"
+done
+```
+
+验收先验证隔离头缺失时不会启动应用，再通过真实画布从 Reader 保存文章。关闭进程和静态服务器，仅复用浏览器配置。重启后核对文件读回、同名冲突及错误记录。Chromium、Firefox 同时启用模拟断网。Linux WPE WebKit 的模拟断网会在 Service Worker 处理导航前报错，因此 WebKit 改为连接原端口确认拒绝，再要求每个 HTTP 响应来自 Service Worker，不能有失败请求。
+
+[独立站点的五组结果](../evidence/rune-web-2026-12-28/offline/report.json)中，`actions` 按在线和停服后的操作列出预期目标，`frames` 中的每对数字依次为场景修订与帧号。打包前的 WebKit 试验中，首页已由缓存提供，Worker 导入的模块仍然失败。现在先把四个 Worker 入口及其 JavaScript 依赖打包，再计算离线资源摘要。构建时出现的 53 条重复键警告来自生成的绑定，核对过每个同名键指向同一模块。
+
+报告的 `injectedStopOnStagedSite` 单独记录 Chromium 受控故障。测试页面在宿主首次绘制成功后、启动回调完成前派发一次 `runepanic`。[原画面](../evidence/rune-web-2026-12-28/offline/before-stop.png)隐藏了错误和重试入口。修复后[显示错误](../evidence/rune-web-2026-12-28/offline/after-stop.png)，点击重试后[恢复工作区](../evidence/rune-web-2026-12-28/offline/reloaded.png)。这是组合站点的时序对照，未计入五组停服验收。
+
+[Web Preview 的启动与目标切换](../evidence/rune-web-2026-12-28/startup/report.json)分别记录 Chromium 的三组冷暖启动和 WPE WebKit 的两个缩放比例。启动对照从空目录传入外部 UI Kit 调试包，`cliMs` 为命令往返时间。1200 毫秒的绘制期限只检查单次输入，不用于判断整个页面启动时间。目标切换覆盖初始、切换、热重载和返回四个状态。
 
 ### Linux Desktop 与 Web Preview 联合验收
 
@@ -169,6 +205,8 @@ python3 tools/e2e/run-uikit-cli-suite.py --cli-bin target/debug/cavetto-dev \
 
 归档还核对所有截图属于同一运行时会话且采集操作各自独立，重算弹窗区域的改变像素。同时提交 Linux 与 Web 归档时还会比较应用包 SHA-256 和完成轮数。独立展示包可能只返回 Scene 节点 ID 和缺失组件映射的原因，SDK 项目源码定位仍需单独验收。每轮记录的进程树 RSS 包括子进程，浏览器和原生的内存读数不可直接比较，三轮采样不能证明长期使用无泄漏。
 
+长时间重挂载测试从首次输入到最后重载只使用一次控制租约。按每轮 30 秒另加 120 秒准备和收尾，超过默认 600 秒时显式请求时长，上限为 CLI 支持的 3600 秒。如果租约过期，保留首次失败，使用新目录重新运行。权限错误不能作为旧节点已被移除的证据。
+
 ### Linux 合成效果和真实输入
 
 准备 Node、Rust、Python 3、Pillow、Xvfb、xauth、xfwm4、xprop、xdotool、ImageMagick、D-Bus 和 gdbus。GPU 组合还需 Vulkan 驱动，可使用 Mesa Lavapipe。先构建同一份源码，再让两个独立的 X11 桌面分别运行它。保留两份结果。
@@ -185,6 +223,8 @@ python3 tools/e2e/run-xvfb-e2e.py --framework uikit --uikit-renderer gpu \
 ```
 
 CPU 组合限定 Rune 软件绘制，并隔离 Vulkan 驱动。GPU 组合要求 Vulkan，使用 Lavapipe 时仍需单独验收物理显卡。两组都检查实际绘制后端、旋转命中与原位置未命中、内容及背景模糊、分组透明度和双向滚动。[标准套件](../../tests/ts/run-runtime-suite.ts) 在重载后另行验证每次点击的事件序号、提交版本及独立画面。确认帧缺失、动作结果未知或超时都要保留原始失败记录，在新会话重测。禁止重发可能已经执行的点击。
+
+Linux 的 `--uikit-renderer cpu` 和 Web 绘制验收的默认 CPU 路径还会在同一窗口关闭、重开内容模糊，再交换左右底色，连续做两遍。每步要求代次不变、修订和绘制帧前进，核对滤镜计数及 1 倍像素。关闭时与清晰参照比较，开启时与首次模糊比较，底色交换后镜像取样。清晰参照、背板和透明组须保持原样。`blur_cycle` 记录每步截图名、摘要、绘制统计和接缝对比度。旧报告不含这项证据。
 
 ### Linux 开发套件和 Web Preview
 
@@ -204,6 +244,38 @@ export SDK_TARBALL="$PWD/cavetto-sdk-0.1.0.tgz"
 ```
 
 在另一目录按套件内的 [README.md](../../packages/cavetto-sdk/README.md) 初始化笔记项目。只使用可信构建，校验和用于检测文件损坏。安装依赖需要 npm 镜像或缓存。调试工具仅用于本地开发，不能随桌面 Release 部署。编译器与应用代码共用同一个 npm 包，原生宿主和浏览器桥接程序各自负责窗口和 Worker。打包检查架构、动态库、WASM 接口、JS 导出与资源闭包，运行验收另用 `tools/e2e/run-native-project.py` 和 `tools/e2e/run-web-project.py`，各指定独立的 `--out` 和相同的 `--dev-home "$CAVETTO_DEV_HOME" --sdk "$SDK_TARBALL"`。
+
+在有调试包的源码目录下，用 [Web 绘制验收](../../tools/e2e/run-web-rendering.py) 的 `--hud-targets 1` 和 `--hud-targets 2` 分别检查两种像素密度。指定 `--web-bridge target/debug/cavetto-web-bridge --cli target/debug/cavetto-dev`，每次为 `--browser chromium`、`firefox` 或 `webkit` 指定新的 `--out` 目录。该模式依次检查 UI Kit、键盘切换到 Settings、原页热重载和返回 UI Kit。每步核对实际像素密度、Target 控件的 CSS 尺寸和原图像素，文字区域对比度至少 4.5∶1。Firefox 进入跨源隔离页面时可能切换内容进程，测试会在临时浏览器配置中同步指定像素密度。
+
+检查嵌套滚动时，用同一绘制工具把 `--hud-targets` 换成 `--verify-nested-scroll`，保留同版 UI Kit 调试包，并为 `--out` 指定新目录。首开和两次重载各自等到新页面可交互，再点 Data 进入 Collections & Navigation。浏览器滚轮、定向返回、顶部拒绝和坐标滚动每步限 5 秒。核对报告中各页的桥接帧偏移、内层第三行位置、首末行可见性和外层位置。回执须命中内层并完成布局与绘制。拒绝上滚时允许保持原帧。该模式仅验证 Web Preview 的滚动，仍需单独运行绘制效果与原生窗口验收。
+
+独立开发套件不附带 UI Kit 展示应用。用同版调试包做[启动对照](../../tools/e2e/run-preview-startup.py)时，在源码目录运行以下命令。保留相邻的 manifest 和其中声明的源码映射。
+
+```sh
+python3 tools/e2e/run-preview-startup.py --kit "$CAVETTO_DEV_HOME" \
+  --bundle dist/uikit-showcase.debug.js --out target/preview-startup
+```
+
+脚本核对摘要后，在临时预览根目录的 `dist` 下装入示例，原套件保持不变。已有示例的套件可省略 `--bundle`。冷启动与同页重载各执行五次相同输入，确认集合面板修订和新帧。浏览器继续执行原 1,200 毫秒绘制等待上限。`cliMs` 记录命令往返，`frameConfirmMs` 包含后续回执检查与必要的轮询。两者都不等于屏幕呈现耗时。
+
+读取状态失败时，先看 `failure` 的阶段和错误类型，再看 `cold` 或 `warm` 下的 `stateRead`。每次读取的窗口上限是 10 秒，启动轮询还受导航前设定的 120 秒总截止时间约束。`attempt` 是该阶段第几次读取，`timeoutMs` 是本次交给页面的窗口，`elapsedMs` 是验收器测得的整次调用耗时，`deadlineReached` 表示返回时是否已到截止时间。即使 `outcome` 为 `state`，迟到的响应仍会失败。
+
+页面有计时证据时，`pagePhase` 区分等待响应头（`headers`）、读取正文（`body`）、收集输入标记（`marks`）、HTTP 错误（`http`）和完成（`complete`）。`pageMs` 覆盖页面内的读取过程，其中 `headersMs` 只计到收到响应头。缺失的计时保持空缺。页面内外耗时之差无法单独归因到桥接服务或浏览器调度。
+
+启动脚本在验收页启用 User Timing，每页请求五次采样。页面只接受正安全整数，最多采样八次。对照第五次输入 `tab-collections-btn` 时，先核对页面、代次、修订和帧回执，再读该次输入的 `browserTiming`。
+
+| 字段 | 同一页面时钟上的测量范围 |
+|---|---|
+| `dispatchAndWaitMs` | 从开始分发浏览器事件到收到应用分发回执，包含等待 Worker 的时间 |
+| `commitCallMs` | 对应修订的单次 Rune 场景提交调用 |
+| `commitToDrawMs` | 从该次提交返回到 Rune 首次绘出这一修订的可见内容 |
+| `inputToDrawMs` | 从页面接收输入命令到同一帧的绘制回调，页面内帧号见 `firstDrawnFrame` |
+
+页面重载后从头计帧，开发桥延续总帧号。脚本在同一页首尾两份状态中分别用桥接总帧号减去页面帧号，核对两次得到的 `pageFrameOffset` 一致。`acknowledgedPageFrame` 是页面准备命令结果时已获确认的帧号，`returnedPageFrame` 是该命令返回的页面帧号。
+
+开发桥读取结果时可能又收到了在途的帧。可选的 `inFlightPageFrames` 最多记录八个额外确认的页面帧号，限同一次输入、同一页、同一代次和同一修订。发送必须在页面结束本次命令前开始，确认必须早于下一次输入。帧号从 `acknowledgedPageFrame` 起严格递增，不能超过 `returnedPageFrame`。CLI 回执 `web-frame-N` 必须精确满足 `N = max(pageFrameOffset + F, returnedPageFrame)`，其中 `F` 只取 `acknowledgedPageFrame` 或列表中的实际确认值。未确认的包和列表中跳过的帧都不能作证。
+
+首绘可能早于 Worker 回执。这些区间会重叠，不能相加，也不能单独推算布局、绘制或物理呈现耗时。命令返回时动画可能已经推进，报告保留原始帧回执。待绘制的回执仍需后续确认，这类输入和未改变修订的输入将 `browserTiming` 记为 `null`。旧套件未提供计时标记时省略该字段。提供标记后，证据不全、错页、错代或帧与修订不符均使本轮测量失败。
 
 ### Linux 与 Web Preview 的拼音输入
 
@@ -246,6 +318,8 @@ python3 tools/e2e/run-linux-manager.py \
 
 [验收脚本](../../tools/e2e/run-linux-manager.py) 使用[公开 SDK 脚手架](../../tools/e2e/project_sdk.py)创建应用，在[临时发布目录](../../tools/e2e/manager_publisher.py)构建两个版本并分别准备签名包、独立公钥和错误公钥。签名私钥随发布目录清理。[桌面驱动](../../tools/e2e/manager_x11.py) 使用[独立 X11 会话](../../tools/e2e/project_x11.py)、真实 GTK 文件选择器和 XTEST 输入。从工作台 Apps 进入管理器，检查取消、错误公钥、签名和完整指纹，在 320×568 窄窗核对换行后的全部 64 位指纹并滚动到确认按钮。随后验证首次启动、编辑、更新后恢复、回退、禁用与启用、卸载保留、重新安装、删除后空白重装和清理。此流程的 CLI 仅对用户侧安装记录做只读核对。
 
+正式版的[应用管理与修复验收记录](../evidence/rune-linux-2026-12-28/manager/README.md)覆盖升级时的旧撤权确认、等长损坏、错误包、关闭确认窗口、文件选择门户掉线及回退后的修复。核对[目录轮询](../evidence/rune-linux-2026-12-28/manager/polling/README.md)时，分别记录稳定时段的安装记录读取和主动切换应用状态时的写租约。只有对照操作确实捕获了锁文件的打开和关闭、观察期间无事件丢失，才能判断本时段有无新申请写租约。
+
 单独运行[受损签名包恢复](../../tools/e2e/manager_repair.py)时使用新的输出目录。
 
 ```sh
@@ -272,7 +346,7 @@ python3 tools/e2e/run-linux-manager.py --compact \
 
 同一项目的双端开发、受控发布、下载后另一个用户通过图形界面安装和两次宿主重启，见[独立应用完整验收](../product/features/FTR-ECO-005-independent-apps.md#acceptance)。
 
-该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失或呈现为窄的十六进制占位框，就会在信任安装前中断。该检查只针对这个固定名称和版式。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
+该项目沿用 SDK 名称“Cavetto 笔记”时，[标题检查](../../tools/e2e/manager_title.py)在点击验证前连接专用 X11 客户区。在 1 倍缩放的 820×680 窗口，以绿色签名确认标题首次可见为起点，固定采样四秒。保留首张、末张和首次缺字的局部图，记录采样次数、间隔和重绘时间。任一采样中两字缺失、出现窄的十六进制占位框，或字形中央缺少笔画或留白，都会在信任安装前中断。回执保留实际测量的字宽。[回归用例](../../tools/tests/test_manager_title.py)覆盖仅一个字短暂显示全宽空框后恢复的情况。该检查只针对这个固定名称和版式，无法识别等宽错字。采样间隔内的瞬时画面、其他字号和真实显卡仍需单独验收。
 
 ### Windows 与 macOS 正式桌面入口
 

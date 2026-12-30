@@ -1,13 +1,14 @@
 // Spec: docs/specs/node-compat.md
-// First deadlines only. Schedule IDs break ties and allow eager cancellation.
+// Schedule IDs allow eager cancellation and break ties unless an enqueue order is supplied.
 export class TimerDeadlines {
   private readonly heap: number[] = [];
   private readonly pos = new Map<number, number>();
   private readonly deadlines = new Map<number, number>();
+  private readonly orders = new Map<number, number>();
 
   private less(a: number, b: number): boolean {
     const da = this.deadlines.get(a)!, db = this.deadlines.get(b)!;
-    return da < db || (da === db && a < b);
+    return da < db || (da === db && this.orders.get(a)! < this.orders.get(b)!);
   }
 
   private swap(i: number, j: number): void {
@@ -36,10 +37,11 @@ export class TimerDeadlines {
     }
   }
 
-  add(id: number, deadline: number): void {
+  add(id: number, deadline: number, order = id): void {
     if (this.pos.has(id)) this.remove(id);
     const i = this.heap.length;
     this.deadlines.set(id, deadline);
+    this.orders.set(id, order);
     this.heap[i] = id;
     this.pos.set(id, i);
     this.up(i);
@@ -50,6 +52,7 @@ export class TimerDeadlines {
     if (i === undefined) return;
     this.pos.delete(id);
     this.deadlines.delete(id);
+    this.orders.delete(id);
     const last = this.heap.pop()!;
     if (i < this.heap.length) {
       this.heap[i] = last;
@@ -64,7 +67,12 @@ export class TimerDeadlines {
     return id !== undefined && this.deadlines.get(id)! <= now ? id : undefined;
   }
 
+  firstDeadline(): number | undefined {
+    const id = this.first();
+    return id === undefined ? undefined : this.deadlines.get(id);
+  }
+
   first(): number | undefined {
-    return this.heap[0];
+    return this.heap.length ? this.heap[0] : undefined;
   }
 }

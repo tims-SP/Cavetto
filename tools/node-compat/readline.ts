@@ -1,19 +1,20 @@
 // Spec: docs/specs/node-compat.md
 import {inspect, promisify} from "node:util";
 import {received} from "./argument-errors.ts";
-import {TerminalEditor} from "./readline-editor.ts";
+import {TerminalEditor, commandErrored, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
 import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
 import {EventEmitter} from "node:events";
 import {StringDecoder} from "node:string_decoder";
-import {abortError, onLine} from "./events.ts";
+import {abortError, onLine} from "./event-iterator.ts";
+import {invalidArg, watchAbort} from "./event-abort-listener.ts";
 import {columns, displayPosition} from "./readline-display.ts";
 
 type CompleterResult = [string[], string];
 type Completer = (line: string, callback: (error: Error | null, result?: CompleterResult) => void) => void | CompleterResult | Promise<CompleterResult>;
 
-type EditKey = Parameters<TerminalEditor["edit"]>[0];
+export type EditKey = Parameters<TerminalEditor["edit"]>[0];
 type Options = LineHistoryOptions & {
   tabSize?: number;
   input: NodeJS.ReadableStream;
@@ -58,19 +59,67 @@ function validateEditingOptions(setup: {completer?: unknown; tabSize?: unknown})
   }
 }
 
+// A stream or signal may throw from a remover. Finish the other releases
+// and close notification while preserving the first failure.
+function releaseAll(actions: (() => void)[], failure?: {error: unknown}) {
+  for (const action of actions) {
+    try { action(); }
+    catch (error) { failure ??= {error}; }
+  }
+  if (failure) throw failure.error;
+}
+
+function watchQuestion(signal: AbortSignal, clear: () => void, reject?: (reason: unknown) => void) {
+  if (typeof signal !== "object" || !("aborted" in signal)) {
+    throw invalidArg('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal));
+  }
+  let active = true;
+  let remove: (() => void) | undefined;
+  const release = () => {
+    active = false;
+    const detach = remove;
+    remove = undefined;
+    detach?.();
+  };
+  const onAbort = () => {
+    if (!active) return;
+    active = false;
+    releaseAll([clear, release, () => {
+      if (!reject) return;
+      let reason: unknown;
+      try { reason = abortError(signal); }
+      catch (error) { reason = error; }
+      reject(reason);
+    }]);
+  };
+  try {
+    remove = watchAbort(signal, onAbort);
+    // A foreign signal can abort while it is installing the listener.
+    if (!active) release();
+    else if (signal.aborted) onAbort();
+  } catch (error) {
+    releaseAll([release], {error});
+  }
+  return {release, get active() { return active; }};
+}
+
 class LineReader extends EventEmitter {
   readonly input: NodeJS.ReadableStream;
   readonly output: NodeJS.WritableStream | undefined;
   readonly terminal: boolean;
   readonly #decoder = new StringDecoder("utf8");
   readonly #dumb: boolean;
-  readonly #signal: AbortSignal | undefined;
+  readonly #releases: (() => void)[] = [];
+  #closing = false;
   readonly crlfDelay: number;
   #crAt = -Infinity;
   #prompt: string;
   completer: Completer | undefined;
-  #tabCount = 0;
-  #question: {prompt: string; answer: Answer; cancel?: (error: Error) => void; cleanup: () => void} | undefined;
+  isCompletionEnabled = true;
+  _sawKeyPress = false;
+  #lastWasTab = false;
+  #question: {prompt: string; answer: Answer} | undefined;
+  #questionReject: ((error: Error) => void) | undefined;
   #nonterminalCursor: number | undefined;
   declare closed?: boolean;
   declare paused?: boolean;
@@ -78,6 +127,11 @@ class LineReader extends EventEmitter {
   readonly #editor = new TerminalEditor();
   readonly #history: LineHistory;
   #prefix: string | undefined;
+  #submittedCursor: number | undefined;
+  #previousRows = 0;
+  #verticalColumn: number | undefined;
+  protected [commandErrored] = false;
+  protected get [submittedCursor]() { return this.#submittedCursor; }
   tabSize: number;
   get line() { return this.#editor.line; }
   set line(value: string) { this.#editor.reset(value); }
@@ -115,9 +169,9 @@ class LineReader extends EventEmitter {
     this.#prompt = setup.prompt ?? "> ";
     this.completer = setup.completer;
     this.crlfDelay = Math.max(100, setup.crlfDelay || 100);
-    this.#signal = setup.signal;
-    if (setup.signal !== undefined && (setup.signal === null || typeof setup.signal !== "object" || !("aborted" in setup.signal))) {
-      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(setup.signal)), {code:"ERR_INVALID_ARG_TYPE"});
+    const signal = setup.signal;
+    if (signal !== undefined && (signal === null || typeof signal !== "object" || !("aborted" in signal))) {
+      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal)), {code:"ERR_INVALID_ARG_TYPE"});
     }
     if (setup.escapeCodeTimeout === undefined) {
       this.escapeCodeTimeout = 500;
@@ -126,43 +180,107 @@ class LineReader extends EventEmitter {
     } else {
       this.escapeCodeTimeout = setup.escapeCodeTimeout;
     }
-    if (this.#signal?.aborted) {
-      process.nextTick(this.#onClose);
-      return;
+    const listen = <T extends unknown[]>(target: NodeJS.EventEmitter, event: string, fn: (...args: T) => void) => {
+      // An overridden on() can install its listener and then throw.
+      this.#releases.push(() => target.removeListener(event, fn));
+      target.on(event, fn);
+    };
+    let rollback = false;
+    let undoKeys: (() => void) | undefined;
+    try {
+      listen(this.input, "error", this.#fail);
+      listen(this.input, "end", this.#end);
+      if (this.terminal) {
+        const tty = this.input as NodeJS.ReadableStream & {isRaw?: boolean; setRawMode?: (mode: boolean) => void};
+        const setRaw = tty.setRawMode?.bind(tty);
+        if (setRaw) {
+          const wasRaw = !!tty.isRaw;
+          this.#releases.push(() => setRaw(rollback && wasRaw));
+          setRaw(true);
+        }
+        undoKeys = installKeypress(this.input, this);
+        listen(this.input, "keypress", this.#keypress);
+        // Web REPL also accepts a minimal writer with no event interface.
+        if (typeof this.output?.on === "function" && typeof this.output.removeListener === "function") {
+          listen(this.output, "resize", this.#resize);
+        }
+      } else {
+        listen(this.input, "data", this.#data);
+      }
+      if (signal?.aborted) process.nextTick(this.#onClose);
+      else if (signal) {
+        const remove = watchAbort(signal, this.#onClose);
+        if (this.closed) { remove(); return; }
+        this.#releases.push(remove);
+        if (signal.aborted) process.nextTick(this.#onClose);
+      }
+      if (!this.closed) this.input.resume();
+    } catch (error) {
+      rollback = true;
+      this.closed = true;
+      const releases = this.#releases.splice(0).reverse();
+      if (undoKeys) releases.push(undoKeys);
+      releaseAll(releases, {error});
     }
-    this.#signal?.addEventListener("abort", this.#onClose, {once: true});
-    this.input.on("error", this.#fail);
-    this.input.on("end", this.#end);
-    if (this.terminal) {
-      this.#setRawMode(true);
-      emitKeypressEvents(this.input, this);
-      this.input.on("keypress", this.#keypress);
-    } else {
-      this.input.on("data", this.#data);
-    }
-    this.input.resume();
   }
 
-  #setRawMode = (mode: boolean) => {
-    const input = this.input as NodeJS.ReadableStream & {setRawMode?: (mode: boolean) => void};
-    input.setRawMode?.(mode);
-  };
+  #resize = () => { if (!this.closed) this.#refreshLine(); };
 
-  #handleKey(key: EditKey): boolean {
+  #moveVertical(down: boolean) {
+    const line = this.line;
+    const cursor = this.#editor.cursor;
+    const start = line.slice(0, cursor).lastIndexOf("\n") + 1;
+    const end = line.indexOf("\n", cursor);
+    if (down ? end < 0 : start === 0) return false;
+
+    // Keep a preferred visual column when a shorter row forces the cursor
+    // to its end. A tab or a wide code point must remain a single edit unit.
+    const prefix = start === 0 ? this.#prompt : "| ";
+    const preferred = this.#verticalColumn ??=
+      displayPosition(prefix + line.slice(start, cursor), Infinity, this.tabSize).cols;
+    const next = down ? end + 1 : line.slice(0, start - 1).lastIndexOf("\n") + 1;
+    const limit = down ? line.indexOf("\n", next) : start - 1;
+    let column = next === 0 ? displayPosition(this.#prompt, Infinity, this.tabSize).cols : 2;
+    let offset = next;
+    for (const ch of line.slice(next, limit === -1 ? undefined : limit)) {
+      const width = ch === "\t" ? this.tabSize - column % this.tabSize : columns(ch);
+      if (column + width > preferred) break;
+      column += width;
+      offset += ch.length;
+    }
+    this.cursor = offset;
+    this.#refreshLine();
+    return true;
+  }
+
+  protected [editKey](key: EditKey, repeatTab = true): boolean {
     const {name} = key;
+    if (!key.meta || name !== "y") this.#editor.cancelYank();
+    const previousTab = this.#lastWasTab;
+    this.#lastWasTab = name === "tab";
+    if (name !== "enter") this.#crAt = -Infinity;
     const ctrl = !!key.ctrl;
     const search = (name === "up" || name === "down") && !ctrl && !key.meta && !key.shift;
+    if (search && this.line.includes("\n") && this.#moveVertical(name === "down")) return true;
+    this.#verticalColumn = undefined;
     if (!search && this.#prefix !== undefined) {
       this.#prefix = undefined;
       if (this.historyIndex === this.history.length) this.historyIndex = -1;
     }
     if (name === "enter" || name === "return") return false;
+    if (name === "tab" && !ctrl && !key.meta && this.completer && this.isCompletionEnabled) {
+      this.#complete(repeatTab && previousTab);
+      return true;
+    }
     if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
       const dir = name === "up" || name === "p" ? "up" : "down";
-      const prefix = search ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
+      if (search && this.#prefix === undefined && !this.line.includes("\n")) {
+        this.#prefix = this.line.slice(0, this.cursor);
+      }
+      const prefix = this.#prefix ?? "";
       const next = this.#history.navigate(dir, this.line, prefix);
       if (next === undefined) return true;
-      this.line = next;
+      this.#editor.replaceFromHistory(next);
       this.#refreshLine();
       return true;
     }
@@ -178,6 +296,7 @@ class LineReader extends EventEmitter {
       if (this.output) {
         cursorTo(this.output, 0, 0);
         clearScreenDown(this.output);
+        this.#previousRows = 0;
         this.#refreshLine();
       }
       return true;
@@ -187,7 +306,7 @@ class LineReader extends EventEmitter {
     const changed = this.#editor.edit(key);
     if (!changed) return false;
     if (!this.output) return true;
-    const oldCursorPos = displayPosition(this.#prompt + oldLine.slice(0,oldCursor),this.columns,this.tabSize);
+    const oldCursorPos = this.#position(oldLine.slice(0,oldCursor));
     const newCursorPos = this.getCursorPos();
     if (oldCursorPos.rows === newCursorPos.rows && this.line === oldLine) {
       moveCursor(this.output, newCursorPos.cols - oldCursorPos.cols, 0);
@@ -198,45 +317,60 @@ class LineReader extends EventEmitter {
   }
 
   #keypress = (text: string | undefined, key?: EditKey) => {
-    if (!this.#dumb && key && this.#handleKey(key)) return;
+    if (!key) this.#lastWasTab = false;
+    if ((!key || this.#dumb) && !(key?.meta && key.name === "y")) this.#editor.cancelYank();
+    if (!this.#dumb && key && this[editKey](key)) return;
     if (text) this.#data(text, true);
   };
 
   #fail = (error: Error) => this.emit("error", error);
   #end = () => {
     this.line += this.#decoder.end();
-    if (this.line) this.#emitLine();
+    // EOF publishes an incomplete line directly. Only a line delimiter
+    // delivers an answer to question().
+    if (this.line) this.emit("line", this.line);
     this.close();
   };
   #emitLine() {
-    const line = this.line;
-    if (this.terminal && this.#history.add(line)) this.emit("history", this.history);
+    let line = this.line;
+    const cursor = this.cursor;
+    if (this.terminal && this.#history.add(line, this[commandErrored])) {
+      // Node's terminal line event keeps the history record's CR separators
+      // in the original order. Editing and recalling use LF internally.
+      line = line.replaceAll("\n", "\r");
+      this.emit("history", this.history);
+    }
     this.#prefix = undefined;
-    this.line = "";
+    if (this.terminal) this.clearLine();
+    else this.line = "";
     const request = this.#question;
     if (request) {
       this.#question = undefined;
-      request.cleanup();
-      this.#prompt = request.prompt;
-      request.answer(line);
-    } else this.emit("line", line);
+      releaseAll([() => this.setPrompt(request.prompt), () => request.answer(line)]);
+    } else {
+      // A line listener can submit another line synchronously (REPL .load).
+      const previous = this.#submittedCursor;
+      this.#submittedCursor = cursor;
+      try { this.emit("line", line); }
+      finally { this.#submittedCursor = previous; }
+    }
   }
   #data = (chunk: string | Buffer, keypress = false) => {
     const text = typeof chunk === "string" ? chunk : this.#decoder.write(chunk);
-    if (!text) return;
+    if (!text) {
+      if (!this.terminal && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay) {
+        this.#crAt = -Infinity;
+      }
+      return;
+    }
+    this.#verticalColumn = undefined;
     let start = text[0] === "\n" && this.#crAt !== -Infinity && performance.now() - this.#crAt <= this.crlfDelay ? 1 : 0;
     this.#crAt = -Infinity;
     const rawTerminalWrite = this.terminal && !this.#dumb && !keypress;
     let segmentStart = start;
     for (let i = start; i < text.length && !this.closed; i++) {
-      if (text[i] !== "\t") this.#tabCount = 0;
       if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
         if (keypress && text[i] === "\x04") { this.endInput(); return; }
-        if (keypress && text[i] === "\t" && this.completer) {
-          this.#complete();
-          start = i + 1;
-          continue;
-        }
         if (keypress && text[i] === "\x15") {
           this.line = "";
           this.output?.write("\r\x1b[0J" + this.#prompt);
@@ -259,11 +393,7 @@ class LineReader extends EventEmitter {
           } else if (text.codePointAt(i)! > 0xffff) {
             end++;
           }
-          const inserted = text.slice(i, end);
-          const append = this.cursor === this.line.length;
-          this.#editor.insert(inserted);
-          if (append) this.output?.write(inserted);
-          else this.#refreshLine();
+          this.#insert(text.slice(i, end));
           i = end - 1;
         }
         start = i + 1;
@@ -273,8 +403,8 @@ class LineReader extends EventEmitter {
       // In a raw write, even empty slices on either side of a separator
       // reach the application's Writable. Decoded Enter keys only emit CRLF.
       if (rawTerminalWrite && i === segmentStart) this.output?.write("");
-      if (this.terminal) this.output?.write("\r\n");
-      this.line += text.slice(start, i);
+      // Assigning even an empty suffix resets the editable cursor to EOF.
+      if (i > start) this.line += text.slice(start, i);
       if (text[i] === "\r") {
         if (text[i + 1] === "\n") i++;
         else if (i === text.length - 1) this.#crAt = performance.now();
@@ -286,93 +416,113 @@ class LineReader extends EventEmitter {
     if (rawTerminalWrite && segmentStart === text.length && !this.closed) this.output?.write("");
     if (!this.closed && start < text.length) this.line += text.slice(start);
   };
+  #render(line: string) {
+    return this.#prompt + (this.terminal ? line.replaceAll("\n", "\n| ") : line);
+  }
+  #position(line: string) {
+    return displayPosition(this.#render(line), this.columns, this.tabSize);
+  }
+  // Enter already moved the terminal past the end of the submitted line.
+  // A recoverable command reopens it for editing at the saved UTF-16 offset.
+  protected [continueLine](line: string, cursor: number) {
+    const pending = this.line;
+    const pendingCursor = this.cursor ?? pending.length;
+    this.line = line.slice(0, cursor) + "\n" + pending + line.slice(cursor);
+    this.cursor = cursor + 1 + pendingCursor;
+    const position = this.getCursorPos();
+    this.#previousRows = position.rows;
+    const output = this.output;
+    if (!output) return;
+    if (cursor === line.length && !pending) {
+      output.write("| ");
+      return;
+    }
+    const end = this.#position(this.line);
+    moveCursor(output, 0, -this.#position(line).rows - 1);
+    clearScreenDown(output);
+    output.write(this.#render(this.line.slice(0, this.cursor)));
+    output.write(this.line.slice(this.cursor).replaceAll("\n", "\n| "));
+    moveCursor(output, position.cols - end.cols, position.rows - end.rows);
+  }
   #refreshLine() {
     const output = this.output;
     if (!output) return;
+    if (this.#previousRows) moveCursor(output, 0, -this.#previousRows);
     output.write("\x1b[1G");
     output.write("\x1b[0J");
-    output.write(this.#prompt + this.line);
+    output.write(this.#render(this.line));
     const cursor = this.getCursorPos();
-    const atEnd = this.line.length === 0 || this.cursor === this.line.length;
-    if (atEnd && cursor.cols === 0) output.write(" ");
+    const end = this.cursor === this.line.length ? cursor : this.#position(this.line);
+    if (end.cols === 0) output.write(" ");
     output.write("\x1b[" + (cursor.cols + 1) + "G");
+    if (end.rows > cursor.rows) moveCursor(output, 0, cursor.rows - end.rows);
+    this.#previousRows = cursor.rows;
   }
   get columns() {
     const output = this.output as {columns?: number} | undefined;
     return output?.columns ?? Infinity;
   }
-  #complete() {
+  #insert(text: string) {
+    const append = this.#editor.cursor === this.line.length;
+    const redraw = this.isCompletionEnabled && !this.#dumb;
+    // At finite terminal widths even appending can cross a visual row.
+    // Use the position before the edit when rewinding for a full redraw.
+    const rows = redraw && append && (Number.isFinite(this.columns) || text.includes("\n"))
+      ? this.getCursorPos().rows : undefined;
+    this.#editor.insert(text);
+    if (rows !== undefined) this.#previousRows = rows;
+    if (redraw && (!append || (rows !== undefined && this.getCursorPos().rows > rows))) {
+      this.#refreshLine();
+    } else {
+      this.output?.write(text);
+    }
+  }
+  #applyCompletion(prefix: string, complete: string): boolean {
+    if (complete.startsWith(prefix)) return false;
+    if (prefix.startsWith(complete)) {
+      this.#insert(prefix.slice(complete.length));
+    } else {
+      this.#editor.replaceBeforeCursor(complete.length, prefix);
+      this.#refreshLine();
+    }
+    return true;
+  }
+  #complete(previousTab: boolean) {
     if (!this.completer) return;
-    const line = this.line;
     this.pause();
+    const line = this.line.slice(0, this.#editor.cursor);
+    const promises = this instanceof PromiseInterface;
     let settled = false;
     const settle = (error: Error | null | undefined, result?: CompleterResult) => {
-      if (settled) return;
+      if (settled || (promises && this.closed)) return;
       settled = true;
-      this.resume();
+      // The callback API resumes before reporting completion errors. A
+      // promise completer resumes after writing an error to the terminal.
+      if (!error || !promises) this.resume();
       if (error) {
         const label = String(error);
         const stack = error.stack;
         const detail = !stack || stack.startsWith(label) ? stack || label : label + "\n" + stack;
-        this.output?.write("Tab completion error: " + detail);
+        try { this.output?.write("Tab completion error: " + detail); }
+        finally { if (promises && !this.closed) this.resume(); }
         return;
       }
       if (!result) return;
       const [hits, complete] = result;
-      if (hits.length === 1) {
-        this.#tabCount = 0;
-        const hit = hits[0]!;
-        if (hit.startsWith(complete) && complete === line) {
-          const extra = hit.slice(complete.length);
-          if (extra) {
-            this.line += extra;
-            this.output?.write(extra);
-          }
-          return;
-        }
-        this.line = line.slice(0, line.length - complete.length) + hit;
-        this.#refreshLine();
-        return;
+      if (!hits?.length) return;
+      if (!this.#applyCompletion(completionPrefix(hits), complete) && previousTab) {
+        this.#editor.record();
+        this.#writeCompletions(hits);
       }
-      if (hits.length > 1) {
-        const groups: string[][] = [];
-        let current: string[] = [];
-        for (const hit of hits) {
-          if (hit === "") {
-            groups.push(current);
-            current = [];
-          } else {
-            current.push(hit);
-          }
-        }
-        groups.push(current);
-        const flat = groups.flat();
-        let prefix = flat[0] ?? "";
-        for (const hit of flat) {
-          let i = 0;
-          while (i < prefix.length && i < hit.length && prefix[i] === hit[i]) i++;
-          prefix = prefix.slice(0, i);
-        }
-        this.#tabCount++;
-        if (prefix.startsWith(complete) && prefix.length > complete.length) {
-          const extra = prefix.slice(complete.length);
-          this.line += extra;
-          this.output?.write(extra);
-          return;
-        }
-        if (this.#tabCount > 1) {
-          this.#writeCompletions(groups);
-          this.#tabCount = 0;
-        }
-        return;
-      }
-      this.#tabCount = 0;
     };
     const callback = (error: Error | null, result?: CompleterResult) => settle(error, result);
     let returned: void | CompleterResult | Promise<CompleterResult>;
     try {
-      returned = this.completer(line, callback);
+      returned = promises || this.completer.length !== 2
+        ? Reflect.apply(this.completer, promises ? this : undefined, [line])
+        : this.completer(line, callback);
     } catch (error) {
+      if (settled) throw error;
       settle(error as Error);
       return;
     }
@@ -384,78 +534,60 @@ class LineReader extends EventEmitter {
       return;
     }
     if (Array.isArray(returned)) {
-      if (this instanceof PromiseInterface) Promise.resolve(returned).then((result) => settle(null, result));
+      if (promises) Promise.resolve(returned).then((result) => settle(null, result));
       else settle(null, returned);
     }
     // A callback-style completer may still be pending here.
   }
-  #writeCompletions(groups: string[][]) {
+  #writeCompletions(hits: string[]) {
     const output = this.output;
     if (!output) return;
+    const sizes = hits.map(columns);
+    const step = 2 + sizes.reduce((max, width) => Math.max(max, width), 0);
     const width = this.columns;
-    const flat = groups.flat();
-    const sizes = flat.map((hit) => columns(hit));
-    const max = sizes.reduce((m, s) => (s > m ? s : m), 0);
-    const step = max + 2;
+    const perRow = Number.isFinite(width) ? Math.max(1, Math.floor(width / step)) : 1;
     let text = "\r\n";
-    for (let g = 0; g < groups.length; g++) {
-      if (g > 0) text += "\r\n";
-      const hits = groups[g]!;
-      if (width === Infinity) {
-        for (const hit of hits) text += hit + "\r\n";
-      } else {
-        const perRow = Math.max(1, Math.floor(width / step));
-        const last = hits.length - 1;
-        let col = 0;
-        for (let i = 0; i <= last; i++) {
-          const hit = hits[i]!;
-          const size = columns(hit);
-          text += hit;
-          col += size;
-          if (i === last) break;
-          if ((i + 1) % perRow === 0 || col + step > width) {
-            text += "\r\n";
-            col = 0;
-          } else {
-            text += " ".repeat(step - size);
-            col += step - size;
-          }
-        }
-        text += "\r\n";
+    let count = 0;
+    for (let i = 0; i < hits.length; ++i) {
+      const hit = hits[i]!;
+      if (!hit) {
+        text += "\r\n\r\n";
+        count = 0;
+        continue;
       }
+      if (count === perRow) {
+        text += "\r\n";
+        count = 0;
+      }
+      if (count) text += " ".repeat(step - sizes[i - 1]!);
+      text += hit;
+      count++;
     }
-    text += "\r\n";
+    if (count) text += "\r\n\r\n";
     output.write(text);
     this.#refreshLine();
   }
   getCursorPos() {
-    const prompt = this.#prompt;
-    const text = prompt + this.line.slice(0, this.cursor);
-    const pos = displayPosition(text, this.columns, this.tabSize);
-    return {cols: pos.cols, rows: pos.rows};
+    return this.#position(this.line.slice(0, this.cursor));
   }
   #interrupt(key: "C" | "D") {
-    const reject = this.#question?.cancel;
-    this.close();
-    reject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+    const reject = this.#questionReject;
+    releaseAll([() => this.close(), () => {
+      reject?.(Object.assign(new Error("Aborted with Ctrl+" + key), {name:"AbortError", code:"ABORT_ERR"}));
+    }]);
   }
   protected endInput() { if (!this.line) this.#interrupt("D"); }
   #onClose = () => this.close();
   close() {
-    if (this.closed) return;
-    this.pause();
+    if (this.closed || this.#closing) return;
+    this.#closing = true;
+    let failure: {error: unknown} | undefined;
+    try { this.pause(); }
+    catch (error) { failure = {error}; }
     this.closed = true;
-    this.input.removeListener("error", this.#fail);
-    this.input.removeListener("end", this.#end);
-    this.input.removeListener("data", this.#data);
-    if (this.terminal) {
-      this.input.removeListener("keypress", this.#keypress);
-      this.#setRawMode(false);
-    }
-    this.#signal?.removeEventListener("abort", this.#onClose);
-    this.#question?.cleanup();
-    this.#question = undefined;
-    this.emit("close");
+    const releases = this.#releases.splice(0).reverse();
+    releases.push(() => this.emit("close"));
+    releaseAll(releases, failure);
   }
   [Symbol.dispose]() { this.close(); }
   setPrompt(prompt: string) { this.#prompt = prompt; }
@@ -471,6 +603,7 @@ class LineReader extends EventEmitter {
     this.output?.write("\r\n");
     this.line = "";
     this.cursor = 0;
+    this.#previousRows = 0;
   }
   prompt(preserveCursor = false) {
     if (this.paused) this.resume();
@@ -484,7 +617,11 @@ class LineReader extends EventEmitter {
   write(data: string | Buffer | null, key?: EditKey) {
     this.resume();
     if (this.terminal) {
-      if (key && this.#handleKey(key)) return;
+      if (!key) {
+        this.#lastWasTab = false;
+        this.#editor.cancelYank();
+      }
+      if (key && this[editKey](key)) return;
       if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r", true);
       this.#prefix = undefined;
     }
@@ -509,44 +646,72 @@ class LineReader extends EventEmitter {
   [Symbol.asyncIterator]() {
     return this.#iterator ??= onLine(this);
   }
-  protected ask(prompt: string, options: QuestionOptions, answer: Answer, cancel?: (error: Error) => void) {
-    if (this.closed) {
-      throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
-    }
-    const {signal} = options;
-    if (signal != null && (typeof signal !== "object" || !("aborted" in signal))) {
-      throw Object.assign(new TypeError('The "signal" argument must be an instance of AbortSignal. Received ' + received(signal)), {
+  #cancelQuestion() {
+    const request = this.#question;
+    if (!request) return;
+    this.#question = undefined;
+    this.setPrompt(request.prompt);
+    this.clearLine();
+  }
+  protected ask(prompt: string, options: QuestionOptions, answer?: Answer, reject?: (error: unknown) => void) {
+    const signal = options?.signal;
+    if (signal && (typeof signal !== "object" || !("aborted" in signal))) {
+      throw Object.assign(new TypeError('The "options.signal" property must be an instance of AbortSignal. Received ' + received(signal)), {
         code: "ERR_INVALID_ARG_TYPE",
       });
     }
-    if (signal?.aborted) { cancel?.(abortError(signal)); return; }
-    if (this.#question) {
-      this.prompt();
-      return;
+    if (signal?.aborted) { reject?.(abortError(signal)); return; }
+    if (!answer && !signal) return;
+    if (this.closed) {
+      throw Object.assign(new Error("readline was closed"), {code: "ERR_USE_AFTER_CLOSE"});
     }
-    const saved = this.#prompt;
-    const onAbort = () => {
-      if (!this.#question) return;
-      const request = this.#question;
-      this.#question = undefined;
-      request.cleanup();
-      this.#prompt = saved;
-      this.clearLine();
-      if (signal) request.cancel?.(abortError(signal));
+
+    // There is one displayed question. Each call owns its cancellation
+    // listener, including a repeated prompt while the first is outstanding.
+    let subscription: ReturnType<typeof watchQuestion> | undefined;
+    const release = () => {
+      if (this.#questionReject === cancel) this.#questionReject = undefined;
+      subscription?.release();
     };
-    Object.defineProperty(onAbort, "name", {value:"onAbort", configurable:true});
-    signal?.addEventListener("abort", onAbort, {once: true});
-    this.#question = {prompt: saved, answer, ...(cancel && {cancel}), cleanup: () => signal?.removeEventListener("abort", onAbort)};
-    this.#prompt = prompt;
-    this.prompt();
+    const cancel = (error: Error) => releaseAll([release, () => reject?.(error)]);
+    if (signal) {
+      subscription = watchQuestion(signal, () => {
+        // During registration this request does not own a displayed prompt.
+        if (!subscription) return;
+        if (this.#questionReject === cancel) this.#questionReject = undefined;
+        this.#cancelQuestion();
+      }, reject);
+      if (!subscription.active) return;
+    }
+    let request: {prompt: string; answer: Answer} | undefined;
+    const previous = this.#questionReject;
+    try {
+      if (reject) this.#questionReject = cancel;
+      if (!this.#question) {
+        request = {prompt: this.#prompt, answer: line => releaseAll([release, () => answer?.(line)])};
+        this.#question = request;
+        this.setPrompt(prompt);
+      }
+      if (!subscription || subscription.active) this.prompt();
+    } catch (error) {
+      if (this.#questionReject === cancel) this.#questionReject = previous;
+      // A prompt writer may already have answered or installed another
+      // question. Roll back only the request that failed to display.
+      const restore = () => {
+        if (!request || this.#question !== request) return;
+        this.#question = undefined;
+        this.setPrompt(request.prompt);
+      };
+      releaseAll([release, restore], {error});
+    }
   }
 }
 
 const CallbackInterface = class Interface extends LineReader {
   question(prompt: string, options: QuestionOptions | Answer, callback?: Answer) {
     const answer = typeof options === "function" ? options : callback;
-    if (typeof answer !== "function") return;
-    this.ask(prompt, typeof options === "function" ? {} : options, answer);
+    const settings = options && typeof options === "object" ? options : {};
+    this.ask(prompt, settings, typeof answer === "function" ? answer : undefined);
   }
 };
 
@@ -556,8 +721,20 @@ const PromiseInterface = class Interface extends LineReader {
   }
 };
 Object.defineProperty(CallbackInterface.prototype.question, promisify.custom, {
-  value: function question(this: LineReader, prompt: string, options?: QuestionOptions) {
-    return PromiseInterface.prototype.question.call(this, prompt, options);
+  value: function question(this: InstanceType<typeof CallbackInterface>, prompt: string, options?: QuestionOptions) {
+    const settings = options && typeof options === "object" ? options : {};
+    const signal = settings.signal;
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+    return new Promise<string>((resolve, reject) => {
+      const listener = signal ? watchQuestion(signal, () => {}, reject) : undefined;
+      if (listener && !listener.active) return;
+      const release = () => listener?.release();
+      try {
+        this.question(prompt, settings, line => releaseAll([release, () => resolve(line)]));
+      } catch (error) {
+        releaseAll([release], {error});
+      }
+    });
   },
   configurable: true, writable: true, enumerable: true,
 });
@@ -601,12 +778,17 @@ const escapeKeys: Record<string,string> = {
   "[7$":"home","[7^":"home","[8$":"end","[8^":"end",
   "[200~":"paste-start","[201~":"paste-end",
 };
-export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {escapeCodeTimeout?: number}) {
+type KeypressOptions = {escapeCodeTimeout?: number; isCompletionEnabled?: boolean};
+export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: KeypressOptions) {
+  installKeypress(stream, options);
+}
+
+function installKeypress(stream: NodeJS.ReadableStream, options?: KeypressOptions) {
   if (listening.has(stream)) return;
-  listening.add(stream);
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let timeout: NodeJS.Timeout | undefined;
+  const {escapeCodeTimeout = 500} = options ?? {};
   const escape = "\x1b";
   function emit(sequence: string) {
     let meta = false;
@@ -616,25 +798,38 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
       ch = ch.slice(1);
       if (ch.startsWith(escape) && ch.length > 1) ch = ch.slice(1);
     }
-    const special = /^(\[\[?|O)(\d*)(?:;(\d+))?([~a-zA-Z^$])$/.exec(ch);
-    if (special) {
-      const prefix = special[1]!;
-      const num = special[2]!;
-      const suffix = special[4]!;
-      const keepNum = suffix === "~" || suffix === "^" || suffix === "$" || suffix === "m";
-      const code = prefix + (keepNum ? num : "") + suffix;
-      const modifier = Math.max(0, Number(special[3] ?? (keepNum ? 1 : num || 1)) - 1);
-      const ctrl = !!(modifier & 4) || suffix === "^" || (prefix === "O" && /^[a-e]$/.test(suffix));
-      const shift = !!(modifier & 1) || suffix === "$" || (prefix === "[" && (/^[a-e]$/.test(suffix) || suffix === "Z"));
-      const name = escapeKeys[code] ?? (code.startsWith("O") ? escapeKeys["["+code.slice(1)] : undefined);
-      stream.emit("keypress", undefined, {sequence, name: name ?? "undefined", code, ctrl, meta: !!(modifier & 10), shift});
+    if (meta && (ch.startsWith("O") || ch.startsWith("["))) {
+      let code = ch;
+      let modifier = 0;
+      if (ch.startsWith("O")) {
+        if (/^O\d/.test(ch)) {
+          modifier = Number(ch[1]) - 1;
+          code = "O" + ch.slice(2);
+        }
+      } else {
+        const prefix = ch.startsWith("[[") ? "[[" : "[";
+        const cmd = ch.slice(prefix.length);
+        const numeric = /^(?:(\d\d?)(?:;(\d))?([~^$])|(\d{3}~))$/.exec(cmd);
+        const letter = /^((\d;)?(\d))?([A-Za-z])$/.exec(cmd);
+        if (numeric) {
+          code = prefix + (numeric[4] ?? (numeric[1]! + numeric[3]!));
+          modifier = Number(numeric[2] ?? 1) - 1;
+        } else if (letter) {
+          code = prefix + letter[4]!;
+          modifier = Number(letter[3] ?? 1) - 1;
+        }
+      }
+      const ctrl = !!(modifier & 4) || /^O[a-e]$/.test(code) || /^\[[235678]\^$/.test(code);
+      const shift = !!(modifier & 1) || /^\[(?:[a-eZ]|[235678]\$)$/.test(code);
+      const name = escapeKeys[code] ?? "undefined";
+      stream.emit("keypress", undefined, {sequence, name, code, ctrl, meta: !!(modifier & 10), shift});
       return;
     }
     if (ch === escape) {
       stream.emit("keypress", undefined, {sequence, name: "escape", ctrl: false, meta: true, shift: false});
       return;
     }
-    const ctrl = ch.charCodeAt(0) < 32 && !keys[ch];
+    const ctrl = !meta && ch.charCodeAt(0) <= 0x1a && !keys[ch];
     const name = keys[ch] ?? (ctrl ? String.fromCharCode(ch.charCodeAt(0)+96) :
       /^[a-z0-9]$/i.test(ch) ? ch.toLowerCase() : undefined);
     stream.emit("keypress", meta ? undefined : ch, {sequence, name, ctrl, meta, shift: /^[A-Z]$/.test(ch)});
@@ -647,26 +842,54 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
     }
   }
   function read(data: Uint8Array | string) {
-    clearTimeout(timeout);
     if (!stream.listenerCount("keypress")) {
       stream.removeListener("data",read);
       stream.on("newListener",attach);
-      pending = "";
       return;
     }
-    for (const char of typeof data === "string" ? data : decoder.write(Buffer.from(data))) {
+    // Tabs within pasted text are literal. Only the final code point of
+    // this input event can invoke the application's completer.
+    const text = typeof data === "string" ? data : decoder.write(Buffer.from(data));
+    if (!text) return;
+    clearTimeout(timeout);
+    let offset = 0;
+    for (const char of text) {
+      offset += char.length;
+      if (offset === char.length && options instanceof LineReader) {
+        options._sawKeyPress = char.length === text.length;
+      }
+      if (options) options.isCompletionEnabled = offset === text.length;
       pending += char;
-      if (pending === escape || /^\x1b[O[]([0-9;]{0,24})$/.test(pending) || /^\x1b\[\[([0-9;]{0,24})$/.test(pending)) continue;
-      if (pending === escape + escape) continue;
+      if (pending === escape || pending === escape + escape || /^\x1b{1,2}(?:O\d?|\[\[?\d{0,3}(?:;\d?)?)$/.test(pending)) continue;
       flush();
     }
-    if (pending) timeout = setTimeout(flush,options?.escapeCodeTimeout ?? 500);
+    if (text.endsWith(escape)) timeout = setTimeout(flush, escapeCodeTimeout);
   }
   function attach(event: string | symbol) {
     if (event !== "keypress") return;
     stream.removeListener("newListener",attach);
     stream.on("data",read);
   }
-  if (stream.listenerCount("keypress")) attach("keypress");
-  else stream.on("newListener",attach);
+  function undo(failure?: {error: unknown}) {
+    listening.delete(stream);
+    pending = "";
+    releaseAll([
+      () => clearTimeout(timeout),
+      () => stream.removeListener("data", read),
+      () => stream.removeListener("newListener", attach),
+    ], failure);
+  }
+  listening.add(stream);
+  try {
+    if (stream.listenerCount("keypress")) attach("keypress");
+    else stream.on("newListener", attach);
+  } catch (error) {
+    undo({error});
+  }
+  // Only a constructor that installed this decoder may roll it back. A
+  // concurrent keypress consumer keeps using the decoder after a failure.
+  return () => {
+    options = undefined;
+    if (!stream.listenerCount("keypress")) undo();
+  };
 }

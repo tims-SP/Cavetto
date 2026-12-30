@@ -75,40 +75,35 @@ impl PropertyMixer {
         for ((element_id, channel), mut list) in grouped {
             list.sort_by_key(|s| (s.priority, s.submission_order));
 
-            let replace_tracks: Vec<&&ChannelSlotSubmission> = list
+            let mut replacements = list
                 .iter()
-                .filter(|s| s.composition == CompositionRule::Replace)
-                .collect();
+                .copied()
+                .filter(|s| s.composition == CompositionRule::Replace);
+            let base_slot = replacements.next_back().unwrap_or(list[0]);
 
-            if replace_tracks.len() > 1 {
-                let top_priority = replace_tracks
-                    .last()
-                    .map(|s| s.priority)
-                    .unwrap_or_default();
-                let same_prio: Vec<String> = replace_tracks
+            if replacements.next_back().map(|s| s.priority) == Some(base_slot.priority) {
+                let track_ids: Vec<String> = list
                     .iter()
-                    .filter(|s| s.priority == top_priority)
+                    .filter(|s| {
+                        s.composition == CompositionRule::Replace && s.priority == base_slot.priority
+                    })
                     .map(|s| s.track_id.clone())
                     .collect();
-                if same_prio.len() > 1 {
-                    diagnostics.push(MotionDiagnostic {
-                        code: "MOTION_PROPERTY_CONFLICT".into(),
-                        severity: DiagnosticSeverity::Warning,
-                        element_id: element_id.clone(),
-                        channel: Some(channel),
-                        track_ids: same_prio.clone(),
-                        message: format!(
-                            "Multiple Replace tracks ({}) concurrently claim {:?} on '{}'; latest submission wins",
-                            same_prio.join(", "),
-                            channel,
-                            element_id
-                        ),
-                        timestamp_us,
-                    });
-                }
+                diagnostics.push(MotionDiagnostic {
+                    code: "MOTION_PROPERTY_CONFLICT".into(),
+                    severity: DiagnosticSeverity::Warning,
+                    element_id: element_id.clone(),
+                    channel: Some(channel),
+                    message: format!(
+                        "Multiple Replace tracks ({}) concurrently claim {:?} on '{}'; latest submission wins",
+                        track_ids.join(", "),
+                        channel,
+                        element_id
+                    ),
+                    track_ids,
+                    timestamp_us,
+                });
             }
-
-            let base_slot = replace_tracks.last().copied().copied().unwrap_or(list[0]);
             let mut value = base_slot.value.clone();
             let velocity = base_slot.velocity.clone();
             let winning_track_id = base_slot.track_id.clone();

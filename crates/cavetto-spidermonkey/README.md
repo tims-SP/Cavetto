@@ -50,3 +50,5 @@ done
 单次暂停最多 120 秒，控制者租约先到期时提前结束。调试端显式断开时清空断点及单步钩子，后续可以重新设断点。宿主退出时永久关闭该代次的调试入口，再等待工作线程退出。RPC 和 CLI 用法见[远程暂停调试](../../docs/specs/dev-runtime-control-plane.md#4-远程暂停调试debugpausecontroller)。浏览器 Worker 不提供原生作用域调试。
 
 在仓库根运行 `cargo test --manifest-path crates/cavetto-spidermonkey/Cargo.toml --features devtools --test paused_turns` 可验证真实 VM 的断开重连、暂停租约和帧求值中断。该测试不经过窗口或网络传输。
+
+同代阶段与执行额度机制见[运行时规范](../../docs/specs/runtime-and-core.md)。纯标准库生产状态模块可用 `rustc --edition=2021 --test crates/cavetto-spidermonkey/src/lifecycle.rs` 独立验证；这不替代真实 VM 的 `lifecycle_changes_live_budget_without_replacing_the_generation` 或 Host owner 集成测试，也不代表平台前后台事件已接通。

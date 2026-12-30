@@ -11,6 +11,12 @@ python3 tools/docs_catalog.py --impact CMP-FOUNDATION-APPS
 
 先查[功能验收](product/features/FTR-ECO-003-article-save.md)，再看实际调用方。只看功能依赖会漏掉同一组件承载的其他行为。需要历史、符号和测试时再看完整 `--trace` 输出。
 
+## 产品使用入口
+
+- **Linux 安装与首用**：从 [Linux 指南](../platforms/linux/README.txt) 安装、打开桌面，按 First steps 完成阅读、收藏、另存和重开。
+- **正式 Web 与开发预览**：从根 README 的[独立静态 Web 入口](../README.md#use-the-standalone-web-site)构建并托管正式站点；[Browser development](../README.md#browser-development) 是 Web Preview 开发桥，两者分别验收。
+- **授权与恢复**：沿[文章工作流](product/features/FTR-ECO-003-article-save.md#confirmed-local-saves)恢复访问并重新发起另存；[本地来源](product/features/FTR-ECO-003-article-save.md#local-sources-and-consent)说明导入授权，[存储边界](product/features/FTR-ECO-003-article-save.md#platform-storage-and-animation)说明浏览器资料保留。交付状态仍查[产品目录](product/feature-catalog.md#六端选型与验收)。
+
 ## 文档写在哪里
 
 先按名称、别名和职责搜索已有页面。一个事实只在负责它的地方维护，其他页面链接过去。任务计划、调试流水、交接和完成总结留在对话或 PR，仓库中只保留可复用的结论。

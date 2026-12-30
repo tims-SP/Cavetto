@@ -1,0 +1,66 @@
+{
+  "release": "d62cb2e72e626c7fb66a7d7b113d826fdbb429f0",
+  "previous_release": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "scope": "linux-x86_64 portable installer / Xvfb / CPU",
+  "archive_sha256": "a987b44eb8bf3d4ed92d53eed506d8ccefe4ebd290f8d2a11a856e6db8f4d883",
+  "deb_sha256": "08d286f90fc51295be23264888567f10793adba9e0952039b2a50c1dac8dc6b6",
+  "elf_sha256": "5a3fe94034f5790c11a3891388bc0af4762aa8ac6226a06ff760e90ecd425278",
+  "reports_sha256": {
+    "desktop": "15cbe4abd9580ef16601e87f7b49f146e8e95e4fbd76c524662c50c8f52151d4",
+    "wayland": "294a23479ba7f115f21138d79c01d9917e39f425afd1b61f00fb5436018a0778",
+    "upgrade": "4ebe56d119c40d2241d200bdb05310874ceb261d0b7463a6e48447b2c257292c"
+  },
+  "wrapper_sha256": "53bcf755a98e111b15fae82931d8a23fd027916726112ee87f9b07c7b87c2afa",
+  "runs": {
+    "full": {
+      "status": "incomplete",
+      "driver_sha256": "6188639b8ba00c21bde21f809494d1e34dcd3a424aa1a4e07878d98e457e7759",
+      "report_sha256": "9edd4a49e145428a2bbd304fa5095479fe976bd723736f75d2c11f7ae666f9db",
+      "save_as_xy": [895, 174],
+      "timeout_log_sha256": "f8a0c5be30bc8bb389fc532ede550a91a7f0dde00b5995f231be9667aa8fbe36",
+      "timeout_seconds": 25,
+      "waiting_for": "22-picker"
+    },
+    "fullb": {
+      "status": "passed",
+      "driver_sha256": "38aba2f7298c496dd89be6d5c9730c376e5ca4803ac946a91f26c6d31825babf",
+      "report_sha256": "159f67d7567d6ff3b8a1e6d3c9558b69c5405de5ffdccb3dc1e38ccaab4e030d",
+      "save_as_xy": [466, 224],
+      "launches": 11,
+      "events": 115,
+      "images": 43
+    },
+    "activityb": {
+      "status": "passed",
+      "driver_sha256": "58de57bed73b5d76e25aaf94d6fba877218c79af6367a780a60577c771309fda",
+      "report_sha256": "9438369c96f495aba5cd8f0abcfc85d341dd7a15da3310b1f0620c3bd1c5ac65",
+      "launches": 4,
+      "events": 46,
+      "images": 19
+    }
+  },
+  "previous_index_sha256": "aba42b060464694237ed3d4dd3c3cd01b121c2c5a23638af6cb22ddb96a00a7f",
+  "receipt_contrast": {
+    "background": "#202023",
+    "ink": "#FAFAFA",
+    "max_luminance_contrast": 15.5689,
+    "frames": [
+      {
+        "image": "06-receipt.png",
+        "status": "saved",
+        "event": 10,
+        "sha256": "e20f84d84a78fbbec16a15b635d8783180d27a504282020808150f9efc4f726d",
+        "area_xyxy": [32, 242, 134, 261],
+        "ink_pixels": 20
+      },
+      {
+        "image": "16-conflict-details.png",
+        "status": "conflict",
+        "event": 33,
+        "sha256": "1e48a372e53be1b744ce36c5f9ef123ae87f7fb3b91fe344d9b73e37eb506ddd",
+        "area_xyxy": [32, 269, 155, 291],
+        "ink_pixels": 35
+      }
+    ]
+  }
+}

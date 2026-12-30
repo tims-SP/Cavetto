@@ -2,7 +2,9 @@
 //! Publish public connection metadata separately from an ephemeral, user-private
 //! CLI credential. A launcher path is never used to locate or name the secret.
 
+mod ownership;
 use super::{is_pid_alive, RuntimeReadyDescriptor};
+use ownership::Record;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -66,10 +68,17 @@ fn ensure_directory(dir: &Path) -> io::Result<()> {
 /// # Errors
 /// Returns filesystem errors, including a conflicting link or directory.
 pub fn write_private_record(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
+    publish_file(path, bytes, false).map(drop)
+}
+
+fn parent(path: &Path) -> &Path {
+    path.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or(Path::new("."))
+}
+
+fn publish_file(path: &Path, bytes: &[u8], retain: bool) -> io::Result<Option<fs::File>> {
+    let parent = parent(path);
     ensure_directory(parent)?;
     match path.symlink_metadata() {
         Ok(meta) if !meta.is_file() => {
@@ -79,7 +88,7 @@ pub fn write_private_record(path: &Path, bytes: &[u8]) -> io::Result<()> {
         _ => {}
     }
     let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(retain).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -93,13 +102,23 @@ pub fn write_private_record(path: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let result = file.write_all(bytes).and_then(|()| file.flush());
-        drop(file);
-        if let Err(e) = result.and_then(|()| fs::rename(&tmp, path)) {
+        let result = (|| {
+            file.write_all(bytes)?;
+            file.flush()?;
+            // One-shot records still close the writer before publication.
+            let held = if retain {
+                Some(ownership::retain(file, &tmp)?)
+            } else {
+                drop(file);
+                None
+            };
+            fs::rename(&tmp, path)?;
+            Ok(held)
+        })();
+        if result.is_err() {
             remove_record(&tmp);
-            return Err(e);
         }
-        return Ok(());
+        return result;
     }
     Err(io::Error::other("cannot stage a private record"))
 }
@@ -249,18 +268,15 @@ fn publication_locks(paths: &[PathBuf]) -> io::Result<Vec<fs::File>> {
 /// Keep this registration alive for the duration of the control server.
 #[must_use]
 pub struct ControlPublication {
-    desc: RuntimeReadyDescriptor,
-    records: Vec<PathBuf>,
-    key: Option<PathBuf>,
+    records: Vec<Record>,
 }
 
 impl Drop for ControlPublication {
     fn drop(&mut self) {
-        for path in &self.records {
-            unpublish(path, &self.desc);
-        }
-        if let Some(path) = &self.key {
-            forget_key(path, &self.desc);
+        for record in self.records.drain(..).rev() {
+            if record.retire().is_err() {
+                eprintln!("Control record cleanup incomplete.");
+            }
         }
     }
 }
@@ -291,11 +307,7 @@ impl ControlPublication {
         if desc.pid != std::process::id() || desc.schema != READY_SCHEMA {
             return Err(io::Error::other("not this process's ready descriptor"));
         }
-        let mut state = Self {
-            desc: desc.clone(),
-            records: vec![],
-            key: None,
-        };
+        let mut state = Self { records: vec![] };
         let reg = dir.join(format!("target-{}.json", desc.pid));
         let key = credential_path(dir, desc.pid);
         let mut paths = vec![reg];
@@ -349,12 +361,12 @@ impl ControlPublication {
                 rpc_endpoint: desc.rpc_endpoint.clone(),
                 token,
             };
-            write_private_record(&key, &serde_json::to_vec(&record)?)?;
-            state.key = Some(key);
+            state
+                .records
+                .push(Record::publish(key, serde_json::to_vec(&record)?)?);
         }
         for path in paths {
-            write_private_record(&path, &payload)?;
-            state.records.push(path);
+            state.records.push(Record::publish(path, payload.clone())?);
         }
         Ok(state)
     }
@@ -369,7 +381,7 @@ pub fn write_ready_descriptor(
     explicit: Option<&Path>,
 ) -> io::Result<Vec<PathBuf>> {
     let mut state = ControlPublication::register(desc, explicit, None)?;
-    Ok(std::mem::take(&mut state.records))
+    Ok(state.records.drain(..).map(|record| record.path).collect())
 }
 
 pub fn discover_ready_targets(dir: &Path, prune: bool) -> Vec<RuntimeReadyDescriptor> {

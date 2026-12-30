@@ -16,6 +16,9 @@ pub(super) fn element(node: &SceneNode, visual: &VisualProps, font: Type) -> El 
         return col();
     };
     let surface = col().clip_rounded(0.);
+    if commands.as_array().is_some_and(Vec::is_empty) {
+        return surface;
+    }
     match commands.as_array().and_then(|items| draw(items, visual)) {
         Some(ink) => surface.child(ink.inert()),
         None => surface.child(font.text("Invalid or oversized paintCommands").inert()),
@@ -44,28 +47,12 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
     if items.len() > MAX_COMMANDS {
         return None;
     }
-    let (mut layer, origin) = match visual.clip_rect {
-        Some([x, y, w, h]) if [x, y, w, h].iter().all(|v| v.abs() <= MAX_COORD) => (
-            col()
-                .absolute(x, y)
-                .size(w.max(0.), h.max(0.))
-                .clip_rounded(0.),
-            [x, y],
-        ),
-        Some(_) => return None,
-        None => (col().absolute(0., 0.).w_full().h_full(), [0., 0.]),
-    };
-    let [left, top] = origin;
+    let mut layer = col().absolute(0., 0.).w_full().h_full();
     let mut shape = Shape::new();
     for raw in items {
         let count = raw.get("ops").and_then(Value::as_array).map_or(0, Vec::len);
-        let path = raw.get("kind").and_then(Value::as_str) == Some("path");
-        let motion = if path {
-            visual.motion_path.as_deref()
-        } else {
-            None
-        };
-        remaining_ops = remaining_ops.checked_sub(count.max(motion.map_or(0, <[_]>::len)))?;
+        // A motion sample only replaces a path of the same length.
+        remaining_ops = remaining_ops.checked_sub(count)?;
         remaining_text = remaining_text
             .checked_sub(raw.get("text").and_then(Value::as_str).map_or(0, str::len))?;
         if !bounded(raw)
@@ -87,11 +74,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 color,
             } => {
                 if w > 0. && h > 0. {
-                    shape = shape.rounded_rect(
-                        [x - left, y - top, w, h],
-                        radius.unwrap_or(0.).max(0.),
-                        srgb(color),
-                    );
+                    shape =
+                        shape.rounded_rect([x, y, w, h], radius.unwrap_or(0.).max(0.), srgb(color));
                 }
             }
             PaintCommand::Line {
@@ -103,8 +87,8 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 color,
             } => {
                 shape = shape.line(
-                    [x1 - left, y1 - top],
-                    [x2 - left, y2 - top],
+                    [x1, y1],
+                    [x2, y2],
                     width.max(0.5),
                     LineCap::Butt,
                     srgb(color),
@@ -122,7 +106,7 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                     // commands can overpaint glyphs in declaration order.
                     layer = flush(layer, shape).child(
                         text(content.replace(['\r', '\n'], " "))
-                            .absolute(x - left, y - top)
+                            .absolute(x, y)
                             .font(TextStyle::new(size.clamp(8., 512.), 400.))
                             .color(srgb(color))
                             .inert(),
@@ -141,11 +125,19 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                 mut dash,
                 fill_rule,
             } => {
-                let p = match motion {
-                    Some(segments) => path_from(segments.iter().map(motion_op), origin)?,
-                    None => path_from(ops.into_iter(), origin)?,
+                // The sampled channel belongs to the canvas, which can
+                // also contain unrelated paths. Match every command kind.
+                let p = match visual.motion_path.as_deref().filter(|segments| {
+                    ops.len() == segments.len()
+                        && ops.iter().zip(*segments).all(|(op, segment)| {
+                            std::mem::discriminant(op)
+                                == std::mem::discriminant(&motion_op(segment))
+                        })
+                }) {
+                    Some(segments) => path_from(segments.iter().map(motion_op))?,
+                    None => path_from(ops.into_iter())?,
                 };
-                if fill {
+                if fill && !p.is_empty() {
                     let rule = match fill_rule.unwrap_or(PathFillRule::NonZero) {
                         PathFillRule::NonZero => FillRule::NonZero,
                         PathFillRule::EvenOdd => FillRule::EvenOdd,
@@ -177,6 +169,11 @@ fn draw(items: &[Value], visual: &VisualProps) -> Option<El> {
                     if !dash.is_empty() && !style.is_dashed() {
                         return None;
                     }
+                    // Invalid dash data must reject the whole canvas even
+                    // when this command does not contribute any geometry.
+                    if p.is_empty() {
+                        continue;
+                    }
                     shape = shape.stroke_path_styled(
                         &p,
                         stroke_width.unwrap_or(2.).max(0.5),
@@ -207,14 +204,24 @@ fn motion_op(segment: &PathSegment) -> PathOp {
     }
 }
 
-fn path_from(ops: impl Iterator<Item = PathOp>, [left, top]: [f32; 2]) -> Option<Path> {
-    let at = |x: f32, y: f32| {
-        (x.abs() <= MAX_COORD && y.abs() <= MAX_COORD).then_some([x - left, y - top])
-    };
+fn path_from(ops: impl Iterator<Item = PathOp>) -> Option<Path> {
+    let at = |x: f32, y: f32| (x.abs() <= MAX_COORD && y.abs() <= MAX_COORD).then_some([x, y]);
     let mut path = Path::new();
+    let mut start = None;
     for op in ops {
+        // Rune stores a point allocation for each closed subpath. Delay a
+        // move until it has an edge, but keep its position across a close
+        // so a following line or curve starts at the same point.
+        if !matches!(op, PathOp::MoveTo { .. } | PathOp::Close) {
+            if let Some(point) = start.take() {
+                path = path.move_to(point);
+            }
+        }
         path = match op {
-            PathOp::MoveTo { x, y } => path.move_to(at(x, y)?),
+            PathOp::MoveTo { x, y } => {
+                start = Some(at(x, y)?);
+                continue;
+            }
             PathOp::LineTo { x, y } => path.line_to(at(x, y)?),
             PathOp::CurveTo { x, y, cx, cy } => path.quad_to(at(cx, cy)?, at(x, y)?),
             PathOp::CubicTo {
@@ -225,6 +232,7 @@ fn path_from(ops: impl Iterator<Item = PathOp>, [left, top]: [f32; 2]) -> Option
                 cp2x,
                 cp2y,
             } => path.cubic_to(at(cp1x, cp1y)?, at(cp2x, cp2y)?, at(x, y)?),
+            PathOp::Close if start.is_some() => continue,
             PathOp::Close => path.close(),
         }
     }

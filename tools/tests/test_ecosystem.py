@@ -150,8 +150,9 @@ class ProjectChecks(unittest.TestCase):
         root = self.project.root
         sdk = root / "sdk.tgz"
         sdk.write_bytes(b"first")
+        resolved = root.resolve(strict=True)
         args = SimpleNamespace(sdk=sdk, dev_home=root, out=root)
-        first = SimpleNamespace(root=root / "notes", home=root, output=root, env={"a": "1"},
+        first = SimpleNamespace(root=root / "notes", home=resolved, output=resolved, env={"a": "1"},
                                 report={"versions": {sdk.name: sha256(sdk)}, "events": []})
         with patch.object(NotesProject, "run", side_effect=AssertionError("unexpected scaffold")):
             second = NotesProject(args, root, "web", [], existing=first)
@@ -181,7 +182,7 @@ class DowngradeChecks(unittest.TestCase):
         self.status = dict(installed=False, highest=3, id=self.info["id"], publisher=self.info["publisher"],
                            sandbox_retained=True, version=None, needs_confirmation=False, enabled=False,
                            previous=None, revoked_through=None)
-        self.error = "cavetto-dev error: application selection failed: version downgrade or changed release identity\n"
+        self.error = "cavetto-dev error: version downgrade or changed release identity\n"
 
     def attempt(self, *, code=1, error=None, output="", before=None, after=None):
         def run(command, **kwargs):
@@ -194,6 +195,18 @@ class DowngradeChecks(unittest.TestCase):
         states = [before or self.status, after or self.status]
         with patch.object(self.d, "manage", side_effect=states), patch.object(suite.registry.subprocess, "run", run):
             self.d.install(1, reject=True)
+
+    def test_only_archived_receipts_may_have_the_old_store_prefix(self):
+        legacy = "cavetto-dev error: application selection failed: version downgrade or changed release identity"
+        with self.assertRaises(AssertionError):
+            self.attempt(error=legacy)
+        self.d.project.record.assert_not_called()
+        self.attempt()
+        archived = {**self.d.project.record.call_args.kwargs, "reason": legacy}
+        suite.registry.check_downgrade(archived, self.info["publisher"], archived=True)
+        for changes in ({"reason": legacy + " (offline)"}, {"exit": 2}, {"after": {**self.status, "highest": 1}}):
+            with self.subTest(changes=changes), self.assertRaises(AssertionError):
+                suite.registry.check_downgrade({**archived, **changes}, self.info["publisher"], archived=True)
 
     def test_unrelated_failure_is_not_a_downgrade(self):
         for args in (dict(code=-9), dict(code=2), dict(error="connection refused"), dict(error=""),
@@ -234,7 +247,7 @@ class DownloadChecks(unittest.TestCase):
             path = self.files / f"Journal {v}.cavetto"
             path.write_bytes(bytes([v]))
             self.events.append(dict(event="published", target="registry", version=v, signed_sha256=sha256(path)))
-            self.infos.append(dict(id=suite.registry.APP, version=v, digest=sha256(path),
+            self.infos.append(dict(id=suite.registry.APP, name="Cavetto 笔记", version=v, digest=sha256(path),
                                    publisher=self.publisher, capabilities=["storage.app"]))
         state = dict(installed=False, enabled=False, highest=3, id=suite.registry.APP, publisher=self.publisher,
                      sandbox_retained=True, version=None, needs_confirmation=False, previous=None, revoked_through=None)
@@ -251,8 +264,8 @@ class DownloadChecks(unittest.TestCase):
 
     def test_download_bytes_receipts_and_cli_metadata_must_agree(self):
         self.check()
-        for field, value in (("id", "other"), ("version", 3), ("publisher", "x"), ("digest", "x"),
-                             ("capabilities", [])):
+        for field, value in (("id", "other"), ("name", "Cavetto"), ("version", 3), ("publisher", "x"),
+                             ("digest", "x"), ("capabilities", [])):
             with self.subTest(field=field), patch.dict(self.infos[1], {field: value}), self.assertRaises(AssertionError):
                 self.check()
         with patch.dict(self.events[-1], {"reason": "offline"}), self.assertRaises(AssertionError):
@@ -314,6 +327,74 @@ class ReceiptChecks(unittest.TestCase):
         rollback = next(e for e in events if e["event"] == "closed" and e.get("version") == 1 and e["highest"] == 3)
         with patch.dict(rollback, {"highest": 1}), self.assertRaises(AssertionError):
             suite.verify_handoff(events)
+
+    def test_reinstall_proof_binds_both_outcomes_to_distinct_captures_and_the_signed_update(self):
+        run = self.root.parents[1] / "rune-linux-2026-12-20/ecosystem/summary.json"
+        events = json.loads(run.read_text())["events"]
+        with self.assertRaises(AssertionError):
+            suite.verify_handoff(events, require_reinstall=True)
+        review = next(e for e in events if e["event"] == "trusted-fingerprint" and e["version"] == 3)
+        opened = next(e for e in events if e["event"] == "opened-selection" and e["version"] == 3)
+        end = next(e for e in events if e["event"] == "downloaded-app-complete")
+        end["restarts"] = 4
+        events[-1]["desktop_reinstalled"] = True
+        checks = []
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            (root / "blank-trial.png").write_bytes((run.parent / "blank-trial.png").read_bytes())
+            for n in (4, 5):
+                capture = root / f"recipient-{n}-reinstalled-opened.png"
+                Image.new("RGB", (8, 8), (n, 20, 20)).save(capture)
+                frame = dict(target="registry-manager", event="frame", image=capture.name, sha256=sha256(capture))
+                check = dict(frame, event="reinstall-checked", retained=n == 4, version=3, digest=opened["digest"])
+                closed = dict(target="registry-manager", event="desktop-closed", session=f"recipient-{n}", exit=0)
+                idx = events.index(end)
+                events[idx:idx] = [review.copy(), opened.copy(), frame, check, closed]
+                checks.append(check)
+            suite.verify_handoff(events, require_reinstall=True)
+            suite.verify_reinstall_frames(root, events)
+            for field, value in (("retained", True), ("digest", "0" * 64), ("image", checks[0]["image"]),
+                                 ("sha256", checks[0]["sha256"])):
+                with self.subTest(field=field), patch.dict(checks[1], {field: value}), self.assertRaises(AssertionError):
+                    suite.verify_handoff(events)
+            with self.assertRaises(AssertionError):
+                suite.verify_handoff([e for e in events if e is not checks[1]])
+            capture.write_bytes(b"modified")
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
+            capture.unlink()
+            with self.assertRaises(AssertionError):
+                suite.verify_reinstall_frames(root, events)
+
+    def test_blank_trial_requires_journal_deadline_and_recovery_while_notes_is_active(self):
+        events = self.events
+        suite.verify_handoff(events)
+        trial = next(e for e in events if e["event"] == "trial-timeout")
+        rejected = next(e for e in events if e.get("reason") == "No usable frame")
+        restored = next(e for e in events if e.get("highest") == 5)
+        parallel = next(e for e in events if e["event"] == "parallel")
+        sequence = [e for e in events if e.get("app_id") == suite.registry.JOURNAL or e is parallel]
+        rest = [e for e in events if e not in sequence]
+        early = dict(trial, event="trial-user-close")
+        for changed in (rest, sequence + rest, events[:-1] + sequence + events[-1:],
+                        [early] + events, [e for e in events if e is not trial]):
+            with self.subTest(count=len(changed)), self.assertRaises(AssertionError):
+                suite.verify_handoff(changed)
+        for event, field, value in (
+            (trial, "elapsed_s", 29.999), (trial, "elapsed_s", float("inf")),
+            (trial, "app_id", suite.registry.APP), (trial, "target", "native"), (trial, "screenshot_sha256", None),
+            (restored, "previous", 5), (restored, "app_id", suite.registry.APP),
+            (rejected, "reason", "disabled"), (restored, "highest", 4), (restored, "version", 5),
+            (parallel, "removed", suite.registry.APP), (parallel, "primary", suite.registry.JOURNAL),
+        ):
+            with self.subTest(field=field), patch.dict(event, {field: value}), self.assertRaises(AssertionError):
+                suite.verify_handoff(events)
+
+    def test_blank_trial_frame_is_bound_to_the_recorded_timeout(self):
+        trial = next(e for e in self.events if e["event"] == "trial-timeout")
+        suite.verify_reinstall_frames(self.root, self.events)
+        with patch.dict(trial, screenshot_sha256="0" * 64), self.assertRaises(AssertionError):
+            suite.verify_reinstall_frames(self.root, self.events)
 
     def test_broken_trial_requires_the_actual_staged_write_rejection(self):
         events = self.events

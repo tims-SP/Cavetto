@@ -1,5 +1,9 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "buffer";
+import {received} from "./argument-errors.ts";
+import {dataBytes, typedBytes} from "./byte-view.ts";
+
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!;
 
 function normalize(value: string) {
   if (value == null || value === "") return "utf8";
@@ -35,7 +39,7 @@ function suffix(data: Buffer, encoding: BufferEncoding): [number,number] {
 }
 
 function invalidInput(input: unknown) {
-  return Object.assign(new TypeError('The "buf" argument must be an instance of Buffer, TypedArray, or DataView. Received '+String(input)), {code:"ERR_INVALID_ARG_TYPE"});
+  return Object.assign(new TypeError('The "buf" argument must be an instance of Buffer, TypedArray, or DataView. Received '+received(input)), {code:"ERR_INVALID_ARG_TYPE"});
 }
 class Decoder {
   readonly encoding: BufferEncoding;
@@ -54,11 +58,10 @@ class Decoder {
   get lastChar() { return this.#lastChar.subarray(0); }
   get lastNeed() { return this.#total - this.#held; }
   get lastTotal() { return this.#total; }
-  write(input: ArrayBufferView | string): string {
-    if (typeof input === "string") return input;
-    if (!ArrayBuffer.isView(input)) throw invalidInput(input);
-    if (!input.byteLength) return "";
-    let data = Buffer.from(input.buffer,input.byteOffset,input.byteLength);
+  write(input: ArrayBufferView): string {
+    const bytes = typedArrayTag.call(input) === undefined ? dataBytes(input) : typedBytes(input);
+    if (!bytes.byteLength) return "";
+    let data = Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     let prefix = "";
     if (this.#held) {
       const count = Math.min(this.#total - this.#held,data.length);
@@ -87,17 +90,15 @@ class Decoder {
   }
   #flush() {
     const result = this.#lastChar.toString(this.encoding,0,this.#held);
-    this.#held = this.#total = 0;
-    this.#sync();
+    this.reset();
     return result;
   }
-  end(input?: ArrayBufferView | string) {
-    return (input === undefined ? "" : this.write(input)) + this.#flush();
+  finish(result: string) {
+    return this.#held ? result + this.#flush() : result;
   }
-  text(input: Uint8Array, offset: number) {
+  reset() {
     this.#held = this.#total = 0;
     this.#sync();
-    return this.write(input.subarray(offset));
   }
 }
 const ENCODINGS: Record<string, number> = {ascii:0, utf8:1, base64:2, utf16le:3, latin1:4, hex:5, base64url:7};
@@ -121,12 +122,21 @@ for (const key of ["lastChar","lastNeed","lastTotal"] as const) {
     return state[key];
   }});
 }
+type DecoderReceiver = {write(input: ArrayBufferView | string): string};
 Object.assign(StringDecoder.prototype,{
   write(this:object, input:ArrayBufferView | string) {
     if (typeof input === "string") return input;
     if (!ArrayBuffer.isView(input)) throw invalidInput(input);
     return stateOf(this).write(input);
   },
-  end(this:object, input?:ArrayBufferView | string) {return stateOf(this).end(input);},
-  text(this:object, input:Uint8Array, offset:number) {return stateOf(this).text(input,offset);}
+  end(this: DecoderReceiver, input?: ArrayBufferView | string) {
+    const result = input === undefined ? "" : this.write(input);
+    const state = states.get(this);
+    if (!state) throw new TypeError('Value of "this" must be of type StringDecoder');
+    return state.finish(result);
+  },
+  text(this: DecoderReceiver, input: Uint8Array | string, offset: number) {
+    stateOf(this).reset();
+    return this.write(input.slice(offset));
+  }
 });

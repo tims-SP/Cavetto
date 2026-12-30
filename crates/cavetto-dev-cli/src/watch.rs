@@ -36,13 +36,29 @@ fn failure(code: &str, message: &str) -> Value {
     json!({"ok":false, "error":{"code":code, "message":message}})
 }
 
+fn linux_target(reply: &Value) -> bool {
+    reply["data"]["session"]["target_environment_id"] == "linux"
+}
+
 /// Require a painted build from the same runtime generation as app.status.
 pub(super) fn current_frame(reply: &Value, revision: &str) -> bool {
-    let telemetry = &reply["data"]["telemetry"];
+    let data = &reply["data"];
+    let telemetry = &data["telemetry"];
     let frame = &telemetry["project_frame"];
-    telemetry["browser_connected"] == true
+    let platform_ok = if linux_target(reply) {
+        data["session"]["build_profile"] == "debug"
+            && data["app"]["build_profile"] == "debug"
+            && reply["sessionId"].as_str().is_some_and(|id| !id.is_empty())
+            && data["session"]["session_id"] == reply["sessionId"]
+            && data["session"]["generation_num"] == frame["generation"]
+            && telemetry.get("browser_connected").is_none()
+            && frame["source"] == "linux"
+    } else {
+        telemetry["browser_connected"] == true && frame["source"] != "linux"
+    };
+    platform_ok
         && frame["code_revision"] == revision
-        && frame["generation"] == reply["data"]["app"]["generation_num"]
+        && frame["generation"] == data["app"]["generation_num"]
         && frame["generation"] == telemetry["generation"]
         && frame["frame_seq"] == telemetry["frame_seq"]
         && ["frame_seq", "scene_revision", "generation"]
@@ -112,7 +128,7 @@ fn inspect(reply: Value, after: Option<&Cursor>, expected: Option<&str>) -> Opti
             return Some(("WATCH_REVISION_MISMATCH",
                 "A different build is active. Compare the debug manifest and use the returned cursor for the next save."));
         }
-        if telemetry["browser_connected"] != true {
+        if !linux_target(&reply) && telemetry["browser_connected"] != true {
             return Some(("WATCH_BROWSER_UNAVAILABLE",
                 "Open the SDK Web Preview and check app status before acting."));
         }
@@ -233,6 +249,54 @@ mod tests {
             checked(status(1, "reload_failed"))["error"]["code"],
             "WATCH_RELOAD_FAILED"
         );
+    }
+
+    #[test]
+    fn linux_requires_a_current_debug_frame_without_browser_telemetry() {
+        let cursor = "sess-a:0".parse::<Cursor>().unwrap();
+        let checked = |reply| super::inspect(reply, Some(&cursor), Some("rev-123")).unwrap();
+        let mut reply = status(1, "reloaded");
+        reply["data"]["session"] = json!({
+            "target_environment_id":"linux", "build_profile":"debug", "session_id":"sess-a","generation_num":2
+        });
+        reply["data"]["app"] = json!({"generation_num":2, "build_profile":"debug"});
+        let t = &mut reply["data"]["telemetry"];
+        t["generation"] = json!(2);
+        t["frame_seq"] = json!(3);
+        t["project_frame"] = json!({
+            "source":"linux", "code_revision":"rev-123", "generation":2,
+            "scene_revision":1, "frame_seq":3
+        });
+        assert!(super::current_frame(&reply, "rev-123"));
+        assert_eq!(checked(reply.clone())["ok"], true);
+        for (path, value) in [
+            ("/data/session/session_id", json!("sess-b")),
+            ("/data/session/generation_num", json!(1)),
+            ("/data/session/build_profile", json!("release")),
+            ("/data/app/build_profile", json!("release")),
+            ("/data/telemetry/project_frame/source", json!("web")),
+            ("/data/telemetry/project_frame/code_revision", json!("other")),
+            ("/data/telemetry/project_frame/generation", json!(1)),
+            ("/data/telemetry/project_frame/scene_revision", json!(0)),
+            ("/data/telemetry/project_frame/frame_seq", json!(2)),
+            ("/data/telemetry/generation", json!(1)),
+            ("/data/app/generation_num", json!(1)),
+        ] {
+            let mut invalid = reply.clone();
+            *invalid.pointer_mut(path).unwrap() = value;
+            assert!(!super::current_frame(&invalid, "rev-123"));
+            assert_eq!(checked(invalid)["error"]["code"], "WATCH_FRAME_UNCONFIRMED");
+        }
+        for connected in [json!(false), json!(true), Value::Null] {
+            let mut mixed = reply.clone();
+            mixed["data"]["telemetry"]["browser_connected"] = connected;
+            assert!(!super::current_frame(&mixed, "rev-123"));
+            assert_eq!(checked(mixed)["error"]["code"], "WATCH_FRAME_UNCONFIRMED");
+        }
+        reply["data"]["session"]["target_environment_id"] = json!("web-wasm32");
+        assert_eq!(checked(reply.clone())["error"]["code"], "WATCH_BROWSER_UNAVAILABLE");
+        reply["data"]["telemetry"]["browser_connected"] = json!(true);
+        assert!(!super::current_frame(&reply, "rev-123"));
     }
 
     fn status(sequence: u64, outcome: &str) -> Value {

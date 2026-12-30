@@ -1,0 +1,270 @@
+{
+  "archive": "48e3728d36bd14970c16527c7e62577b869a68d60a03d604ca76c8acb341a0f8",
+  "installed": "f2c048e77232825d9044a7cd2dd7d8a120d5c6c2573b711f8fa230b9a0ded4bc",
+  "node": "v24.22.3",
+  "npm": "11.19.1",
+  "dependencies": {
+    "@babel/core": "7.28.5",
+    "@babel/plugin-transform-typescript": "7.28.5",
+    "@solidjs/babel-plugin": "2.0.4",
+    "@solidjs/universal": "2.0.5",
+    "esbuild": "0.25.12",
+    "solid-js": "2.0.5",
+    "typescript": "7.0.2"
+  },
+  "cacheMiss": "ENOTCACHED seroval-plugins@1.9.4",
+  "source": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+  "template": {
+    ".cavetto/": "directory",
+    ".gitignore": "f0bccf962a303b99286f0e4dba5f50447797d16c528905dd61d427a315a1a266",
+    "cavetto.json": "36eda7ed3485fa56f67c121d1787dfbdcd15b63fcee10c6270ce31671de6797f",
+    "dist/": "directory",
+    "dist/app.debug.js": "33d32483e0d15d6a31547aa6599ac3409ec3c1a7e9360da78707705f24d46fbc",
+    "dist/app.debug.js.manifest.json": "4049226c6ffeb0bd2ae78a66c7ff50970f7f447fc84d98d6729680fa54592be7",
+    "dist/app.debug.js.map": "465ddb6327cb6d75d15165e8a6fbf3c8b1e24f2ff1f4ff9ead1158fc52c000af",
+    "dist/app.js": "e7b0a2b8bdb54e639cece79361e806ab6ac7804bb3e152846ac4c67e10f21f56",
+    "dist/app.js.manifest.json": "17b23fc9c72baf50604dd1c5697f50f995cb4cd2a5e3fcc2da310ea667a044f8",
+    "package-lock.json": "a9cace187e68e9808bdeabc4e3ee77613d39e1814ce65b2d11d2a70f0e4efeb4",
+    "package.json": "921ed998b16e4a8932f05278039239d34593a1bf7e7d08966246012268cdb698",
+    "src/": "directory",
+    "src/main.tsx": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+    "tsconfig.json": "f83efbb143f9c62b2475ecfafa3dfcc0430f203d4e46cc0ec9c3a3b88751b4b9"
+  },
+  "edit": {
+    "dist/app.debug.js": "3b0de361a1fc55acdc557e1935d400cd3cf1bbe7ffbcbceb64e74ad5254888e3",
+    "dist/app.debug.js.manifest.json": "485f8946eb1c68c8af8846e9dbabaaafaef3a29f1198af633fdc51fd624a1089",
+    "dist/app.debug.js.map": "31c045e8888f45cd8743d4051bc38bf84237cb6838b239205e08d4f50051b2c6",
+    "dist/app.js": "3a66f0a8d83cf2cb5df4e94af262237072ea34a7500e7f2154b7f17af6ef8be0",
+    "dist/app.js.manifest.json": "5ee3cc5f6550ad177cac0f878b890b660437f2c304bea99622dfaf07a0088734",
+    "draft.txt": "f361785e4bd8a85a48103c0306422b41156f637e69b3039ab081d96dc2df8ceb",
+    "src/main.tsx": "414e1ff27bf21ff2a24159deaf5402a67677006104c67607ee8efe53dc628ae2"
+  },
+  "scaffold": [
+    "3dc19eac6436646ef212598e2757558734752fceac9daa31513a323fcd7673e9",
+    "3dc19eac6436646ef212598e2757558734752fceac9daa31513a323fcd7673e9"
+  ],
+  "initial": [
+    "46275f787cf7d8cd8f98082af37732583a59171b29ed4f729fd84fe30306efc8",
+    "46275f787cf7d8cd8f98082af37732583a59171b29ed4f729fd84fe30306efc8"
+  ],
+  "retry": [
+    "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50",
+    "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50"
+  ],
+  "builds": {
+    "debug": {
+      "bundle": "33d32483e0d15d6a31547aa6599ac3409ec3c1a7e9360da78707705f24d46fbc",
+      "map": "465ddb6327cb6d75d15165e8a6fbf3c8b1e24f2ff1f4ff9ead1158fc52c000af",
+      "manifest": "4049226c6ffeb0bd2ae78a66c7ff50970f7f447fc84d98d6729680fa54592be7",
+      "revision": "rev-33d32483e0d1",
+      "inputs": "33d06ac45467603eab609b908add925b2236b65a7de1a256e4cdc39478544689",
+      "count": 13,
+      "source": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "config": "36eda7ed3485fa56f67c121d1787dfbdcd15b63fcee10c6270ce31671de6797f"
+    },
+    "keepDebug": {
+      "bundle": "3b0de361a1fc55acdc557e1935d400cd3cf1bbe7ffbcbceb64e74ad5254888e3",
+      "map": "31c045e8888f45cd8743d4051bc38bf84237cb6838b239205e08d4f50051b2c6",
+      "manifest": "485f8946eb1c68c8af8846e9dbabaaafaef3a29f1198af633fdc51fd624a1089",
+      "revision": "rev-3b0de361a1fc",
+      "inputs": "c414caab063b79fdfaa5f749fa91466dd0dbf7145d9dee18c72bb9be6cfca9d7",
+      "count": 13,
+      "source": "414e1ff27bf21ff2a24159deaf5402a67677006104c67607ee8efe53dc628ae2",
+      "config": "36eda7ed3485fa56f67c121d1787dfbdcd15b63fcee10c6270ce31671de6797f"
+    },
+    "release": {
+      "bundle": "e7b0a2b8bdb54e639cece79361e806ab6ac7804bb3e152846ac4c67e10f21f56",
+      "map": null,
+      "manifest": "17b23fc9c72baf50604dd1c5697f50f995cb4cd2a5e3fcc2da310ea667a044f8",
+      "revision": "rev-e7b0a2b8bdb5",
+      "inputs": "f92ac6a27e2fefb03bf480ddd64f0cd009373d80500bcd44a96398b9daa7f09e",
+      "count": 55,
+      "source": "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "config": "36eda7ed3485fa56f67c121d1787dfbdcd15b63fcee10c6270ce31671de6797f"
+    },
+    "keepRelease": {
+      "bundle": "3a66f0a8d83cf2cb5df4e94af262237072ea34a7500e7f2154b7f17af6ef8be0",
+      "map": null,
+      "manifest": "5ee3cc5f6550ad177cac0f878b890b660437f2c304bea99622dfaf07a0088734",
+      "revision": "rev-3a66f0a8d83c",
+      "inputs": "4c88bf93528cee0da2fd7892be3cdb9d83f2d06d3b682ab70d6ba305a8b7dd95",
+      "count": 55,
+      "source": "414e1ff27bf21ff2a24159deaf5402a67677006104c67607ee8efe53dc628ae2",
+      "config": "36eda7ed3485fa56f67c121d1787dfbdcd15b63fcee10c6270ce31671de6797f"
+    }
+  },
+  "declaredTests": 13,
+  "recovery": {
+    "helper": "6a4cd4709b3514c8d5729b8fe87f9923f9ecfc5d6bda8de3442bf6593f020a08",
+    "draft": "ae754d1d7e8e358bbb015265bf16eb77a15fe89b59ecab8029a60d4c5e3d8f11",
+    "edited": "3bc086408091f7c12c1a8faee267d4b486b0da8c2b582290a14095674e9dd689",
+    "retried": [
+      "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2",
+      "2e4e9cc3971613cc6cf8061973511ace6a5661cf639483f4438aee95043c8dc2"
+    ]
+  },
+  "commands": [
+    [
+      "node",
+      0
+    ],
+    [
+      "npm",
+      0
+    ],
+    [
+      "init",
+      0
+    ],
+    [
+      "install",
+      0
+    ],
+    [
+      "typecheck",
+      0
+    ],
+    [
+      "debug",
+      0
+    ],
+    [
+      "release",
+      0
+    ],
+    [
+      "keep-typecheck",
+      0
+    ],
+    [
+      "keep-debug",
+      0
+    ],
+    [
+      "keep-release",
+      0
+    ],
+    [
+      "init-existing",
+      1
+    ],
+    [
+      "init-invalid",
+      1
+    ],
+    [
+      "config-release",
+      1
+    ],
+    [
+      "config-debug",
+      1
+    ],
+    [
+      "bad-typecheck",
+      1
+    ],
+    [
+      "type-debug",
+      1
+    ],
+    [
+      "type-release",
+      1
+    ],
+    [
+      "directory-debug",
+      1
+    ],
+    [
+      "retry-typecheck",
+      0
+    ],
+    [
+      "retry-debug",
+      0
+    ],
+    [
+      "retry-release",
+      0
+    ],
+    [
+      "init-recovery",
+      0
+    ]
+  ],
+  "negative": [
+    [
+      "init-existing",
+      "EEXIST",
+      {},
+      "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50",
+      "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50"
+    ],
+    [
+      "init-invalid",
+      "Expected a lowercase reverse-domain",
+      {},
+      "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50",
+      "1b3631c1abae7bcdc68b386ff719529ca637d348130e2d521b1e908d2e3c3c50"
+    ],
+    [
+      "config-release",
+      "Expected version to be a positive safe integer",
+      {
+        "cavetto.json": "6cdb9b8adc107d11a8e21271394c45ee226366a110734a5b875d9349d761448e"
+      },
+      "cf6c78899a0dd4b047dee8a7cd804a0ea7580d2c89a7d35a44185e3b709778bd",
+      "cf6c78899a0dd4b047dee8a7cd804a0ea7580d2c89a7d35a44185e3b709778bd"
+    ],
+    [
+      "config-debug",
+      "Expected unique permissions",
+      {
+        "cavetto.json": "1b086c1d227398da94cc24fdc7e65c9f5e9c5ab4bfce414e5d6ef9603c805b37"
+      },
+      "acb171a456f217dfd3d555cf6119fcc73e75ba489b1cc5fc8c2b191d9fa18b5c",
+      "acb171a456f217dfd3d555cf6119fcc73e75ba489b1cc5fc8c2b191d9fa18b5c"
+    ],
+    [
+      "bad-typecheck",
+      "TS2322",
+      {
+        "src/main.tsx": "397af4ce1bf180e7d27fe9c5c1d6d1133a43eb807c7e0f4aea11def4df48215d"
+      },
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c",
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c"
+    ],
+    [
+      "type-debug",
+      "TS2322",
+      {
+        "src/main.tsx": "397af4ce1bf180e7d27fe9c5c1d6d1133a43eb807c7e0f4aea11def4df48215d"
+      },
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c",
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c"
+    ],
+    [
+      "type-release",
+      "TS2322",
+      {
+        "src/main.tsx": "397af4ce1bf180e7d27fe9c5c1d6d1133a43eb807c7e0f4aea11def4df48215d"
+      },
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c",
+      "2c60987ede63a080bcfa58cd0869ac25762a1ed16f9a6a69fd351abafd8bb35c"
+    ],
+    [
+      "directory-debug",
+      "Expected a regular output file",
+      {
+        "dist/app.debug.js.manifest.json": null,
+        "dist/app.debug.js.manifest.json/": "directory",
+        "dist/app.debug.js.manifest.json/notes.txt": "c34a0c31df5d168eded54958da917028d3ec3df154c52ebcf51d774a20521041",
+        "dist/app.debug.js.manifest.json/previous.json": "485f8946eb1c68c8af8846e9dbabaaafaef3a29f1198af633fdc51fd624a1089"
+      },
+      "976899ae8a5f44e0c0c0b80440c4c1a97f8dc0787eb7b2f3ec99e7427a92c95e",
+      "976899ae8a5f44e0c0c0b80440c4c1a97f8dc0787eb7b2f3ec99e7427a92c95e"
+    ]
+  ]
+}

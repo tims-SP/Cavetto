@@ -37,9 +37,13 @@ export class LineHistory {
     this.removeHistoryDuplicates = removeHistoryDuplicates ?? false;
   }
 
-  add(line: string): boolean {
+  add(line: string, replaceFailed = false): boolean {
     if (!this.historySize || !line.trim()) return false;
-    const normalized = line.replaceAll("\n", "\r");
+    // History files are newest-first. A multiline command replaces its
+    // unfinished predecessor and occupies one record in reverse line order.
+    const multiline = line.includes("\n");
+    if ((multiline && this.historyIndex === -1) || replaceFailed) this.history.shift();
+    const normalized = multiline ? line.split("\n").reverse().join("\r") : line;
     if (this.history[0] !== normalized) {
       if (this.removeHistoryDuplicates) {
         const dupIndex = this.history.indexOf(normalized);
@@ -63,7 +67,7 @@ export class LineHistory {
       }
       this.historyIndex = index;
       if (index === this.history.length) return search;
-      return this.history[index]!;
+      return this.history[index]!.split("\r").reverse().join("\n");
     }
     if (this.historyIndex <= -1 || this.history.length === 0) return undefined;
     let index = this.historyIndex - 1;
@@ -73,6 +77,6 @@ export class LineHistory {
     }
     this.historyIndex = index;
     if (index === -1) return search;
-    return this.history[index]!;
+    return this.history[index]!.split("\r").reverse().join("\n");
   }
 }

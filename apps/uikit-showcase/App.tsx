@@ -1,5 +1,5 @@
 // Spec: docs/ui-kit/README.md (CON-UI-KIT, CTR-UIK-ARCH-0.1, CTR-UIK-ADAPT-0.1)
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { themes, motion } from "../../packages/ui-kit/tokens.js";
 import {
   Button,
@@ -89,6 +89,38 @@ import { emitMotion, emitSharedTransition, findById, getRoot } from "../../share
 const SAMPLE_AVATAR_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAwklEQVR4nGNU11T7zzCAgGkgLR91AAMDAwMLOZqiS5Kxii/tmUuyWYzEJkJcluICxDqGqCgg1XJS9BB0ADmWk6IXrwMosZxYM3A6gBqWE2MWVgdQ03JCZg69cqAoJBGvfN+a+SSZhxECtAh+fGYPeBSMOmDUARgOIKdKJRZgM5vkcoDUfE4IDL4oYGCgTTTgMhNnCFDTEfjMwhsF1HAEITMIpgFKHEGMXqISITmOIFYP0a1iZDAgzXJagcFZDowoBwAAiFo38KLC+2EAAAAASUVORK5CYII=";
 
+function MessageStreamExample() {
+  const [messages, setMessages] = createSignal(Array.from({ length: 8 }, (_, index) => index + 1));
+  const [chunks, setChunks] = createSignal<Readonly<Record<number, number>>>({});
+  const grow = (message: number) => {
+    setChunks((counts) => ({ ...counts, [message]: (counts[message] ?? 0) + 1 }));
+  };
+
+  return (
+    <Card title="Streaming messages">
+      <row gap={8}>
+        <Button id="showcase-stream-append" onClick={() => setMessages((ids) => [...ids, ids.length + 1])}>
+          Append message
+        </Button>
+        <Button id="showcase-stream-grow-latest" onClick={() => grow(messages().length)}>
+          Add to latest
+        </Button>
+        <Button id="showcase-stream-grow-first" onClick={() => grow(1)}>Add to first</Button>
+      </row>
+      <MessageScroller id="showcase-msgscroller" height={220} width="100%">
+        <For each={messages()}>{(id: number) => (
+          <Message id={`showcase-stream-message-${id}`} author={`Message ${id}`}>
+            <label>Transcript entry {id}</label>
+            <For each={Array.from({ length: chunks()[id] ?? 0 }, (_, index) => index + 1)}>
+              {(part: number) => <label>Additional line {part}</label>}
+            </For>
+          </Message>
+        )}</For>
+      </MessageScroller>
+    </Card>
+  );
+}
+
 export function UIKitShowcaseApp() {
   const [section, setSection] = createSignal("base");
   const [sliderVal, setSliderVal] = createSignal(65);
@@ -102,6 +134,7 @@ export function UIKitShowcaseApp() {
   const [textareaTxt, setTextareaTxt] = createSignal("Cross-platform scene tree");
   const [otpVal, setOtpVal] = createSignal("842910");
   const [colTab, setColTab] = createSignal("a");
+  const [commandOpen, setCommandOpen] = createSignal(false);
   const [selVal, setSelVal] = createSignal("s1");
   const [comboVal, setComboVal] = createSignal("c1");
   const [carouselIdx, setCarouselIdx] = createSignal(0);
@@ -144,6 +177,9 @@ export function UIKitShowcaseApp() {
   const [tweenState, setTweenState] = createSignal("idle");
   const [rotatedClicks, setRotatedClicks] = createSignal(0);
   const [stageMissClicks, setStageMissClicks] = createSignal(0);
+  const [blurRadius, setBlurRadius] = createSignal<0 | 6 | 65>(6);
+  const blurLabel = () => blurRadius() === 65 ? "Request 65" : blurRadius() ? "Blur 6" : "Sharp";
+  const [colorsSwapped, setColorsSwapped] = createSignal(false);
 
   // A live proxy needs two mounted participants. Keep both layout
   // endpoints available until completion, including on a rapid reversal.
@@ -214,7 +250,7 @@ export function UIKitShowcaseApp() {
                   <Skeleton id="showcase-skeleton" width={120} height={16} />
                 </row>
                 <row gap={8} align="center">
-                  <ButtonGroup id="showcase-btn-group">
+                  <ButtonGroup id="showcase-btn-group" name="Progress controls">
                     <Button id="showcase-btn-primary" onClick={() => setSliderVal((v) => Math.min(100, v + 5))}>Add 5%</Button>
                     <Button id="showcase-btn-secondary" variant="secondary" onClick={() => setSliderVal((v) => Math.max(0, v - 5))}>Subtract 5%</Button>
                     <Button id="showcase-btn-outline" variant="outline" onClick={() => setSliderVal(65)}>Reset to 65%</Button>
@@ -228,7 +264,7 @@ export function UIKitShowcaseApp() {
                 <Alert id="showcase-alert" title="Progress controls">Use the buttons above or drag the slider below.</Alert>
                 <row gap={8} align="center">
                   <Typography id="showcase-typography" variant="h3">Progress: {sliderVal()}%</Typography>
-                  <Progress id="showcase-progress" value={sliderVal()} width={180} />
+                  <Progress id="showcase-progress" name="Progress" value={sliderVal()} width={180} />
                 </row>
                 <Separator id="showcase-separator" />
                 <Direction id="showcase-direction" dir="row">
@@ -241,24 +277,24 @@ export function UIKitShowcaseApp() {
                 <Questionnaire id="showcase-questionnaire" title="Interactive Form Controls">
                   <Field id="showcase-field" label="Project Name" description="Single-line input + InputGroup">
                     <InputGroup id="showcase-input-group" prefix="@" suffix=".ui">
-                      <Input id="showcase-input" value={inputTxt()} onInput={setInputTxt} />
+                      <Input id="showcase-input" name="Project Name" value={inputTxt()} onInput={setInputTxt} />
                     </InputGroup>
                   </Field>
                   <Label id="showcase-label">Notes & Multiline Textarea</Label>
-                  <Textarea id="showcase-textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
+                  <Textarea id="showcase-textarea" name="Notes & Multiline Textarea" value={textareaTxt()} height={64} onInput={setTextareaTxt} />
                   <row gap={12} align="center">
                     <Checkbox id="showcase-checkbox" label="Include notes" checked={checked()} onCheckedChange={setChecked} />
                     <Switch id="showcase-switch" label="Strict Mode" checked={switched()} onCheckedChange={setSwitched} />
                     <Toggle id="showcase-toggle" pressed={pressed()} onPressedChange={setPressed}>Pinned</Toggle>
-                    <ToggleGroup id="showcase-toggle-group" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
+                    <ToggleGroup id="showcase-toggle-group" name="View mode" items={[{ value: "grid", label: "Grid" }, { value: "list", label: "List" }]} value={toggleMode()} onValueChange={setToggleMode} />
                   </row>
                   <row gap={12} align="center">
-                    <Slider id="showcase-slider" value={sliderVal()} min={0} max={100} step={5} onValueChange={setSliderVal} />
+                    <Slider id="showcase-slider" name="Progress" value={sliderVal()} min={0} max={100} step={5} onValueChange={setSliderVal} />
                     <InputOTP id="showcase-otp" value={otpVal()} onChange={setOtpVal} />
                   </row>
                   <row gap={14} align="center">
-                    <RadioGroup id="showcase-radio" options={[{ value: "compact", label: "Compact" }, { value: "expanded", label: "Expanded" }]} value={radio()} onValueChange={setRadio} />
-                    <NativeSelect id="showcase-native-select" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
+                    <RadioGroup id="showcase-radio" name="Preview density" options={[{ value: "compact", label: "Compact" }, { value: "expanded", label: "Expanded" }]} value={radio()} onValueChange={setRadio} />
+                    <NativeSelect id="showcase-native-select" name="Preview platform" options={[{ value: "native", label: "Native" }, { value: "web", label: "Web Preview" }]} value={nativeSel()} onValueChange={setNativeSel} />
                   </row>
                   <label id="showcase-form-preview" fontSize={12}>
                     {`Preview · ${nativeSel()} · ${radio()}${checked() ? " · " + textareaTxt() : ""}`}
@@ -272,11 +308,11 @@ export function UIKitShowcaseApp() {
             <column id="showcase-collections-panel" gap={10}>
               <Card id="showcase-collections-card" title="Collections & Navigation (10)" description="Menubar, NavigationMenu, Tabs, Accordion, Collapsible, Select, Combobox, Command, Sidebar, ScrollArea">
                 <row gap={8} align="center">
-                  <Menubar id="showcase-menubar" menus={[
+                  <Menubar id="showcase-menubar" name="Page commands" menus={[
                     { label: "First page", onSelect: () => setPage(1) },
                     { label: "Last page", onSelect: () => setPage(5) },
                   ]} />
-                  <NavigationMenu id="showcase-navmenu" items={[
+                  <NavigationMenu id="showcase-navmenu" name="Component sections" items={[
                     { label: "Inputs", href: "base" }, { label: "Motion", href: "motion" },
                   ]} onNavigate={(href) => setSection(href === "motion" ? "motion" : "base")} />
                 </row>
@@ -287,15 +323,26 @@ export function UIKitShowcaseApp() {
                     <Accordion id="showcase-accordion" defaultValue="a1" items={[{ value: "a1", title: "Spec Section", content: "Typography and color" }]} />
                   </Sidebar>
                   <column flex={1} gap={8}>
-                    <Tabs id="showcase-tabs" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
+                    <Tabs id="showcase-tabs" name="Example panels" value={colTab()} onValueChange={setColTab} items={[{ value: "a", label: "Tab Alpha", content: <label>Alpha Panel</label> }, { value: "b", label: "Tab Beta", content: <label>Beta Panel</label> }]} />
                     <row gap={8}>
-                      <Select id="showcase-select" options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} value={selVal()} onValueChange={setSelVal} />
-                      <Combobox id="showcase-combobox" options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} value={comboVal()} onValueChange={setComboVal} />
+                      {/* Name the groups so each trigger announces its current option. */}
+                      <column role="group" name="List selection">
+                        <Select id="showcase-select" value={selVal()} onValueChange={setSelVal}
+                          options={[{ value: "s1", label: "Option S1" }, { value: "s2", label: "Option S2" }]} />
+                      </column>
+                      <column role="group" name="Combo selection">
+                        <Combobox id="showcase-combobox" value={comboVal()} onValueChange={setComboVal}
+                          options={[{ value: "c1", label: "Combo One" }, { value: "c2", label: "Combo Two" }]} />
+                      </column>
                     </row>
-                    <Command id="showcase-command" items={[
-                      { label: "Show Alpha", onSelect: () => setColTab("a") },
-                      { label: "Show Beta", onSelect: () => setColTab("b") },
-                    ]} />
+                    <Button id="showcase-command-trigger" onClick={() => setCommandOpen(true)}>Search commands</Button>
+                    <Sheet id="showcase-command-panel" name="Search commands" anchorRef="showcase-command-trigger"
+                      open={commandOpen()} onOpenChange={setCommandOpen}>
+                      <Command id="showcase-command" autoFocus onCancel={() => setCommandOpen(false)} items={[
+                        { label: "Show Alpha", onSelect: () => { setColTab("a"); setCommandOpen(false); } },
+                        { label: "Show Beta", onSelect: () => { setColTab("b"); setCommandOpen(false); } },
+                      ]} />
+                    </Sheet>
                     <ScrollArea id="showcase-scrollarea" height={56}>
                       <column gap={6}>
                         <label>First row</label>
@@ -313,10 +360,10 @@ export function UIKitShowcaseApp() {
                   <Carousel id="showcase-carousel" index={carouselIdx()} onIndexChange={setCarouselIdx} items={[<label>Slide 1</label>, <label>Slide 2</label>]} />
                   <Resizable id="showcase-resizable" left={<label>Left Pane</label>} right={<label>Right Pane</label>} />
                 </row>
-                <Table id="showcase-table" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
+                <Table id="showcase-table" name="Current selections" columns={[{ key: "k", header: "Key" }, { key: "v", header: "Selection" }]} rows={[
                   { k: "List", v: selVal() }, { k: "Combo", v: comboVal() },
                 ]} />
-                <DataTable id="showcase-datatable" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
+                <DataTable id="showcase-datatable" name="Components" columns={[{ key: "id", header: "ID" }, { key: "comp", header: "Component" }]} rows={[{ id: "1", comp: "VirtualList" }, { id: "2", comp: "CustomPaint" }]} />
                 <row gap={8} align="center">
                   <Calendar id="showcase-calendar" year={month().year} month={month().month}
                     onMonthChange={(year, month) => setMonth({ year, month })}
@@ -333,12 +380,12 @@ export function UIKitShowcaseApp() {
                   <Bubble id="showcase-bubble" text={`Page ${page()} of 5`} />
                   <CodeBlock id="showcase-codeblock" code="cavetto-dev capture --out proof.png" />
                   <Trace id="showcase-trace" spans={[{ name: "Tab", status: colTab() }]} />
-                  <MessageScroller id="showcase-msgscroller" height={48}><label>Transcript ready</label></MessageScroller>
                   <Attachment id="showcase-attachment" label="Switch example" fileName={attachedFile()} onPick={() => setAttachedFile((name) =>
                     name === "theme-tokens.json" ? "layout.json" : "theme-tokens.json"
                   )} />
                 </row>
               </Card>
+              <MessageStreamExample />
             </column>
           </Show>
 
@@ -415,7 +462,7 @@ export function UIKitShowcaseApp() {
             <column id="showcase-desktop-mobile-panel" gap={10}>
               <Card id="showcase-desktop-card" title="Desktop Companion Components (5)" description={`Tool: ${activeTool()} | Split: ${splitRatio()} | Node: ${treeSelected()}`}>
                 <Toolbar
-                  id="showcase-toolbar"
+                  id="showcase-toolbar" name="Inspection tools"
                   items={[
                     { id: "tool-inspect-btn", label: "Inspect", active: activeTool() === "inspect", onSelect: () => setActiveTool("inspect") },
                     { id: "tool-measure-btn", label: "Measure", active: activeTool() === "measure", onSelect: () => setActiveTool("measure") },
@@ -429,7 +476,7 @@ export function UIKitShowcaseApp() {
                   height={150}
                   left={
                     <TreeView
-                      id="showcase-treeview"
+                      id="showcase-treeview" name="Project files"
                       items={[
                         { id: "src", label: "crates/", children: [{ id: "renderer", label: "renderer.rs" }, { id: "host_state", label: "host_state.rs" }] },
                         { id: "docs", label: "docs/" },
@@ -450,7 +497,7 @@ export function UIKitShowcaseApp() {
               </Card>
 
               <Card id="showcase-mobile-card" title="Mobile Companion Components (5)" description="Open a tab, then use Back to return home.">
-                <SafeArea id="showcase-safearea" top={10} bottom={10} left={10} right={10}>
+                <SafeArea id="showcase-safearea" name="Mobile preview" top={10} bottom={10} left={10} right={10}>
                   <TopBar id="showcase-topbar" title="Mobile Workspace" canGoBack={mobileTab() !== "home"} onBack={() => setMobileTab("home")}>
                     <label id="showcase-mobile-page">{mobileTab()}</label>
                   </TopBar>
@@ -617,10 +664,19 @@ export function UIKitShowcaseApp() {
                     </panel>
                   </column>
                   <column gap={4}>
-                    <label fontSize={12}>Content blur</label>
-                    <panel id="compositor-content-blur-auto" position="relative" width={112} height={48} contentBlur={6}>
-                      <panel position="absolute" left={0} top={0} width={56} height={48} background="#101010" />
-                      <panel position="absolute" left={56} top={0} width={56} height={48} background="#F0F0F0" />
+                    <label id="compositor-blur-state" fontSize={12}>
+                      {`${blurLabel()} · ${colorsSwapped() ? "Light first" : "Dark first"}`}
+                    </label>
+                    <panel
+                      id="compositor-content-blur-auto"
+                      position="relative"
+                      width={112}
+                      height={48}
+                      contentBlur={blurRadius()}
+                      onClick={() => setBlurRadius((radius) => radius === 65 ? 6 : 65)}
+                    >
+                      <panel position="absolute" left={0} top={0} width={56} height={48} background={colorsSwapped() ? "#F0F0F0" : "#101010"} />
+                      <panel position="absolute" left={56} top={0} width={56} height={48} background={colorsSwapped() ? "#101010" : "#F0F0F0"} />
                     </panel>
                   </column>
                 </row>
@@ -641,6 +697,15 @@ export function UIKitShowcaseApp() {
                       <panel position="absolute" left={40} top={0} width={72} height={48} background="#0000FF" />
                     </panel>
                   </column>
+                </row>
+                <row gap={10} align="center">
+                  <Button id="compositor-toggle-blur" size="sm" onClick={() => setBlurRadius((radius) => radius ? 0 : 6)}>
+                    {blurRadius() ? "Disable blur" : "Enable blur"}
+                  </Button>
+                  <Button id="compositor-swap-colors" variant="outline" size="sm" onClick={() => setColorsSwapped((on) => !on)}>
+                    Swap colors
+                  </Button>
+                  <label fontSize={12}>Click the blur sample to request 65 px or restore 6 px.</label>
                 </row>
               </Card>
               <Card

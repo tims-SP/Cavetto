@@ -18,7 +18,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak,
     },
     task::{Context, Poll},
     time::Duration,
@@ -45,6 +45,7 @@ pub const UNIX_LISTEN: &str = "network.unix.listen";
 pub const LISTEN_CAPABILITY: &str = "network.tcp.listen";
 pub const SERVER_ID_BASE: u64 = 1 << 40;
 const REQUEST_LIMIT: usize = 1024 * 1024;
+const UPLOAD_LIMIT: usize = 8 * 1024 * 1024;
 const EVENT_LIMIT: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
 static NEXT_ID: AtomicU64 = AtomicU64::new(SERVER_ID_BASE);
@@ -97,7 +98,9 @@ impl Events {
     }
 }
 struct ListenerGrant {
-    validation: u64,
+    // A Unix reservation shares this grant with the pinned path before
+    // the HTTP server that owns the validation policy adopts the socket.
+    validation: OnceLock<u64>,
     stop_accepting: watch::Sender<bool>,
     permissions: Arc<DynamicPermissionEngine>,
     handle: String,
@@ -106,6 +109,10 @@ struct ListenerGrant {
     cancel: watch::Sender<bool>,
 }
 impl ListenerGrant {
+    fn has_validation_flag(&self, flag: u64) -> bool {
+        self.validation.get().is_some_and(|flags| *flags & flag != 0)
+    }
+
     fn valid(&self) -> bool {
         !*self.cancel.borrow() && self.permissions.is_handle_active(&self.handle)
     }
@@ -248,6 +255,7 @@ type Trailers = Arc<Mutex<Option<hyper::HeaderMap>>>;
 // All network requests keep the original grant and revalidate it on delivery.
 #[derive(Clone)]
 struct RequestGrant {
+    idle: Option<Arc<HttpIdle>>,
     flush: Option<FlushQueue>,
     listener: Option<Arc<ListenerGrant>>,
     cancel: watch::Sender<bool>,
@@ -259,6 +267,7 @@ impl From<Arc<ListenerGrant>> for RequestGrant {
             cancel: listener.cancel.clone(),
             stop_accepting: listener.stop_accepting.clone(),
             listener: Some(listener),
+            idle: None,
             flush: None,
         }
     }
@@ -313,6 +322,7 @@ enum Event {
     ClientHello(u64, u64, Value, hello::Reply),
     HelloFailed(u64, u64),
     Connection(u64, u64, Value, ConnectionControl),
+    Http2Control(u64, u64, Value, RequestGrant),
     Trailers(u64, Vec<String>, Vec<String>),
     ConnectionClosed(u64, u64),
     Request(u64, Value, RequestSlot),
@@ -451,6 +461,7 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
     events: Events,
     output: SharedInput,
     original: Option<chunked::Request>,
+    upload_limit: usize,
 ) -> Result<(), ()> {
     let mut received = 0usize;
     loop {
@@ -488,7 +499,7 @@ async fn read_upload<B: Body<Data = Bytes> + Unpin>(
         };
         let n = data.len();
         received = received.checked_add(n).ok_or(())?;
-        if received > 8 * 1024 * 1024 || !reserve(&events.metrics, n) {
+        if received > upload_limit || !reserve(&events.metrics, n) {
             return Err(());
         }
         events.metrics.read.fetch_add(n as u64, Ordering::Relaxed);
@@ -583,13 +594,27 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let mut ready_trailers = Vec::new();
     let transfers = req.headers().get_all(hyper::header::TRANSFER_ENCODING);
     if transfers.iter().count() > 1 && !(grant.listener.as_ref()
-        .is_some_and(|g|g.validation & validation::LENIENT_TRANSFER != 0)
+        .is_some_and(|g| g.has_validation_flag(validation::LENIENT_TRANSFER))
         && transfers.iter().all(|value|value.as_bytes().eq_ignore_ascii_case(b"chunked"))) {
         return reject(StatusCode::BAD_REQUEST);
     }
-    let streaming = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
+    let streamed_body = (req.headers().contains_key(hyper::header::TRANSFER_ENCODING)
         && !original.as_ref().is_some_and(chunked::Request::complete))
         || (h2_reply.is_some() && !req.body().is_end_stream());
+    // Only pull an Expect upload once the application grants read credit.
+    // Keep buffered requests on their original, lower size budget.
+    let expect_upload = req.version() == hyper::Version::HTTP_11
+        && req.headers().contains_key(hyper::header::EXPECT)
+        && !req.body().is_end_stream();
+    if expect_upload && !streamed_body
+        && req.body().size_hint().lower() > REQUEST_LIMIT as u64
+    {
+        return reject(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    let native_continue = expect_upload
+        && req.headers().get_all(hyper::header::EXPECT).iter().last()
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"));
+    let streaming = streamed_body || expect_upload;
     let (parts, mut body) = req.into_parts();
     let mut input = BodyInput {
         consumed: None,
@@ -643,7 +668,21 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let raw = original.as_mut().and_then(|request| request.headers.take())
         .unwrap_or_else(|| flat_fields(&parts.headers));
     let stream_id = h2_reply.as_ref().map(|r| r.id);
-    let meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    let mut meta = json!({"server":server,"connection":connection,"streamId":stream_id,"sensitive":h2_reply.as_ref().map(|r|&r.sensitive),"order":h2_reply.as_ref().map(|r|&r.order),"endAfterHeaders":h2_reply.as_ref().map(|r|r.ended),"method":parts.method.as_str(),"url":parts.uri.path_and_query().map_or("/", |p| p.as_str()),"authority":parts.uri.authority().map(|a|a.as_str()),"version":match parts.version {hyper::Version::HTTP_10=>"1.0",hyper::Version::HTTP_2=>"2.0",_=>"1.1"},"rawHeaders":raw,"rawTrailers":ready_trailers,"body":input_len,"streaming":streaming,"remoteAddress":peer.map(|addr|addr.ip().to_string()),"remotePort":peer.map(|addr|addr.port()),"localAddress":local.map(|addr|addr.ip().to_string()),"localPort":local.map(|addr|addr.port()),"encrypted":encrypted,"upgrade":upgrade.is_some()});
+    if parts.version == hyper::Version::HTTP_11 {
+        meta["nativeContinue"] = json!(native_continue);
+        if let Some(idle) = &grant.idle {
+            meta["headerDeadlineMs"] = json!(idle.header_deadline.as_millis());
+        }
+    }
+    // h2 keeps :protocol in request extensions. For extended CONNECT,
+    // retain the peer's URI scheme independently of the socket's TLS state.
+    if h2_reply.is_some() && parts.method == hyper::Method::CONNECT {
+        if let Some(protocol) = parts.extensions.get::<h2::ext::Protocol>() {
+            meta["protocol"] = json!(protocol.as_str());
+            meta["scheme"] = json!(parts.uri.scheme_str());
+        }
+    }
     let read_credit = if streaming {
         let (credit, requests) = mpsc::channel(1);
         let after_reads = h2_reply.as_ref().map(|_| {
@@ -659,6 +698,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
             events.clone(),
             input.clone(),
             original,
+            if streamed_body { UPLOAD_LIMIT } else { REQUEST_LIMIT },
         );
         tokio::spawn(supervise_upload(
             upload,
@@ -759,19 +799,44 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
 // so the server can send a 408 after Hyper relinquishes the connection.
 // The lock is never held across await or shared between concurrent writers.
 type Prefix = Arc<Mutex<chunked::Capture>>;
+#[derive(Default)]
+struct HttpIdle {
+    header_deadline: Duration,
+    grant: Weak<ListenerGrant>,
+    last_io: Mutex<Option<std::time::Instant>>,
+    millis: AtomicU64,
+    activity: AtomicU64,
+    flushed: std::sync::atomic::AtomicBool,
+    response_ready: std::sync::atomic::AtomicBool,
+    response_drained: std::sync::atomic::AtomicBool,
+    retiring: std::sync::atomic::AtomicBool,
+}
+impl HttpIdle {
+    fn busy(&self) {
+        self.flushed.store(false, Ordering::Release);
+    }
+    fn progress(&self) {
+        self.activity.fetch_add(1, Ordering::Relaxed);
+    }
+    fn note_io(&self) {
+        let mut last_io = self.last_io.lock().unwrap_or_else(|e| e.into_inner());
+        *last_io = Some(std::time::Instant::now());
+    }
+}
 struct HttpTransport<I> {
     io: Arc<Mutex<I>>,
     prefix: Prefix,
     relaxed: bool,
     active: Weak<()>,
     eof_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    idle_state: Option<Arc<HttpIdle>>,
     casing: Option<field_case::Writer>,
     output: chunked::Output,
 }
 
 impl<I> HttpTransport<I> {
     fn new(io: Arc<Mutex<I>>, prefix: Prefix) -> Self {
-        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, casing: None, output: chunked::Output::default() }
+        Self { io, prefix, relaxed: false, active: Weak::new(), eof_deadline: None, idle_state: None, casing: None, output: chunked::Output::default() }
     }
 }
 
@@ -782,15 +847,24 @@ fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
 }
 
 struct ConnectionControl {
+    settings: Option<mpsc::Sender<crate::node_hpack::settings::Change>>,
     drain: watch::Sender<bool>,
     server: u64,
     active: Weak<()>,
+    http_idle: Option<(Prefix, Arc<HttpIdle>)>,
     stop: watch::Sender<bool>,
 }
 
 impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, dst: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         let before = dst.filled().len();
+        // A manual idle close commits under this same lock. A read which
+        // lost that race leaves the existing socket cancellation in charge.
+        let prefix = self.prefix.clone();
+        let mut capture = prefix.lock().unwrap_or_else(|e| e.into_inner());
+        if self.idle_state.as_ref().is_some_and(|idle| idle.retiring.load(Ordering::Acquire)) {
+            return Poll::Pending;
+        }
         let result = Pin::new(&mut *self.io.lock().unwrap_or_else(|e| e.into_inner())).poll_read(cx, dst);
         if matches!(result, Poll::Ready(Ok(()))) {
             // Hyper normally treats EOF during a response as immediate
@@ -807,36 +881,84 @@ impl<I: AsyncRead + Unpin> AsyncRead for HttpTransport<I> {
                     return Poll::Pending;
                 }
             }
-            let mut capture=self.prefix.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(idle) = &self.idle_state {
+                idle.busy();
+                if dst.filled().len() > before {
+                    idle.progress();
+                    idle.note_io();
+                }
+            }
             capture.read(&mut dst.filled_mut()[before..],self.relaxed);
         }
         result
+    }
+}
+struct HttpIdleWriter<'a, I> {
+    io: &'a mut I,
+    idle: Option<&'a HttpIdle>,
+}
+impl<I: AsyncWrite + Unpin> AsyncWrite for HttpIdleWriter<'_, I> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        let result = Pin::new(&mut *this.io).poll_write(cx, src);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
+            if let Some(idle) = this.idle { idle.note_io(); }
+        }
+        result
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.get_mut().io).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.get_mut().io).poll_shutdown(cx)
     }
 }
 impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, src: &[u8]) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(casing) = this.casing.as_mut() else {
-            return Pin::new(&mut *io).poll_write(cx, src);
+        if let Some(idle) = &this.idle_state { idle.busy(); }
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
+        let result = if let Some(casing) = this.casing.as_mut() {
+            let prepared = casing.prepare(src, &mut this.output);
+            let result = this.output.write(&mut writer, cx, prepared);
+            if let Poll::Ready(Ok(written)) = result {
+                casing.advance(written);
+            }
+            result
+        } else {
+            Pin::new(&mut writer).poll_write(cx, src)
         };
-        let prepared = casing.prepare(src, &mut this.output);
-        let result = this.output.write(&mut *io, cx, prepared);
-        if let Poll::Ready(Ok(written)) = result {
-            casing.advance(written);
+        if matches!(result, Poll::Ready(Ok(n)) if n > 0) {
+            if let Some(idle) = &this.idle_state { idle.progress(); }
         }
         result
     }
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
-        std::task::ready!(this.output.drain(&mut *io, cx))?;
-        Pin::new(&mut *io).poll_flush(cx)
+        if let Some(idle) = &this.idle_state { idle.busy(); }
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
+        std::task::ready!(this.output.drain(&mut writer, cx))?;
+        std::task::ready!(Pin::new(&mut *io).poll_flush(cx))?;
+        drop(io);
+        // Interim replies use a separate writer. Only Hyper's main flush
+        // proves its frame buffer and the casing adapter have both drained.
+        if let Some(idle) = &this.idle_state {
+            if this.casing.is_some() && this.active.strong_count() == 1
+                && idle.response_ready.load(Ordering::Acquire)
+            {
+                idle.response_drained.store(true, Ordering::Release);
+                idle.flushed.store(true, Ordering::Release);
+            }
+        }
+        Poll::Ready(Ok(()))
     }
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         let mut io = this.io.lock().unwrap_or_else(|e| e.into_inner());
-        std::task::ready!(this.output.drain(&mut *io, cx))?;
+        let mut writer = HttpIdleWriter { io: &mut *io, idle: this.idle_state.as_deref() };
+        std::task::ready!(this.output.drain(&mut writer, cx))?;
         Pin::new(&mut *io).poll_shutdown(cx)
     }
 }
@@ -852,6 +974,8 @@ impl Drop for ConnectionGuard {
 // let a later request reach JS before the earlier connection event.
 struct AcceptedHttp {
     active: Arc<()>,
+    prefix: Prefix,
+    idle_state: Arc<HttpIdle>,
     stop_socket: watch::Sender<bool>,
     socket_cancel: watch::Receiver<bool>,
     ending: watch::Receiver<bool>,
@@ -860,11 +984,13 @@ struct AcceptedHttp {
 
 fn register_http(
     events: &Events,
+    grant: &Arc<ListenerGrant>,
     server: u64,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     encrypted: bool,
     server_name: Option<String>,
+    header_deadline: Duration,
 ) -> Option<AcceptedHttp> {
     let connection = id();
     let active = Arc::new(());
@@ -878,10 +1004,19 @@ fn register_http(
         "encrypted": encrypted,
         "servername": server_name,
     });
+    let prefix = Prefix::default();
+    let idle_state = Arc::new(HttpIdle {
+        header_deadline,
+        grant: Arc::downgrade(grant),
+        last_io: Mutex::new(Some(std::time::Instant::now())),
+        ..HttpIdle::default()
+    });
     let control = ConnectionControl {
+        settings: None,
         drain,
         server,
         active: Arc::downgrade(&active),
+        http_idle: Some((prefix.clone(), idle_state.clone())),
         stop: stop_socket.clone(),
     };
     if events.send(Event::Connection(server, connection, meta, control)).is_err() {
@@ -890,6 +1025,8 @@ fn register_http(
     let guard = ConnectionGuard(events.clone(), server, connection);
     Some(AcceptedHttp {
         active,
+        prefix,
+        idle_state,
         stop_socket,
         socket_cancel,
         ending,
@@ -899,7 +1036,7 @@ fn register_http(
 
 async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     stream: I,
-    h2: bool,
+    settings: Option<crate::node_hpack::settings::Settings>,
     server: u64,
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
@@ -909,28 +1046,32 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     events: Events,
     metrics: Arc<Metrics>,
     lease: Arc<SocketLease>,
-    header_deadline: Duration,
 ) {
-    if h2 {
+    if let Some(settings) = settings {
         let connection = id();
         let _guard = ConnectionGuard(events.clone(), server, connection);
-        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease)).await;
+        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease), settings, None).await;
         return;
     }
     let Some(AcceptedHttp {
-        active, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
+        active, prefix, idle_state, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
     }) = accepted else { return };
     let connection = connection_guard.2;
-    let relaxed = grant.validation & validation::RELAXED != 0;
-    let prefix = Prefix::default();
+    let relaxed = grant.has_validation_flag(validation::RELAXED);
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
+    let header_deadline = idle_state.header_deadline;
+    let response_state = idle_state.clone();
+    let idle_prefix = prefix.clone();
+    let idle_active = Arc::downgrade(&active);
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
     // An ordinary close drains in-flight replies. Revocation always wins.
     macro_rules! drive_connection {
         ($conn:ident) => {{
+            use std::future::Future;
             tokio::pin!($conn);
+            let mut idle_deadline: Option<(u64, u64, Pin<Box<tokio::time::Sleep>>)> = None;
             tokio::select! {
                 biased;
                 _ = cancelled(&mut cancel) => false,
@@ -953,7 +1094,36 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                     }
                     false
                 },
-                result = &mut $conn => result.is_err_and(|e| e.is_timeout()),
+                timed_out = std::future::poll_fn(|cx| {
+                    if let Poll::Ready(result) = $conn.as_mut().poll(cx) {
+                        let send_408 = result.is_err_and(|e| e.is_timeout())
+                            && !(idle_state.response_drained.load(Ordering::Acquire)
+                                && matches!(&*idle_prefix.lock().unwrap_or_else(|e| e.into_inner()),
+                                    chunked::Capture::Start | chunked::Capture::Fixed(0)));
+                        return Poll::Ready(send_408);
+                    }
+                    // Poll Hyper first so new input wins a deadline tie.
+                    // Incomplete headers and bodies keep their normal limits.
+                    let ms = idle_state.millis.load(Ordering::Acquire);
+                    let generation = idle_state.activity.load(Ordering::Relaxed);
+                    if ms == 0 || !idle_state.flushed.load(Ordering::Acquire)
+                        || idle_active.strong_count() != 1
+                        || !matches!(&*idle_prefix.lock().unwrap_or_else(|e| e.into_inner()),
+                            chunked::Capture::Start | chunked::Capture::Fixed(0))
+                    {
+                        idle_deadline = None;
+                        return Poll::Pending;
+                    }
+                    if !matches!(&idle_deadline, Some((g, duration, _)) if *g == generation && *duration == ms) {
+                        idle_deadline = Some((generation, ms, Box::pin(tokio::time::sleep(Duration::from_millis(ms)))));
+                    }
+                    if let Some((_, _, deadline)) = &mut idle_deadline {
+                        if deadline.as_mut().poll(cx).is_ready() {
+                            return Poll::Ready(false);
+                        }
+                    }
+                    Poll::Pending
+                }) => timed_out,
             }
         }};
     }
@@ -963,28 +1133,37 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let activity = Arc::downgrade(&active);
     let casing = Some(field_case::Writer::default());
     let names = casing.as_ref().map(|writer| writer.names.clone());
+    let request_idle = idle_state.clone();
     let svc = service_fn(move |req: Request<Incoming>| {
+        let response_idle = request_idle.clone();
+        response_idle.busy();
+        response_idle.response_ready.store(false, Ordering::Release);
+        response_idle.response_drained.store(false, Ordering::Release);
         let writer = if req.version() == hyper::Version::HTTP_11 {
-            let stream = HttpTransport::new(response_io.clone(), Prefix::default());
+            let mut stream = HttpTransport::new(response_io.clone(), Prefix::default());
+            stream.idle_state = Some(response_state.clone());
             Some(Box::new(stream) as Box<dyn AsyncWrite + Send + Unpin>)
         } else {
             None
         };
+        // Claim the request before returning the parser to an idle boundary.
+        let busy = active.clone();
         let prefix = first.lock().unwrap_or_else(|e| e.into_inner()).request(req.headers(),relaxed);
         let serving = serving.clone();
         serving.send_replace(true);
         let field_names = names.clone();
         let close_on_abort = Some(stop_socket.clone());
-        let busy = active.clone();
-        let grant = grant.clone();
+        let mut grant: RequestGrant = grant.clone().into();
+        grant.idle = Some(request_idle.clone());
         let events = events.clone();
         let metrics = metrics.clone();
         let lease = weak.clone();
         async move {
             let response = service(
                 req, None, None, close_on_abort, busy, writer, prefix, field_names,
-                connection, server, local, peer, encrypted, grant.into(), events, metrics, lease,
+                connection, server, local, peer, encrypted, grant, events, metrics, lease,
             ).await;
+            response_idle.response_ready.store(true, Ordering::Release);
             serving.send_replace(false);
             Ok::<_, Infallible>(response)
         }
@@ -1000,6 +1179,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let timed_out = {
         let mut transport = HttpTransport::new(io.clone(), prefix);
         transport.active = activity;
+        transport.idle_state = Some(idle_state.clone());
         transport.relaxed = relaxed;
         transport.casing = casing;
         let conn = builder
@@ -1266,6 +1446,7 @@ impl NodeServer {
         trace: bool,
         ticket_keys: Option<Vec<u8>>,
         version: Option<&str>,
+        h2_options: &Value,
     ) -> Result<Value, String> {
         if callback && (!tls || raw.is_none() || h2 || !protocols.is_empty()) {
             return Err("EINVAL: ALPN callback requires raw TLS without protocol list".into());
@@ -1317,6 +1498,7 @@ impl NodeServer {
         if self.listeners.len() >= self.listener_limit {
             return Err("EMFILE: listener budget".into());
         }
+        let settings = h2.then(|| crate::node_hpack::settings::Settings::decode(h2_options, true)).transpose()?;
         let tickets = if let Some(keys) = ticket_keys {
             if !tls || raw.is_none() || h2 {
                 return Err("EINVAL: ticket keys require raw TLS".into());
@@ -1406,7 +1588,7 @@ impl NodeServer {
                 let grant=grant.clone();let events=events.clone();let metrics=metrics.clone();let tls=tls.clone();let raw=raw.clone().map(|r| (r, listener.guard.clone()));
                 if stream.set_nodelay(true).is_err(){continue}
                 let accepted = if !h2 && raw.is_none() && tls.is_none() {
-                    register_http(&events, sid, Some(local), Some(peer), false, None)
+                    register_http(&events, &grant, sid, Some(local), Some(peer), false, None, header_deadline)
                 } else {
                     None
                 };
@@ -1481,16 +1663,16 @@ impl NodeServer {
                         } else {
                             let name = stream.get_ref().1.server_name().map(str::to_owned);
                             let accepted = if h2 { None } else {
-                                register_http(&events, sid, Some(local), Some(peer), true, name)
+                                register_http(&events, &grant, sid, Some(local), Some(peer), true, name, header_deadline)
                             };
-                            serve(stream,h2,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease,header_deadline).await;
+                            serve(stream,settings,sid,Some(local),Some(peer),true,accepted,grant,events,metrics,lease).await;
                         }
                     } else if let Some((acceptor, guard)) = raw {
                         if grant.valid() {
                             acceptor.serve(guard, id(), stream, LISTEN_CAPABILITY, &grant.scope, lease, metadata()).await;
                         }
                     } else {
-                        serve(stream,h2,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease,header_deadline).await
+                        serve(stream,settings,sid,Some(local),Some(peer),false,accepted,grant,events,metrics,lease).await
                     }
                 });
             }
@@ -1519,6 +1701,7 @@ impl NodeServer {
         headers: &Value,
         rejection: Option<&str>,
         defer: bool,
+        idle_ms: u64,
     ) -> Result<Option<UpgradeTicket>, String> {
         let slot = self
             .requests
@@ -1557,7 +1740,7 @@ impl NodeServer {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut bytes = bytes;
             let original = if slot.raw_trailers.is_some() && slot.grant.listener.as_ref()
-                .is_some_and(|g|g.validation & validation::RELAXED != 0)
+                .is_some_and(|g| g.has_validation_flag(validation::RELAXED))
                 && validation::ordinary(&key) && bytes.iter().copied().any(validation::extra) {
                 let original = bytes.clone();
                 for b in &mut bytes {
@@ -1650,6 +1833,9 @@ impl NodeServer {
         } else {
             None
         };
+        if let Some(idle) = &slot.grant.idle {
+            idle.millis.store(idle_ms, Ordering::Release);
+        }
         // Queue a validated header until flushHeaders, the first write, or end.
         // Hyper can then transmit headers and the first payload in the same poll.
         let flush = !defer || ticket.is_some() || rejection.is_some();
@@ -1769,9 +1955,54 @@ impl NodeServer {
             connection.drain.send_replace(true);
         }
     }
+    pub fn http_inactivity(&self, connection_id: u64, server_id: u64) -> Option<u64> {
+        let control = self.connections.get(&connection_id)?;
+        if control.server != server_id {
+            return None;
+        }
+        let (_, idle) = control.http_idle.as_ref()?;
+        let grant = idle.grant.upgrade()?;
+        if !grant.valid()
+            || idle.retiring.load(Ordering::Acquire)
+            || *control.stop.borrow()
+            || control.stop.is_closed()
+            || control.active.strong_count() == 0
+        {
+            return None;
+        }
+        let last_io = idle.last_io.lock().unwrap_or_else(|e| e.into_inner());
+        Some(last_io.as_ref()?.elapsed().as_millis().min(u64::MAX as u128) as u64)
+    }
+    pub fn get_connections(&self, server: u64) -> usize {
+        // The listener goes away before its last keep-alive connection.
+        // Count transports in this host, including the drain interval.
+        if !self.draining.contains(&server)
+            && !self.listeners.get(&server).is_some_and(|entry| entry.grant.valid())
+        {
+            return 0;
+        }
+        self.connections.values().filter(|control| control.server == server).count()
+    }
     pub fn close_connections(&self, server: u64, idle_only: bool) {
         for control in self.connections.values() {
-            if control.server == server && (!idle_only || control.active.strong_count() <= 1) {
+            if control.server != server {
+                continue;
+            }
+            if !idle_only {
+                control.stop.send_replace(true);
+                continue;
+            }
+            if let Some((prefix, idle)) = &control.http_idle {
+                let capture = prefix.lock().unwrap_or_else(|e| e.into_inner());
+                if control.active.strong_count() == 1
+                    && matches!(&*capture, chunked::Capture::Start | chunked::Capture::Fixed(0))
+                    && (idle.activity.load(Ordering::Acquire) == 0
+                        || idle.flushed.load(Ordering::Acquire))
+                {
+                    idle.retiring.store(true, Ordering::Release);
+                    control.stop.send_replace(true);
+                }
+            } else if control.active.strong_count() <= 1 {
                 control.stop.send_replace(true);
             }
         }
@@ -1885,6 +2116,11 @@ impl NodeServer {
                     self.connections.insert(id, control);
                     if !info.is_null() && self.listeners.get(&server).is_some_and(|s| s.grant.valid()) {
                         out.push(json!(["http_connection", server, [id, info]]));
+                    }
+                }
+                Event::Http2Control(server, id, settings, grant) => {
+                    if grant.valid() {
+                        out.push(json!(["http2_control", server, [id, settings]]));
                     }
                 }
                 Event::ConnectionClosed(server, id) => {
@@ -2023,6 +2259,7 @@ mod event_tests {
                 events.clone(),
                 input.clone(),
                 None,
+                UPLOAD_LIMIT,
             );
             let (grant, revoked) = watch::channel(false);
             let (stop, stopped) = watch::channel(false);
@@ -2113,7 +2350,9 @@ mod event_tests {
             guard.finish();
             assert!(rx.try_recv().is_err());
             let body = http_body_util::Empty::<Bytes>::new();
-            let result = read_upload(body, requests, Some(completion), 7, events, input, None).await;
+            let result = read_upload(
+                body, requests, Some(completion), 7, events, input, None, UPLOAD_LIMIT,
+            ).await;
             assert!(result.is_ok());
             if read {
                 assert!(matches!(rx.try_recv(), Ok(Event::Data(7, 0))));

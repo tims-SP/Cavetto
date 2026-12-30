@@ -7,11 +7,11 @@ import {Buffer} from "node:buffer";
 import type {Server,Socket} from "node:net";
 import {createServer} from "./net.cjs";
 import {BoundSocket,handoff,reserved,release} from "./net-bound.ts";
-import {nextId,rpc} from "./bridge.cjs";
+import {nextId} from "./bridge.cjs";
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
-import {encodeMessage} from "./thread-message.ts";
+import {packWorkerStartup} from "./thread-message.ts";
 import {chunkLimit,type Transfer,type Returned,type NetRequest,type NetReply} from "./thread-net-protocol.ts";
 
 type Owner={
@@ -21,7 +21,7 @@ type Owner={
 };
 const owners=new Map<number,Owner>();
 
-export function prepareBindings(value:unknown,list:readonly unknown[]) {
+export function prepareBindings(value:unknown,list:readonly unknown[], environment?:Map<unknown,unknown>) {
   checkTransfer(list);
   const handles=list.map(item=>{
     if(item && typeof item==="object" && transferFd(item)!==undefined) return item;
@@ -30,7 +30,7 @@ export function prepareBindings(value:unknown,list:readonly unknown[]) {
     return item;
   });
   if(new Set(handles).size!==handles.length) throw new DomError("Duplicate transfer","DataCloneError");
-  const {data,buffers,ids}=packWorkerData(value,handles);
+  const {data,buffers,ids}=environment ? packWorkerStartup(value,environment,handles) : packWorkerData(value,handles);
   const binary=buffers.slice(handles.length);
   // A getter traversed during packing could itself consume a handle.
   const tickets=handles.map(handle=>{
@@ -65,26 +65,34 @@ export function prepareBindings(value:unknown,list:readonly unknown[]) {
   return {frame,data,buffers:binary,ids,validate,commit};
 }
 
-export function postBindings(to:number,value:unknown,list:readonly unknown[]) {
-  const prepared=prepareBindings(value,list);
-  if(prepared.ids.length || prepared.buffers.length) throw new DomError("Unsupported transfer","DataCloneError");
-  const text=encodeMessage(prepared.frame);
-  prepared.validate();
-  if(rpc("worker_service",to,text)) prepared.commit(to);
-}
-
 export function restore(thread:number,frame:Returned) {
   const owner=owners.get(thread);
   if(!owner || new Set(frame.ids).size!==frame.ids.length)
     throw new DomError("Invalid transfer","DataCloneError");
+  // Validate the entire return against this worker before removing any
+  // lease. A return without a receiver still consumes the sender's handles.
   const handles=frame.ids.map(id=>{
-    const handle=owner.held.get(id) ?? returningFile(thread,id);
-    if(!handle) throw new DomError("Socket already adopted","DataCloneError");
-    return handle;
+    const socket=owner.held.get(id);
+    if (socket) return {handle:socket,discard:()=>release(socket)};
+    const file=returningFile(thread,id);
+    if (!file) throw new DomError("Invalid returned handle","DataCloneError");
+    return {handle:file,discard:()=>{ void file.close().catch(()=>{}); }};
   });
-  const value=unpackWorkerData(frame.data,handles,[]);
-  for(const id of frame.ids) if(!owner.held.delete(id)) detachFile(thread,id);
-  return value;
+  const used=new Set<unknown>();
+  let message:unknown, decoded=false;
+  try {
+    message=unpackWorkerData(frame.data,handles.map(entry=>entry.handle),[],used);
+    decoded=true;
+  } finally {
+    for(const id of frame.ids) if(!owner.held.delete(id)) detachFile(thread,id);
+    if (!decoded) for(const entry of handles) entry.discard();
+  }
+  const unused=handles.filter(entry=>!used.has(entry.handle));
+  return {
+    message,
+    discard() { for(const entry of handles) entry.discard(); },
+    releaseUnused() { for(const entry of unused) entry.discard(); },
+  };
 }
 
 export class SocketHub {
@@ -112,7 +120,7 @@ export class SocketHub {
       const err=error as NodeJS.ErrnoException;
       send({kind:"net",id,event:"error",message:err.message??String(error),code:err.code??"EIO"});
     };
-    const listen=()=>{
+    const listen=(referenced:boolean)=>{
       const handle=owner.held.get(id);
       if(!handle) return;
       owner.held.delete(id);
@@ -143,7 +151,13 @@ export class SocketHub {
         server.listen(handle as unknown as import("node:net").ListenOptions,()=>{
           send({kind:"net",id,event:"listening"});
         });
+        if(!referenced) server.unref();
       } catch(error) {
+        if(server.listening) {
+          server.close();
+          fail(id,error);
+          return;
+        }
         owner.servers.delete(id);
         release(handle);
         fail(id,error);
@@ -158,7 +172,14 @@ export class SocketHub {
         if(handle) {owner.held.delete(id); release(handle);}
         break;
       }
-      case "listen": return listen();
+      case "listen": {
+        // Only the optional false flag can change the default reference.
+        // The reservation still belongs to the sending thread's held table.
+        if(request.referenced!==undefined && request.referenced!==false) {
+          return fail(id,Object.assign(new TypeError("Invalid server reference"),{code:"EINVAL"}));
+        }
+        return listen(request.referenced!==false);
+      }
       case "close": server?.close();break;
       case "ref": (server??socket)?.ref();break;
       case "unref": (server??socket)?.unref();break;

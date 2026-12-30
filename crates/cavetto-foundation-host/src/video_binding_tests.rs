@@ -299,3 +299,122 @@ fn revoked_idle_video_cannot_mutate_or_disclose_a_playlist_after_reopen() -> Res
     reopened.close(&mut runtime);
     Ok(())
 }
+
+#[test]
+fn video_regrant_reloads_changed_playlist_and_rejects_old_selection() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("profile");
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, permissions::dashboard_sources(), root.clone())?;
+    // Playlist-reference fixtures only: no decoder is opened and no playback is claimed.
+    for name in ["old.mp4", "new.mp4"] {
+        fs::write(app.root.join(name), b"playlist reference only").unwrap();
+    }
+    let send = |app: &mut Workspace, runtime: &mut Runtime, request| {
+        let click = permissions::gesture(app, "video", request);
+        app.dispatch(runtime, &[click])
+    };
+    let show = permissions::gesture(&app, "shell", json!({"action":"video"}));
+    app.dispatch(&mut runtime, &[show])?;
+    send(&mut app, &mut runtime, json!({"action":"video_import","path":"old.mp4"}))?;
+    let old = app.provider_payload(VIDEO)?.unwrap()["current"].as_str().unwrap().to_owned();
+    let owner = app.apps[&VIDEO].subject.clone();
+    let business = app.core.data_dir(&owner)?;
+    let index = business.join("videos.json");
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(app.poll(&mut runtime)?);
+    let hidden = app.provider_payload(VIDEO)?.unwrap();
+    assert_eq!(hidden["playlist"], json!([]));
+    assert_eq!(hidden["current"], Value::Null);
+    assert!(!app.media.videos.has_player());
+
+    // A separate writer changes only this test's effective index while access is denied.
+    let mut replacement = VideosState::default();
+    replacement.import(&business, &root, "new.mp4")?;
+    let effective = fs::read(&index).unwrap();
+    let expected = replacement.payload(&root);
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert!(app.poll(&mut runtime)?);
+    let actual = app.provider_payload(VIDEO)?.unwrap();
+    assert_eq!(actual["current"], expected["current"], "regrant must load the effective Video index");
+    assert_eq!(actual["playlist"], expected["playlist"]);
+    assert!(!app.media.videos.has_player());
+    for action in [
+        json!({"action":"video_select","id":old}),
+        json!({"action":"video_remove","id":old}),
+    ] {
+        assert!(send(&mut app, &mut runtime, action).is_err());
+        assert_eq!(fs::read(&index).unwrap(), effective);
+    }
+    let unchanged = app.provider_payload(VIDEO)?.unwrap();
+    assert_eq!(unchanged["current"], expected["current"]);
+    assert_eq!(unchanged["playlist"], expected["playlist"]);
+    assert!(root.join("old.mp4").is_file() && root.join("new.mp4").is_file());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+// Reference-only fixtures exercise index authority, never decoder output.
+fn reference_video_app() -> Result<(tempfile::TempDir, Runtime, Workspace), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let mut app = Workspace::start(&mut runtime, permissions::dashboard_sources(), dir.path().join("profile"))?;
+    for name in ["old.mp4", "new.mp4"] {
+        fs::write(app.root.join(name), b"playlist reference only").unwrap();
+    }
+    let show = permissions::gesture(&app, "shell", json!({"action":"video"}));
+    app.dispatch(&mut runtime, &[show])?;
+    app.apply(&mut runtime, VIDEO, Action::VideoImport { path: "old.mp4".into() })?;
+    Ok((dir, runtime, app))
+}
+
+#[test]
+fn video_invalid_regrant_and_denied_actions_preserve_index_bytes() -> Result<(), String> {
+    let (_dir, mut runtime, mut app) = reference_video_app()?;
+    let owner = app.apps[&VIDEO].subject.clone();
+    let index = app.core.data_dir(&owner)?.join("videos.json");
+    let old = app.provider_payload(VIDEO)?.unwrap()["current"].as_str().unwrap().to_owned();
+    let original = fs::read(&index).unwrap();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    assert!(app.apply(&mut runtime, VIDEO, Action::VideoImport { path:"new.mp4".into() }).is_err());
+    assert_eq!(fs::read(&index).unwrap(), original);
+    let bad = b"{invalid video index";
+    fs::write(&index, bad).unwrap();
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    assert_eq!(app.provider_payload(VIDEO)?.unwrap()["playlist"], json!([]));
+    for action in [Action::VideoImport {path:"new.mp4".into()},
+        Action::VideoSelect {id:old.clone()}, Action::VideoRemove {id:old}]
+    {
+        assert!(app.apply(&mut runtime, VIDEO, action).is_err());
+        assert_eq!(fs::read(&index).unwrap(), bad);
+    }
+    fs::write(&index, &original).unwrap();
+    assert_eq!(app.provider_payload(VIDEO)?.unwrap()["playlist"].as_array().unwrap().len(), 1);
+    assert!(!app.media.videos.has_player());
+    app.close(&mut runtime);
+    Ok(())
+}
+
+#[test]
+fn video_direct_regrant_action_reloads_before_mutating() -> Result<(), String> {
+    let (_dir, mut runtime, mut app) = reference_video_app()?;
+    let owner = app.apps[&VIDEO].subject.clone();
+    let business = app.core.data_dir(&owner)?;
+    let index = business.join("videos.json");
+    let old = app.provider_payload(VIDEO)?.unwrap()["current"].as_str().unwrap().to_owned();
+    app.core.gateway(&owner)?.revoke(owner.generation(), "storage.app")?;
+    let mut replacement = VideosState::default();
+    replacement.import(&business, &app.root, "new.mp4")?;
+    let bytes = fs::read(&index).unwrap();
+    app.core.gateway(&owner)?.grant(owner.generation(), "storage.app",
+        serde_json::from_value(json!({"kind":"session"})).unwrap())?;
+    // No poll or denied projection may hide a stale action admission path.
+    assert!(app.apply(&mut runtime, VIDEO, Action::VideoRemove {id:old}).is_err());
+    assert_eq!(fs::read(&index).unwrap(), bytes);
+    assert_eq!(app.provider_payload(VIDEO)?.unwrap()["current"], replacement.payload(&app.root)["current"]);
+    assert!(!app.media.videos.has_player());
+    app.close(&mut runtime);
+    Ok(())
+}

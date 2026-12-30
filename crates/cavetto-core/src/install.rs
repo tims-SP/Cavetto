@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 mod catalog;
 pub use catalog::AppCatalog;
+mod first_install;
 mod launch;
 pub(crate) use launch::AppLease;
 mod repair;
@@ -75,8 +76,12 @@ impl Revision {
         self.publisher_key.is_some()
     }
 
+    fn archive_name(&self) -> String {
+        format!("release-{}.bin", self.version)
+    }
+
     fn path(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("release-{}.bin", self.version))
+        dir.join(self.archive_name())
     }
 
     fn verify(&self, dir: &Path) -> Result<Vec<u8>, String> {
@@ -320,7 +325,7 @@ impl Record {
         Ok(())
     }
 
-    fn persist(&self, dir: &Path) -> io::Result<()> {
+    fn encode(&self) -> io::Result<Vec<u8>> {
         let mut json = serde_json::to_value(self)?;
         json["format"] = if self.latest.signed_app() { 2 } else { 1 }.into();
         json["checksum"] = digest(&serde_json::to_vec(self)?).into();
@@ -331,7 +336,11 @@ impl Record {
                 "installation record too large",
             ));
         }
-        publish(dir, &dir.join("record.json"), &bytes)
+        Ok(bytes)
+    }
+
+    fn persist(&self, dir: &Path) -> io::Result<()> {
+        publish(dir, &dir.join("record.json"), &self.encode()?)
     }
 
     fn commit(&mut self, dir: &Path, data_root: &Path) -> Result<(), String> {
@@ -635,12 +644,14 @@ impl InstallStore {
         // its complete, synced directory in one rename. Interrupted staging
         // must not create an unrepairable entry in the installation index.
         let destination = dir;
-        let staging = if first && revision.signed_app() {
-            Some(
-                tempfile::Builder::new()
-                    .prefix(".install-")
-                    .tempdir_in(&self.spaces.system_root)?,
-            )
+        let mut staging = if first && revision.signed_app() {
+            Some(first_install::Stage::prepare(
+                &self.spaces.system_root,
+                app,
+                publisher,
+                &revision.sha256,
+                artifact,
+            )?)
         } else {
             None
         };
@@ -683,8 +694,12 @@ impl InstallStore {
         } else if record.health == Health::Stable {
             record.previous_business = None;
         }
-        publish(&dir, &revision.path(&dir), artifact)?;
-        revision.verify(&dir).map_err(AppError::Store)?;
+        if let Some(stage) = &mut staging {
+            stage.write_archive(&revision.path(&dir), artifact)?;
+        } else {
+            publish(&dir, &revision.path(&dir), artifact)?;
+            revision.verify(&dir).map_err(AppError::Store)?;
+        }
         if record.active.as_ref() != Some(&revision) {
             // Multiple imports before first launch must keep the last
             // confirmed revision rather than a never-activated intermediate.
@@ -700,7 +715,9 @@ impl InstallStore {
             };
             record.active = Some(revision.clone());
         }
-        if revision.signed_app()
+        // Verified mounted packages also have a manifest, but their signed
+        // envelope is checked at mount time instead of stored as a JS archive.
+        if (revision.signed_app() || revision.manifest.is_some())
             && record.installation.is_none()
             && matches!(record.data, DataState::Owned(_))
         {
@@ -716,11 +733,13 @@ impl InstallStore {
         record
             .installation
             .get_or_insert_with(|| Uuid::new_v4().to_string());
-        record.commit(&dir, &data_root).map_err(AppError::Store)?;
         if let Some(staging) = staging {
-            fs::rename(staging.path(), destination)?;
+            // A fresh stage has no stale release or pending record to clean up.
+            staging.move_to(&destination, &record.latest, &record.encode()?)?;
             sync_dir(&self.root)?;
             sync_dir(&self.spaces.system_root)?;
+        } else {
+            record.commit(&dir, &data_root).map_err(AppError::Store)?;
         }
         Ok(())
     }
@@ -986,7 +1005,13 @@ impl InstallStore {
 
     pub(crate) fn system_usage(&self) -> Result<SystemUsage, String> {
         let (total_sys_bytes, total_sys_files) = dir_stats_no_follow(&self.spaces.system_root)?;
-        let (cache_bytes, cache_files) = dir_stats_no_follow(&self.spaces.system_cache_dir())?;
+        let mut cache_bytes = 0u64;
+        let mut cache_files = 0u64;
+        for dir in self.spaces.system_cache_dirs()? {
+            let (bytes, files) = dir_stats_no_follow(&dir)?;
+            cache_bytes = cache_bytes.saturating_add(bytes);
+            cache_files = cache_files.saturating_add(files);
+        }
         let mut excluded_inline_bytes = 0u64;
         let mut excluded_inline_files = 0u64;
         if self.spaces.legacy_inline_installs {
@@ -1054,6 +1079,101 @@ mod tests {
 
     fn install(store: &mut InstallStore, version: u64, bytes: &[u8]) -> Result<(), String> {
         store.install(APP, "trusted", version, 1, bytes, &digest(bytes))
+    }
+
+    fn stage_release(system: &Path) -> io::Result<(first_install::Stage, Revision)> {
+        let release = Revision {
+            version: 1,
+            schema: 1,
+            sha256: digest(b"release"),
+            manifest: None,
+            publisher_key: Some([1; 32]),
+        };
+        let mut stage =
+            first_install::Stage::prepare(system, APP, "publisher", &release.sha256, b"release")?;
+        stage.write_archive(&release.path(stage.path()), b"release")?;
+        Ok((stage, release))
+    }
+
+    #[test]
+    fn first_install_preserves_an_empty_destination_created_during_staging() -> io::Result<()> {
+        let system = tempdir()?;
+        let (stage, release) = stage_release(system.path())?;
+        let destination = system.path().join("existing");
+        fs::create_dir(&destination)?;
+        let before = same_file::Handle::from_path(&destination)?;
+        assert_eq!(
+            stage
+                .move_to(&destination, &release, b"selection")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(before, same_file::Handle::from_path(&destination)?);
+        Ok(())
+    }
+
+    #[test]
+    fn first_install_only_publishes_the_completed_archive() -> io::Result<()> {
+        let system = tempdir()?;
+        let destination = system.path().join("installed");
+        for replace in [false, true] {
+            let (stage, release) = stage_release(system.path())?;
+            let path = release.path(stage.path());
+            if replace {
+                fs::remove_file(&path)?;
+            } else {
+                fs::write(&path, b"changed")?;
+            }
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
+            assert!(!destination.exists());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let (stage, release) = stage_release(system.path())?;
+            let file = release.path(stage.path());
+            let other = system.path().join("replacement");
+            fs::write(&other, b"release")?;
+            fs::set_permissions(&other, fs::metadata(&file)?.permissions())?;
+            fs::rename(other, &file)?;
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
+            assert_eq!(fs::read(file)?, b"release");
+            assert!(!destination.exists());
+        }
+        let (stage, release) = stage_release(system.path())?;
+        stage.move_to(&destination, &release, b"selection")?;
+        assert_eq!(fs::read(release.path(&destination))?, b"release");
+        assert_eq!(fs::read(destination.join("record.json"))?, b"selection");
+        Ok(())
+    }
+
+    #[test]
+    fn first_install_rejects_unexpected_entries_after_writing_the_archive() -> io::Result<()> {
+        let system = tempdir()?;
+        let destination = system.path().join("installed");
+        for name in ["record.json", ".pending", "release-9.bin", "other"] {
+            let (stage, release) = stage_release(system.path())?;
+            let path = stage.path().join(name);
+            fs::write(&path, b"unrelated")?;
+            assert!(stage.move_to(&destination, &release, b"selection").is_err());
+            assert!(!destination.exists());
+            #[cfg(target_os = "linux")]
+            assert_eq!(fs::read(path)?, b"unrelated");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn first_install_rechecks_the_stage_mode_before_publishing() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let system = tempdir()?;
+        let (stage, release) = stage_release(system.path())?;
+        let destination = system.path().join("installed");
+        fs::set_permissions(stage.path(), fs::Permissions::from_mode(0o755))?;
+        assert!(stage.move_to(&destination, &release, b"selection").is_err());
+        assert!(!destination.exists());
+        Ok(())
     }
 
     #[test]
@@ -1290,6 +1410,55 @@ mod tests {
             .unwrap()
             .credential_cleanup
             .is_none());
+    }
+
+    #[test]
+    fn retained_package_rebinds_only_on_compatible_reinstall() {
+        use cavetto_capability_gateway::{AppGateway, GrantScope};
+
+        let root = tempdir().unwrap();
+        let mut store = InstallStore::open(root.path()).unwrap();
+        let mut package = Manifest::new(APP, "trusted", 1, 1);
+        package.capabilities.push("storage.app".into());
+        store.install_package(&package, b"app", None).unwrap();
+        let original = store.active(APP).unwrap().installation;
+        let data = store.data_dir(APP).unwrap();
+        let owner = data.join("grant-owner");
+        let grants = data.join("grants.json");
+        let open = |installation: &str| {
+            AppGateway::open_declared_with_storage(
+                &data,
+                data.join("storage"),
+                installation,
+                "generation",
+                &package.capabilities,
+            )
+        };
+        let gateway = open(&original).unwrap();
+        gateway
+            .grant("generation", "storage.app", GrantScope::Persistent)
+            .unwrap();
+        drop(gateway);
+        let decisions = fs::read(&grants).unwrap();
+        let draft = data.join("storage").join("draft");
+        fs::write(&draft, b"draft").unwrap();
+        store.install_package(&package, b"app", None).unwrap();
+        assert_eq!(store.active(APP).unwrap().installation, original);
+        store.uninstall(APP, DataPolicy::Retain).unwrap();
+        let mut incompatible = package.clone();
+        incompatible.schema += 1;
+        assert!(store.install_package(&incompatible, b"app", None).is_err());
+        assert_eq!(fs::read(&grants).unwrap(), decisions);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), original);
+
+        store.install_package(&package, b"app", None).unwrap();
+        let next = store.active(APP).unwrap().installation;
+        assert_ne!(next, original);
+        assert_eq!(fs::read_to_string(&owner).unwrap(), next);
+        assert!(!grants.exists());
+        assert!(open(&original).is_err());
+        drop(open(&next).unwrap());
+        assert_eq!(fs::read(draft).unwrap(), b"draft");
     }
 
     #[test]

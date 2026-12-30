@@ -245,6 +245,7 @@ mod websocket;
 mod proxy;
 enum Command {
     Http2(Value, Option<tokio::sync::OwnedSemaphorePermit>),
+    Http2Update(crate::node_hpack::settings::Change),
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
@@ -693,7 +694,7 @@ async fn run_socket(
     bound: Option<Arc<tokio::net::TcpListener>>,
     ws: Option<Value>,
     proxy: Option<proxy::Proxy>,
-    http2: bool,
+    settings: Option<crate::node_hpack::settings::Settings>,
     addr: SocketAddr,
     source: Option<std::net::IpAddr>,
     prebound: Option<socket2::Socket>,
@@ -723,7 +724,7 @@ async fn run_socket(
             .map_err(|_| "TCP timeout")?
             .map_err(|e| e.to_string())?;
         drop(bound);
-        if !http2 && ws.is_none() && proxy.is_none() {
+        if settings.is_none() && ws.is_none() && proxy.is_none() {
             if let Some(lease) = &resource.lease { lease.attach(&tcp); }
         }
         tcp.set_nodelay(true).map_err(|e| e.to_string())?;
@@ -759,8 +760,8 @@ async fn run_socket(
         if let Some(options) = ws {
             return websocket::drive(&resource, stream, options, &mut commands).await;
         }
-        if http2 {
-            return http2::drive(resource.id, &resource.emitter, stream, &mut commands)
+        if let Some(settings) = settings {
+            return http2::drive(resource.id, &resource.emitter, stream, &mut commands, settings)
                 .await
                 .map_err(|error| error.to_string());
         }
@@ -846,7 +847,7 @@ async fn drive_socket(
           Some(Command::Resume)=>resume=true,
           Some(Command::Write(cb,p))=>{if ending{return Err("write after end".into())}if p.data.is_empty(){resource.emitter.send(Event::Write(id,cb))}else{pending.push_back((cb,p,0));}}
           Some(Command::Upgrade(next))=>{upgrade=Some(next);resume=false;}
-          Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
+          Some(Command::Http2(..) | Command::Http2Update(_))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End(cb))=>{ending=true;on_shutdown=cb}
           Some(Command::Export{length,label,context,reply})=>{
@@ -995,6 +996,10 @@ impl NodeIo {
             .get(&id)
             .filter(|s| !*s.cancel.borrow() && self.permissions.is_handle_active(&s.handle))
     }
+    pub fn h2_update(&self, id: u64, change: crate::node_hpack::settings::Change) -> Result<(), String> {
+        self.send_h2(id, Command::Http2Update(change))
+    }
+
     pub fn h2_request(&self, id: u64, request: &Value) -> Result<(), String> {
         if request.to_string().len() > 384 * 1024 {
             return Err("EFBIG: HTTP/2 request exceeds budget".into());
@@ -1006,7 +1011,10 @@ impl NodeIo {
             Some(self.h2_limit.clone().try_acquire_owned()
                 .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?)
         };
-        let command = Command::Http2(request.clone(), permit);
+        self.send_h2(id, Command::Http2(request.clone(), permit))
+    }
+
+    fn send_h2(&self, id: u64, command: Command) -> Result<(), String> {
         let tx = if let Some(session) = self.duplex.get(&id) {
             session.client.as_ref().ok_or("EINVAL: not a client")?
         } else {
@@ -1090,6 +1098,7 @@ impl NodeIo {
         capture_session: bool,
         offered: Option<String>,
         version: Option<&str>,
+        h2_options: &Value,
     ) -> Result<u64, String> {
         if self.metrics.event_overflow.load(Ordering::Acquire) {
             return Err("ENOBUFS: event queue exhausted".into());
@@ -1099,6 +1108,7 @@ impl NodeIo {
             .map_err(|_| "ENOTSUP: DNS provider not installed")?;
         let addr = SocketAddr::new(ip, port);
         let (scope, bound) = self.authorize_peer(addr, server)?;
+        let settings = http2.then(|| crate::node_hpack::settings::Settings::decode(h2_options, false)).transpose()?;
         if prebound.is_some() && (bound.is_none() || local_address.is_some() || proxy.is_some()) {
             return Err("EACCES: bound source requires an owned listener".into());
         }
@@ -1186,7 +1196,7 @@ impl NodeIo {
         }
         let observe_tickets = tls.as_ref().is_some_and(|target| target.capture.is_some());
         self.runtime.spawn(client_tickets::scope(observe_tickets, finished::scope(run_socket(
-            resource, bound, ws, proxy, http2, addr, source, prebound, tls, tls_config, commands, rx,
+            resource, bound, ws, proxy, settings, addr, source, prebound, tls, tls_config, commands, rx,
         ))));
         Ok(id)
     }
@@ -1486,6 +1496,26 @@ impl NodeIo {
             .recv_timeout(Duration::from_millis(250))
             .map_err(|_| "ERR_TLS_INVALID_STATE: keying material timeout".to_string())?
     }
+    pub fn upgrade_client(&mut self, id: u64, name: &str, protocols: Vec<Vec<u8>>) -> bool {
+        if self.valid(id).is_none() {
+            return false;
+        }
+        // ALPN belongs to this handshake, never to the shared trust store.
+        let trust = self.default_trust.as_ref().unwrap_or(&self.host_trust);
+        let mut config = trust.config.clone();
+        if !protocols.is_empty() {
+            if let Some(cfg) = &mut config {
+                Arc::make_mut(cfg).alpn_protocols = protocols;
+            }
+        }
+        let socket = self.sockets.get_mut(&id).unwrap();
+        let cmd = Command::Upgrade(Upgrade::Client(name.into(), config));
+        if socket.tx.try_send(cmd).is_err() {
+            return false;
+        }
+        socket.read_credit = false;
+        true
+    }
     pub fn command(&mut self, id: u64, op: &str, name: &str) -> bool {
         if op == "close" {
             self.local_udp.remove(&id);
@@ -1515,10 +1545,6 @@ impl NodeIo {
             return false;
         }
         let cmd = match op {
-            "upgrade" => {
-                s.read_credit = false;
-                Command::Upgrade(Upgrade::Client(name.into(), self.default_trust.as_ref().unwrap_or(&self.host_trust).config.clone()))
-            }
             "end" => Command::End(name.parse().ok()),
             _ => return false,
         };

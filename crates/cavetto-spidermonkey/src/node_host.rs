@@ -125,6 +125,17 @@ pub struct NodeConfig {
     pub server_identity: Option<(String, String)>,
 }
 impl NodeConfig {
+    #[cfg(target_os = "linux")]
+    fn terminal_stderr(&self) -> Option<&std::fs::File> {
+        use std::io::IsTerminal;
+        match &self.entry {
+            Some(NodeEntry::TerminalOutput { stderr }) if stderr.is_terminal() => {
+                Some(stderr.as_ref())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn udp_v6_pair(&self) -> Option<(SocketAddr, SocketAddr)> {
         let v4 = SocketAddr::from(([127, 0, 0, 1], 0));
         let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0));
@@ -320,6 +331,18 @@ impl NodeHost {
             self.server.write(id, cb, data)
         }
     }
+    pub fn take_worker_port(
+        &self,
+        id: u64,
+        port: i64,
+    ) -> Option<super::spidermonkey::worker_data::ClonePacket> {
+        self.threads.take_port(id, port)
+    }
+
+    pub fn take_worker_packet(&mut self, id: u64, slot: usize) -> Option<super::spidermonkey::worker_data::ClonePacket> {
+        self.threads.take_packet(id, slot)
+    }
+
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         if self.io.contains(id) || id < super::node_server::SERVER_ID_BASE {
             self.io.take_read(id, n)
@@ -446,15 +469,18 @@ impl NodeHost {
             #[cfg(not(target_os = "linux"))]
             "entry_piped" => json!(false),
             #[cfg(target_os = "linux")]
-            "entry_tty" => {
-                use std::io::IsTerminal;
-                match &self.config.entry {
-                    Some(NodeEntry::TerminalOutput { stderr }) if stderr.is_terminal() => json!(2),
-                    _ => json!(0),
-                }
-            }
+            "entry_tty" => json!(if self.config.terminal_stderr().is_some() { 2 } else { 0 }),
             #[cfg(not(target_os = "linux"))]
             "entry_tty" => json!(0),
+            #[cfg(target_os = "linux")]
+            "entry_tty_size" if a.as_array().is_some_and(Vec::is_empty) => {
+                match self.config.terminal_stderr() {
+                    Some(stderr) => rustix::termios::tcgetwinsize(stderr)
+                        .map_or(Value::Null, |size| json!([size.ws_col, size.ws_row])),
+                    None => Value::Null,
+                }
+            }
+            "entry_tty_size" => Value::Null,
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
@@ -713,7 +739,7 @@ impl NodeHost {
                 }
                 json!(true)
             }
-            "worker_env" | "worker_loader_wait" | "worker_start" | "worker_post" | "worker_service" | "worker_stop" | "worker_ref"
+            "worker_next_id" | "worker_env" | "worker_loader_wait" | "worker_start" | "worker_post" | "worker_post_clone" | "worker_service" | "worker_stop" | "worker_ref"
             | "broadcast_ref" => self
                 .threads
                 .op(op, id, a, packet, &self.crypto)
@@ -909,7 +935,10 @@ impl NodeHost {
                     Some("bind_unix")=>self.server.reserve_unix(path,parent)?,
                     Some("unix_listen")=>{
                         let raw=(a[1]==true).then(|| self.io.acceptor());
-                        self.server.listen_unix(path,parent,a[5].as_u64(),raw,a[2]==true,a[3].as_u64().unwrap_or(0),a[4].as_u64().unwrap_or(0))?
+                        self.server.listen_unix(
+                            path, parent, listener_reservation(&a[5], false)?, raw,
+                            a[2] == true, a[3].as_u64().unwrap_or(0), a[4].as_u64().unwrap_or(0),
+                        )?
                     }
                     _=>{
                         let pin=self.server.own_unix(path,parent)?;
@@ -941,12 +970,13 @@ impl NodeHost {
                 a[4].as_bool() == Some(true),
                 [a[5].as_u64().unwrap_or(0), a[6].as_u64().unwrap_or(0)],
                 a[7].as_u64().unwrap_or(0),
-                a[8].as_u64(),
+                listener_reservation(&a[8], a[4] == true)?,
                 alpn::decode(&a[9])?,
                 a[10].as_bool() == Some(true),
                 a[11] == true,
                 if a[12].is_null() { None } else { Some(ticket_bytes(&a[12])?) },
                 a[13].as_str(),
+                &a[8]["settings"],
             )?,
             "server_ref" => {
                 self.server.reference(id,a[1].as_bool().ok_or("EINVAL: server ref")?);
@@ -963,6 +993,7 @@ impl NodeHost {
                     &a[2],
                     a[3].as_str(),
                     a[4].as_bool() == Some(true),
+                    a[5].as_u64().unwrap_or(0),
                 )? {
                     self.io.adopt_upgrade(
                         id,
@@ -985,6 +1016,9 @@ impl NodeHost {
                 self.server.information(id, a[1].as_u64().ok_or("EINVAL: status")?, &a[2])?;
                 Value::Null
             }
+            "http_inactivity" => json!(a.get(1).and_then(|server| server.as_u64())
+                .and_then(|server| self.server.http_inactivity(id, server))),
+            "http_get_connections" => json!(self.server.get_connections(id)),
             "http_close_connections" => {
                 self.server.close_connections(id, a[1].as_bool().unwrap_or(false));
                 Value::Null
@@ -1036,6 +1070,7 @@ impl NodeHost {
                     a[14] == true,
                     a[13].as_str().filter(|s| s.len() == 44).map(str::to_owned),
                     a[15].as_str(),
+                    &a[5]["settings"],
                 )?;
                 if let Some((authority, origin)) = binding {
                     if let Err(error) = self.io.bind_http(socket, &authority, origin) {
@@ -1045,8 +1080,21 @@ impl NodeHost {
                 }
                 json!(socket)
             }
-            "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true)?),
+            "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true, &a[2])?),
             "h2_control" => json!(self.io.duplex_control(id, a[1].as_str().unwrap_or(""))),
+            "h2_update" => {
+                let target = a[1].as_str().ok_or("EINVAL: HTTP/2 target")?;
+                let change = crate::node_hpack::settings::Change::decode(
+                    a[2].as_str().ok_or("EINVAL: HTTP/2 setting")?, &a[3], target != "client"
+                )?;
+                match target {
+                    "server" => self.server.h2_update(id, change)?,
+                    "supplied" => self.io.duplex_update(id, change)?,
+                    "client" => self.io.h2_update(id, change)?,
+                    _ => return Err("EINVAL: HTTP/2 target".into()),
+                }
+                Value::Null
+            }
             "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {
                 self.authorize_h2_stream(id, &a[1])?;
@@ -1054,9 +1102,13 @@ impl NodeHost {
                 Value::Null
             }
             "command" => {
-                json!(self
-                    .io
-                    .command(id, a[1].as_str().unwrap_or(""), a[2].as_str().unwrap_or("")))
+                let op = a[1].as_str().unwrap_or("");
+                let name = a[2].as_str().unwrap_or("");
+                if op == "upgrade" {
+                    json!(self.io.upgrade_client(id, name, alpn::decode(&a[3])?))
+                } else {
+                    json!(self.io.command(id, op, name))
+                }
             }
             "immediate" => json!(self.io.timer(id, 0, false)),
             // SpiderMonkey does not permit Atomics.wait on the application
@@ -1081,6 +1133,26 @@ impl NodeHost {
             _ => return Err(format!("unsupported host op {op}")),
         })
     }
+}
+
+// An omitted argument is null on the control channel. HTTP/2 carries the
+// optional reservation beside settings, never inside application settings.
+fn listener_reservation(value: &Value, h2: bool) -> Result<Option<u64>, String> {
+    let key = match value {
+        Value::Null => return Ok(None),
+        Value::Object(fields) if h2 => {
+            if fields.keys().any(|name| name != "settings" && name != "reservation") {
+                return Err("EINVAL: HTTP/2 listener options".into());
+            }
+            let Some(key) = fields.get("reservation") else { return Ok(None) };
+            key
+        }
+        key => key,
+    };
+    key.as_u64()
+        .filter(|id| *id != 0)
+        .map(Some)
+        .ok_or_else(|| "EINVAL: listener reservation".into())
 }
 
 fn ticket_bytes(value: &Value) -> Result<Vec<u8>, String> {

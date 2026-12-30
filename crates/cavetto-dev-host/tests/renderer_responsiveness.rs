@@ -2,7 +2,7 @@
 //! intentionally separate from elapsed Host time and display timing.
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
-use cavetto_foundation_app::{Workspace, BOARD, COLUMNS, FEED};
+use cavetto_core::{Core, Subject};
 use cavetto_motion::*;
 use cavetto_rune_host_renderer::harness::OffscreenSurface;
 use cavetto_scene_mutation::contract::HostEvent;
@@ -10,6 +10,7 @@ use cavetto_scene_mutation::ui_backend::{publish_ui_host_state, UiEventSink, UiH
 use cavetto_scene_mutation::Scene;
 use parking_lot::{Condvar, Mutex};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::sync::{mpsc::Sender, Arc};
 use std::time::Instant;
 
@@ -139,16 +140,28 @@ impl UiEventSink for Events {
     }
 }
 
+fn activate_fixture(core: &mut Core, id: &str) -> Subject {
+    let artifact = id.as_bytes();
+    let digest = format!("{:x}", Sha256::digest(artifact));
+    core.install(id, "fixture-publisher", 1, 1, artifact, &digest)
+        .unwrap();
+    core.activate(id, |release| {
+        if release.publisher != "fixture-publisher" || release.artifact != artifact {
+            return Err("unexpected fixture release".into());
+        }
+        Ok(())
+    })
+    .unwrap()
+}
+
 #[test]
 fn simultaneous_roots_share_only_declared_geometry_and_route_moving_hits() {
     let temp = std::env::temp_dir().join(format!("cavetto-pair-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&temp).unwrap();
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/foundation/feed.xml");
-    let mut apps = Workspace::open(&temp.join("private"), &fixture, &temp).unwrap();
-    let providers = [FEED, BOARD].map(|name| apps.subject(name).unwrap());
-    let owner = apps.subject(COLUMNS).unwrap();
-    let host = apps.presentation();
+    let mut core = Core::open(&temp.join("private")).unwrap();
+    let providers = ["provider-a", "provider-b"].map(|id| activate_fixture(&mut core, id));
+    let owner = activate_fixture(&mut core, "shell");
+    let host = core.presentation();
     host.switch_skin(&owner, Default::default(), |_| Ok(()))
         .unwrap();
     let home = host.mount_home(&owner, shell()).unwrap();
@@ -326,6 +339,6 @@ fn simultaneous_roots_share_only_declared_geometry_and_route_moving_hits() {
         .collect::<Vec<_>>();
     assert_eq!(route, [ids[0], ids[1], ids[0]]);
     assert_eq!(shared.0.lock().frame_seq, 0);
-    drop(apps);
+    drop(core);
     std::fs::remove_dir_all(&temp).unwrap();
 }

@@ -23,18 +23,20 @@ from PIL import Image, ImageStat
 if __package__:
     from .dev_credentials import control_env, control_failure
     from .uikit_anchors import run_anchors
-    from .uikit_remount import check_action_frames, check_missing, run_remount
+    from .uikit_remount import check_action_frames, check_missing, check_sources, controller_args, run_remount
     from .uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
-        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
+        pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
+        verify_selections, visible_bounds,
     )
 else:
     from dev_credentials import control_env, control_failure
     from uikit_anchors import run_anchors
-    from uikit_remount import check_action_frames, check_missing, run_remount
+    from uikit_remount import check_action_frames, check_missing, check_sources, controller_args, run_remount
     from uikit_viewport import (
         BASE_CONTROLS, DATA_CONTROLS, DEVICE_CONTROLS, PICKERS, Body, calendar_day, chart_pixels,
-        picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker, verify_selections, visible_bounds,
+        pending_paint, picker_targets, separator_pixels, uikit_frame, vector_pixels, verify_picker,
+        verify_selections, visible_bounds,
     )
 
 
@@ -115,21 +117,20 @@ def check_wheel_receipt(result):
     raise RuntimeError(f"Wheel input failed ({code})")
 
 
-def confirm_action_frame(cli_bin, ready_file, event, stages):
+def confirm_action_frame(cli_bin, ready_file, event, stages, *, web_offset=0):
     """A submitted action must never be replayed while its frame is pending."""
     for key in ("LayoutComplete", "FrameComplete"):
         receipt = {field: stages[key][field] for field in ("status", "scene_revision", "frame_id")}
+        if type(receipt["scene_revision"]) is not int or receipt["scene_revision"] != event["sceneRevision"]:
+            raise ValueError("Invalid UI Kit frame receipt revision")
         if event.setdefault("frameReceipt", receipt) != receipt:
             raise ValueError("Layout and frame receipts disagree")
     if receipt["status"] != "pending":
         return
     deadline = time.monotonic() + 6
-    previous = int(event["frameId"].rsplit("-", 1)[1])
     while time.monotonic() < deadline:
         stats = run_cli(cli_bin, ready_file, "render", "stats")["data"]
-        if stats["backend"] != "rune" or stats["generation"] != 1:
-            raise ValueError("UI Kit host changed while waiting for a frame")
-        if stats["drawn_frames"] > previous and stats["revision"] >= event["sceneRevision"]:
+        if pending_paint(event, stats, web_offset) is not None:
             event["paint"] = {key: stats[key] for key in ("backend", "generation", "revision", "drawn_frames")}
             return
         time.sleep(.05)
@@ -198,12 +199,13 @@ def capture_and_verify_png(
 
 def os_key(key: str, pid: int, env: dict) -> None:
     """Use an isolated X server or the foreground Host on a desktop test runner."""
-    if key not in {"Tab", "Escape"}:
+    codes = {"Tab": 48, "Escape": 53, "Up": 126, "Down": 125, "Return": 36}
+    if key not in codes:
         raise ValueError(key)
     if type(pid) is not int or pid <= 0:
         raise ValueError("Expected a live Dev Host PID")
     if sys.platform == "darwin":
-        code = 48 if key == "Tab" else 53
+        code = codes[key]
         # A launched Rune window can have keyboard focus within its app
         # while Finder is still the frontmost application. Keep activation,
         # verification and the keystroke in the same System Events script.
@@ -219,7 +221,7 @@ def os_key(key: str, pid: int, env: dict) -> None:
             key code {code}
         end tell''']
     elif sys.platform == "win32":
-        name = "{TAB}" if key == "Tab" else "{ESC}"
+        name = {"Tab": "{TAB}", "Escape": "{ESC}", "Up": "{UP}", "Down": "{DOWN}", "Return": "{ENTER}"}[key]
         script = """
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -289,7 +291,7 @@ def run_suite(args: argparse.Namespace) -> dict:
 
     screenshots_dir = Path(args.screenshots_dir)
     screenshots_dir.mkdir(parents=True, exist_ok=True)
-    display_height = args.native_height if native else 1600
+    display_height = 440 if args.remount_offset else (args.native_height if native else 1600)
 
     with ExitStack() as stack:
         td = stack.enter_context(tempfile.TemporaryDirectory(prefix="cavetto-uikit-cli-", ignore_cleanup_errors=True))
@@ -307,7 +309,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             bridge_bin,
             "--bundle", str(bundle_path),
             "--framework", "uikit",
-            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", str(args.native_height)]
+            *(["--listen", "127.0.0.1:0", "--width", "1280", "--height", str(display_height)]
               if native else ["--web-root", str(Path.cwd())]),
             "--data-dir", str(data_dir),
             "--ready-file", str(ready_file),
@@ -334,7 +336,7 @@ def run_suite(args: argparse.Namespace) -> dict:
                         "--disable-dev-shm-usage",
                         f"--user-data-dir={user_data}",
                         "--window-position=0,0",
-                        "--window-size=1280,1600",
+                        f"--window-size=1280,{display_height}",
                         f"--app={ready['web_url']}",
                     ],
                     env=env,
@@ -403,7 +405,7 @@ def run_suite(args: argparse.Namespace) -> dict:
             app_st = run_cli(cli_bin, ready_file, "app", "status")
             assert app_st["ok"] and app_st["data"]["app"]["framework"] == "uikit", f"unexpected app status: {app_st}"
 
-            acq_res = run_cli(cli_bin, ready_file, "acquire", "--role", "controller")
+            acq_res = run_cli(cli_bin, ready_file, *controller_args(args.remount_cycles))
             assert acq_res["ok"] and acq_res["data"]["lease_epoch"] >= 1, f"acquire failed: {acq_res}"
 
             target = run_cli(cli_bin, ready_file, "debug", "targets")["data"]["targets"][0]
@@ -476,19 +478,36 @@ def run_suite(args: argparse.Namespace) -> dict:
             if args.remount_cycles:
                 from browser_metrics import process_tree_rss_kib
                 from project_x11 import X11
+                def rpc(*params):
+                    return run_cli(cli_bin, ready_file, *params)["data"]
+
+                sources = None
+                if args.remount_sources:
+                    if __package__:
+                        from .uikit_remount_sources import SourceChecks
+                    else:
+                        from uikit_remount_sources import SourceChecks
+                    sources = SourceChecks(rpc, bundle_path, digest)
                 details = run_remount(
                     args.remount_cycles, X11(env, (chrome_proc or bridge_proc).pid),
                     None if native else reports["windowGeometry"],
-                    lambda *params: run_cli(cli_bin, ready_file, *params)["data"],
+                    rpc,
                     lambda name: run_cli(cli_bin, ready_file, "act", name, "--action", "click", expect_missing=name),
                     switch_panel, act, lambda previous: await_live_draw(cli_bin, ready_file, previous),
                     lambda path: capture_and_verify_png(cli_bin, ready_file, path), screenshots_dir,
                     lambda: process_tree_rss_kib((chrome_proc or bridge_proc).pid),
+                    archive_motion_trace=args.archive_motion_trace, sources=sources,
+                    offset_body=body if args.remount_offset else None,
+                    scroll_during_transition=args.scroll_during_transition,
                 )
+                if sources:
+                    check_sources(sources.info, details["cycles"], digest)
+                    details["sources"] = sources.info
                 check_action_frames(details["cycles"], routed, "linux" if native else "web")
                 if digest != hashlib.sha256(bundle_path.read_bytes()).hexdigest():
                     raise AssertionError("UI Kit bundle changed during the acceptance run")
-                return {"schema": "cavetto-uikit-remount/v1", "bundle_sha256": digest,
+                version = "v2" if args.archive_motion_trace else "v1"
+                return {"schema": f"cavetto-uikit-remount/{version}", "bundle_sha256": digest,
                         "host": "native" if native else "web",
                         "display": "Xvfb", "engine": target.get("engine"), "backend": target["backend"],
                         "executionMode": target["execution_mode"], "worker_proof": proof,
@@ -542,6 +561,38 @@ def run_suite(args: argparse.Namespace) -> dict:
                 images.clear()
 
             body.inspect(DATA_CONTROLS)
+
+            # The Command is mounted only while its Sheet is open.
+            act("showcase-command-trigger", in_body=True)
+            pid = (chrome_proc or bridge_proc).pid
+            for control in ("showcase-command", "showcase-command-input", "showcase-command-list"):
+                body.coverage[control] = wait_bounds(cli_bin, ready_file, control)["bounds"]
+
+            def command_selection(active):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    listing = wait_bounds(cli_bin, ready_file, "showcase-command-list")
+                    options = [(child["name"], child["states"].get("selected"))
+                               for child in listing.get("children", ()) if child["role"] == "option"]
+                    if ([name for name, _ in options] == ["Show Alpha", "Show Beta"]
+                            and all(selected is (name == active) for name, selected in options)):
+                        return listing["observedRevision"]
+                    time.sleep(.05)
+                raise AssertionError(f"Expected Command selection {active}, observed {options}")
+
+            command_selection("Show Alpha")
+            for key, active in (("Up", "Show Beta"), ("Down", "Show Alpha"), ("Down", "Show Beta")):
+                os_key(key, pid, env)
+                selected_revision = command_selection(active)
+            os_key("Return", pid, env)
+            wait_absent(cli_bin, ready_file, "showcase-command-panel", after=selected_revision)
+            assert query_node(cli_bin, ready_file, "showcase-tabs-b")["states"]["selected"] is True
+            # Reopen from the restored trigger with no pointer or Tab intervention.
+            os_key("Return", pid, env)
+            reopened = command_selection("Show Alpha")
+            os_key("Escape", pid, env)
+            wait_absent(cli_bin, ready_file, "showcase-command-panel", after=reopened)
+            assert query_node(cli_bin, ready_file, "showcase-tabs-b")["states"]["selected"] is True
 
             def selection(day):
                 cell = query_node(cli_bin, ready_file, f"showcase-calendar-day-{day}")
@@ -892,15 +943,34 @@ def main() -> int:
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--bridge-bin", default=None)
     ap.add_argument("--native-host", help="Drive this Rune Dev Host directly instead of Chrome")
-    ap.add_argument("--native-height", type=int, default=1600,
-                    help="Request this logical window height, e.g. 768 to exercise scrolling")
+    height = ap.add_mutually_exclusive_group()
+    height.add_argument("--native-height", type=int, default=1600,
+                        help="Request this logical window height, e.g. 768 to exercise scrolling")
+    height.add_argument("--remount-offset", action="store_true",
+                        help="Scroll Motion before each shared transition in a 1280x440 window. Requires --remount-sources")
     ap.add_argument("--expect-engine", help="Require this engine in the live debug target")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--screenshots-dir")
     ap.add_argument("--out")
     ap.add_argument("--remount-cycles", type=int, metavar="N",
                     help="Run N isolated motion and dialog remounts on X11 instead of the full suite")
+    ap.add_argument("--remount-sources", action="store_true",
+                    help="Verify mounted and retired nodes against the matching UI Kit debug source map")
+    ap.add_argument("--scroll-during-transition", action="store_true",
+                    help="Scroll the parent while the live proxy is active. Requires --remount-offset")
+    ap.add_argument("--archive-motion-trace", action="store_true",
+                    help="Record a continuous v2 Motion history across bounded trace windows")
     args = ap.parse_args()
+    if not __debug__:
+        ap.error("UI Kit acceptance requires Python assertions. Run without -O or PYTHONOPTIMIZE.")
+    if args.scroll_during_transition and not args.remount_offset:
+        ap.error("--scroll-during-transition requires --remount-offset")
+    if args.remount_offset and not args.remount_sources:
+        ap.error("--remount-offset requires --remount-sources")
+    if args.remount_sources and args.remount_cycles is None:
+        ap.error("--remount-sources requires --remount-cycles")
+    if args.archive_motion_trace and args.remount_cycles is None:
+        ap.error("--archive-motion-trace requires --remount-cycles")
     if args.remount_cycles is not None and (not sys.platform.startswith("linux") or args.remount_cycles < 2):
         ap.error("--remount-cycles requires Linux and at least two cycles")
 

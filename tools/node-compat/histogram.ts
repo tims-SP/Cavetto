@@ -1,20 +1,25 @@
 // Spec: docs/specs/node-compat.md
 import {Data,decode,fail,integer,maxInt,numeric,object,positive,type Options} from "./histogram-data.ts";
 import {markAsUncloneable,markAsUntransferable} from "./clone-policy.ts";
-import {taskSync,taskAsync,iterations} from "./bridge.cjs";
+import {histogramHost} from "./histogram-data.ts";
+
+declare const __CAVETTO_WEB__: boolean;
+declare const __CAVETTO_CHILD__: boolean;
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
 const key=Symbol("histogram");
-const states=new WeakMap<object,Data>();
+const states=new WeakMap<object,{data:Data,recordable:boolean}>();
+const read=states.get.bind(states), store=states.set.bind(states);
 function state(h:unknown, other=false) {
-  const d=states.get(h as object);
-  if (!d) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","Histogram");
-  return d;
+  const slot=read(h as object);
+  if (!slot) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","Histogram");
+  return slot.data;
 }
 function recordable(h:unknown,other=false) {
-  if (!(h instanceof RecordableHistogram)) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","RecordableHistogram");
-  return state(h,other);
+  const slot=read(h as object);
+  if (!slot?.recordable) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","RecordableHistogram");
+  return slot.data;
 }
 function percent(p:number) {
   numeric(p,"percentile");
@@ -65,6 +70,7 @@ function confidence(options:{confidence?:number}) {
   return confidence;
 }
 function stats(c:number, x=0, df?:number):[number,number] {
+  const {taskSync}=histogramHost();
   return taskSync("histogram.stats",[String(c),x,df]);
 }
 function dict<T extends object>(data:T):T { return Object.assign(Object.create(null),data); }
@@ -121,6 +127,8 @@ function distribution(data:Data,options:DensityOptions) {
   }
   if (!["none","hdr","all"].includes(dequantize)) fail("ERR_INVALID_ARG_VALUE","dequantize");
   if (typeof cache!=="boolean") fail("ERR_INVALID_ARG_TYPE","cache");
+  if (__CAVETTO_WEB__ || __CAVETTO_CHILD__) return Promise.reject<never>(Object.assign(new Error("Histogram operation is not supported"),{code:"ENOTSUP"}));
+  const {taskAsync}=histogramHost();
   const count=data.count,cells=data.buckets();
   let bytes=cache ? cached.get(cells) : undefined;
   if (!bytes) {
@@ -147,7 +155,8 @@ function distribution(data:Data,options:DensityOptions) {
 class Histogram {
   constructor(token:symbol,d:Data) {
     if (token!==key) fail("ERR_ILLEGAL_CONSTRUCTOR","constructor");
-    states.set(this,d);
+    // A prototype change must not grant or remove recording capability.
+    store(this,{data:d,recordable:new.target===RecordableHistogram});
   }
   get countBigInt(){return state(this).count;}
   get count(){return Number(state(this).count);}
@@ -187,6 +196,7 @@ class Histogram {
     const d=state(this);
     const value=Number(d.quantile(percent(p)));
     const c=confidence(options);
+    const {taskSync}=histogramHost();
     const count=Number(d.count);
     if (count<2) return dict({value,lower:value,upper:value});
     const [lo,hi]:[number,number]=taskSync("histogram.ranks",[count,p/100,c]);
@@ -196,7 +206,27 @@ class Histogram {
     const d=state(this);
     if (!Array.isArray(list)) throw Object.assign(new TypeError(
       'The "percentiles" argument must be an instance of Array. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
-    return new Map(list.map(p=>[p,Number(d.quantile(percent(p)))]));
+    for (let i=0;i<list.length;i++) {
+      numeric(list[i],`percentiles[${i}]`);
+      if (Number.isNaN(list[i]) || list[i]!<=0 || list[i]!>100)
+        fail("ERR_OUT_OF_RANGE",`percentiles[${i}]`);
+    }
+    const sorted=[...list].sort((a,b)=>a-b);
+    const input=new Float64Array(sorted);
+    const result=new Map<number,number>();
+    if (!input.length) return result;
+    const count=Number(d.count);
+    const cells=d.buckets();
+    let index=0;
+    for (const p of input) {
+      const requested=p<100 ? p : 100;
+      const target=Math.trunc((requested/100)*count+0.5);
+      const rank=Number.isFinite(target) && target>1 ? BigInt(target) : 1n;
+      while (index<cells.length && cells[index]!.end<rank) index++;
+      const cell=cells[index];
+      result.set(p,Number(cell ? cell.low+cell.width-1n : rank));
+    }
+    return result;
   }
   countAt(x:number) {
     const d=state(this);
@@ -230,6 +260,7 @@ class Histogram {
   }
   mannWhitneyTest(other:Histogram) {
     const a=state(this),b=state(other,true);
+    histogramHost();
     const n=Number(a.count),m=Number(b.count),total=n+m;
     if (a===b || !n || !m) return dict({uStatistic:0,zScore:0,pValue:1});
     const {u,ties}=compare(a,b);
@@ -239,6 +270,7 @@ class Histogram {
   }
   meanCI(options:{confidence?:number}={}) {
     const d=state(this), c=confidence(options);
+    histogramHost();
     const {mean,stddev}=d.moments(),df=Number(d.count)-1;
     const margin=df>0 ? stats(c,0,df)[0]*stddev/Math.sqrt(df) : NaN;
     return dict({mean,lower:mean-margin,upper:mean+margin});
@@ -253,6 +285,7 @@ class Histogram {
   }
   welchTest(other:Histogram,options:{confidence?:number}={}) {
     const a=state(this),b=state(other,true),c=confidence(options);
+    histogramHost();
     const n=Number(a.count),m=Number(b.count);
     const x=a.moments(),y=b.moments();
     const left=x.stddev**2/(n-1),right=y.stddev**2/(m-1);
@@ -300,16 +333,23 @@ class RecordableHistogram extends Histogram {
   add(other:RecordableHistogram){recordable(this).merge(recordable(other,true));}
   subtract(other:RecordableHistogram){recordable(this).merge(recordable(other,true),true);}
 }
-export function createHistogram(options:Options={}) { return new RecordableHistogram(key,new Data(options)); }
-export function importHistogram(bytes:Uint8Array) { return new RecordableHistogram(key,decode(bytes)); }
+// The derived class adds methods only. Invoke the trusted initializer directly
+// so a replaced superclass cannot intercept the internal key or measurement.
+const construct=Reflect.construct;
+function createRecordable(data:Data): RecordableHistogram {
+  return construct(Histogram,[key,data],RecordableHistogram) as RecordableHistogram;
+}
+export function createHistogram(options:Options={}) { return createRecordable(new Data(options)); }
+export function importHistogram(bytes:Uint8Array) { return createRecordable(decode(bytes)); }
 export function isRecordable(value:unknown): value is RecordableHistogram {
-  return value instanceof RecordableHistogram && states.has(value);
+  return read(value as object)?.recordable===true;
 }
 // Structured clone shares the native measurement, but never gives recipients
 // access to the source monitor's timer.
 export function cloneHistogram(value:unknown) {
-  if (!value || typeof value!=="object" || !states.has(value)) return undefined;
-  return isRecordable(value) ? new RecordableHistogram(key,state(value)) : new Histogram(key,state(value));
+  const slot=read(value as object);
+  if (!slot) return undefined;
+  return slot.recordable ? createRecordable(slot.data) : new Histogram(key,slot.data);
 }
 
 type WindowOptions=Options & {chunks:number;chunkDuration?:number;recordsPerChunk?:number};
@@ -357,7 +397,7 @@ class SlidingWindowHistogram {
     const w=windowState(this);
     w.queue.length=0;
     rotate(w,1);
-    w.time=process.hrtime.bigint();
+    w.time=w.duration ? process.hrtime.bigint() : 0n;
   }
 }
 export function createSlidingWindowHistogram(options:WindowOptions) {
@@ -369,7 +409,7 @@ export function createSlidingWindowHistogram(options:WindowOptions) {
   if (chunkDuration!==undefined) integer(chunkDuration,"chunkDuration",18446744073709);
   if (recordsPerChunk!==undefined) integer(recordsPerChunk,"recordsPerChunk");
   return new SlidingWindowHistogram(key,{layout,chunks,records:recordsPerChunk??0,
-    duration:BigInt(chunkDuration??0)*1000000n,time:process.hrtime.bigint(),current:0,queue:[layout.blank()]});
+    duration:BigInt(chunkDuration??0)*1000000n,time:chunkDuration ? process.hrtime.bigint() : 0n,current:0,queue:[layout.blank()]});
 }
 
 class ELDHistogram extends Histogram {
@@ -387,6 +427,7 @@ class ELDHistogram extends Histogram {
       last=time;
     };
     if (this.perIteration) {
+      const {iterations}=histogramHost();
       iterations.add(sample);
       this.#stop=()=>iterations.delete(sample);
     } else {
@@ -409,6 +450,7 @@ export function monitorEventLoopDelay(options:{samplePerIteration?:boolean;resol
   const {samplePerIteration=false,resolution=10}=options;
   if (typeof samplePerIteration!=="boolean") fail("ERR_INVALID_ARG_TYPE","samplePerIteration");
   integer(resolution,"resolution");
+  histogramHost();
   return new ELDHistogram(key,resolution,samplePerIteration);
 }
 

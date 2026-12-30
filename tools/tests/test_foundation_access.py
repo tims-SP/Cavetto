@@ -1,11 +1,15 @@
 """Check negative paths of the signed test itself, without exercising a user's display."""
 
+import json
+from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from tools.e2e import foundation_access as access
+from tools.e2e.foundation_task import snapshot_conflict, verify_restarted_task
 
 
 class FoundationConsentTest(unittest.TestCase):
@@ -78,3 +82,45 @@ class FoundationConsentTest(unittest.TestCase):
         self.assertEqual(run.call_count, 3, "A stale revision must never be retried with another click")
         self.assertEqual(run.call_args.args[0],
                          ["xdotool", "mousemove", "--window", "7", "170", "150", "click", "1"])
+
+
+class RestartPublicationTest(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.proof = Path(temp.name) / "last-save.json"
+        self.journal = Path(temp.name) / "task.json"
+        self.conflict = {"status": "conflict", "file": "Documents/article.txt"}
+        self.proof.write_text(json.dumps({"result": self.conflict}))
+        accepted = b'{"snapshot":{"id":"task-1234","revision":1,"status":"Accepted"}}'
+        self.interruption = ("task-1234", self.journal, accepted, self.proof, b'{"result":{"status":"saved"}}')
+        self.snapshot = {"id": "task-1234", "revision": 2, "status": {"Failed": "UnknownOutcome"}}
+        self.journal.write_text(json.dumps({"snapshot": self.snapshot}))
+
+    def test_restart_preserves_the_later_conflict_byte_for_byte(self):
+        before = snapshot_conflict(self.interruption, self.conflict)
+        result = verify_restarted_task(self.interruption, before)
+        self.assertTrue(result["publication_unchanged"])
+        self.assertEqual(result["outcome"], "unknown")
+        self.proof.write_bytes(before + b" ")
+        with self.assertRaisesRegex(AssertionError, "publication changed"):
+            verify_restarted_task(self.interruption, before)
+        self.proof.unlink()
+        with self.assertRaises(FileNotFoundError):
+            verify_restarted_task(self.interruption, before)
+
+    def test_snapshot_must_match_the_observed_conflict(self):
+        with self.assertRaises(AssertionError):
+            snapshot_conflict(self.interruption, dict(self.conflict, file="another.txt"))
+        self.proof.write_bytes(self.interruption[-1])
+        with self.assertRaises(AssertionError):
+            snapshot_conflict(self.interruption, {"status": "saved"})
+
+    def test_preserved_publication_does_not_prove_task_recovery(self):
+        before = snapshot_conflict(self.interruption, self.conflict)
+        for field, value in (("id", "other"), ("status", "Accepted"), ("revision", 1)):
+            with self.subTest(field=field):
+                snapshot = {**self.snapshot, field: value}
+                self.journal.write_text(json.dumps({"snapshot": snapshot}))
+                with self.assertRaises(AssertionError):
+                    verify_restarted_task(self.interruption, before)

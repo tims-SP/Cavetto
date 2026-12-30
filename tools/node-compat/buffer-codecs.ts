@@ -36,7 +36,7 @@ function index(value: number) {
   return n;
 }
 function validate(n: number, key: string, max: number) {
-  if (typeof n !== "number") throw Object.assign(new TypeError('The "' + key + '" argument must be of type number.'), {code:"ERR_INVALID_ARG_TYPE"});
+  if (typeof n !== "number") throw Object.assign(new TypeError('The "' + key + '" argument must be of type number. Received ' + received(n)), {code:"ERR_INVALID_ARG_TYPE"});
   if (!Number.isInteger(n) || n < 0 || n > max) {
     const expected = Number.isInteger(n) ? ">= 0 && <= " + max : "an integer";
     throw Object.assign(new RangeError('The value of "'+key+'" is out of range. It must be '+expected+'. Received '+n), {code:"ERR_OUT_OF_RANGE"});
@@ -64,7 +64,7 @@ export function installBufferCodecs() {
   const shared = (value: unknown): value is SharedArrayBuffer =>
     typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer;
   Object.assign(Buffer, {
-    isEncoding(value: string) { return url(value) || isEncoding(value); },
+    isEncoding(value: string) { return typeof value === "string" && value.length !== 0 && (url(value) || isEncoding(value)); },
     byteLength(value: Parameters<typeof Buffer.byteLength>[0], enc?: BufferEncoding) {
       return shared(value) ? value.byteLength : byteLength(value, url(enc) ? "base64" : enc);
     },
@@ -214,7 +214,7 @@ export function installBufferCodecs() {
         enc = offset;
         offset = 0;
       }
-      if (typeof offset !== "number") throw Object.assign(new TypeError('The "offset" argument must be of type number.'),{code:"ERR_INVALID_ARG_TYPE"});
+      if (typeof offset !== "number") throw Object.assign(new TypeError('The "offset" argument must be of type number. Received ' + received(offset)),{code:"ERR_INVALID_ARG_TYPE"});
       validate(offset,"offset",buf.byteLength);
       if (typeof length === "string") { enc = length; length = undefined; }
       if (length !== undefined) validate(length,"length",buf.byteLength);

@@ -1,0 +1,194 @@
+{
+  "coverage": "Linux Xvfb and local registry. Receipt and PNG digest cross-check only.",
+  "inputs_sha256": {
+    "sdk_project": "b27544fbdb96e4b3cd1656cf66c2fa0c19552108ab1b4489c597ed29ed2c1561",
+    "x11_project": "589f515eb5e11de37750e8d5f806081e312888810c6eacc9ffce6383435f8d26",
+    "registry": "ce66edfef7961cb0d75b33f52ccd29854a216fb2d04da95bcfb34f47cc4b2534",
+    "sdk": "c6c458dabe2e51cf5182372adcb4817532ad9678037c67e51ae07cb8e4659d0a",
+    "cli": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+    "desktop": "8915e8b45f70d9734c8d6da900e0494c84d581dc245348745be801c23bacc654"
+  },
+  "runs": [
+    {
+      "series": "delivery",
+      "summary_sha256": "233f462d1bab92a279ce41be2654b078b67081448dcaf72e43a237fcd30c0bc1",
+      "events": 264,
+      "driver_sha256": "6f910228b9a95ad2d36a939694ace5e9c93973508bcfb92d9d0ad31a7f27f570",
+      "manager_helper_sha256": "f7eec412df75e08c5b1588162080460364c48ddcd89b9b41b427d64f2922876b",
+      "png": 96,
+      "distinct_bytes": 53,
+      "png_digest_multiset_sha256": "0d831d0b6a06e3726893902b9b044f46b8e139a8a69e181ba80b566d95353e30",
+      "targets": {
+        "linux_dev": 22,
+        "web_preview": 24,
+        "distribution": 52,
+        "manager": 166
+      },
+      "frame_sources": {
+        "manager": 68,
+        "application_ocr": 19,
+        "inspector": 2,
+        "developer": 6,
+        "blank_trial": 1
+      },
+      "browser_console_error_events": 7,
+      "startup_retry_receipts": 1,
+      "release_inputs_match_preview": true,
+      "signed_package_sha256": [
+        "abdc622eee399623ddcdfd487c3da4c81a718893ae999fbbb0e6bfd46c651398",
+        "5569437ca58e91e338b9eae37dc2e003f2b4fe1e2be5ff25aa3e458f9b106df5",
+        "f6b4158709859d3efba301c3a36b1367313629958aac5b95ada95071380ac012"
+      ],
+      "recorded_recheck_exits": [
+        0,
+        0
+      ],
+      "desktop_verified": [
+        1,
+        3
+      ],
+      "desktop_reviews": [
+        1,
+        3,
+        3,
+        3
+      ],
+      "opened": [
+        1,
+        1,
+        3,
+        3,
+        3,
+        3
+      ],
+      "saved": [
+        1,
+        3
+      ],
+      "manager_normal_exits": 5,
+      "manager_restarts": 4,
+      "cli_windows_closed": 11,
+      "trial_reverted": [
+        2,
+        1
+      ],
+      "second_app_blank_trial": {
+        "elapsed_s": 30.118,
+        "reverted": [
+          5,
+          4
+        ]
+      },
+      "rollback": [
+        3,
+        1
+      ],
+      "retained_downgrade": {
+        "requested": 1,
+        "exit": 1,
+        "highest": 3,
+        "unchanged": true
+      },
+      "reinstall": [
+        {
+          "version": 3,
+          "retained": true,
+          "frame_sha256": "43039ee892a681f7486d0cebb25432258acac39f8e1475e1635258e050fc930c"
+        },
+        {
+          "version": 3,
+          "retained": false,
+          "frame_sha256": "4886e9d19a1b17f673831c6594ef6dcd5100d3c01d8b4ace779202ed03275647"
+        }
+      ],
+      "final_removal": {
+        "app": true,
+        "private_data": true
+      }
+    },
+    {
+      "series": "early_close",
+      "summary_sha256": "58ff0e49260bae6f2cd914f78a8310b72fadaf33e4a79ef263bfcab33d090b93",
+      "events": 32,
+      "driver_sha256": "4fb316605073a1c476e47f4e24a78158a12fbf5bc28916c72cae99c996ce315c",
+      "manager_helper_sha256": "8cc8dd48c1582ad65208bbfb9d7f82e7f34d98143424627cf5eea76eef34d901",
+      "png": 14,
+      "distinct_bytes": 12,
+      "png_digest_multiset_sha256": "ce7afad42b0d8681557a08c45ec1989964dbebb99115ce28b464a49d6fec113e",
+      "restored_versions": [
+        1,
+        4
+      ],
+      "highest_versions": [
+        2,
+        5
+      ],
+      "user_close_exit": 1,
+      "elapsed_s": 0.316,
+      "close_s": 0.036,
+      "trial_lease_busy": true,
+      "negative_controls": {
+        "diagnostics": 4,
+        "selections": 10
+      }
+    },
+    {
+      "series": "repair",
+      "summary_sha256": "c3bba11dd49ccd255522a55850c6ac50343f949158b1c6a0f4912410419d6006",
+      "events": 70,
+      "driver_sha256": "17269a7ff6cc47e21840e9e3e36693ece6df2aae67d67167e0a2b6c027c2b198",
+      "manager_helper_sha256": "8cc8dd48c1582ad65208bbfb9d7f82e7f34d98143424627cf5eea76eef34d901",
+      "png": 27,
+      "distinct_bytes": 24,
+      "png_digest_multiset_sha256": "d7f20cc7453aef70890bf3f48935bd8ce97495d4949e80b11f397d28e9c8fe47",
+      "fault": "bit-flip",
+      "newer_rejected": true,
+      "changed_same_version_rejected": true,
+      "replaced_file_reapproval": true,
+      "exact_repair": true,
+      "disabled_preserved": true,
+      "both_restored": true,
+      "desktop_exit": 0
+    }
+  ],
+  "interrupted_install": {
+    "summary_sha256": "dfeadf6247656d73226c81ed94851560bfeadc0e8ce3334c2dc33576637f5de6",
+    "events_per_run": 9,
+    "runs": 2,
+    "identical_reports": true,
+    "matched_release_receipts": 3,
+    "signal": "SIGXFSZ",
+    "cuts": [
+      {
+        "version": 1,
+        "total_bytes": 76718,
+        "written_prefix": 38359,
+        "installer_exit": -25,
+        "reopen_selected": null,
+        "partial_present": true,
+        "retry_selected": 1,
+        "retry_highest": 1,
+        "retry_previous": null,
+        "retry_needs_confirmation": true
+      },
+      {
+        "version": 3,
+        "total_bytes": 76718,
+        "written_prefix": 38359,
+        "installer_exit": -25,
+        "reopen_selected": 1,
+        "partial_present": false,
+        "retry_selected": 3,
+        "retry_highest": 3,
+        "retry_previous": null,
+        "retry_needs_confirmation": true
+      }
+    ],
+    "rejected_after_retry": {
+      "version": 2,
+      "exit": 1,
+      "selected": 3
+    }
+  },
+  "rejected_mutations": 18
+}

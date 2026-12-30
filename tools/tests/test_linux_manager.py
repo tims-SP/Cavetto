@@ -45,7 +45,7 @@ class RegistryWindowTest(unittest.TestCase):
         driver = Mock()
         check = registry_window.Recipient.order
         for rows in ([(10, 20)], [(9, 21), (10, 26)], [(9, 21), (10, 21)],
-                     [(10, 18), (9, 30), (10, 44)]):
+                     [(10, 18), (9, 30), (10, 44)], [(10, 18), (9, 30), (1, 44)]):
             positions = {}
             for version, y in rows:
                 positions.setdefault(x11.words(f"Choose v{version}"), []).append((10, y))
@@ -91,7 +91,11 @@ class ManagerScreenTest(unittest.TestCase):
             draw.rectangle((7, 10, 93, 18), fill="#14dbb8")
         x = 89
         for width in widths:
-            draw.rectangle((x, 38, x + width - 1, 56), outline="white")
+            if width >= 13:
+                draw.line((x + width // 2, 38, x + width // 2, 56), fill="white", width=2)
+                draw.line((x, 46, x + width - 1, 46), fill="white", width=2)
+            else:
+                draw.rectangle((x, 38, x + width - 1, 56), outline="white")
             x += 20 if width >= 13 else 13
         return image
 
@@ -287,6 +291,70 @@ class ManagerScreenTest(unittest.TestCase):
                 self.assertFalse(x11.matches_digest(line, expected, {}))
             with self.assertRaises(AssertionError):
                 x11.matches_digest(line, expected[:-1], {})
+
+    def test_first_complete_digest_cannot_be_replaced_by_a_later_guess(self):
+        line = Image.new("L", (160, 12))
+        expected = "0123456789abcdef" * 4
+        changed = expected[:15] + "e" + expected[16:]
+        with patch.object(x11, "ocr", side_effect=[changed, expected]) as read:
+            self.assertFalse(x11.matches_digest(line, expected, {}))
+            read.assert_called_once()
+
+    def test_incomplete_wide_digest_retries_with_all_ink_and_no_blank_margin(self):
+        line = Image.new("L", (240, 31))
+        line.paste(255, (8, 9, 210, 22))
+        expected = "0123456789abcdef" * 4
+        for incomplete in (expected[:-1], expected + "0"):
+            with self.subTest(length=len(incomplete)), \
+                    patch.object(x11, "ocr", side_effect=[incomplete, expected]) as read:
+                self.assertTrue(x11.matches_digest(line, expected, {}))
+                self.assertEqual([call.args[0].size for call in read.call_args_list],
+                                 [(480, 62), (606, 39)])
+
+    def test_wide_digest_strict_grayscale_before_binary(self):
+        row = Image.new("L", (240, 31), 16)
+        row.paste(186, (8, 9, 210, 22))
+        row.paste(101, (40, 11, 80, 20))
+        # The midpoint rounds to 127 before inversion, yielding 128 instead of 127.
+        legacy = Image.new("L", row.size, 255)
+        legacy.paste(0, (8, 9, 210, 22))
+        legacy.paste(127, (40, 11, 80, 20))
+        strict = legacy.copy()
+        strict.paste(128, (40, 11, 80, 20))
+        binary = legacy.point(lambda value: 255 if value > 141 else 0)
+        views = [(legacy, 2), (legacy.crop((8, 9, 210, 22)), 3), (legacy, 3),
+                 (legacy, 4), (strict, 3), (binary, 2), (binary, 3)]
+        expected = "0123456789abcdef" * 4
+        swapped = expected[8:16] + expected[:8] + expected[16:]
+        incomplete = [expected + "0", expected[:-1], expected + "0", expected + "0"]
+        cases = [(expected[:32] + " " + expected[32:], True, 5),
+                 ("1" + expected[1:], False, 5), (swapped, False, 5),
+                 (expected[:-1], True, 7), (expected + "0", True, 7),
+                 (expected.replace("6", "G"), True, 7), (expected.upper(), True, 7),
+                 (expected[:32] + "\n" + expected[32:], True, 7)]
+        for candidate, accepted, count in cases:
+            readings = incomplete + [candidate, "", expected]
+            with self.subTest(candidate=candidate), patch.object(x11, "ocr", side_effect=readings) as read:
+                self.assertEqual(x11.matches_digest(row, expected, {}), accepted)
+                self.assertEqual(read.call_count, count)
+                for index, call in enumerate(read.call_args_list):
+                    source, scale = views[index]
+                    size = (source.width * scale, source.height * scale)
+                    reference = source.resize(size, Image.Resampling.LANCZOS)
+                    image, env, mode = call.args
+                    self.assertEqual((image.mode, image.size, env, mode), ("L", size, {}, 7))
+                    self.assertEqual(image.tobytes(), reference.tobytes())
+                    whitelist = "0123456789abcdef" + ("" if index == 4 else "ILOilo|GS")
+                    self.assertEqual(call.kwargs, {"options": ("-c", "tessedit_char_whitelist=" + whitelist)})
+
+    def test_tightly_framed_shell_digest_keeps_the_complete_field(self):
+        line = Image.new("L", (240, 20))
+        line.paste(255, (5, 5, 210, 16))
+        expected = "0123456789abcdef" * 4
+        with patch.object(x11, "ocr", side_effect=[expected + "0", expected]) as read:
+            self.assertTrue(x11.matches_digest(line, expected, {}))
+            self.assertEqual([call.args[0].size for call in read.call_args_list],
+                             [(720, 60), (960, 80)])
 
     def test_wide_review_uses_only_the_fingerprint_field(self):
         image = Image.new("L", (860, 660), 255)

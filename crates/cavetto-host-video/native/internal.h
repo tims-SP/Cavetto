@@ -22,7 +22,7 @@ struct CvDecoder {
     AVFormatContext *format;
     AVPacket *packet;
     AVFrame *frame;
-    int video, audio;
+    int video, audio, video_probe;
     AVCodecContext *picture, *sound, *receiving;
     enum { READING, DRAIN_VIDEO, DRAIN_AUDIO, DRAIN_RESAMPLER, FINISHED } state;
     int64_t origin, duration, target, pts, next_video, next_audio;

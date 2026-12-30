@@ -18,6 +18,7 @@ pub struct AppGateway {
     permissions: Arc<DynamicPermissionEngine>,
     backend: Arc<dyn CapabilityBackend>,
     network: crate::NetworkGateway,
+    create_review: bool,
     state: Mutex<State>,
 }
 
@@ -207,6 +208,13 @@ impl AppGateway {
                 "missing app generation",
             ));
         }
+        let create_review = declarations.iter().any(|id| id == crate::CAP_HTTP_CREATE_REVIEW);
+        if create_review && declarations.iter().any(|id| id == crate::CAP_NET_HTTP) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "host-reviewed transfers cannot declare ambient HTTP",
+            ));
+        }
         let lock = Self::lock_authority(root, installation)?;
         Self::bind_owner(root, installation, policy)?;
         let grants = root.join("grants.json");
@@ -220,13 +228,14 @@ impl AppGateway {
             Some(grants),
             Some(lock),
             credential_owner,
+            create_review,
         )
     }
 
     /// A staged source generation cannot inherit durable grants from a VM
     /// running alongside it. The host supplies the private storage root.
     pub fn session(storage: std::path::PathBuf, generation: &str) -> Result<Self, String> {
-        Self::bind(storage, generation, None, None, None).map_err(|error| error.to_string())
+        Self::bind(storage, generation, None, None, None, false).map_err(|error| error.to_string())
     }
 
     pub fn permissions(&self) -> &Arc<DynamicPermissionEngine> {
@@ -237,12 +246,23 @@ impl AppGateway {
         &self.ctx
     }
 
+    /// Bind the host's audit destination once, while this generation is live.
+    pub fn bind_http_evidence(
+        &self,
+        generation: &str,
+        evidence: crate::network::HttpEvidence,
+    ) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        self.network.bind_http_evidence(evidence)
+    }
+
     fn bind(
         storage: std::path::PathBuf,
         generation: &str,
         grants: Option<std::path::PathBuf>,
         installation: Option<FileLock>,
         credential_owner: Option<&str>,
+        create_review: bool,
     ) -> io::Result<Self> {
         if generation.trim().is_empty() {
             return Err(io::Error::new(
@@ -269,6 +289,7 @@ impl AppGateway {
                 .map_err(io::Error::other)?,
             permissions,
             backend,
+            create_review,
             state: Mutex::new(State {
                 resources: BTreeMap::new(),
                 os_denied: BTreeSet::new(),
@@ -293,7 +314,10 @@ impl AppGateway {
         capability: &str,
     ) -> Result<MutexGuard<'_, State>, String> {
         let state = self.active(generation)?;
-        if state.os_denied.contains(capability) {
+        if state.os_denied.contains(capability)
+            || (self.create_review && capability == crate::CAP_NET_HTTP
+                && state.os_denied.contains(crate::CAP_HTTP_CREATE_REVIEW))
+        {
             return Err(format!("OS policy denies '{capability}'"));
         }
         Ok(state)
@@ -308,6 +332,9 @@ impl AppGateway {
         args: &Value,
     ) -> Result<Value, String> {
         let _state = self.admitted(generation, capability)?;
+        if capability == crate::CAP_HTTP_CREATE_REVIEW || (self.create_review && capability == crate::CAP_NET_HTTP) {
+            return Err("this HTTP operation requires native confirmation".into());
+        }
         // Only a trusted portal result may convey picker consent.
         if args.get("picked_path").is_some() {
             return Err("app cannot provide an OS picker result".into());
@@ -322,8 +349,32 @@ impl AppGateway {
         generation: &str,
         spec: crate::HttpRequestSpec,
     ) -> Result<crate::HttpResponseData, String> {
+        self.request_http_with_registration(generation, spec, |_| Ok(()))
+    }
+
+    /// Give the host a cancellable request ID before any transport starts.
+    /// A failed registration callback releases the ID and prevents dispatch.
+    pub fn request_http_with_registration(
+        &self,
+        generation: &str,
+        spec: crate::HttpRequestSpec,
+        on_registered: impl FnOnce(Uuid) -> Result<(), String>,
+    ) -> Result<crate::HttpResponseData, String> {
         let admission = self.admitted(generation, crate::CAP_NET_HTTP)?;
-        self.network.execute_guarded(&self.ctx, spec, admission)
+        if self.create_review {
+            return Err("this HTTP operation requires native confirmation".into());
+        }
+        self.network
+            .execute_guarded(&self.ctx, spec, admission, on_registered)
+    }
+
+    /// Stop a pending HTTP request from this application generation. Returns
+    /// false once the request has completed, been cancelled, or is unknown.
+    pub fn cancel_http_request(&self, generation: &str, request_id: Uuid) -> Result<bool, String> {
+        let _admission = self.active(generation)?;
+        Ok(self
+            .permissions
+            .cancel_request(crate::CAP_NET_HTTP, generation, request_id))
     }
 
     /// Install the host's immutable URL constraints for this generation. They
@@ -366,6 +417,32 @@ impl AppGateway {
     pub fn authorize_http_origin(&self, generation: &str, origin: &str) -> Result<String, String> {
         let _state = self.admitted(generation, crate::CAP_NET_HTTP)?;
         self.network.authorize_http_origin(&self.ctx, origin)
+    }
+
+    /// Register one-shot consent only on the bound installation. Neither the
+    /// generic host registry nor an app invocation can provide a picked path.
+    #[cfg(target_os = "ios")]
+    pub fn bind_coordinated_picker(&self, generation: &str) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        self.permissions.register_capability(
+            crate::CapabilityDescriptor {
+                id: "file.picker".into(),
+                category: "storage".into(),
+                requires_permission: true,
+                description: crate::file_dialog::CONFIRMATION_DESCRIPTION.into(),
+            },
+            crate::CapabilitySupport::Supported {
+                backend: "ios-coordinated-selection".into(),
+            },
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(crate) fn confirm_coordinated_path(&self, path: &Path) -> Result<(), String> {
+        let path = path.to_str().filter(|s| !s.is_empty()).ok_or("invalid picker path")?;
+        self.permissions.evaluate(&self.ctx, "file.picker", None, Some(path), false)
+            .allowed.then_some(()).ok_or_else(|| "file selection denied".into())
     }
 
     // The system chooser may itself obtain one-shot consent. A recorded
@@ -443,6 +520,29 @@ impl AppGateway {
             .map_err(|error| error.to_string())
     }
 
+    /// Reset decisions for newly reintroduced desktop requests of an idle app.
+    /// The installer must hold its profile lease through selection and reset.
+    ///
+    /// # Errors
+    /// Rejects a retired generation, other capability IDs, active resources or
+    /// a failed atomic grant-store replacement. No provider is invoked.
+    pub fn reset_installation_decisions(
+        &self,
+        generation: &str,
+        capabilities: &[String],
+    ) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        if capabilities
+            .iter()
+            .any(|id| !matches!(id.as_str(), "notifications" | "clipboard"))
+        {
+            return Err("invalid upgrade consent capability".into());
+        }
+        self.permissions
+            .reset_installation_decisions(&self.ctx, capabilities)
+            .map_err(|error| error.to_string())
+    }
+
     /// A valid request always denies access and drops resources in memory.
     /// On storage failure retry before admitting another generation. Recovery
     /// can finish a staged revocation but cannot infer an unwritten decision.
@@ -486,6 +586,13 @@ impl AppGateway {
         capability: &str,
         os: bool,
     ) -> Result<(), String> {
+        // The declaration itself holds no grant. A withdrawal of the
+        // dedicated role must also retire all of its transport handles.
+        let capability = if self.create_review && capability == crate::CAP_HTTP_CREATE_REVIEW {
+            crate::CAP_NET_HTTP
+        } else {
+            capability
+        };
         let result = self
             .permissions
             .deny_or_revoke(&self.ctx, capability, os, "app gateway revocation")
@@ -579,6 +686,8 @@ impl AppGateway {
         drop(installation);
     }
 }
+
+pub(crate) mod confirmed_read;
 
 #[cfg(test)]
 mod tests {

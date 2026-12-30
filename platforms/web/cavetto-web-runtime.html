@@ -273,6 +273,8 @@
     font-size: 11px;
     cursor: pointer;
   }
+  /* WebKit paints the native menu button independently of background. */
+  #cavetto-hud-bundle { color-scheme: dark; }
   .cavetto-hud-btn.primary {
     background: #E0E0E4;
     color: #0B0B0D;
@@ -476,24 +478,57 @@
 <script type="module">
 // Static imports fail before any of the runtime's own error handling can run.
 // Keep this entry independent of the host bindings and the controller lock.
-async function start() {
-  const runtime = await import("/platforms/web/cavetto-web-runtime.js").catch(cause => {
-    throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
+const panel = document.getElementById("cavetto-startup");
+const retry = panel.querySelector("a");
+let retired = false;
+const hidden = new Promise(resolve => {
+  function retire() {
+    retired = true;
+    resolve();
+  }
+  // Navigation can precede the runtime's own controller and lock listeners.
+  window.addEventListener("pagehide", retire, {once:true});
+  retry.addEventListener("click", event => {
+    // Keep normal link navigation, including opening a separate tab.
+    if (event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (retired) event.preventDefault();
+    else retire();
   });
-  await runtime.startPreview(showFailure);
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted) location.reload();
+});
+
+async function start() {
+  let timeoutId;
+  const runtime = await Promise.race([
+    import("/platforms/web/cavetto-web-runtime.js"),
+    hidden,
+    new Promise((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(Error("Module import timed out"));
+      }, 30000);
+    }),
+  ]).catch(cause => {
+    throw Error("Could not load the JavaScript modules. Check the Web Preview kit and try again.", {cause});
+  }).finally(() => {
+    clearTimeout(timeoutId);
+  });
+  if (!retired) await runtime.startPreview(showFailure);
 }
 
 let failureShown = false;
 function showFailure(error) {
-  if (failureShown) return;
+  if (retired || failureShown) return;
   failureShown = true;
   console.error("cavetto-web-runtime fatal error:", error);
-  const panel = document.getElementById("cavetto-startup");
+  const hud = document.getElementById("cavetto-preview-hud");
+  const title = hud.inert ? "Preview could not start" : "Preview stopped";
+  hud.inert = true;
+  document.getElementById("cavetto-startup-title").textContent = title;
   panel.hidden = false;
-  document.getElementById("cavetto-preview-hud").inert = true;
-  document.getElementById("cavetto-startup-title").textContent = "Preview could not start";
   document.getElementById("cavetto-startup-status").textContent = error?.message || String(error);
-  panel.querySelector("a").textContent = "Try again";
+  retry.textContent = "Try again";
 }
 
 start().catch(showFailure);

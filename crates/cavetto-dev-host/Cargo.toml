@@ -65,3 +65,6 @@ cavetto-foundation-app = { package = "cavetto-foundation", path = "../../apps/fo
 
 [lints]
 workspace = true
+
+[build-dependencies]
+cc = "1"

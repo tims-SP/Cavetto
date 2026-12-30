@@ -20,6 +20,58 @@ import initWasm, {
   cavetto_web_render_stats,
 } from "/pkg/cavetto_rune_web_host.js";
 
+/**
+ * Bind a host-owned drop zone for one authorized, focused application instance.
+ * Abort the scope before moving focus, revoking access or replacing the instance.
+ * Dispatch takes the message inside the captured instance's queued turn.
+ * It may return the promise for that turn so rejected turns release the file.
+ */
+export async function bindRuntimeFileDrop({zone, scope, dispatch, maxBytes = 64 * 1024}) {
+  const {appId, instance, generation, signal} = scope;
+  if (typeof appId !== "string" || !appId || typeof instance !== "string" || !instance ||
+      !Number.isSafeInteger(generation) || generation < 1 || !(signal instanceof AbortSignal) ||
+      typeof dispatch !== "function" || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > 64 * 1024) {
+    throw Error("Invalid file drop scope");
+  }
+  if (signal.aborted) return;
+  const {bindFileDrop} = await import("./cavetto-file-drop.js");
+  if (signal.aborted) return;
+
+  const target = Object.freeze({appId, instance, generation});
+  const document = zone.ownerDocument;
+  let queued;
+  const binding = bindFileDrop({
+    zone, maxBytes,
+    recipient: () => signal.aborted ? undefined : target,
+    deliver(_target, file) {
+      const id = {};
+      queued = {id, file};
+      const take = () => {
+        if (signal.aborted || queued?.id !== id) return;
+        const {name, bytes} = queued.file;
+        queued = undefined;
+        if (document.visibilityState !== "visible") return;
+        return {type:"file.drop", name, bytes:Array.from(new Uint8Array(bytes))};
+      };
+      const release = () => { if (queued?.id === id) queued = undefined; };
+      try {
+        const turn = dispatch(target, take);
+        if (typeof turn?.then === "function") void Promise.resolve(turn).then(release, release);
+      } catch {
+        release();
+      }
+    },
+  });
+  signal.addEventListener("abort", () => {
+    queued = undefined;
+    binding.dispose();
+  }, {once:true});
+  document.defaultView.addEventListener("pagehide", () => { queued = undefined; }, {signal});
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") queued = undefined;
+  }, {signal});
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Scene batches already synchronize the tree with the bridge. Geometry polls
@@ -171,7 +223,7 @@ function isAlwaysBlockedPrivate(hostname) {
   );
 }
 
-window.cavettoWebFetch = async function cavettoWebFetch(urlStr, opts = {}) {
+async function cavettoWebFetch(urlStr, opts = {}) {
   let u;
   try {
     u = new URL(urlStr, window.location.href);
@@ -193,14 +245,14 @@ window.cavettoWebFetch = async function cavettoWebFetch(urlStr, opts = {}) {
     throw new Error(`SSRF_REDIRECT_BLOCKED: redirect blocked target='${loc}'`);
   }
   return resp;
-};
+}
 
 // ---------------------------------------------------------------------------
 // 3. Browser Host Capability Adapter (`__cavettoCapabilityCall`)
 // ---------------------------------------------------------------------------
 const volatileKv = new Map();
 
-window.__cavettoCapabilityCall = function (capId, action, args = {}) {
+function previewCapabilityCall(capId, action, args = {}) {
   if (capId === "media.camera") {
     return { status: "unsupported", reason: "no active browser MediaStream camera attached" };
   }
@@ -235,7 +287,7 @@ window.__cavettoCapabilityCall = function (capId, action, args = {}) {
     };
   }
   return { status: "unsupported", reason: `unsupported web capability '${capId}'` };
-};
+}
 
 // ---------------------------------------------------------------------------
 // 4. Bridge Sync, WASM Worker & Read-Only Cavetto Preview Inspector
@@ -270,6 +322,15 @@ let latestFrameSeq = 0;
 let latestPaintedRev = 0;
 let latestFrameAt = 0;
 const frameWaiters = new Set();
+// The startup runner opts in before navigation. Keep the bounded User Timing
+// samples on this page, outside the command response and bridge telemetry.
+const MAX_INPUT_SAMPLES = 8;
+const MAX_EXTRA_ACKS = 8;
+const inputLimit = globalThis.performance?.getEntriesByName?.("cavetto.preview.measure", "mark")[0]?.detail;
+const inputSamples = Number.isSafeInteger(inputLimit) && inputLimit > 0 ? Math.min(inputLimit, MAX_INPUT_SAMPLES) : 0;
+let inputNumber = 0;
+let measuredInput = null;
+if (inputSamples > 0) performance.mark("cavetto.preview.input", { detail: 1 });
 let lastSentFrameSeq = -1;
 let telemetryTimer = null;
 let activeFlushPromise = null;
@@ -336,7 +397,7 @@ async function sendBridgeCmdResult(cmdId, ok, data = {}, error = null) {
   const body = JSON.stringify({ cmd_id: cmdId, ok, data, error });
   for (let attempt = 0; ; attempt++) {
     try {
-      await previewRequest("/bridge/cmd-result", {
+      await controllerRequest("/bridge/cmd-result", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
@@ -369,13 +430,15 @@ function hasPendingTelemetry() {
 }
 
 function flushTelemetrySoon() {
-  if (telemetryTimer) return;
+  if (!controllerId || telemetryTimer) return;
+  const owner = controllerId;
   telemetryTimer = setTimeout(async () => {
     telemetryTimer = null;
     try {
-      await pushTelemetryNow();
+      // An explicit flush can acknowledge the frame before this timer runs.
+      await pushTelemetryNow(() => controllerId === owner && hasPendingTelemetry());
     } catch (error) {
-      showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
+      if (controllerId === owner) showHostErrorBanner("Web Preview could not synchronize with the host. " + error.message);
     }
   }, Math.max(30, retryDelay));
 }
@@ -431,6 +494,10 @@ function prepareTelemetry() {
 
   return {
     frame:frameSeqToSend,
+    // Keep ownership with the exact packet, outside the bytes sent to the bridge.
+    measurement: measuredInput && !resetScene && measuredInput.generation === snap.generation &&
+      measuredInput.pageBootId === latestBrowserReports.pageBootId && latestPaintedRev === snap.sceneRevision
+      ? { input: measuredInput, revision: snap.sceneRevision } : null,
     body:JSON.stringify({
       telemetrySeq:++telemetrySequence,
       resetScene,
@@ -456,7 +523,11 @@ async function deliverTelemetry() {
   // Retain the exact bytes until acknowledgement. A dropped HTTP response
   // can otherwise either lose a mutation or apply it twice on retry.
   retryDelivery ??= prepareTelemetry();
-  await previewRequest("/bridge/telemetry", {
+  // A queued flush can start before the command resumes from pushTelemetryNow.
+  // A retry starting after that command has closed cannot prove its receipt.
+  const measurement = retryDelivery.measurement;
+  const input = measurement?.input === measuredInput ? measuredInput : null;
+  await controllerRequest("/bridge/telemetry", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: retryDelivery.body,
@@ -465,28 +536,51 @@ async function deliverTelemetry() {
   lastSentFrameSeq = retryDelivery.frame;
   retryDelivery = null;
   retryDelay = 0;
-}
-
-async function doPushTelemetryOnce() {
-  if (retryDelivery) await deliverTelemetry();
-  await deliverTelemetry();
-  if (inspectorOpen) {
-    refreshPreviewInspector().catch(() => {});
+  const reply = input?.reply;
+  if (reply && reply.forInput === inputNumber && reply.revision === measurement.revision &&
+      input.pageBootId === latestBrowserReports.pageBootId && reply.count < MAX_EXTRA_ACKS &&
+      reply.last < lastSentFrameSeq && lastSentFrameSeq <= reply.frame) {
+    reply.last = lastSentFrameSeq;
+    reply.count++;
+    performance.mark("cavetto.preview.input", { detail: {
+      forInput: reply.forInput, pageBootId: input.pageBootId, generation: input.generation,
+      revision: reply.revision, frame: lastSentFrameSeq,
+    } });
   }
 }
 
-async function pushTelemetryNow() {
+async function doPushTelemetryOnce(shouldRefresh) {
+  const owner = controllerId;
+  let refreshed = true;
+  if (retryDelivery) {
+    await deliverTelemetry();
+    // Replaying the original bytes can satisfy a scheduled flush on its own.
+    refreshed = !shouldRefresh || shouldRefresh();
+  }
+  if (refreshed) await deliverTelemetry();
+  if (inspectorOpen && controllerId === owner) {
+    refreshPreviewInspector().catch(() => {});
+  }
+  return refreshed;
+}
+
+async function pushTelemetryNow(shouldRefresh) {
   // A command only needs its own state published. A later animation frame
   // must not keep it waiting for an idle renderer. If a send is in progress,
   // wait for that send and join (or start) one covering our pending state.
   if (activeFlushPromise) {
-    await activeFlushPromise;
+    const refreshed = await activeFlushPromise;
     if (activeFlushPromise) return activeFlushPromise;
-    if (!hasPendingTelemetry()) return;
+    // Joining a replay alone cannot satisfy an explicit refresh.
+    if (refreshed && !hasPendingTelemetry()) return;
   }
-  const run = doPushTelemetryOnce()
+  if (shouldRefresh && !shouldRefresh()) return;
+  const run = doPushTelemetryOnce(shouldRefresh)
     .catch(error => {
       retryDelay = Math.min(3000, Math.max(250, 2 * retryDelay));
+      // Replace any pre-failure frame timer with the normal retry delay.
+      clearTimeout(telemetryTimer);
+      telemetryTimer = null;
       throw error;
     })
     .finally(() => {
@@ -497,10 +591,108 @@ async function pushTelemetryNow() {
   return run;
 }
 
-let activeWebInputCapture = null;
-trackFileGestures();
+// Private recording is armed only by an authenticated explicit lifecycle fence.
+// Neither these batches nor their contents are added to ordinary telemetry.
+let recordingCapture = null;
+let recordingCaptureFailure = null;
+let expectedRecordingCaptureId = null;
 
-window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
+function failRecordingCapture(capture, reason) {
+  if (!capture) return;
+  capture.failure ||= reason;
+  capture.accepting = false;
+  capture.batches.length = 0;
+  if (recordingCapture === capture) recordingCapture = null;
+  recordingCaptureFailure = {id:capture.id, reason:capture.failure};
+}
+
+function recordingDelivery(actor, deliver, events) {
+  const capture = recordingCapture?.accepting ? recordingCapture : null;
+  if (!capture) return deliver();
+  let slot = null;
+  if (capture) {
+    if (capture.batches.length >= 1024) failRecordingCapture(capture, "recording_batch_budget_exceeded");
+    else { slot = {actor, events:null}; capture.batches.push(slot); }
+  }
+  let delivery;
+  try { delivery = deliver(); } catch (error) { delivery = Promise.reject(error); }
+  const task = Promise.resolve(delivery).then(result => {
+    if (capture && slot && !capture.failure) {
+      const delivered = events();
+      // This is the serialized VM turn's after-revision, supplied only after
+      // dispatch and #emit(turn). Renderer/GPU snapshots and input revisions
+      // cannot substitute for this execution checkpoint.
+      const afterRevision = result?.proof?.revision;
+      if (!Number.isSafeInteger(afterRevision) || afterRevision < 1) {
+        failRecordingCapture(capture, "recording_after_revision_unavailable");
+      } else if (frameSnapshot().generation !== capture.generation) {
+        failRecordingCapture(capture, "recording_generation_changed");
+      } else if (delivered.length) {
+        const encoded = JSON.stringify(delivered);
+        const bytes = new TextEncoder().encode(encoded).length;
+        if (delivered.length > 2048 || bytes > 1024 * 1024 ||
+            capture.events + delivered.length > 4096 || capture.bytes + bytes > 4 * 1024 * 1024 - 131072) {
+          failRecordingCapture(capture, "recording_input_budget_exceeded");
+        } else {
+          slot.events = JSON.parse(encoded);
+          slot.expectedSceneRevision = afterRevision;
+          capture.events += delivered.length; capture.bytes += bytes;
+        }
+      }
+    }
+    return result;
+  }).catch(error => {
+    if (capture) failRecordingCapture(capture, "recording_input_delivery_failed");
+    throw error;
+  });
+  if (capture) {
+    capture.pending.add(task);
+    task.then(()=>capture.pending.delete(task),()=>capture.pending.delete(task));
+  }
+  return task;
+}
+
+async function recordingFence(payload) {
+  const snapshot = frameSnapshot();
+  if (payload.origin?.pageBootId !== latestBrowserReports.pageBootId ||
+      payload.origin?.generation !== snapshot.generation ||
+      !Number.isFinite(payload.dispatchUntilMs) || payload.dispatchUntilMs <= Date.now() ||
+      typeof payload.recordingId !== "string" || expectedRecordingCaptureId !== payload.recordingId ||
+      typeof payload.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) {
+    failRecordingCapture(recordingCapture, "recording_fence_stale");
+    throw Error("Recording fence is stale");
+  }
+  if (payload.action === "start") {
+    if (recordingCapture) {
+      failRecordingCapture(recordingCapture, "recording_start_identity_mismatch");
+      throw Error("Recording capture is already active");
+    }
+    recordingCaptureFailure = null;
+    recordingCapture = {id:payload.recordingId,artifactDigest:payload.artifactDigest,generation:snapshot.generation,accepting:true,
+      batches:[],pending:new Set(),events:0,bytes:0,failure:null};
+    return {recordingId:payload.recordingId,artifactDigest:payload.artifactDigest};
+  }
+  if (payload.action !== "stop") throw Error("Unknown recording fence");
+  const capture = recordingCapture;
+  if (!capture || capture.id !== payload.recordingId || capture.artifactDigest !== payload.artifactDigest) {
+    failRecordingCapture(capture, "recording_stop_identity_mismatch");
+    throw Error(recordingCaptureFailure?.reason || "Recording capture is not active");
+  }
+  capture.accepting = false;
+  recordingCapture = null;
+  await Promise.allSettled([...capture.pending]);
+  if (capture.failure || frameSnapshot().generation !== capture.generation) {
+    failRecordingCapture(capture, "recording_stop_incomplete");
+    throw Error("Recording capture is incomplete");
+  }
+  const batches = capture.batches.filter(batch=>batch.events?.length);
+  capture.batches = [];
+  return {recordingId:capture.id,artifactDigest:capture.artifactDigest,failure:null,batches};
+}
+
+let activeWebInputCapture = null;
+
+function previewHostOnEvents(eventsJson, localInput) {
   const cap = activeWebInputCapture;
   const inputFrame = latestFrameSeq;
   let evsList = [];
@@ -528,17 +720,26 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   }
   // Only this branch originates at Rune's DOM input sink. CLI dispatch and
   // replay never get a one-shot picker claim, even just after a real click.
-  const gesture = localInput && fileGesture(evsList);
+  let gesture;
+  try { gesture = localInput && fileGesture(evsList); }
+  catch {
+    localInput?.free();
+    recordHostError({source:"host-input", message:"Could not prepare local input", timestampMs:Date.now()});
+    return;
+  }
   const p = Promise.resolve()
     .then(async () => {
       if (runtimeWorker && workerReady && evsList.length > 0) {
         // The trusted in-page coordinator resolves this handle only when
         // preceding keys have finished. The VM receives plain events.
+        const owner = runtimeWorker;
         const resolveInput = localInput && (() => {
+          if (!workerReady || runtimeWorker !== owner) throw new Error("Preview Worker retired");
           evsList = JSON.parse(localInput.resolve());
           return evsList;
         });
-        await callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000);
+        await recordingDelivery("user", () =>
+          callWorker("dispatch_events", { events: evsList, resolveInput, gesture }, 10000), () => evsList);
         // Keep text, values, key names and pointer coordinates out of evidence.
         for (const { event_id, event_type, public_id, scene_revision } of evsList) {
           pendingHostEvents.push({ event_id, event_type, public_id, scene_revision, inputFrame });
@@ -553,7 +754,7 @@ window.__cavettoWebHostOnEvents = function (eventsJson, localInput) {
   if (cap) {
     cap.promises.push(p);
   }
-};
+}
 
 // Reading complete render statistics may also sample GPU memory. Only do it
 // when the developer opens the panel, outside Rune's frame callback.
@@ -612,9 +813,11 @@ function updateWatchFeedback(stage) {
   if (badge.textContent === label) return;
   badge.textContent = label;
   badge.hidden = !label;
+  // Match the SDK terminal's Web Preview address without copying query or fragment data.
+  const terminal = `the terminal for ${window.location.origin}/`;
   help.textContent = stage === "build"
-    ? "Still showing the previous build. Check the terminal, fix the error and save again."
-    : label ? "The last save could not reload automatically. Check the terminal and save again." : "";
+    ? `Still showing the previous build. Check ${terminal} and fix the error before saving again.`
+    : label ? `The last save could not reload automatically. Check ${terminal} and save again.` : "";
   help.hidden = !label;
 }
 
@@ -1012,13 +1215,14 @@ async function refreshPreviewInspector() {
   }
 }
 
-async function populateDynamicBundles() {
+async function populateDynamicBundles(signal) {
   const sel = document.getElementById("cavetto-hud-bundle");
   if (!sel) return;
   try {
-    const r = await fetch("/bridge/bundles");
+    const r = await fetch("/bridge/bundles", {signal});
     if (!r.ok) return;
     const info = await r.json();
+    if (signal.aborted) return;
     const list = info.bundles || [];
     sel.innerHTML = "";
     for (const item of list) {
@@ -1031,14 +1235,16 @@ async function populateDynamicBundles() {
     // The menu lists debug artifacts. A running release/dev bundle may not
     // be in that list, but a reload must keep the current app and profile.
     if (desired) {
-      if (!list.some(item => item.path === desired)) {
+      const listed = list.some(item => item.path === desired);
+      if (!listed) {
         sel.add(new Option(desired.split("/").pop(), desired));
       }
       sel.value = desired;
       activeBundlePath = desired;
+      return listed;
     }
   } catch (err) {
-    console.warn("populateDynamicBundles failed:", err);
+    if (!signal.aborted) console.warn("populateDynamicBundles failed:", err);
   }
 }
 
@@ -1109,7 +1315,7 @@ function initPreviewHud() {
     });
   }
   document.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || activeWebInputCapture) return;
     const control = panel?.classList.contains("open") ? pill : inspectorOpen ? inspBtn : null;
     if (control) {
       event.preventDefault();
@@ -1130,7 +1336,6 @@ function initPreviewHud() {
   });
 
   if (bundleSel) {
-    populateDynamicBundles().catch(() => {});
     bundleSel.addEventListener("change", () => {
       const nextUrl = new URL(window.location.href);
       nextUrl.searchParams.set("bundle", bundleSel.value);
@@ -1139,7 +1344,9 @@ function initPreviewHud() {
   }
   if (reloadBtn) {
     reloadBtn.addEventListener("click", async () => {
-      reloadBtn.disabled = true;
+      // Native disabled blurs the button. Keep keyboard focus and ignore repeat activations.
+      if (reloadBtn.getAttribute("aria-disabled") === "true") return;
+      reloadBtn.setAttribute("aria-disabled", "true");
       try {
         const response = await previewRequest("/bridge/reload", {
           method: "POST",
@@ -1154,7 +1361,7 @@ function initPreviewHud() {
       } catch (error) {
         showHostErrorBanner(String(error), "reload");
       } finally {
-        reloadBtn.disabled = false;
+        reloadBtn.removeAttribute("aria-disabled");
       }
     });
   }
@@ -1218,7 +1425,7 @@ let capturePending = null;
 
 // Rune returns the real CPU or WebGPU frame. The borrowed WASM slice only
 // survives this callback. Copy it once and encode after Rune regains control.
-window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, error) {
+function previewHostOnCapture(id, width, height, scale, rgba, error) {
   const current = capturePending;
   if (!current || current.id !== id) return;
   try {
@@ -1235,7 +1442,7 @@ window.__cavettoWebHostOnCapture = function (id, width, height, scale, rgba, err
   } catch (cause) {
     current.reject(cause);
   }
-};
+}
 
 async function captureCanvasPngBase64(options = {}) {
   if (capturePending) throw Error("A frame capture is already in progress");
@@ -1273,7 +1480,7 @@ const startupStatus = document.getElementById("cavetto-startup-status");
 const previewHud = document.getElementById("cavetto-preview-hud");
 let startupFailed = false;
 
-window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
+function previewHostOnFrame(frameSeq, rev, visible) {
   if (startupFailed) return;
   latestFrameSeq = Number(frameSeq);
   latestPaintedRev = Number(rev || 0);
@@ -1282,6 +1489,13 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
     renderInspectorBody();
   }
   latestFrameAt = performance.now();
+  // The first draw can precede the dispatch acknowledgement. An animation
+  // drawing the same revision again must not overwrite that observation.
+  const commit = measuredInput?.commit;
+  if (visible && commit?.revision === latestPaintedRev && commit.frame === undefined) {
+    commit.frame = latestFrameSeq;
+    commit.draw = latestFrameAt;
+  }
   // A media plane needs the same revision and clip as the painted canvas.
   // Run after Rune releases the drawing borrow, before the browser composes.
   if (runtimeWorker) queueMicrotask(() => runtimeWorker.mediaFrame());
@@ -1303,7 +1517,7 @@ window.__cavettoWebHostOnFrame = function (frameSeq, rev, visible) {
   latestBrowserReports.framesPainted = (latestBrowserReports.framesPainted || 0) + 1;
   updatePreviewHud({sceneRevision:latestPaintedRev, frameSeq:latestFrameSeq});
   flushTelemetrySoon();
-};
+}
 
 function callWorker(type, payload = {}, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
@@ -1316,8 +1530,14 @@ function callWorker(type, payload = {}, timeoutMs = 10000) {
       workerWaiters.delete(id);
       reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
-    workerWaiters.set(id, { resolve, reject, timer });
-    runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
+    workerWaiters.set(id, { resolve, reject, timer, owner:runtimeWorker });
+    try {
+      runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
+    } catch (error) {
+      clearTimeout(timer);
+      workerWaiters.delete(id);
+      reject(error);
+    }
   });
 }
 
@@ -1346,7 +1566,7 @@ function handleCapabilityCallFromWorker(reqJson) {
     });
 }
 
-function bootWorker(bundleUrl) {
+function bootWorker(bundleUrl, candidate, deadline, signal) {
   if (!window.crossOriginIsolated || typeof SharedArrayBuffer !== "function") {
     const msg = "CrossOriginIsolated + SharedArrayBuffer required (COOP/COEP headers missing)";
     showHostErrorBanner(msg);
@@ -1357,24 +1577,44 @@ function bootWorker(bundleUrl) {
   ctrlI32 = new Int32Array(sharedBuffer, 0, 8);
   sharedU8 = new Uint8Array(sharedBuffer);
   runtimeWorker = new SpiderMonkeyWorker((batches, reset) => {
+    signal.throwIfAborted();
+    if (!workerReady && deadline != null && performance.now() >= deadline) {
+      throw new Error("Preview initialization timed out");
+    }
     cavetto_web_validate_batches(JSON.stringify(batches), reset);
   }, {
     supported:Array.isArray(frameSnapshot().mediaSlots),
     captions:runeHost.CavettoCaptions,
     report(info) {
+      if (signal.aborted) return;
       latestBrowserReports.videoPlayback = info;
       dirtyBrowserReports = true;
     },
     frame:() => ({snapshot:frameSnapshot(), canvas:inputCanvas()?.getBoundingClientRect()}),
   });
 
+  const owner = runtimeWorker;
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
+    signal.addEventListener("abort", () => {
+      if (runtimeWorker === owner) workerReady = false;
+      // No more replies from this preview. Let each delivery release its
+      // LocalInput in finally, without waiting for the command timeout.
+      for (const [id, waiter] of workerWaiters) {
+        if (waiter.owner !== owner) continue;
+        workerWaiters.delete(id);
+        clearTimeout(waiter.timer);
+        waiter.reject(signal.reason);
+      }
+      rejectReady(signal.reason);
+      owner.closePreview?.();
+    }, {once:true});
     runtimeWorker.onerror = (err) => {
+      if (signal.aborted) return;
       const msg = settledReady
         ? err?.message || "Runtime Worker crashed"
         : "Could not start the SpiderMonkey Worker. Check the local preview host and application bundle." +
-          (err?.message ? " " + String(err.message).slice(0, 512) : "");
+          (err?.message ? " " + workerStartupDetail(err.message) : "");
       recordHostError({source:"worker-onerror", message:msg, timestampMs:Date.now()});
       if (!settledReady) {
         settledReady = true;
@@ -1383,6 +1623,7 @@ function bootWorker(bundleUrl) {
     };
 
     runtimeWorker.onmessage = (ev) => {
+      if (signal.aborted) return;
       const msg = ev.data || {};
       if (msg.type === "ready") {
         workerReady = true;
@@ -1399,7 +1640,18 @@ function bootWorker(bundleUrl) {
           : typeof msg.batchJson === "string" ? msg.batchJson : JSON.stringify(msg.batchJson);
         // Mirror only a successful Rune commit. A rejected candidate must
         // not advance the CLI's revision or produce a successful receipt.
-        cavetto_web_commit_batch(rawStr);
+        const start = measuredInput && performance.now();
+        const receipt = cavetto_web_commit_batch(rawStr);
+        if (measuredInput) {
+          const end = performance.now();
+          try {
+            const result = JSON.parse(receipt);
+            measuredInput.commit = result?.ok === true ? { start, end, revision: result.sceneRevision } : null;
+          } catch {
+            // A binding without a usable receipt cannot supply commit timing.
+            measuredInput.commit = null;
+          }
+        }
         bridgeBatchQueue.push(JSON.parse(rawStr));
         requestAnimationFrame(() => flushTelemetrySoon());
         return;
@@ -1515,8 +1767,25 @@ function bootWorker(bundleUrl) {
       }
     };
 
-    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl)});
+    runtimeWorker.postMessage({type: "init", sourceUrl: sourceUrl(bundleUrl), candidate, expiresAt:deadline});
   });
+}
+
+function workerStartupDetail(message) {
+  let detail = String(message);
+  const limit = 512;
+  if (detail.length > limit) {
+    // Worker stderr ends with the failure. Keep recent complete lines and
+    // preserve the start of the error if that line alone exceeds the limit.
+    const lines = detail.trimEnd().split(/\r?\n/);
+    detail = lines.pop().slice(0, limit);
+    while (lines.length && lines.at(-1).length + detail.length < limit) {
+      detail = lines.pop() + "\n" + detail;
+    }
+  }
+  // The Worker tail and the display limit can each split a surrogate pair.
+  // The bridge rejects lone surrogates in JSON. Unicode mode keeps pairs intact.
+  return detail.replace(/[\uD800-\uDFFF]/gu, "");
 }
 
 async function runGatewayAndCapabilityChecks(payload = {}) {
@@ -1600,10 +1869,19 @@ async function runGatewayAndCapabilityChecks(payload = {}) {
   return report;
 }
 
-function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept) {
+function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500, minRev = 0, generation, accept, signal) {
   const deadline = performance.now() + timeoutMs;
   return new Promise((resolve, reject) => {
     let reason = "no new frame";
+    function clear() {
+      clearTimeout(timer);
+      frameWaiters.delete(inspect);
+      signal?.removeEventListener("abort", cancel);
+    }
+    function cancel() {
+      clear();
+      reject(signal.reason);
+    }
     function inspect() {
       if (latestFrameSeq <= minFrameSeq) return;
       if (latestPaintedRev < minRev) {
@@ -1633,17 +1911,17 @@ function waitForPaintedFrame(minFrameSeq, requireBounds = true, timeoutMs = 1500
       } catch (error) {
         reject(error);
       }
-      clearTimeout(timer);
-      frameWaiters.delete(inspect);
+      clear();
     }
     const timer = setTimeout(() => {
-      frameWaiters.delete(inspect);
+      clear();
       const unchanged = accept && (reason === "no new frame" || reason === "viewport offset unchanged");
       reject(Error((unchanged ? "NODE_NOT_ACTIONABLE: wheel did not move a visible viewport. " : "") +
         "Timed out waiting for Rune to paint revision " + minRev +
         " (" + reason + ", budget " + timeoutMs + "ms, last painted " + latestPaintedRev +
         ", frame " + latestFrameSeq + ", previous " + minFrameSeq + ")"));
     }, timeoutMs);
+    signal?.addEventListener("abort", cancel, {once:true});
     frameWaiters.add(inspect);
     // The draw can precede the Worker response that supplies its revision.
     inspect();
@@ -1672,13 +1950,14 @@ function checkedInputScene(payload, geometry = false) {
 }
 
 function dispatchControlEvents(payload, events) {
-  return callWorker("dispatch_events", {
+  return recordingDelivery("agent", () => callWorker("dispatch_events", {
     events,
+    dispatchUntilMs:payload.dispatchUntilMs,
     resolveInput() {
       checkedInputScene(payload);
       return events;
     },
-  }, 10000);
+  }, 10000), () => events);
 }
 
 // A wheel can be handled by Rune without changing any application state.
@@ -1731,10 +2010,6 @@ function confirmWheel(request, after, capture) {
 // with an in-memory payload, without reading or altering the system clipboard.
 // Synthetic keydown alone does not insert printable text into a DOM field.
 const composingFields = new WeakSet();
-document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
-for (const type of ["compositionend", "blur"]) {
-  document.addEventListener(type, event => composingFields.delete(event.target), true);
-}
 
 async function insertEditorText(payload, capture) {
   const id = payload.editorNode;
@@ -1776,9 +2051,16 @@ async function insertEditorText(payload, capture) {
 async function handleBridgeCommand(cmd) {
   const { cmd_id, cmd_type, payload } = cmd;
   let committed = false;
+  let timing;
   try {
     let data = {};
+    if (["hot_reload","apply_hmr_module","eval_source","reload_page"].includes(cmd_type)) {
+      failRecordingCapture(recordingCapture, "recording_code_changed");
+    }
     if (cmd_type === "host_input") {
+      const received = inputNumber < inputSamples ? performance.now() : null;
+      // Count one past the limit to retire any outstanding ACK for the last sample.
+      if (inputSamples > 0 && inputNumber <= inputSamples) inputNumber++;
       const preInputFrame = latestFrameSeq;
       const before = checkedInputScene(payload, true);
       const preInputRev = before.sceneRevision;
@@ -1791,6 +2073,16 @@ async function handleBridgeCommand(cmd) {
       const action = String(payload?.action || "click");
       const wheel = action === "scroll" ? wheelRequest(payload, before) : null;
       const pt = Array.isArray(payload?.resolvedPoint) ? payload.resolvedPoint : null;
+      // Pointer capture may travel outside the original control during a drag.
+      // A located activation or edit must stay inside its painted rectangle.
+      if (pt && payload.geometry && ["click", "toggle", "change", "double_click", "input", "type", "key_down"].includes(action)) {
+        const { bounds } = payload.geometry;
+        const [x, y] = pt;
+        if (!pt.every(Number.isFinite) || !bounds || !(x >= bounds.x && x < bounds.x + bounds.width &&
+            y >= bounds.y && y < bounds.y + bounds.height)) {
+          throw Error("NODE_NOT_ACTIONABLE: point outside the located control");
+        }
+      }
       const clientX = pt ? crect.left + Number(pt[0]) : crect.left + crect.width * 0.5;
       const clientY = pt ? crect.top + Number(pt[1]) : crect.top + crect.height * 0.5;
       const mods = payload?.modifiers || {};
@@ -1831,7 +2123,7 @@ async function handleBridgeCommand(cmd) {
         // Rune mirrors text fields to native editing controls. Never route
         // application automation to the Preview toolbar or Inspector.
         const active = document.activeElement;
-        const target = active?.matches("input,textarea") ? active : canvas;
+        const target = active?.matches("input,textarea") && active.tabIndex === -1 ? active : canvas;
         const init = {
           bubbles: true,
           cancelable: true,
@@ -1852,6 +2144,14 @@ async function handleBridgeCommand(cmd) {
         promises: [],
         events: [],
       };
+      if (received !== null) {
+        timing = {
+          pageBootId: latestBrowserReports.pageBootId, generation: before.generation,
+          beforeFrame: preInputFrame, beforeRevision: preInputRev, received, dispatch: performance.now(),
+        };
+      }
+      // Overlapping commands invalidate the previous measurement.
+      measuredInput = timing;
       activeWebInputCapture = cap;
       try {
         if (action === "click" || action === "toggle" || action === "change") {
@@ -1889,7 +2189,17 @@ async function handleBridgeCommand(cmd) {
           }
           await insertEditorText(payload, cap);
         } else if (action === "key_down") {
-          dispatchKeyName(typeof payload?.value === "string" ? payload.value : "Enter");
+          const name = payload?.value ?? "Enter";
+          if (typeof name !== "string") throw Error("INVALID_ARGUMENT: expected a key name");
+          if (pt) {
+            // The bridge checked the named ancestor. Focus can move in
+            // another frame of the same Scene before this command arrives.
+            const {keyFocus} = payload.geometry ?? {};
+            if (keyFocus == null || before.focusedNode !== keyFocus) {
+              throw Error("NODE_NOT_ACTIONABLE: key target no longer matches focus");
+            }
+          }
+          dispatchKeyName(name);
         } else if (action === "dismiss") {
           if (pt) {
             dispatchPointer("pointermove", "mousemove", 0, 0);
@@ -1899,12 +2209,14 @@ async function handleBridgeCommand(cmd) {
             dispatchKeyName("Escape");
           }
         } else if (wheel) {
-          // rune-window sends the wheel delta at the *last pointer position*.
-          // It negates DOM pixel deltas to obtain Rune's direction convention.
-          dispatchPointer("pointermove", "mousemove", 0, 0);
+          // Rune hit-tests this event's canvas-local CSS point. A synthetic
+          // move would also change hover or interfere with a captured drag.
           canvas.dispatchEvent(
             new WheelEvent("wheel", {
               ...evInitBase,
+              clientX: clientX + (canvas.clientLeft || 0),
+              clientY: clientY + (canvas.clientTop || 0),
+              // Rune negates the DOM pixel deltas.
               deltaX: -wheel.delta[0],
               deltaY: -wheel.delta[1],
               deltaMode: 0,
@@ -1941,6 +2253,7 @@ async function handleBridgeCommand(cmd) {
           }
         }
       }
+      if (timing) timing.dispatched = performance.now();
       let snap = {};
       try {
         snap = frameSnapshot();
@@ -1959,10 +2272,29 @@ async function handleBridgeCommand(cmd) {
         routedNodeId: cap.routedNodeId,
         routedPublicId: cap.routedPublicId,
         listenerInvoked: cap.listenerInvoked,
+        // Executable input stays on this private command response. Telemetry
+        // and public Runtime receipts retain their existing redacted summaries.
+        capturedEvents: cap.events.length <= 2048 && JSON.stringify(cap.events).length <= 1024 * 1024
+          ? cap.events : null,
         focusNodeId: snap.focusedNode ?? null,
         frameSeq: wheel ? snap.frameSeq : latestFrameSeq,
         scrollReceipt: cap.scrollReceipt,
       };
+      if (timing && timing === measuredInput && timing.generation === snap.generation &&
+          timing.pageBootId === latestBrowserReports.pageBootId) {
+        performance.mark("cavetto.preview.input", { detail: {
+          ...timing, observedFrame: snap.frameSeq, revision: snap.sceneRevision, frame: data.frameSeq,
+          // A newer animation frame may have drawn while this packet was in flight.
+          acknowledgedFrame: lastSentFrameSeq,
+        } });
+        if (lastSentFrameSeq < data.frameSeq) {
+          timing.reply = {
+            forInput: inputNumber, revision: snap.sceneRevision, frame: data.frameSeq, last: lastSentFrameSeq, count: 0,
+          };
+        }
+      }
+    } else if (cmd_type === "recording_capture") {
+      data = await recordingFence(payload);
     } else if (cmd_type === "dispatch_events") {
       const preDispatchFrame = latestFrameSeq;
       const preDispatchRev = checkedInputScene(payload).sceneRevision;
@@ -2205,10 +2537,12 @@ async function handleBridgeCommand(cmd) {
   } catch (err) {
     if (cmd_type === "hot_reload") showHostErrorBanner(String(err), "reload");
     await sendBridgeCmdResult(cmd_id, false, {committed}, String(err));
+  } finally {
+    if (timing && timing === measuredInput) measuredInput = null;
   }
 }
 
-function startMemoryReporting() {
+function startMemoryReporting(signal) {
   // Requires cross-origin isolation (COOP/COEP), which the Web Preview always sets.
   if (typeof performance.measureUserAgentSpecificMemory !== "function") {
     latestBrowserReports.uaMemoryUnavailable = "measureUserAgentSpecificMemory_unavailable";
@@ -2236,6 +2570,7 @@ function startMemoryReporting() {
       performance
         .measureUserAgentSpecificMemory()
         .then((m) => {
+          if (signal.aborted) return;
           latestBrowserReports.uaMemoryBytes = m.bytes;
           latestBrowserReports.uaMemoryBreakdown = (m.breakdown || []).map((b) => ({
             types: b.types,
@@ -2247,6 +2582,7 @@ function startMemoryReporting() {
           flushTelemetrySoon();
         })
         .catch((e) => {
+          if (signal.aborted) return;
           latestBrowserReports.uaMemoryUnavailable = String((e && e.message) || e);
           dirtyBrowserReports = true;
           flushTelemetrySoon();
@@ -2260,15 +2596,33 @@ function startMemoryReporting() {
     }
   };
   sample();
-  setInterval(sample, 2000);
+  const timer = setInterval(sample, 2000);
+  signal.addEventListener("abort", () => clearInterval(timer), {once:true});
 }
 
-async function main() {
+// An SDK source read stages a generation. Only overlap the read for an
+// ordinary debug bundle explicitly listed by this Preview host.
+async function preloadDebugSource(preparing, signal, lifetime) {
+  // The optional menu must not hold up a ready engine.
+  const listed = await Promise.race([populateDynamicBundles(lifetime), preparing.then(() => false)]);
+  if (!listed || signal.aborted) return;
+  try {
+    const response = await previewRequest(sourceUrl(bundleUrl), {cache:"no-store", signal});
+    const candidate = await response.json();
+    if (!candidate) throw new Error("Missing preview source");
+    return candidate;
+  } catch (cause) {
+    throw new Error("Could not load the preview bundle. Check the local build and try again.", {cause});
+  }
+}
+
+async function main(lifetime = new AbortController().signal) {
   const connecting = performance.now();
   startupStatus.textContent = "Connecting to the local preview host…";
   const initialState = await (await previewRequest("/bridge/state", {
-    cache:"no-store", signal:AbortSignal.timeout(10000),
+    cache:"no-store", signal:AbortSignal.any([lifetime, AbortSignal.timeout(10000)]),
   })).json();
+  lifetime.throwIfAborted();
   bridgeEngine = initialState.engine;
   if (bridgeEngine !== "spidermonkey-worker") throw Error(`Unsupported Web runtime: ${bridgeEngine}`);
   window.__CAVETTO_PREVIEW_GEN__ = "gen-" + initialState.generation;
@@ -2281,7 +2635,7 @@ async function main() {
   const started = performance.now();
   // The diagnostics database is separate from the application's storage.
   // Compile both modules while the browser opens it, before booting Workers.
-  const [modulesReady, storage] = await Promise.all([
+  const preparing = Promise.all([
     Promise.all([
       initWasm().catch(cause => {
         throw Error("Could not initialize Rune WebAssembly. Check the Web Preview kit and try again.", {cause});
@@ -2292,17 +2646,38 @@ async function main() {
     ]).then(() => performance.now()),
     probeDb5Storage().then(probe => ({probe, ready:performance.now()})),
   ]);
+  // Share one source read even when compilation finishes first. Charge the
+  // whole preparation phase, including modules and storage, to the original
+  // 30 s initialization budget.
+  const preparationDeadline = started + 30000;
+  const preload = new AbortController();
+  const preparationSignal = AbortSignal.any([lifetime, preload.signal]);
+  const preparationTimer = setTimeout(() => {
+    preload.abort(Error("Preparing Web Preview timed out. Check the local preview host and try again."));
+  }, Math.max(0, preparationDeadline - performance.now()));
+  // Module compilation and the storage probe cannot themselves be aborted.
+  const canceled = new Promise((_, reject) => {
+    preparationSignal.addEventListener("abort", () => reject(preparationSignal.reason), {once:true});
+  });
+  const [[modulesReady, storage], candidate] = await Promise.race([
+    Promise.all([preparing, preloadDebugSource(preparing, preparationSignal, lifetime)]),
+    canceled,
+  ]).finally(() => {
+    clearTimeout(preparationTimer);
+    preload.abort();
+  });
+  lifetime.throwIfAborted();
   latestBrowserReports.db5Probe = storage.probe;
   document.addEventListener("runegpufallback", ({detail}) => {
     latestBrowserReports.gpuFallback = {stage:detail?.stage, reason:detail?.reason};
     updateRenderInfo();
     dirtyBrowserReports = true;
     flushTelemetrySoon();
-  });
+  }, {signal:lifetime});
   window.addEventListener("runepanic", ({detail}) => {
     const message = "Rune failed during " + (detail?.phase || "render") + ". " + (detail?.message || "");
     recordHostError({source:"rune", message, timestampMs:Date.now()});
-  });
+  }, {signal:lifetime});
   // Linux WebKit can present the previous CPU frame after a WebGL2 upload.
   // Its user agent can claim macOS. Keep Rune's 2D uploader on this platform
   // unless the host selected an uploader explicitly. WebGPU is independent.
@@ -2315,7 +2690,9 @@ async function main() {
 
   startupStatus.textContent = "Opening application workers…";
   const opening = performance.now();
-  const readyMsg = await bootWorker(bundleUrl);
+  const deadline = candidate && Math.max(modulesReady, storage.ready) + 30000;
+  const readyMsg = await bootWorker(bundleUrl, candidate, deadline, lifetime);
+  lifetime.throwIfAborted();
   const workersReady = performance.now();
   latestBrowserReports.spiderMonkeyProof = readyMsg.proof || null;
   latestBrowserReports.debuggerSupported = Boolean(readyMsg.debuggerSupported);
@@ -2328,37 +2705,50 @@ async function main() {
   };
 
   startupStatus.textContent = "Drawing the first frame…";
-  await waitForPaintedFrame(0, true, 10000, readyMsg.proof.revision);
+  const {frameSeq, sceneRevision} = await waitForPaintedFrame(
+    0, true, 10000, readyMsg.proof.revision, undefined, undefined, lifetime);
+  lifetime.throwIfAborted();
   latestBrowserReports.spiderMonkeyBoot.waitForPaintMs = performance.now() - workersReady;
   previewHud.inert = false;
   latestBrowserReports.workerBooted = true;
   latestBrowserReports.firstInteractiveMs = Math.round(performance.now() * 1000) / 1000;
-  startMemoryReporting();
+  startMemoryReporting(lifetime);
   dirtyBrowserReports = true;
-  updatePreviewHud();
+  // The HUD needs only the two counters. Telemetry still reads fresh geometry.
+  updatePreviewHud(frameSeq === latestFrameSeq && sceneRevision === latestPaintedRev
+    ? {frameSeq, sceneRevision} : null);
   try {
     await pushTelemetryNow();
   } catch (error) {
     // The pending delivery owns a retry. Keep polling and surface the fault.
+    if (lifetime.aborted) return;
     showHostErrorBanner("Initial frame was not acknowledged. " + error.message);
   }
 
   // Non-blocking poll loop: debug commands (pause, stack, step, continue) arrive
   // and settle even while another Worker command is blocked at a breakpoint.
   let pollFailures = 0;
-  while (true) {
+  while (controllerId && !lifetime.aborted) {
     try {
-      const r = await previewRequest("/bridge/poll", {signal:AbortSignal.timeout(5000)});
+      const r = await controllerRequest("/bridge/poll", {signal:AbortSignal.any([lifetime, AbortSignal.timeout(5000)])});
       pollFailures = 0;
       if (r.ok) {
         const msg = await r.json();
+        if (lifetime.aborted) return;
+        expectedRecordingCaptureId = msg.recordingCaptureId ?? null;
+        if (recordingCapture && recordingCapture.id !== expectedRecordingCaptureId) {
+          failRecordingCapture(recordingCapture, "recording_capture_revoked");
+        }
         updateWatchFeedback(msg?.watchFailure);
-        if (msg && msg.command) {
+        if (controllerId && msg?.command) {
           void handleBridgeCommand(msg.command);
         }
       }
     } catch (error) {
+      if (lifetime.aborted) return;
       pollFailures++;
+      expectedRecordingCaptureId = null;
+      failRecordingCapture(recordingCapture, "recording_host_disconnected");
       if ([401,403,410].includes(error.status)) runtimeWorker.revokeMedia();
       if (pollFailures === 3) showHostErrorBanner("Web Preview lost its host. " + error.message);
     }
@@ -2366,10 +2756,11 @@ async function main() {
   }
 }
 
-async function launchPreview(onFailure) {
+async function launchPreview(onFailure, lifetime) {
   try {
-    await main();
+    await main(lifetime);
   } catch (error) {
+    if (lifetime?.aborted) return;
     const detail = String(error?.message || error).slice(0, 1024);
     const message = latestBrowserReports.pageBootId
       ? detail
@@ -2382,7 +2773,7 @@ async function launchPreview(onFailure) {
     // Only the page holding the controller lock may report a failed boot.
     // Before WASM is ready there is no Scene to poll or frame to acknowledge.
     if (latestBrowserReports.pageBootId && !telemetrySequence && !latestFrameSeq) {
-      await previewRequest("/bridge/telemetry", {
+      await controllerRequest("/bridge/telemetry", {
         method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(2000),
         body:JSON.stringify({
           browserReports:latestBrowserReports, telemetrySeq:1, resetScene:true,
@@ -2390,25 +2781,109 @@ async function launchPreview(onFailure) {
           hostErrors:[{source:"startup", message, timestampMs:Date.now()}],
         }),
       }).catch(() => {});
-    } else if (latestFrameSeq && !allHostErrors.some(item => item.message === message)) {
-      recordHostError({source:"startup", message, timestampMs:Date.now()});
+    } else if (latestBrowserReports.pageBootId) {
+      // Worker.onerror may have queued this error before rejecting startup.
+      // The controller closes when we return, before its flush timer can run.
+      if (!allHostErrors.some(item => item.message === message)) {
+        recordHostError({source:"startup", message, timestampMs:Date.now()});
+      }
       await pushTelemetryNow().catch(() => {});
     }
     throw failure;
   }
 }
 
-// One controller loop per origin. Otherwise two tabs can consume each
-// other's input or reload a generation that the other tab still displays.
-export async function startPreview(onFailure) {
+const BUSY_MESSAGE = "Web Preview is already active in another tab. Close it and refresh this page.";
+let controllerId;
+let previewActive = false;
+
+function controllerRequest(path, options) {
+  if (!controllerId) throw Error("Preview controller closed");
+  const headers = new Headers(options.headers);
+  headers.set("X-Cavetto-Controller", controllerId);
+  return previewRequest(path, {...options, headers});
+}
+
+async function ownPreview(onFailure) {
+  const lifetime = new AbortController();
+  let leaving = false;
+  const release = () => {
+    leaving = true;
+    lifetime.abort();
+  };
+  async function controllerFailure(error) {
+    // Chromium can reject a fetch between pagehide listeners. Let the event
+    // finish before deciding whether a network error was caused by navigation.
+    const networkError = error instanceof TypeError;
+    if (networkError && !leaving) await sleep(0);
+    if (leaving && (networkError || error.name === "AbortError")) return;
+    throw error;
+  }
+  async function connect() {
+    const connecting = setTimeout(() => lifetime.abort(), 10000);
+    const response = await previewRequest("/bridge/controller", {
+      cache:"no-store", signal:lifetime.signal,
+    }).catch(controllerFailure).catch(error => {
+      if (error.status === 409) throw Error(BUSY_MESSAGE);
+      throw Error("Check that the local preview host is running. " + error.message, {cause:error});
+    }).finally(() => clearTimeout(connecting));
+    if (leaving) return;
+    controllerId = response.headers.get("X-Cavetto-Controller");
+    if (!controllerId) throw Error("Missing Preview controller");
+    // The bridge holds the response open until this document goes away.
+    const disconnected = response.text().then(
+      () => { throw Error("Preview controller closed"); },
+      controllerFailure,
+    );
+    try {
+      await Promise.race([launchPreview(onFailure, lifetime.signal), disconnected]);
+    } finally {
+      // Retire this controller before the Web Lock callback returns. The
+      // browser can take another turn to finish releasing the lock.
+      controllerId = undefined;
+      clearTimeout(telemetryTimer);
+      telemetryTimer = null;
+      lifetime.abort();
+    }
+  }
+  // A delayed Web Lock grant must not start a page that has already left.
+  window.addEventListener("pagehide", release, {once:true});
   try {
-    if (!navigator.locks) return await launchPreview(onFailure);
+    if (!navigator.locks) return await connect();
     await navigator.locks.request("cavetto-preview-page", {ifAvailable:true}, lock => {
-      if (!lock) throw Error("Web Preview is already active in another tab. Close it and refresh this page.");
-      return launchPreview(onFailure);
+      if (leaving) return;
+      if (!lock) throw Error(BUSY_MESSAGE);
+      return connect();
     });
+  } finally {
+    window.removeEventListener("pagehide", release);
+    lifetime.abort();
+  }
+}
+
+// Web Locks also catch contention before connecting. The bridge arbitrates
+// across browser profiles and on browsers without Web Locks.
+export async function startPreview(onFailure) {
+  // Reject reentry before touching the current owner's callbacks or state.
+  if (previewActive) throw Error(BUSY_MESSAGE);
+  // Other hosts can import the drop adapter without replacing their input sink.
+  window.cavettoWebFetch = cavettoWebFetch;
+  window.__cavettoCapabilityCall = previewCapabilityCall;
+  window.__cavettoWebHostOnEvents = previewHostOnEvents;
+  window.__cavettoWebHostOnCapture = previewHostOnCapture;
+  window.__cavettoWebHostOnFrame = previewHostOnFrame;
+  trackFileGestures();
+  document.addEventListener("compositionstart", event => composingFields.add(event.target), true);
+  for (const type of ["compositionend", "blur"]) {
+    document.addEventListener(type, event => composingFields.delete(event.target), true);
+  }
+  previewActive = true;
+  try {
+    await ownPreview(onFailure);
   } catch (error) {
     startupFailed = true;
     throw error;
+  } finally {
+    previewActive = false;
   }
 }

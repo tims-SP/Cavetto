@@ -1,0 +1,521 @@
+{
+  "status": "passed",
+  "release": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "driver_base": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "scope": "linux-x86_64 portable installer / Xvfb / CPU",
+  "launches": [
+    {
+      "step": "save",
+      "entry": "gio launch",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "recheck",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "same-content",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "same-content-restart",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    }
+  ],
+  "events": [
+    {
+      "stage": "pinned-package-and-extraction"
+    },
+    {
+      "stage": "portable-install",
+      "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+      "fresh_profile": true
+    },
+    {
+      "stage": "save-start"
+    },
+    {
+      "stage": "01-home",
+      "image": "01-home.png",
+      "sha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Reader",
+      "point": [
+        118,
+        160
+      ]
+    },
+    {
+      "stage": "02-reader",
+      "image": "02-reader.png",
+      "sha256": "d36d85b19b650d9e01b2be425e47755393c7d9c3eb72cb4c7ee61bea231cab53",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Add to board",
+      "point": [
+        892,
+        266
+      ]
+    },
+    {
+      "stage": "03-board",
+      "image": "03-board.png",
+      "sha256": "bef8057e17d5d7292bda9c2e7404efa9048017831299f224952fbcd62beef447",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "fresh-library",
+      "library": {},
+      "tasks": [],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "04-documents",
+      "image": "04-documents.png",
+      "sha256": "f6a8e90cb3cf9d5b4648bcb17e75d3769ffc0bc4743d4c333c37b61fdcfaf779",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "05-verified",
+      "image": "05-verified.png",
+      "sha256": "5929273ae67b4bab556930668d39ead906cc87d00da46182c7ebf7555ac87f41",
+      "requires": [
+        "Export complete",
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "click": "saved:Show receipt",
+      "point": [
+        204,
+        210
+      ]
+    },
+    {
+      "stage": "06-receipt",
+      "image": "06-receipt.png",
+      "sha256": "e43842d10f755408b061f157c507a0acc88b1d456b9efacbb039c42f07003f69",
+      "requires": [
+        "Status saved",
+        "Bytes 193",
+        "SHA 256"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "published",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "published-readback",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": false,
+      "outcome": "Documents",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "save-exit"
+    },
+    {
+      "stage": "saved-after-close",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "one-byte-edited",
+      "byte_changes": 1,
+      "same_inode": true,
+      "same_bytes_length": true,
+      "same_mtime_ns": true,
+      "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+    },
+    {
+      "stage": "changed-before-restart",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "recheck-start"
+    },
+    {
+      "stage": "07-changed-home",
+      "image": "07-changed-home.png",
+      "sha256": "b0207c101f6065a73a7666e2996ec0e0b8812e009bea1e5e2b86b1ec28dcf369",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Activity",
+      "point": [
+        480,
+        28
+      ]
+    },
+    {
+      "stage": "08-latest-unknown",
+      "image": "08-latest-unknown.png",
+      "sha256": "b425ff284afd18b0c2cd6f104e4227a04fb0bda1d2e1595eea13add9a9ebb436",
+      "requires": [
+        "Latest result",
+        "Check Files",
+        "Check the destination before retrying",
+        "could not be verified"
+      ],
+      "reject_success_ocr": false,
+      "click": "Open Files",
+      "point": [
+        80,
+        238
+      ]
+    },
+    {
+      "stage": "09-files-unknown",
+      "image": "09-files-unknown.png",
+      "sha256": "7a4871baffd658516bc9ed0767130417eaa9cad5bce3aea08ec41a1c59f63069",
+      "requires": [
+        "Save unconfirmed",
+        "Check the destination before retrying"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "recheck-exit"
+    },
+    {
+      "stage": "changed-after-restart",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "one-byte-restored",
+      "byte_changes": 1,
+      "same_inode": true,
+      "same_bytes_length": true,
+      "same_mtime_ns": true,
+      "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    },
+    {
+      "stage": "identical-before-restart",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "same-content-start"
+    },
+    {
+      "stage": "10-restored-home",
+      "image": "10-restored-home.png",
+      "sha256": "fa84f539739949aedcab08b1de29405ce38b17af38e8f7fa652519857caa918a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Activity",
+      "point": [
+        480,
+        28
+      ]
+    },
+    {
+      "stage": "11-latest-verified",
+      "image": "11-latest-verified.png",
+      "sha256": "5cdf4ac603b960f177ff2cfeb41984f99dc9ac75c3823fb69766d8d428a31300",
+      "requires": [
+        "Latest result",
+        "Saved 193 bytes",
+        "see the saved file"
+      ],
+      "reject_success_ocr": false,
+      "click": "Open Files",
+      "point": [
+        80,
+        238
+      ]
+    },
+    {
+      "stage": "12-files-verified",
+      "image": "12-files-verified.png",
+      "sha256": "42cc363b094156d7a1c33a76c2e9901b98221312aa7e4f40c64faf68f889383c",
+      "requires": [
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "click": "tab Board",
+      "point": [
+        106,
+        76
+      ]
+    },
+    {
+      "stage": "13-board",
+      "image": "13-board.png",
+      "sha256": "897ea22270596b4cd465cf07e66965d7de850dda625f11d788ef00fbaa09388a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "identical-before-attempt",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "14-picker",
+      "image": "14-picker.png",
+      "sha256": "f83cbdc57d152e8fe7c5c10615a0300af31f555fdc2ee023b764bcbed7739343",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "15-conflict",
+      "image": "15-conflict.png",
+      "sha256": "c3dc4bfab0db6d09dc6b8964f912cb59a2e78038483ba6f02f8c1ebf64917447",
+      "requires": [
+        "This file already exists",
+        "Existing file unchanged"
+      ],
+      "reject_success_ocr": true,
+      "click": "conflict:Show receipt",
+      "point": [
+        69,
+        237
+      ]
+    },
+    {
+      "stage": "16-conflict-details",
+      "image": "16-conflict-details.png",
+      "sha256": "c2ed0af1f84b198a131a3273db5768c9fff53a953cc6d44e18caa0fe2e33d50a",
+      "requires": [
+        "Status conflict",
+        "The existing file was not verified",
+        "Check its contents before using it"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "identical-after-conflict",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "same-bytes-conflict",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": false,
+      "outcome": "conflict",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "same-content-exit"
+    },
+    {
+      "stage": "same-content-restart-start"
+    },
+    {
+      "stage": "17-conflict-home",
+      "image": "17-conflict-home.png",
+      "sha256": "7748d121eaf001499984361a89642af413ce83778cd7e7629625f083d8cbdc5f",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Activity",
+      "point": [
+        480,
+        28
+      ]
+    },
+    {
+      "stage": "18-latest-conflict",
+      "image": "18-latest-conflict.png",
+      "sha256": "2d8f4503e0262b3b45cafeddc17c98433da8c3c68c1ed219fe828dbbceeef24f",
+      "requires": [
+        "Latest result",
+        "Name already in use",
+        "The existing file is unchanged"
+      ],
+      "reject_success_ocr": false,
+      "click": "Open Files",
+      "point": [
+        80,
+        238
+      ]
+    },
+    {
+      "stage": "19-conflict-files",
+      "image": "19-conflict-files.png",
+      "sha256": "1e890f6c99eefe23220c556549a55a7417e157732b1f0aeb04795eba55cfed0f",
+      "requires": [
+        "This file already exists",
+        "Choose a different folder"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "same-content-restart-exit"
+    },
+    {
+      "stage": "conflict-preserved",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "reopened-conflict-confirmed",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true
+    },
+    {
+      "stage": "portable-uninstalled",
+      "removed_launch_paths": true
+    },
+    {
+      "stage": "uninstall-preserved-data",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "completed"
+    }
+  ],
+  "archive": "Cavetto-0.1.0-linux-x86_64.tar.gz",
+  "archive_sha256": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+  "pair_checksums": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+    "cavetto_0.1.0+local1798425386.47010b3f00_amd64.deb": "e23f5e6bbd773b83200cfd1cd6120a1c37f6c6a9aec63ac01888dfc8e03a3842"
+  },
+  "payload_sha256": {
+    "README.txt": "add675b33e21d0b37f3709992c633dbd7633e8cd0ad2e23cd34f2bb5d2e432e5",
+    "SHA256SUMS": "f112ce9e364878fbaa47abb564c9ccbbae98a3355829cd3564a201dadc3a182b",
+    "cavetto": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+    "cavetto.desktop.in": "bac5451704607c369623280f14233a7129ce110d77d350f2321a1335139e725b",
+    "cavetto.svg": "4fd8583a4116640965f44e95bb5e90721566a862907d8bd4beca8d3d69efe373",
+    "install": "c3776576d9b31dd36c41c169245c3e75d677ab527418a3a3edd6cd497d0f0be2"
+  },
+  "cleaned_private_session": true
+}

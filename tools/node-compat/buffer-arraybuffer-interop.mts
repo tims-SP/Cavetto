@@ -251,6 +251,22 @@ function run(){
     state.native.taggedObject=capture(()=>Buffer.from(tagged));
   }
 
+  // Validators consume bytes of TypedArrays, never the values of their elements or a DataView.
+  {
+    const {isAscii,isUtf8}=process.getBuiltinModule("buffer");
+    const check=input=>[capture(()=>isAscii(input)),capture(()=>isUtf8(input))];
+    const bytes=Uint8Array.of(255,255,65,66,195,169);
+    const dv=new DataView(bytes.buffer,2,2);
+    const hidden=bytes.subarray(0,1);
+    Object.defineProperty(hidden,"byteLength",{value:0});
+    const result=state.validators={
+      buffer:check(Buffer.from(bytes.buffer,2,2)),range:check(new Uint16Array(bytes.buffer,2,1)),
+      multibyte:check(bytes.subarray(4)),hidden:check(hidden),view:check(dv),emptyView:check(new DataView(bytes.buffer,0,0)),
+    };
+    structuredClone(bytes.buffer,{transfer:[bytes.buffer]});
+    result.detached=[bytes.buffer,bytes,dv].map(check);
+  }
+
   // 10. Invalid cases: null/undefined/string/number/Symbol
   {
     state.invalid={
@@ -279,6 +295,22 @@ function run(){
       state.views.typedArrayBytes=Array.from(state.views.typedArray.value);
       state.views.typedArrayOffset=state.views.typedArray.value.byteOffset;
     }
+  }
+
+  // Empty parts are legal, but a detached part must not disappear between two live parts.
+  {
+    const {Blob,File}=process.getBuiltinModule("buffer");
+    const bytes=Uint8Array.of(0,65,66,0);
+    const view=new DataView(bytes.buffer,1,2);
+    const sizes=part=>[()=>new Blob(["X",part,"Y"]),()=>new File(["X",part,"Y"],"test")].map(make=>{
+      const r=capture(make);
+      // The engine supplies the TypeError message for a detached backing store.
+      return r.ok?r.value.size:[r.error.name,r.error.code];
+    });
+    state.blobParts={live:sizes(view),empty:sizes(bytes.subarray(2,2))};
+    const moved=structuredClone(bytes.buffer,{transfer:[bytes.buffer]});
+    state.blobParts.moved=sizes(moved);
+    state.blobParts.detached=[bytes.buffer,bytes,view].map(sizes);
   }
 
   return state;
@@ -314,10 +346,17 @@ try{
   assert.equal(ref.boundsLength.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
   assert.equal(ref.legacyBoundsOffset.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
   assert.equal(ref.legacyBoundsLength.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
+  for(const pair of [ref.validators.view,ref.validators.emptyView,ref.validators.detached[2]]){
+    for(const r of pair)assert.equal(r.error.code,"ERR_INVALID_ARG_TYPE");
+  }
   assert.equal(ref.fractions.infinity.ok,false);
   assert.equal(ref.fractions.infinity.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
   assert.equal(ref.lengths.infinity.ok,false);
   assert.equal(ref.lengths.infinity.error.code,"ERR_BUFFER_OUT_OF_BOUNDS");
+  assert.deepEqual(ref.blobParts.live,[4,4]);
+  assert.deepEqual(ref.blobParts.empty,[2,2]);
+  assert.deepEqual(ref.blobParts.moved,[6,6]);
+  for(const pair of ref.blobParts.detached)assert.deepEqual(pair,[["TypeError",null],["TypeError",null]]);
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",forgedCode:ref.forged.error.code}));
 }finally{rmSync(dir,{recursive:true,force:true})}

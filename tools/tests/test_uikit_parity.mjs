@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { build } from "esbuild";
 import "./test_uikit_calendar.mjs";
 import "./test_uikit_interaction.mjs";
+import "./test_uikit_motion.mjs";
 
 const registry = JSON.parse(fs.readFileSync("packages/ui-kit/registry.json", "utf8"));
 assert.equal(registry.components.length, 81, "registry must track all 81 components");

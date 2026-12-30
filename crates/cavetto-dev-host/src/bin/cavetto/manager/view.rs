@@ -1,8 +1,8 @@
 //! Spec: docs/specs/rune-backend.md. Only host-defined controls enter
 //! this Scene. Package-supplied values are text, never actions or styles.
 use super::{
-    model::{Change, Draft, Entry, Permission, Review},
-    registry, Action, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
+    model::{Change, Draft, Entry, Pending, Permission, RequestChanges, Review},
+    registry, Action, Confirmation, FileDialog, InstallationFile, Manager, Page, RuneUiBackend,
 };
 use cavetto_core::{
     app::{AccessChange, AppInfo},
@@ -18,22 +18,27 @@ const MUTED: &str = "#A1A1AA";
 const ALERT: &str = "#FFA4A4";
 const SUCCESS: &str = "#64E2B5";
 
-fn request_changes(previous: Option<&[String]>, next: &[String]) -> Vec<String> {
-    let Some(previous) = previous else {
+// Preserve the exact signed sequence, including spaces, joiners and marks.
+// Spaces between ASCII tokens allow the review card to wrap at narrow widths.
+#[cfg(target_os = "linux")]
+fn signed_name_code_points(name: &str) -> String {
+    name.chars()
+        .map(|ch| format!("U+{:04X}", u32::from(ch)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn request_changes(changes: Option<&RequestChanges>) -> Vec<String> {
+    let Some(changes) = changes else {
         return vec!["Could not verify the installed app to compare requests.".into()];
     };
     let mut lines = Vec::new();
-    for (label, requests, other) in [
-        ("New requests", next, previous),
-        ("No longer requested", previous, next),
+    for (label, requests) in [
+        ("New requests", &changes.added),
+        ("No longer requested", &changes.removed),
     ] {
-        let changes: Vec<_> = requests
-            .iter()
-            .filter(|name| !other.contains(name))
-            .map(String::as_str)
-            .collect();
-        if !changes.is_empty() {
-            lines.push(format!("{label}  ·  {}", changes.join(", ")));
+        if !requests.is_empty() {
+            lines.push(format!("{label}  ·  {}", requests.join(", ")));
         }
     }
     lines
@@ -126,6 +131,52 @@ impl Tree {
 
     fn identity(&mut self, parent: u64, info: &AppInfo) {
         self.app_name(parent, &info.name, 20);
+        self.identity_details(parent, info);
+    }
+
+    fn review_identity(&mut self, parent: u64, review: &Review) {
+        let info = review.app();
+        #[cfg(target_os = "linux")]
+        if !info.name.is_ascii() {
+            use cavetto_rune_host_renderer::LabelCoverage;
+
+            match RuneUiBackend::review_label(&info.name, 20, 600) {
+                LabelCoverage::Default => self.text(parent, &info.name, 20, INK),
+                LabelCoverage::Installed(family) => {
+                    self.element(
+                        parent,
+                        "label",
+                        json!({
+                            "label": &info.name, "color": INK, "fontSize": 20,
+                            "fontWeight": "semibold", "width": "full", "flexShrink": 0,
+                            "data-review-family": family,
+                        }),
+                    );
+                }
+                LabelCoverage::Unresolved => {
+                    self.text(parent, &info.name, 20, INK);
+                    self.text(
+                        parent,
+                        "Some characters in the signed app name may be missing. Compare the Unicode code points below with a trusted record of the name. Check the app ID and the full publisher fingerprint.",
+                        14,
+                        ALERT,
+                    );
+                    self.text(parent, &signed_name_code_points(&info.name), 14, INK);
+                }
+            }
+            self.text(
+                parent,
+                "If you can't read the full app name, cancel, install a font for its language, and reopen Cavetto.",
+                14,
+                DIM,
+            );
+            self.identity_details(parent, info);
+            return;
+        }
+        self.identity(parent, info);
+    }
+
+    fn identity_details(&mut self, parent: u64, info: &AppInfo) {
         self.text(
             parent,
             &format!("{}   ·   Version {}", info.id, info.version),
@@ -297,6 +348,17 @@ impl Tree {
             let card = self.card(parent);
             self.text(card, "Unverified listing", 14, DIM);
             self.listing(card, offer, library);
+            if !browser.eligible() {
+                self.text(
+                    parent,
+                    "This release is no longer an available update.",
+                    15,
+                    DIM,
+                );
+                let row = self.row(parent);
+                self.button(row, "Back", Action::Registry(Browse::Back), Tone::Normal);
+                return;
+            }
             self.text(parent, "Get the publisher’s public key from an independent source. Never choose a private signing key.", 15, DIM);
             if browser.has_key() {
                 self.text(
@@ -446,14 +508,14 @@ impl Tree {
                 14,
                 SUCCESS,
             );
-            self.identity(card, review.app());
+            self.review_identity(card, review);
             if let Some(origin) = draft.origin() {
                 self.text(card, &format!("Downloaded from http://{origin}"), 14, DIM);
             }
             if let Review::Select {
                 previous: Some(previous),
-                previous_requests,
-                app,
+                changes,
+                ..
             } = review
             {
                 let previous = previous.status();
@@ -464,7 +526,7 @@ impl Tree {
                         14,
                         DIM,
                     );
-                    for line in request_changes(previous_requests.as_deref(), &app.capabilities) {
+                    for line in request_changes(changes.as_ref()) {
                         self.text(card, &line, 14, INK);
                     }
                 } else if previous.sandbox_retained {
@@ -543,7 +605,13 @@ impl Tree {
         }
     }
 
-    fn details(&mut self, parent: u64, entry: &Entry, pending: Option<Change>, running: bool) {
+    fn details(
+        &mut self,
+        parent: u64,
+        entry: &Entry,
+        pending: Option<&Confirmation<Pending>>,
+        running: bool,
+    ) {
         let status = &entry.status;
         let card = self.card(parent);
         if let Some(info) = &entry.info {
@@ -567,7 +635,8 @@ impl Tree {
             self.button(row, "Back", Action::Library, Tone::Primary);
             return;
         }
-        if let Some(change) = pending {
+        if let Some(review) = pending {
+            let change = review.reviewed().change;
             self.text(parent, change.label(status), 18, INK);
             let message = match change {
                 Change::Access(Permission::Storage, AccessChange::Block) => "Storage is allowed. Block this app from reading or \
@@ -593,11 +662,16 @@ impl Tree {
                 if change.destructive() { ALERT } else { DIM },
             );
             let row = self.row(parent);
-            self.button(row, "Cancel", Action::Cancel, Tone::Normal);
+            self.button(
+                row,
+                "Cancel",
+                Action::CancelReview(review.id()),
+                Tone::Normal,
+            );
             self.button(
                 row,
                 change.label(status),
-                Action::Confirm,
+                Action::Confirm(review.id()),
                 if change.destructive() {
                     Tone::Danger
                 } else {
@@ -699,6 +773,9 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
             Page::Library => tree.library(root, manager),
             Page::Registry(browser) => tree.registry(root, browser, &manager.library),
             Page::Unavailable => {
+                if let Some(receipt) = manager.pending_uninstall_receipt {
+                    tree.text(root, receipt, 15, SUCCESS);
+                }
                 tree.text(root, "The application list could not be loaded.", 15, DIM);
                 let row = tree.row(root);
                 tree.button(row, "Try again", Action::Library, Tone::Primary);
@@ -715,7 +792,7 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
                 tree.details(
                     root,
                     entry,
-                    pending.as_ref().map(|request| request.change),
+                    pending.as_ref(),
                     manager.children.contains_key(&entry.status.id),
                 )
             }
@@ -730,20 +807,36 @@ pub(super) fn render(manager: &Manager) -> Result<(Scene, BTreeMap<u64, Action>)
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signed_name_codes_preserve_every_scalar_in_order() {
+        assert_eq!(
+            signed_name_code_points("A \u{20000}e\u{301}\u{200D}\u{1F4D8}"),
+            "U+0041 U+0020 U+20000 U+0065 U+0301 U+200D U+1F4D8"
+        );
+        let codes = signed_name_code_points(&"\u{20000}".repeat(80));
+        assert_eq!(codes.split(' ').count(), 80);
+        assert!(codes.split(' ').all(|code| code == "U+20000"));
+    }
+
     #[test]
     fn compare_only_verified_requests_regardless_of_order() {
         let old = ["storage.app".to_owned(), "file.picker".to_owned()];
         let next = [old[1].clone(), old[0].clone()];
         assert_eq!(
-            request_changes(Some(&old[..1]), &next[..1]),
+            request_changes(Some(&RequestChanges::between(&old[..1], &next[..1]))),
             [
                 "New requests  ·  file.picker",
                 "No longer requested  ·  storage.app"
             ]
         );
-        assert!(request_changes(Some(&old), &next).is_empty());
+        assert!(request_changes(Some(&RequestChanges::between(&old, &next))).is_empty());
         assert_eq!(
-            request_changes(None, &next),
+            request_changes(Some(&RequestChanges::between(&[], &next[..1]))),
+            ["New requests  ·  file.picker"]
+        );
+        assert_eq!(
+            request_changes(None),
             ["Could not verify the installed app to compare requests."]
         );
     }

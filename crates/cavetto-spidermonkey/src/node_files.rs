@@ -4,8 +4,8 @@
 use super::{
     node_io::Metrics,
     node_tasks::{
-        body, bounded, empty, ioerr, stat_json, open_regular_mode, SyncMode, file_path, TaskResult,
-        FS_CAPABILITY, MAX_BINARY,
+        body, bounded, empty, file_path, ioerr, open_regular_mode, stat_json, PathSuffix, SyncMode,
+        TaskResult, FS_CAPABILITY, MAX_BINARY,
     },
 };
 use cap_std::fs::{Dir, File, OpenOptions};
@@ -24,6 +24,12 @@ use tokio::runtime::Handle;
 const MAX_DESCRIPTORS: usize = 128;
 const MAX_OFFSET: u64 = 1024 * 1024 * 1024; // Experimental logical write/resize limit, not an app quota.
 static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(3);
+
+pub(super) struct WasiOpen {
+    pub(super) no_follow: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) nonblock: bool,
+}
 
 struct TrackedFile {
     file: File,
@@ -153,19 +159,28 @@ pub(super) struct FileTable {
     metrics: Arc<Metrics>,
     closed: AtomicBool,
 }
-fn flags(v: &Value) -> Result<(OpenOptions, bool, SyncMode), String> {
-    // Public numbers are Cavetto's virtual POSIX flag constants; no host
-    // native integer flags or c-string modes are forwarded unvalidated.
+
+// Values from the virtual Linux ABI, never raw platform flags.
+const CREAT: u64 = 64;
+const EXCL: u64 = 128;
+const NONBLOCK: u64 = 2048;
+const DIRECTORY: u64 = 65536;
+const NOFOLLOW: u64 = 131072;
+const SYNC: u64 = 1052672;
+const LINUX_LOOKUP: u64 = if cfg!(target_os = "linux") {
+    NONBLOCK | DIRECTORY | NOFOLLOW
+} else {
+    0
+};
+
+fn flags(bits: u64) -> Result<(OpenOptions, bool, SyncMode), String> {
     const WR: u64 = 1;
     const RW: u64 = 2;
-    const CREAT: u64 = 64;
-    const EXCL: u64 = 128;
     const TRUNC: u64 = 512;
     const APPEND: u64 = 1024;
     const DSYNC: u64 = 4096;
-    const SYNC: u64 = 1052672;
-    let bits = v.as_u64().ok_or("EINVAL: file flags")?;
-    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND | SYNC) != 0
+    if bits & !(WR | RW | CREAT | EXCL | TRUNC | APPEND | SYNC | LINUX_LOOKUP) != 0
+        || (bits & DIRECTORY != 0 && bits & (WR | RW | CREAT | TRUNC | APPEND) != 0)
         || !matches!(bits & SYNC, 0 | DSYNC | SYNC)
         || bits & 3 == 3
         || (bits & EXCL != 0 && bits & CREAT == 0)
@@ -179,8 +194,7 @@ fn flags(v: &Value) -> Result<(OpenOptions, bool, SyncMode), String> {
         .write(bits & 3 != 0)
         .append(append)
         .truncate(bits & TRUNC != 0)
-        .create(bits & CREAT != 0)
-        .create_new(bits & EXCL != 0);
+        .create(bits & CREAT != 0);
     let sync = match bits & SYNC {
         SYNC => SyncMode::All,
         DSYNC => SyncMode::Data,
@@ -254,12 +268,20 @@ impl FileTable {
             closed: AtomicBool::new(false),
         }
     }
-    fn open(&self, root: &Dir, p: &Value, flag: &Value, mode: &Value) -> TaskResult {
-        let path = file_path(p)?;
+    pub(super) fn open(
+        &self,
+        root: &Dir,
+        p: &Value,
+        flag: &Value,
+        mode: &Value,
+        wasi: Option<WasiOpen>,
+    ) -> TaskResult {
+        let (path, suffix) = file_path(p)?;
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
         }
-        let (options, append, synchronous) = flags(flag)?;
+        let bits = flag.as_u64().ok_or("EINVAL: file flags")?;
+        let (options, append, synchronous) = flags(bits)?;
         let mode = if mode.is_null() {
             0o666
         } else {
@@ -329,19 +351,51 @@ impl FileTable {
             // A read-only directory descriptor shares the generation and
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
-            let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let no_follow = bits & NOFOLLOW != 0 || wasi.as_ref().is_some_and(|o| o.no_follow);
+            let directory_flags = if cfg!(target_os = "linux") {
+                LINUX_LOOKUP | SYNC
+            } else {
+                0
+            };
+            let directory = if wasi.is_none() && bits & !directory_flags == 0 {
+                let metadata = if no_follow {
+                    root.symlink_metadata(&path)
+                } else {
+                    root.metadata(&path)
+                };
+                if bits & DIRECTORY != 0 || suffix != PathSuffix::None {
+                    if !metadata.map_err(ioerr)?.is_dir() {
+                        return Err("ENOTDIR: directory required".into());
+                    }
+                    true
+                } else {
+                    metadata.is_ok_and(|m| m.is_dir())
+                }
+            } else if suffix != PathSuffix::None {
+                return Err(suffix.regular_error(root, &path, bits & CREAT != 0));
+            } else {
+                false
+            };
+            let file = if directory {
                 // cap-std directory capabilities may use O_PATH on Linux.
                 // fsync needs a readable directory fd, still scoped to root.
                 #[cfg(target_os = "linux")]
                 {
                     use cap_std::fs::OpenOptionsExt;
-                    options.custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK);
+                    options.custom_flags(libc::O_DIRECTORY | synchronous.open_flags(no_follow));
                     root.open_with(&path, &options).map_err(ioerr)?
                 }
                 #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
-                open_regular_mode(root, &path, &mut options, synchronous)?
+                open_regular_mode(
+                    root,
+                    &path,
+                    &mut options,
+                    synchronous,
+                    no_follow,
+                    bits & EXCL != 0,
+                )?
             };
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
             if slot.cancelled.load(Ordering::Acquire) {
@@ -353,7 +407,7 @@ impl FileTable {
                 file,
                 append,
                 #[cfg(target_os = "linux")]
-                wasi_nonblock: false,
+                wasi_nonblock: bits & NONBLOCK != 0 || wasi.as_ref().is_some_and(|o| o.nonblock),
                 metrics: self.metrics.clone(),
             });
             Ok(())
@@ -389,6 +443,29 @@ impl FileTable {
         slot.release();
         empty(Value::Null)
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn advise(file: &File, args: &Value) -> TaskResult {
+        let offset = args[1]
+            .as_u64()
+            .filter(|x| *x <= MAX_OFFSET)
+            .ok_or("EINVAL: advise offset")?;
+        let length = args[2]
+            .as_u64()
+            .filter(|x| *x <= MAX_OFFSET)
+            .ok_or("EINVAL: advise length")?;
+        let advice = match args[3].as_u64().ok_or("EINVAL: advise hint")? {
+            0 => rustix::fs::Advice::Normal,
+            1 => rustix::fs::Advice::Sequential,
+            2 => rustix::fs::Advice::Random,
+            3 => rustix::fs::Advice::WillNeed,
+            4 => rustix::fs::Advice::DontNeed,
+            5 => rustix::fs::Advice::NoReuse,
+            _ => return Err("EINVAL: advise hint".into()),
+        };
+        rustix::fs::fadvise(file, offset, std::num::NonZeroU64::new(length), advice)
+            .map_err(|e| ioerr(std::io::Error::from(e)))?;
+        empty(Value::Null)
+    }
     pub(super) fn run(
         &self,
         root: Option<&Dir>,
@@ -402,6 +479,7 @@ impl FileTable {
                 &args[0],
                 &args[1],
                 &args[2],
+                None,
             );
         }
         let id = args[0].as_u64().ok_or("EBADF: invalid file descriptor")?;
@@ -522,28 +600,7 @@ impl FileTable {
                 empty(Value::Null)
             }
             #[cfg(target_os = "linux")]
-            "fs.fd.advise" => {
-                let offset = args[1]
-                    .as_u64()
-                    .filter(|x| *x <= MAX_OFFSET)
-                    .ok_or("EINVAL: advise offset")?;
-                let length = args[2]
-                    .as_u64()
-                    .filter(|x| *x <= MAX_OFFSET)
-                    .ok_or("EINVAL: advise length")?;
-                let advice = match args[3].as_u64().ok_or("EINVAL: advise hint")? {
-                    0 => rustix::fs::Advice::Normal,
-                    1 => rustix::fs::Advice::Sequential,
-                    2 => rustix::fs::Advice::Random,
-                    3 => rustix::fs::Advice::WillNeed,
-                    4 => rustix::fs::Advice::DontNeed,
-                    5 => rustix::fs::Advice::NoReuse,
-                    _ => return Err("EINVAL: advise hint".into()),
-                };
-                rustix::fs::fadvise(&f.file, offset, std::num::NonZeroU64::new(length), advice)
-                    .map_err(|e| ioerr(std::io::Error::from(e)))?;
-                empty(Value::Null)
-            }
+            "fs.fd.advise" => Self::advise(&f.file, args),
             "fs.fd.truncate" => {
                 let size = args[1]
                     .as_u64()

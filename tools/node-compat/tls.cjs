@@ -5,12 +5,25 @@ const tlsContext=require("./tls-context.ts");
 const tlsSni=require("./tls-sni.ts");
 const fragment=require("./tls-fragment.ts");
 const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),context=require('./async-context.cjs');
+const bound=require("./net-bound.ts");
 // Only a live ClientHello callback can select the identity used by rustls.
 const activeHellos=new WeakMap();
 const offeredSessions=new WeakMap();
+const clientIdentityChecks=new WeakMap();
 // During a pending dial Node exposes the offered ticket. Keep only a bounded
 // index of public ticket values. Only the host can decide to resume a session.
 const sessionTickets=new Map();
+// An upgrade uses the existing transport. Leave a live BoundSocket with
+// its owner, but let Socket validate other handles as usual. Read each
+// option on its original receiver only when Socket asks for it.
+function upgradeOptions(options){
+ return new Proxy(Object.create(null),{
+  get(_,key){
+   const value=options[key];
+   return key==='handle'&&value instanceof bound.BoundSocket&&bound.reserved(value)?undefined:value;
+  }
+ });
+}
 class TLSSocket extends Socket{
  #session=null;
  #ticket;
@@ -20,26 +33,32 @@ class TLSSocket extends Socket{
  constructor(socket,settings){
   const wrap=socket instanceof Socket && settings?.isServer===true;
   const options=wrap ? settings : socket??settings??{};
-  super(options);
-  this.encrypted=true;
-  this._trace=options.enableTrace===true;
-  this.authorized=false;
-  this.authorizationError=null;
-  this.#ca = options.ca;
-  this.#hasCA = options.ca !== undefined || hasDefaultOverride();
-  this.#rejectUnauthorized=options.rejectUnauthorized!==false;
-  this.#servername=options.servername;
-  this.servername=null;
-  this.alpnProtocol=null;
-  if((wrap || socket==null) && options.ALPNProtocols!=null){
-   const protocols=options.ALPNProtocols;
-   if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
-   if(Array.isArray(protocols))for(const entry of protocols){
-    if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+  super(wrap?upgradeOptions(options):options);
+  try{
+   this.encrypted=true;
+   this._trace=options.enableTrace===true;
+   this.authorized=false;
+   this.authorizationError=null;
+   this.#ca = options.ca;
+   this.#hasCA = this.#ca !== undefined || hasDefaultOverride();
+   this.#rejectUnauthorized=options.rejectUnauthorized!==false;
+   this.#servername=options.servername;
+   this.servername=null;
+   this.alpnProtocol=null;
+   const protocols=(wrap||socket==null)?options.ALPNProtocols:undefined;
+   if(protocols!=null){
+    if(!Array.isArray(protocols)&&!ArrayBuffer.isView(protocols))throw TypeError('Must give a Buffer as first argument');
+    if(Array.isArray(protocols))for(const entry of protocols){
+     if(typeof entry!=='string')throw Object.assign(TypeError('Expected an ALPN protocol string'),{code:'ERR_INVALID_ARG_TYPE'});
+    }
+    this._alpnWire=require('./alpn.ts').alpnWire(protocols);
    }
-   this._alpnWire=require('./alpn.ts').alpnWire(protocols);
+   if(wrap)this.#wrapServer(socket,options);
+  }catch(error){
+   // Socket may already have adopted a reservation before TLS setup failed.
+   bound.rollback(this);
+   throw error;
   }
-  if(wrap)this.#wrapServer(socket,options);
  }
  #wrapServer(socket,options){
   const fail=(message,code)=>Object.assign(new Error(message),{code});
@@ -76,10 +95,12 @@ class TLSSocket extends Socket{
  }
  connect(...args) {
   // net.Socket permits reconnecting. A TLS socket belongs to one handshake.
-  if (this.#dialed || this.destroyed || this.connecting || this._id !== null || this._tlsInfo) {
+  if (this.#dialed || this.destroyed || this.connecting || this._resolving || this._id !== null || this._tlsInfo) {
     throw Object.assign(new Error("Use a fresh TLS socket"), {code: "ENOTSUP"});
   }
   const {options, callback} = connectOptions(args);
+  if(options.socket&&bound.reserved(this))
+   bound.invalidValue("Cannot upgrade another socket with a bound TLS socket");
   const ca = options.ca ?? this.#ca;
   const rejectUnauthorized = options.rejectUnauthorized ?? this.#rejectUnauthorized;
   this.#dialed = true;
@@ -133,6 +154,12 @@ class TLSSocket extends Socket{
   }
   super.hostClosed(reason);
  }
+ _cleanup(err,cb){
+  const identity=clientIdentityChecks.get(this);
+  clientIdentityChecks.delete(this);
+  identity?.resolve();
+  super._cleanup(err,cb);
+ }
  hostConnected(info,local){
   const negotiated=info?.alpnProtocol;
   this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
@@ -156,12 +183,40 @@ class TLSSocket extends Socket{
     return;
    }
   }
+  const identity=clientIdentityChecks.get(this);
+  let authorized=this.authorizationError===null;
+  if(identity){
+   const id=this._id;
+   if(this.destroyed||id===null)return;
+   if(authorized&&!info?.resumed){
+    try{
+     const err=identity.options.checkServerIdentity(identity.name,peer.legacyPeer(X509Certificate,info?.peer,true));
+     if(this.destroyed||this._id!==id)return;
+     if(err){
+      authorized=false;
+      this.authorizationError=err.code||err.message;
+      if(this.#rejectUnauthorized){
+       this.destroy(err);
+       return;
+      }
+     }
+    }catch(error){
+     this.destroy(error);
+     return;
+    }
+   }
+   if(this.destroyed||this._id!==id)return;
+   clientIdentityChecks.delete(this);
+   if(this._resolving===identity.promise)this._resolving=null;
+   identity.resolve();
+  }
   if(!info?.resumed)this.#ticket=typeof info?.ticket==='string'?info.ticket:undefined;
   if(typeof info?.session==='string'){
    const copy=Buffer.from(info.session,'base64');
    if(copy.length===32)this.#session=copy;
   }
-  super.hostConnected(info,local);
+  this.secureConnecting=false;
+  super.hostConnected(info,local,authorized);
  }
  getPeerCertificate(detailed=false){
   return this.destroyed?null:peer.legacyPeer(X509Certificate,this._tlsInfo?.peer,detailed);
@@ -266,19 +321,27 @@ class TLSSocket extends Socket{
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
+ s.secureConnecting=true;
  s._tlsVersion=tlsVersion(o);
  if(o.enableTrace===true)s._trace=true;
  if(o.session!==undefined)s.setSession(o.session);
  const sessionToken=offeredSessions.get(s)??null;
  offeredSessions.delete(s);
  let protocols=null;
- if(o.path===undefined && !o.socket){
+ if(o.socket ? o.ca===undefined : o.path===undefined){
   protocols=o.ALPNProtocols===undefined ? s._alpnWire??null : require('./alpn.ts').alpnWire(o.ALPNProtocols);
  }
  try{
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
   const name=override||o.servername||o.host||o.socket?.remoteAddress||'localhost';
+  if(typeof o.checkServerIdentity==='function'){
+   // Defer both writes and FIN until the host and the application agree.
+   // Socket's one pending write owns the callback, including on teardown.
+   const {promise,resolve}=Promise.withResolvers();
+   clientIdentityChecks.set(s,{name,options:o,promise,resolve});
+   s._resolving=promise;
+  }
   if(o.ca!==undefined){
    if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
    const list=Array.isArray(o.ca)?o.ca:[o.ca];
@@ -292,14 +355,65 @@ function dial(s,o,override){
   }
   if(!o.socket)return s._connect(o,name,undefined,protocols,sessionToken);
   const old=o.socket;
+  const invalid=()=>Object.assign(Error('TLS upgrade requires a live TCP socket'),{code:'ERR_TLS_INVALID_STATE'});
+  if(!(old instanceof Socket)||old.encrypted||old.destroyed||old._pipe)throw invalid();
   s._scope=context.snapshot();
   s.connecting=true;
-  s._adoptEndpoints(old);
-  s._id=old._id;
-  old._id=null;
-  b.sockets.set(s._id,s);
-  if(!b.rpc('command',s._id,'upgrade',name))throw Error('TLS upgrade rejected');
-  s.once('close',()=>old.emit('close'));
+  const pending=()=>old.writableLength>0||old._writes.size>0;
+  const upgrade=id=>{
+   s._adoptEndpoints(old);
+   if(id==null||id!==old._id||old.destroyed||old.writableEnded||s.destroyed||
+      b.sockets.get(id)!==old||pending())throw invalid();
+   // Until the bounded native queue accepts the handshake, all events
+   // (including close) still belong to the original TCP socket.
+   if(!b.rpc('command',id,'upgrade',name,protocols))throw Error('TLS upgrade rejected');
+   s._id=id;
+   old._id=null;
+   b.sockets.set(id,s);
+   s.once('close',()=>{if(old._id===null&&!old.connecting&&!old.destroyed)old.destroy()});
+  };
+  if(!old.connecting&&!pending())upgrade(old._id);
+  else{
+   // A lookup or a connection race may not have selected a socket yet.
+   // Hold writes behind the dial, preserving any identity-check barrier.
+   const ready=Promise.withResolvers();
+   s._resolving??=ready.promise;
+   const cleanup=()=>{
+    old.removeListener('connect',connected);
+    old.removeListener('error',failed);
+    old.removeListener('close',closed);
+    s.removeListener('close',cleanup);
+   };
+   const failed=err=>{cleanup();s.destroy(err);ready.resolve()};
+   const closed=()=>failed(invalid());
+   const connected=()=>{
+    const id=old._id;
+    const handoff=err=>{
+     if(err){
+      // Writable fails buffered callbacks before scheduling its error
+      // and close. Keep their one-shot listeners until that notification.
+      s.removeListener('close',cleanup);
+      s.destroy(err);
+      ready.resolve();
+      return;
+     }
+     cleanup();
+     if(s.destroyed){ready.resolve();return}
+     try{upgrade(id)}catch(error){failed(error);return}
+     if(s._resolving===ready.promise)s._resolving=null;
+     ready.resolve();
+    };
+    // Writable serializes the zero-length write after every queued slice.
+    // No bytes are sent, and ACKs still belong to the TCP writer until then.
+    if(!pending()||old.writableEnded){handoff();return}
+    try{old.write(Buffer.alloc(0),handoff)}catch(err){failed(err)}
+   };
+   old.once('error',failed);
+   old.once('close',closed);
+   s.once('close',cleanup);
+   if(old.connecting)old.once('connect',connected);
+   else connected();
+  }
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;
 }
@@ -307,14 +421,20 @@ function connectOptions(args) {
  const callback = typeof args.at(-1) === "function" ? args.pop() : undefined;
  const port = args.shift();
  const host = typeof args[0] === "string" ? args.shift() : undefined;
- const options = tlsContext.clientOptions(typeof port === "object" ? port : {port, host, ...args[0]});
+ const options = tlsContext.clientOptions(typeof port === "object" ? {...port} : {port, host, ...args[0]});
  return {options, callback};
 }
 function connect(...args) {
  const {options, callback} = connectOptions(args);
- const socket = new TLSSocket(options);
- if (callback) socket.once("secureConnect", callback);
- return dial(socket, options);
+ const socket = new TLSSocket(options.socket ? upgradeOptions(options) : options);
+ try{
+  if (callback) socket.once("secureConnect", callback);
+  return dial(socket, options);
+ }catch(err){
+  // Only the new TLS wrapper owns the factory's reservation.
+  bound.rollback(socket);
+  throw err;
+ }
 }
 function tlsVersion(options){
  const method=options?.secureProtocol;
@@ -326,6 +446,9 @@ function copyTicketKeys(keys){
  if(!ArrayBuffer.isView(keys))throw Object.assign(TypeError('The "buffer" argument must be an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(keys)),{code:'ERR_INVALID_ARG_TYPE'});
  if(keys.byteLength!==48)throw Object.assign(Error('Session ticket keys must be a 48-byte buffer'),{code:'ERR_INTERNAL_ASSERTION'});
  return Buffer.from(new Uint8Array(keys.buffer,keys.byteOffset,keys.byteLength));
+}
+function rawTransport(socket){
+ return socket._tlsTransport&&socket._id===null&&!socket.connecting&&!socket._resolving&&!socket.destroyed;
 }
 class Server extends TcpServer{
  #ticketKeys;
@@ -351,95 +474,173 @@ class Server extends TcpServer{
   this._alpnProtocols=protocols;
   this._alpnCallback=ALPNCallback;
   this._trace=options?.enableTrace===true;
-  this._hello=new Map();
   if(listener)this.on('secureConnection',listener);
  }
  #raw=new Map();
+ #hello=new Map();
  _rawConnection(info){
-  const {remoteAddress,remoteFamily,rawToken}=info;
-  if(this._connections.size>=this.maxConnections ||
-     (this.options.blockList && (!remoteAddress || !remoteFamily ||
-      this.options.blockList.check(remoteAddress,remoteFamily)))){
-   b.rpc('tls_raw',rawToken,false);
-   this.emit('drop',info);
-   return;
-  }
-  const raw=new Socket();
-  raw._adoptEndpoints(info);
-  Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
-  if(this.options.pauseOnConnect)raw.pause();
-  this.#raw.set(rawToken,raw);
-  raw.once('close',()=>{
-   raw._tlsTransport=false;
-   if(this.#raw.get(rawToken)===raw)this.#raw.delete(rawToken);
-   b.rpc('tls_raw',rawToken,false);
-  });
-  let allow=false;
+  const {remoteAddress,remoteFamily,rawToken,server}=info;
+  let raw,installed=false,failed=false;
+  const current=()=>rawTransport(raw)&&this.#raw.get(rawToken)===raw&&
+   this._id===server&&b.servers.get(server)===this;
   try{
-   context.scope(this._scope,()=>this.emit('connection',raw),undefined,[]);
-   allow=!raw.destroyed;
+   const list=this.options.blockList;
+   if(this._connections.size>=this.maxConnections ||
+      (list&&(!remoteAddress||!remoteFamily||list.check(remoteAddress,remoteFamily)))){
+    this.emit('drop',info);
+    return;
+   }
+   raw=new Socket();
+   this.#raw.set(rawToken,raw);
+   raw._adoptEndpoints(info);
+   Object.assign(raw,{server:this,_scope:this._scope,_tlsTransport:true});
+   if(this.options.pauseOnConnect)raw.pause();
+   raw.once('close',()=>{
+    try{
+     if(this.#raw.get(rawToken)!==raw)return;
+     this.#raw.delete(rawToken);
+     b.rpc('tls_raw',rawToken,false);
+    }finally{raw._tlsTransport=false}
+   });
+   if(!current())return;
+   // Listener exceptions do not revoke an installed raw connection.
+   // An explicit destroy during the callback still denies the handshake.
+   installed=true;
+   context.scope(raw._scope,()=>this.emit('connection',raw),undefined,[]);
+  }catch(error){
+   failed=true;
+   throw error;
   }finally{
-   if(!b.rpc('tls_raw',rawToken,allow)||!allow)this._rawClosed(rawToken);
+   try{
+    const allow=installed&&current();
+    const accepted=b.rpc('tls_raw',rawToken,allow);
+    if(raw&&(!accepted||!allow))this._rawClosed(rawToken,raw);
+   }catch(error){
+    try{b.rpc('tls_raw',rawToken,false)}catch{}
+    if(raw)try{this._rawClosed(rawToken,raw)}catch{}
+    if(!failed)throw error;
+   }
   }
  }
- _attachRaw(socket,token){
-  const raw=this.#raw.get(token);
-  if(!raw||raw.destroyed)return false;
-  // rustls owns the TCP stream. Never put decrypted data on this socket.
-  this.#raw.delete(token);
-  raw.once('close',()=>socket.destroy());
-  socket.once('close',()=>raw.destroy());
-  return true;
+ // Capture both identities before net.Server runs any admission hooks.
+ // Keep the maps and write barrier intact until its final ownership check.
+ _acceptTLS(info){
+  const helloToken=Object.hasOwn(info,'helloToken')?info.helloToken:undefined;
+  const rawToken=Object.hasOwn(info,'rawToken')?info.rawToken:undefined;
+  const pending=helloToken===undefined?undefined:this.#hello.get(helloToken);
+  const raw=rawToken===undefined?undefined:this.#raw.get(rawToken);
+  let attached=false,secure,id;
+  const closeSecure=()=>{
+   if(!attached)return;
+   attached=false;
+   if(secure._id===id&&b.sockets.get(id)===secure)secure.destroy();
+  };
+  const closeRaw=()=>{
+   if(!attached)return;
+   attached=false;
+   if(rawTransport(raw))raw.destroy();
+  };
+  return {
+   socket:pending?.socket,
+   promise:pending?.promise,
+   valid:()=>(helloToken===undefined||pending&&this.#hello.get(helloToken)===pending)&&
+    (rawToken===undefined||raw&&rawTransport(raw)&&this.#raw.get(rawToken)===raw),
+   attach:(socket,handle)=>{
+    if(!raw)return;
+    // rustls owns the TCP stream. Only tie the two close lifetimes.
+    secure=socket;
+    id=handle;
+    raw.once('close',closeSecure);
+    secure.once('close',closeRaw);
+   },
+   commit:()=>{
+    if(pending){
+     // Avoid running a replacement setter between the last ownership
+     // check and resolving writes queued in the ALPN callback.
+     if(Object.getOwnPropertyDescriptor(pending.socket,'_resolving')?.value!==pending.promise)return false;
+     Object.defineProperty(pending.socket,'_resolving',{value:null});
+     this.#hello.delete(helloToken);
+    }
+    if(raw)this.#raw.delete(rawToken);
+    attached=true;
+    pending?.resolve();
+    return true;
+   },
+   rollback:clean=>{
+    attached=false;
+    if(secure){
+     clean(()=>raw.removeListener('close',closeSecure));
+     clean(()=>secure.removeListener('close',closeRaw));
+    }
+    if(pending)clean(()=>this._tlsHelloFailed(helloToken,pending));
+    if(raw)clean(()=>this._rawClosed(rawToken,raw));
+   },
+  };
  }
- _rawClosed(token){
-  const raw=this.#raw.get(token);
-  if(!raw)return;
+ _rawClosed(token,raw=this.#raw.get(token)){
+  if(!raw||this.#raw.get(token)!==raw)return;
   this.#raw.delete(token);
-  if(!raw.destroyed)raw.destroy();
+  if(raw._id===null&&!raw.connecting&&!raw._resolving&&!raw.destroyed)raw.destroy();
  }
  _tlsHello({token,servername,protocols}){
-  const socket=this._socket();
-  socket.server=this;
-  socket.servername=servername??false;
-  socket._scope=this._scope;
-  // Writable already serializes _write and _final while a socket is
-  // resolving. Keep the same backpressure until _accept installs the id.
-  const {promise,resolve,reject}=Promise.withResolvers();
-  socket._resolving=promise;
-  // A rejected handshake may have no writes waiting for it.
-  promise.catch(()=>{});
-  this._hello.set(token,{socket,resolve,reject});
-  const hello={identity:null};
-  activeHellos.set(socket,hello);
+  let pending,replied=false;
   try{
-   const selected=context.scope(this._scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   const listener=this._id,scope=this._scope;
+   const socket=this._socket();
+   // Keep writes behind the same barrier until _accept installs the id.
+   const {promise,resolve,reject}=Promise.withResolvers();
+   promise.catch(()=>{});
+   pending={socket,promise,resolve,reject};
+   this.#hello.set(token,pending);
+   socket._resolving=promise;
+   socket.server=this;
+   socket.servername=servername??false;
+   socket._scope=scope;
+   const hello={identity:null};
+   activeHellos.set(socket,hello);
+   let selected;
+   try{
+    selected=context.scope(scope,this._alpnCallback,socket,[{servername,protocols:protocols.slice()}]);
+   }finally{
+    if(activeHellos.get(socket)===hello)activeHellos.delete(socket);
+   }
    const index=protocols.indexOf(selected);
    if(index<0&&selected!==undefined)
     throw Object.assign(TypeError('The ALPN callback returned an invalid protocol'),{code:'ERR_TLS_ALPN_CALLBACK_INVALID_RESULT'});
-   if(!b.rpc('tls_hello_reply',token,socket.destroyed?-1:index,hello.identity))this._tlsHelloFailed(token);
+   const denied=index<0||socket.destroyed||socket._resolving!==promise||socket.connecting||socket._id!==null||
+    this.#hello.get(token)!==pending||this._id!==listener||b.servers.get(listener)!==this;
+   const accepted=b.rpc('tls_hello_reply',token,denied?-1:index,hello.identity);
+   replied=true;
+   if(!accepted||denied)this._tlsHelloFailed(token,pending);
   }catch(error){
-   b.rpc('tls_hello_reply',token,-1,null);
-   this._tlsHelloFailed(token);
+   if(!replied)try{b.rpc('tls_hello_reply',token,-1,null)}catch{}
+   if(pending)try{this._tlsHelloFailed(token,pending)}catch{}
    throw error;
-  }finally{activeHellos.delete(socket)}
+  }
  }
  _closed(){
-  for(const token of this.#raw.keys())this._rawClosed(token);
-  for(const token of this._hello.keys())this._tlsHelloFailed(token);
-  super._closed();
+  // Cleanup can call application hooks. Drain both original token sets
+  // and retire the native listener even if one of those hooks throws.
+  const raw=[...this.#raw],hello=[...this.#hello];
+  let failure;
+  const clean=fn=>{try{fn()}catch(error){failure??={error}}};
+  for(const [token,socket] of raw)clean(()=>this._rawClosed(token,socket));
+  for(const [token,pending] of hello)clean(()=>this._tlsHelloFailed(token,pending));
+  clean(()=>super._closed());
+  if(failure)throw failure.error;
  }
- _takeHello(token,failed=false){
-  const pending=this._hello.get(token);
+ _tlsHelloFailed(token,pending=this.#hello.get(token)){
   if(!pending)return;
-  this._hello.delete(token);
-  pending.socket._resolving=null;
-  if(failed || pending.socket.destroyed){
-   pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
-  }else pending.resolve();
-  return pending.socket;
- }
- _tlsHelloFailed(token){
-  this._takeHello(token,true)?.destroy();
+  // Settle the captured promise even if a getter, a destroy hook or a
+  // replacement map entry prevents us from touching the socket itself.
+  pending.reject(Object.assign(Error('TLS handshake failed'),{code:'ERR_TLS_HANDSHAKE_FAILED'}));
+  if(this.#hello.get(token)!==pending)return;
+  this.#hello.delete(token);
+  const {socket,promise}=pending;
+  if(socket._id===null&&!socket.connecting&&socket._resolving===promise){
+   socket._resolving=null;
+   if(!socket.destroyed)socket.destroy();
+  }
  }
  addContext(servername,context){
   return tlsSni.addContext(this,servername,context);
@@ -452,7 +653,7 @@ class Server extends TcpServer{
  }
  setTicketKeys(keys){
   const copy=copyTicketKeys(keys);
-  if(this._id!==null && typeof this.address()!=="string"){
+  if(this._listening && this._id!==null && typeof this._address!=="string"){
    if(!b.rpc("tls_ticket_keys",this._id,copy.toString("base64")))throw Object.assign(Error('Session ticket keys update rejected'),{code:'ERR_TLS_INVALID_STATE'});
   }
   this.#ticketKeys=copy;

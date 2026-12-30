@@ -52,10 +52,16 @@ function makePlane(engine) {
   Object.assign(text.style, {position:"absolute", left:"50%", bottom:"5%", transform:"translateX(-50%)",
     boxSizing:"border-box", maxWidth:"93%", maxHeight:"90%", whiteSpace:"pre-line", overflow:"hidden",
     overflowWrap:"anywhere", padding:"2px 6px", color:"white", backgroundColor:"rgba(0,0,0,.8)",
-    textAlign:"center", font:"500 16px/1.25 system-ui, sans-serif"});
+    textAlign:"center", font:'500 16px/1.25 system-ui, "Cavetto Caption Han", sans-serif'});
   text.hidden = true;
   plane.append(canvas, text);
   return {plane, canvas, text};
+}
+
+// Detached output can lose its clock and MediaSession. A failed observation
+// or release must not prevent checkpointing and retiring the other resources.
+function optionalOutput(step) {
+  try { return step(); } catch { return undefined; }
 }
 
 // Keep the native browser decoder as an explicit alternative for a kit built
@@ -63,9 +69,12 @@ function makePlane(engine) {
 // canvas. A native video layer above Rune would also cover modal controls.
 function browserDecoder(canvas, sink) {
   const ctx = canvas.getContext("2d");
+  if (!ctx) throw Error(failed);
   const video = document.createElement("video");
   const lifetime = new AbortController();
-  let url, callback, presented = 0;
+  let url, callback, paintRequest, playRequest, presented = 0, framesBeforeSeek;
+  let awaitingSeek = false, restoring = false, frameSeen = false, loaded = false;
+  let mutedForSeek = false, endSeek, seekTarget, retrySeekPaint;
   video.disableRemotePlayback = true;
   video.disablePictureInPicture = true;
   video.playsInline = true;
@@ -75,81 +84,213 @@ function browserDecoder(canvas, sink) {
   canvas.parentElement.appendChild(video);
 
   function observe() {
-    if (callback == null && !lifetime.signal.aborted) {
-      callback = video.requestVideoFrameCallback(draw);
+    if (callback != null || (awaitingSeek && presented) || lifetime.signal.aborted) return;
+    const handle = video.requestVideoFrameCallback((_, metadata) => {
+      // A queued notification can outlive cancellation and its media time.
+      if (lifetime.signal.aborted || callback !== handle) return;
+      callback = null;
+      if (metadata.presentedFrames && !video.paused && Number.isFinite(metadata.mediaTime)) {
+        frameSeen = true;
+        paint();
+      }
+      if (!video.paused && !video.ended) observe();
+    });
+    callback = handle;
+  }
+  function unobserve() {
+    const frame = callback, paint = paintRequest;
+    paintRequest = callback = null;
+    if (frame != null) optionalOutput(() => video.cancelVideoFrameCallback(frame));
+    if (paint != null) optionalOutput(() => cancelAnimationFrame(paint));
+  }
+  function seekTo(target) {
+    unobserve();
+    awaitingSeek = true;
+    seekTarget = Math.round(target * US);
+    retrySeekPaint = true;
+    framesBeforeSeek = presented;
+    // A playing element can resume its audio before the new canvas picture.
+    if (presented && !video.paused && !video.muted) video.muted = mutedForSeek = true;
+    video.currentTime = target;
+    // On cold restore, seeked and even HAVE_ENOUGH_DATA can precede
+    // the first drawable picture. Observe this seek from the start.
+    if (!presented) {
+      frameSeen = false;
+      observe();
     }
   }
-  function paint(time) {
-    if (lifetime.signal.aborted) return;
+  function nextPaint(run) {
+    const handle = requestAnimationFrame(() => {
+      if (lifetime.signal.aborted || paintRequest !== handle) return;
+      paintRequest = null;
+      run();
+    });
+    paintRequest = handle;
+  }
+  function schedulePaint() {
+    if (restoring || awaitingSeek || !frameSeen || paintRequest != null || (!presented && !loaded)) return;
+    const before = presented;
+    const ready = () => {
+      if (presented === before && (!video.ended || endSeek) && (before > 0 || !video.paused)) paint();
+    };
+    // seeked can run just before animation callbacks, while drawImage still
+    // sees the old picture. Give the compositor a full turn to replace it.
+    // A frame notification can win this race, but is optional when paused.
+    if (before) nextPaint(() => nextPaint(ready));
+    else nextPaint(ready);
+  }
+  function paint() {
+    // A zero frame can arrive before loadedmetadata tells us whether
+    // the saved offset is playable. Never expose it as a restored frame.
+    if (lifetime.signal.aborted || restoring || awaitingSeek || !frameSeen) return;
+    // The callback marks a drawable picture. Its PTS can precede a seek,
+    // resume or cue by seconds when the same picture is held on screen.
+    const time = video.currentTime;
     const width = video.videoWidth, height = video.videoHeight;
     if (!video.seeking && video.readyState >= 2 && width && height && Number.isFinite(time)) {
       try {
+        // seeked advances the clock before some compositors replace the
+        // picture. When exposed, check its interval, including held frames.
+        if (seekTarget !== undefined) {
+          const frame = optionalOutput(() => new VideoFrame(video));
+          if (frame) {
+            const {timestamp, duration} = frame;
+            frame.close();
+            if (endSeek && duration > 0 && timestamp + duration < Math.round(video.duration * US)) {
+              sink.failed("No playable video frame at this position.");
+              return;
+            }
+            const clock = Math.round(time * US);
+            if (!endSeek && Number.isSafeInteger(timestamp) &&
+                (timestamp > Math.max(clock, seekTarget) ||
+                 (duration > 0 && timestamp + duration <= Math.min(clock, seekTarget)))) {
+              // Allow one more compositor turn for a late picture. In a
+              // timeline gap, polling a paused element cannot produce a
+              // new frame. A running element still has its frame callback
+              // and the controller's seek deadline.
+              if (retrySeekPaint) {
+                retrySeekPaint = false;
+                schedulePaint();
+              } else if (video.paused) {
+                sink.failed("No playable video frame at this position.");
+              }
+              return;
+            }
+          }
+        }
         if (width * height > 16 * 1024 * 1024) throw Error(failed);
         if (canvas.width !== width || canvas.height !== height) {
           canvas.width = width;
           canvas.height = height;
         }
         ctx.drawImage(video, 0, 0);
+        seekTarget = undefined;
         presented++;
-        sink.frame(Math.round(time * US));
+        if (mutedForSeek) video.muted = mutedForSeek = false;
+        // Some browsers already report ended at the last drawable instant.
+        // Keep a paused seek visible. Let a running movie present it before closing.
+        if (!video.ended) endSeek = null;
+        const finishing = endSeek === "playing";
+        sink.frame(Math.round(time * US), video.paused && !finishing);
+        if (finishing) nextPaint(() => sink.ended());
       } catch {
         sink.failed(failed);
         return;
       }
     }
   }
-  function draw(_, metadata) {
-    callback = null;
-    if (metadata.presentedFrames && !video.paused) paint(metadata.mediaTime);
-    if (!video.paused && !video.ended) observe();
-  }
   const listen = (name, fn) => video.addEventListener(name, event => {
     if (event.isTrusted) fn();
   }, {signal:lifetime.signal});
   listen("playing", observe);
+  listen("loadeddata", () => {
+    loaded = true;
+    if (!presented) schedulePaint();
+  });
+  listen("timeupdate", () => {
+    // A held picture may span many cues and checkpoints without another frame callback.
+    if (!awaitingSeek && !video.seeking && !video.paused && !video.ended) {
+      sink.progress(Math.round(video.currentTime * US));
+    }
+  });
   listen("seeked", () => {
-    // No compositor callback is guaranteed for a paused element. seeked
-    // with HAVE_CURRENT_DATA grants a decoded frame to drawImage().
-    if (video.paused && !video.ended) paint(video.currentTime);
-    else observe();
+    if (video.seeking || !awaitingSeek) return;
+    awaitingSeek = false;
+    if (!video.ended || endSeek) schedulePaint();
+    if (!video.paused && !video.ended) observe();
   });
   listen("pause", () => {
     if (video.paused && !video.ended) sink.paused(Math.round(video.currentTime * US));
   });
-  listen("ended", sink.ended);
+  listen("ended", () => {
+    // The media task can arrive after a seek took us away from the end.
+    if (!video.ended || video.seeking || endSeek) return;
+    // The last instant can elapse before the replacement picture is drawn.
+    if (presented === framesBeforeSeek) sink.failed("No playable video frame at this position.");
+    else sink.ended();
+  });
   listen("error", () => sink.failed(failed));
   return {
     async play(blob, offset) {
+      // Calling play() on a native ended element would silently rewind it.
+      if (!blob && endSeek && video.ended) return sink.ended();
       if (blob) {
         url = URL.createObjectURL(blob);
+        restoring = offset > 0;
+        // play() can start at zero before metadata lets us restore the clock.
+        if (restoring && !video.muted) video.muted = mutedForSeek = true;
         listen("loadedmetadata", () => {
           if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration) || video.duration <= 0) {
             sink.failed(failed);
-          } else if (offset > 0 && offset < video.duration) {
-            video.currentTime = offset;
+          } else if (restoring) {
+            restoring = false;
+            if (offset < video.duration) seekTo(offset);
+            else if (!video.paused && !video.ended) paint();
           }
         });
         video.src = url;
       }
-      await video.play();
+      // The first picture can reach the compositor before play() resolves,
+      // including the picture at a restored position.
+      const before = presented;
       observe();
+      const request = playRequest = video.play();
+      try {
+        await request;
+      } catch (error) {
+        // A later pause can interrupt play() after a frame was delivered.
+        if (playRequest === request) throw error;
+        return;
+      }
+      if (playRequest !== request) return;
+      // Resuming a held picture need not present a new decoded frame. Only
+      // confirm playback if we can actually repaint this movie's pixels.
+      if (!blob && before === presented && !video.paused && !video.ended) paint();
     },
-    pause:() => video.pause(),
+    pause() {
+      playRequest = null;
+      unobserve();
+      if (endSeek === "playing" && video.ended) {
+        endSeek = "paused";
+        sink.paused(Math.round(video.currentTime * US));
+      } else video.pause();
+    },
     seek(seconds) {
-      if (seconds >= video.duration) sink.ended();
-      else video.currentTime = seconds;
+      if (seconds === video.duration) return sink.ended();
+      endSeek = seconds > video.duration ? (video.paused ? "paused" : "playing") : null;
+      seekTo(endSeek ? Math.max(0, video.duration - 1 / US) : seconds);
     },
     position:() => video.currentTime,
     stats:() => ({presented, decoded:video.getVideoPlaybackQuality?.().totalVideoFrames,
       decodedAudio:video.webkitAudioDecodedByteCount}),
     close() {
       lifetime.abort();
-      if (callback != null) video.cancelVideoFrameCallback(callback);
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      video.remove();
-      if (url) URL.revokeObjectURL(url);
+      unobserve();
+      optionalOutput(() => video.pause());
+      optionalOutput(() => video.removeAttribute("src"));
+      optionalOutput(() => video.load());
+      optionalOutput(() => video.remove());
+      if (url) optionalOutput(() => URL.revokeObjectURL(url));
     },
   };
 }
@@ -167,20 +308,43 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
   const Decoder = engine === "static" ? staticDecoder : browserDecoder;
   const Captions = media?.captions;
   let session = null, pending = null, denied = false;
+  const hiddenSubtitles = new Set();
+
+  function subtitlesHidden(id) {
+    return hiddenSubtitles.has(id);
+  }
+  let captionFontRequested = false;
+  function showCaption(s, value = s.text.textContent) {
+    s.text.hidden = !value || subtitlesHidden(s.id);
+    if (!s.text.hidden && !s.plane.hidden && !captionFontRequested) {
+      captionFontRequested = optionalOutput(() => Captions.prepare_visible_caption?.(value)) === true;
+    }
+  }
+  function setSubtitlesHidden(id, hidden) {
+    if (hidden) hiddenSubtitles.add(id);
+    else hiddenSubtitles.delete(id);
+    // A paused picture may have no further samples until playback resumes.
+    if (session && session.id === id) showCaption(session);
+  }
+  function resetSubtitleVisibility() {
+    hiddenSubtitles.clear();
+    if (session) showCaption(session);
+  }
 
   function supported() {
     return Boolean(compatible && media?.supported && !denied && !lifetime.signal.aborted);
   }
   function position(s) {
-    const time = s.decoder.position();
-    return s.confirmed && !s.seeking && seconds(time) ? time : s.position;
+    const time = s.confirmed && !s.seeking && optionalOutput(() => s.decoder.position());
+    return seconds(time) ? time : s.position;
   }
   function publish(s, status, save = false) {
     const now = performance.now();
     if (save) s.saved = now;
     s.published = now;
-    pending = {id:s.id, status, position:s.position, save:save || !!pending?.save};
-    media.report({engine, phase:s === session ? s.phase : "closed", position:s.position, ...s.decoder.stats()});
+    pending = {id:s.id, status, position:s.position, save:save || Boolean(pending?.save && pending.id === s.id)};
+    optionalOutput(() => media.report({engine, phase:s === session ? s.phase : "closed",
+      position:s.position, ...s.decoder.stats()}));
     wake();
   }
   function timeout(s, ms, reason) {
@@ -193,40 +357,55 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     session = null;
     s.position = ended ? 0 : position(s);
     clearTimeout(s.timer);
-    if (!lifetime.signal.aborted) publish(s, status, true);
-    s.decoder.close();
-    s.captions?.free();
-    s.plane.remove();
+    try {
+      if (!lifetime.signal.aborted) publish(s, status, true);
+    } finally {
+      optionalOutput(() => s.decoder.close());
+      optionalOutput(() => s.captions?.free());
+      s.plane.remove();
+    }
   }
   function place() {
     const s = session;
-    if (s) s.plane.hidden = !placeVideo(s.plane, media.frame(), s.generation, owner);
+    if (!s) return;
+    const wasHidden = s.plane.hidden;
+    s.plane.hidden = !placeVideo(s.plane, media.frame(), s.generation, owner);
+    if (wasHidden && !s.plane.hidden) showCaption(s);
   }
   function displayCaption(s, pts) {
     const value = s.captions?.text_at(pts) ?? "";
     if (s.text.textContent !== value) {
       s.text.textContent = value;
-      s.text.hidden = !value;
+      showCaption(s, value);
     }
   }
   function sinkFor(s) {
-    return {
-      frame(pts) {
-        if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
-        displayCaption(s, pts);
-        if (s.phase === "pausing") return;
-        // A successful play(), file-open or seek never counts as a frame.
-        // Both decoders reach this point only after writing canvas pixels.
-        const opening = s.phase === "opening";
-        const seeking = s.seeking;
-        if (!opening && !seeking && (s.phase !== "playing" || performance.now() - s.published < 1000)) return;
+    function sample(pts, painted, paused) {
+      if (session !== s || !Number.isSafeInteger(pts) || !seconds(pts / US)) return;
+      const opening = s.phase === "opening";
+      const seeking = s.seeking;
+      // Advancing within a held picture updates timed text and the clock.
+      // Only new canvas pixels can confirm an opening or seek.
+      if (!painted && (!s.confirmed || seeking || s.phase !== "playing")) return;
+      displayCaption(s, pts);
+      if (s.phase === "pausing") return;
+      if (!opening && !seeking && (s.phase !== "playing" || performance.now() - s.published < 1000)) return;
+      if (opening || seeking) {
         clearTimeout(s.timer);
         s.confirmed = true;
         s.seeking = false;
-        s.position = pts / US;
-        if (opening) s.phase = "playing";
-        publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
-      },
+        // A native pause can arrive between seeked and the replacement
+        // picture. Publish its state with that picture, never the old clock.
+        if (seeking && paused) s.phase = "paused";
+        else if (opening) s.phase = "playing";
+      }
+      // Timed text can follow audio past the final seekable picture.
+      s.position = painted ? pts / US : position(s);
+      publish(s, s.phase === "playing" ? "Playing" : "Paused", seeking || performance.now() - s.saved >= 5000);
+    }
+    return {
+      frame:(pts, paused) => sample(pts, true, paused),
+      progress:pts => sample(pts, false),
       paused(pts) {
         if (session !== s || !s.confirmed || s.seeking) return;
         clearTimeout(s.timer);
@@ -309,6 +488,7 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
         opening:session?.phase === "opening", audio_missing:Boolean(session?.decoder.audioMissing)};
     },
     start, stop, place,
+    subtitlesHidden, setSubtitlesHidden, resetSubtitleVisibility,
     pause() {
       if (!supported()) throw Error(unsupported);
       const s = session;
@@ -322,12 +502,21 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     seek(seconds) {
       const s = session;
       if (!s) return false;
-      // The decoder may expose the requested clock before it has a picture.
-      // Keep transport commands serialized until sink.frame accepts this seek.
       if (s.seeking || !s.confirmed || !["playing", "paused"].includes(s.phase)) throw Error("Wait for playback.");
+      // Only a synchronous refusal can use the live clock. Once dispatched,
+      // keep the published checkpoint until a new picture confirms the seek.
+      const before = position(s);
       s.seeking = true;
-      timeout(s, 10000, "Could not seek to the requested position.");
-      s.decoder.seek(seconds);
+      const failure = "Could not seek to the requested position.";
+      timeout(s, 10000, failure);
+      try {
+        s.decoder.seek(seconds);
+      } catch {
+        if (session === s && s.seeking) {
+          s.position = before;
+          stop(failure);
+        }
+      }
       return true;
     },
     checkedCaptions(input) {
@@ -362,11 +551,13 @@ export function createBrowserPlayer({media, engine, owner, wake, open}) {
     },
     revoke() {
       denied = true;
+      hiddenSubtitles.clear();
       stop("Playback access was revoked.");
       wake();
     },
     close() {
       lifetime.abort();
+      hiddenSubtitles.clear();
       stop();
       pending = null;
     },

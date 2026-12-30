@@ -1,0 +1,552 @@
+{
+  "stage": "before",
+  "build_sha256": "fb82ae1fd3e053211d474bd0a98198ea6c67d86d9f30a692063498dc0b01eb4e",
+  "status": "captured",
+  "runs": [
+    {
+      "theme": "dark",
+      "clicks": [
+        {
+          "id": "nav-settings",
+          "point": [
+            788.0,
+            28.0
+          ],
+          "before": 1,
+          "committed": 2,
+          "observed": "appearance-summary"
+        },
+        {
+          "id": "nav-home",
+          "point": [
+            364.0,
+            28.0
+          ],
+          "before": 2,
+          "committed": 3,
+          "observed": "home"
+        },
+        {
+          "id": "nav-reader",
+          "point": [
+            139.5546875,
+            159.75
+          ],
+          "before": 3,
+          "committed": 4,
+          "observed": "article-title"
+        },
+        {
+          "id": "collect",
+          "point": [
+            1084.0234375,
+            266.375
+          ],
+          "before": 4,
+          "committed": 5,
+          "observed": "board-title"
+        },
+        {
+          "id": "save-as",
+          "point": [
+            561.890625,
+            224.0
+          ],
+          "before": 5,
+          "committed": 6,
+          "observed": "picker-title"
+        },
+        {
+          "id": "save-documents",
+          "point": [
+            80.65625,
+            249.0
+          ],
+          "before": 6,
+          "committed": 8,
+          "observed": "file-receipt"
+        },
+        {
+          "id": "file-receipt-toggle",
+          "point": [
+            204.7109375,
+            209.875
+          ],
+          "before": 8,
+          "committed": 9,
+          "observed": "file-receipt-detail-status"
+        },
+        {
+          "id": "nav-board",
+          "point": [
+            106.5546875,
+            75.75
+          ],
+          "before": 9,
+          "committed": 10,
+          "observed": "board-title"
+        },
+        {
+          "id": "save-as",
+          "point": [
+            561.890625,
+            224.0
+          ],
+          "before": 10,
+          "committed": 11,
+          "observed": "picker-title"
+        },
+        {
+          "id": "save-documents",
+          "point": [
+            80.65625,
+            249.0
+          ],
+          "before": 11,
+          "committed": 13,
+          "observed": "file-receipt"
+        },
+        {
+          "id": "file-receipt-toggle",
+          "point": [
+            68.2578125,
+            237.375
+          ],
+          "before": 13,
+          "committed": 14,
+          "observed": "file-receipt-detail-status"
+        }
+      ],
+      "captures": [
+        {
+          "image": "dark-saved.png",
+          "sha256": "32bbe0bbfad6db3dbc6c91ce7da5938bfbdbfba54eaf7b19b1acc2ac490019fd",
+          "fields": {
+            "status": {
+              "bounds": [
+                32,
+                242,
+                1120,
+                259
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 53,
+              "max_contrast": 1.1032
+            },
+            "path": {
+              "bounds": [
+                32,
+                266,
+                1120,
+                283
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 225,
+              "max_contrast": 1.1032
+            },
+            "size": {
+              "bounds": [
+                32,
+                289,
+                1120,
+                306
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 42,
+              "max_contrast": 1.1032
+            },
+            "digest": {
+              "bounds": [
+                32,
+                334,
+                1120,
+                350
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 278,
+              "max_contrast": 1.1032
+            }
+          },
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-568220dc3deb9ba8.txt",
+            "bytes": 193,
+            "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+          },
+          "readback": 193,
+          "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        {
+          "image": "dark-conflict.png",
+          "sha256": "73163ed461f59f99b4b10dcaf3c5b13d462936f47787115a572f813409b9a1e1",
+          "fields": {
+            "status": {
+              "bounds": [
+                32,
+                270,
+                1120,
+                287
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 54,
+              "max_contrast": 1.1032
+            },
+            "path": {
+              "bounds": [
+                32,
+                293,
+                1120,
+                310
+              ],
+              "bg": [
+                32,
+                32,
+                35
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 225,
+              "max_contrast": 1.1032
+            }
+          },
+          "receipt": {
+            "status": "conflict",
+            "file": "Documents/article-568220dc3deb9ba8.txt"
+          },
+          "readback": 193,
+          "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      ],
+      "errors": [],
+      "external_requests": 0,
+      "workers": 8,
+      "offline_worker_active": true
+    },
+    {
+      "theme": "light",
+      "clicks": [
+        {
+          "id": "nav-settings",
+          "point": [
+            788.0,
+            28.0
+          ],
+          "before": 1,
+          "committed": 2,
+          "observed": "appearance-summary"
+        },
+        {
+          "id": "theme-light",
+          "point": [
+            116.515625,
+            214.5
+          ],
+          "before": 2,
+          "committed": 3,
+          "observed": "appearance-summary"
+        },
+        {
+          "id": "nav-home",
+          "point": [
+            364.0,
+            28.0
+          ],
+          "before": 3,
+          "committed": 4,
+          "observed": "home"
+        },
+        {
+          "id": "nav-reader",
+          "point": [
+            139.5546875,
+            159.75
+          ],
+          "before": 4,
+          "committed": 5,
+          "observed": "article-title"
+        },
+        {
+          "id": "collect",
+          "point": [
+            1084.0234375,
+            266.375
+          ],
+          "before": 5,
+          "committed": 6,
+          "observed": "board-title"
+        },
+        {
+          "id": "save-as",
+          "point": [
+            561.890625,
+            224.0
+          ],
+          "before": 6,
+          "committed": 7,
+          "observed": "picker-title"
+        },
+        {
+          "id": "save-documents",
+          "point": [
+            80.65625,
+            249.0
+          ],
+          "before": 7,
+          "committed": 9,
+          "observed": "file-receipt"
+        },
+        {
+          "id": "file-receipt-toggle",
+          "point": [
+            204.7109375,
+            209.875
+          ],
+          "before": 9,
+          "committed": 10,
+          "observed": "file-receipt-detail-status"
+        },
+        {
+          "id": "nav-board",
+          "point": [
+            106.5546875,
+            75.75
+          ],
+          "before": 10,
+          "committed": 11,
+          "observed": "board-title"
+        },
+        {
+          "id": "save-as",
+          "point": [
+            561.890625,
+            224.0
+          ],
+          "before": 11,
+          "committed": 12,
+          "observed": "picker-title"
+        },
+        {
+          "id": "save-documents",
+          "point": [
+            80.65625,
+            249.0
+          ],
+          "before": 12,
+          "committed": 14,
+          "observed": "file-receipt"
+        },
+        {
+          "id": "file-receipt-toggle",
+          "point": [
+            68.2578125,
+            237.375
+          ],
+          "before": 14,
+          "committed": 15,
+          "observed": "file-receipt-detail-status"
+        }
+      ],
+      "captures": [
+        {
+          "image": "light-saved.png",
+          "sha256": "5a39a87b9e69e616f9287755e1bc38aa0497d3c1891838d31739e2cc2d07b70d",
+          "fields": {
+            "status": {
+              "bounds": [
+                32,
+                242,
+                1120,
+                259
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 20,
+              "max_contrast": 16.3104
+            },
+            "path": {
+              "bounds": [
+                32,
+                266,
+                1120,
+                283
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 91,
+              "max_contrast": 16.3104
+            },
+            "size": {
+              "bounds": [
+                32,
+                289,
+                1120,
+                306
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 11,
+              "max_contrast": 16.3104
+            },
+            "digest": {
+              "bounds": [
+                32,
+                334,
+                1120,
+                350
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 66,
+              "max_contrast": 16.3104
+            }
+          },
+          "receipt": {
+            "status": "saved",
+            "file": "Documents/article-568220dc3deb9ba8.txt",
+            "bytes": 193,
+            "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+          },
+          "readback": 193,
+          "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        {
+          "image": "light-conflict.png",
+          "sha256": "f9d1de868d260866b6725fa649acf9b3c98c3476fdd073af32d5f0571f605c61",
+          "fields": {
+            "status": {
+              "bounds": [
+                32,
+                270,
+                1120,
+                287
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 35,
+              "max_contrast": 16.3104
+            },
+            "path": {
+              "bounds": [
+                32,
+                293,
+                1120,
+                310
+              ],
+              "bg": [
+                244,
+                244,
+                245
+              ],
+              "fg": [
+                23,
+                23,
+                23
+              ],
+              "foreground_pixels": 91,
+              "max_contrast": 16.3104
+            }
+          },
+          "receipt": {
+            "status": "conflict",
+            "file": "Documents/article-568220dc3deb9ba8.txt"
+          },
+          "readback": 193,
+          "readback_sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      ],
+      "errors": [],
+      "external_requests": 0,
+      "workers": 8,
+      "offline_worker_active": true
+    }
+  ],
+  "browser": "156.0.8078.79"
+}

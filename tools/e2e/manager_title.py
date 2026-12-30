@@ -66,25 +66,49 @@ def visible(image):
     return sum(ImageChops.subtract(green, red).histogram()[45:]) > 80
 
 
-def glyphs(image):
-    """Return contiguous visible glyph widths. Rune's outlined hex fallbacks are 7 px each."""
+def glyph_masks(image):
+    """Keep the visible strokes as well as the width of each title glyph."""
     mask = image.crop((87, 33, 134, 62)).convert("L").point(lambda px: 255 if px > 113 else 0)
-    widths = []
     start = None
     for x, ink in enumerate(mask.getprojection()[0] + [0]):
         if ink and start is None:
             start = x
         if not ink and start is not None:
-            bounds = mask.crop((start, 0, x, mask.height)).getbbox()
+            glyph = mask.crop((start, 0, x, mask.height))
+            bounds = glyph.getbbox()
             if bounds[3] - bounds[1] >= 13:
-                widths.append(x - start)
+                yield glyph.crop(bounds)
             start = None
-    return widths
+
+
+def glyphs(image):
+    """Preserve measured widths in the receipt even for unreadable placeholders."""
+    return [glyph.width for glyph in glyph_masks(image)]
+
+
+def has_strokes(glyph):
+    # The two fixed title characters 笔记 both have strokes and gaps in
+    # their central half. A full-width hollow box can pass a width check.
+    width, height = glyph.size
+    if not 13 <= width <= 23:
+        return False
+    # Missing-glyph boxes can contain a diagonal, an X or a font code.
+    # Neither 笔 nor 记 has a frame around all four edges of the glyph.
+    edges = ((0, 0, width, 1), (0, height-1, width, height),
+             (0, 0, 1, height), (width-1, 0, width, height))
+    if all(glyph.crop(edge).getextrema() == (255, 255) for edge in edges):
+        return False
+    dx, dy = width // 4, height // 4
+    center = glyph.crop((dx, dy, width - dx, height - dy))
+    counts = center.histogram()
+    return min(counts[0], counts[255]) >= min(center.size)
 
 
 def readable(image):
-    widths = glyphs(image)
-    return visible(image) and len(widths) == 2 and all(13 <= width <= 23 for width in widths)
+    if not visible(image):
+        return False
+    letters = list(glyph_masks(image))
+    return len(letters) == 2 and all(has_strokes(letter) for letter in letters)
 
 
 def observe(sample):

@@ -1,6 +1,6 @@
 //! Spec: docs/specs/runtime-and-core.md. Read-only signed app discovery.
 //! Installations remain subject to the exclusive store lease at launch.
-use super::{digest, private_dir, validate_app, Record};
+use super::{digest, private_dir, validate_app, Record, Revision};
 use crate::{
     app::{profile_spaces, AppInfo},
     storage::StorageSpaces,
@@ -25,6 +25,7 @@ struct Row {
     info: AppInfo,
     enabled: bool,
     archive: FileStamp,
+    selection: Revision,
     verified_at: Instant,
 }
 
@@ -41,6 +42,12 @@ pub(super) struct FileStamp {
 }
 
 impl FileStamp {
+    // Discovery can fall back to reading the archive. Reusing an earlier
+    // observation requires an actual modification time on both samples.
+    pub(super) fn matches_with_mtime(&self, other: &Self) -> bool {
+        self.modified.is_some() && self == other
+    }
+
     pub(super) fn read(path: &Path) -> io::Result<Self> {
         let meta = path.symlink_metadata()?;
         if !meta.is_file() {
@@ -136,6 +143,16 @@ impl AppCatalog {
         if digest(record.app.as_bytes()) != hash {
             return Err(invalid());
         }
+        let row = self.selected_row(dir, previous, record)?;
+        // Installation may publish a new selection even while we are
+        // reading a removal. Only a stable removal means "not installed".
+        if start != FileStamp::read(&path)? {
+            return Err(invalid());
+        }
+        Ok(row)
+    }
+
+    fn selected_row(&self, dir: &Path, previous: &Self, record: Record) -> io::Result<Option<Row>> {
         let Some(revision) = record.active else {
             return Ok(None);
         };
@@ -147,11 +164,9 @@ impl AppCatalog {
         let archive = FileStamp::read(&file)?;
         let cached = previous.rows.get(&record.app).filter(|old| {
             self.root == previous.root
-                && archive.modified.is_some()
-                && old.archive == archive
+                && archive.matches_with_mtime(&old.archive)
                 && old.info.publisher == record.publisher
-                && old.info.digest == revision.sha256
-                && old.info.version == revision.version
+                && old.selection == revision
                 && old.verified_at.elapsed() < RECHECK
         });
         let (info, verified_at) = match cached {
@@ -166,16 +181,76 @@ impl AppCatalog {
                 (info, Instant::now())
             }
         };
-        // A writer may switch the active version while verification reads
-        // the archive. Retry the changed selection on the next poll.
-        if start != FileStamp::read(&path)? {
-            return Err(invalid());
-        }
         Ok(Some(Row {
             info,
             enabled: !record.disabled,
             archive,
+            selection: revision,
             verified_at,
         }))
+    }
+}
+
+#[test]
+fn matching_stamps_require_a_known_modification_time() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut first = FileStamp::read(file.path()).unwrap();
+    let mut next = FileStamp::read(file.path()).unwrap();
+    first.modified = Some(SystemTime::UNIX_EPOCH);
+    next.modified = first.modified;
+    assert!(first.matches_with_mtime(&next));
+    next.bytes += 1;
+    assert!(!first.matches_with_mtime(&next));
+    next.bytes = first.bytes;
+    next.modified = None;
+    assert!(!first.matches_with_mtime(&next));
+    first.modified = None;
+    assert!(!first.matches_with_mtime(&next));
+}
+
+#[test]
+fn discovery_rechecks_a_replaced_manifest_even_when_the_archive_is_unchanged() {
+    use crate::{app, Core};
+    use ring::{rand::SystemRandom, signature::Ed25519KeyPair};
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let secret = root.join("key");
+    let package = root.join("fixture.cavetto");
+    let key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+    fs::write(&secret, key.as_ref()).unwrap();
+    let signer = cavetto_install::SigningKey::from_pkcs8(key.as_ref()).unwrap();
+    let id = "org.example.notes";
+    let source = b"void 0";
+    let hash = digest(source);
+    fs::write(root.join("app.js"), source).unwrap();
+    let sidecar = json!({
+        "artifact_id":id, "name":"Notes", "version":1, "capabilities":["storage.app"],
+        "artifact_digest":hash, "code_revision":format!("rev-{}", &hash[..12]),
+        "framework":"solid", "build_profile":"release", "artifact_format":"source_js",
+        "sourcemap_file":null, "sourcemap_digest":null, "modules":[]
+    });
+    fs::write(root.join("app.js.manifest.json"), sidecar.to_string()).unwrap();
+    let app = app::pack(root, &secret, &package).unwrap();
+    let mut core = Core::open_apps(root).unwrap();
+    core.import_app(&fs::read(package).unwrap(), signer.public_key())
+        .unwrap();
+    let scan = |old: &AppCatalog| AppCatalog::scan(root, old).unwrap();
+    let healthy = scan(&AppCatalog::default());
+    assert_eq!(healthy.enabled_digest(id), Some(app.digest.as_str()));
+
+    // Persist a well-formed selection with a valid record checksum but a
+    // declaration that the publisher never included in this release.
+    let (dir, _, mut record) = core.store.installed(id).unwrap();
+    let active = record.active.as_mut().unwrap();
+    active.manifest.as_mut().unwrap().capabilities.clear();
+    record.persist(&dir).unwrap();
+    assert!(core.store.installed(id).is_ok());
+    assert!(core.begin_trusted_app(id).is_err());
+    assert!(core.trusted_app_info(id).is_err());
+    for next in [scan(&healthy), scan(&AppCatalog::default())] {
+        assert!(next.incomplete());
+        assert_eq!(next.enabled_digest(id), None);
     }
 }

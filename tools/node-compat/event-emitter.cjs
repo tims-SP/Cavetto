@@ -130,8 +130,12 @@ Object.defineProperties(EventEmitter,{
 });
 EventEmitter.init=function(options){
  Base.init.call(this);
- this[capture]=options?.captureRejections==null?EventEmitter.captureRejections:
+ if(options?.captureRejections){
   checked('options.captureRejections',options.captureRejections);
+  this[capture]=!!options.captureRejections;
+ }else{
+  this[capture]=EventEmitter.prototype[capture];
+ }
 };
 function onRejection(ee,reason,name,args){
  if(typeof ee[rejection]==='function'){ee[rejection](reason,name,...args);return}
@@ -150,7 +154,7 @@ EventEmitter.prototype.emit=function emit(name,...args){
   throw Object.assign(new Error('Unhandled error. ('+inspected+')'),{code:'ERR_UNHANDLED_ERROR',context});
  }
  if(!this[capture]||!listenerCount.call(this,name))return Base.prototype.emit.call(this,name,...args);
- for(const listener of this.rawListeners(name)){
+ for(const listener of Base.prototype.rawListeners.call(this,name)){
   const result=Reflect.apply(listener,this,args);
   if(result==null)continue;
   try{

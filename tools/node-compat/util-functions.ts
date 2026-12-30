@@ -20,11 +20,64 @@ export function inherits(ctor: Ctor, superCtor: Ctor): void {
   Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
 }
 
+type Promisify = ((original: unknown) => Function) & {custom: symbol};
+
+const custom = Symbol.for("nodejs.util.promisify.custom");
+const {apply, get} = Reflect;
+const {defineProperties, defineProperty, getOwnPropertyDescriptors, getPrototypeOf, setPrototypeOf, values} = Object;
+const push = Array.prototype.push;
+const PromiseCtor = Promise;
+
+function markPromisified(fn: Function): Function {
+  const marker = {__proto__: null, value: fn, configurable: true, enumerable: false, writable: false};
+  return defineProperty(fn, custom, marker);
+}
+
+// DNS and file operations already expose named results through their custom hooks.
+export function createPromisify(isPromise: (value: unknown) => boolean): Promisify {
+  function promisify(original: unknown): Function {
+    if (typeof original !== "function") invalid("original", original);
+    // Node tests the hook first, then reads it again to select the function.
+    if (get(original, custom)) {
+      const fn: unknown = get(original, custom);
+      if (typeof fn !== "function") invalid("util.promisify.custom", fn);
+      return markPromisified(fn);
+    }
+    const wrapped = function(this: unknown, ...args: unknown[]): Promise<unknown> {
+      return new PromiseCtor((resolve, reject) => {
+        const done = (error: unknown, ...results: unknown[]) => {
+          if (error) reject(error);
+          else resolve(results[0]);
+        };
+        apply(push, args, [done]);
+        if (isPromise(apply(original, this, args))) {
+          process.emitWarning("Calling promisify on a function that returns a Promise is likely a mistake.",
+            "DeprecationWarning", "DEP0174");
+        }
+      });
+    };
+    setPrototypeOf(wrapped, getPrototypeOf(original));
+    markPromisified(wrapped);
+    const descriptors = getOwnPropertyDescriptors(original);
+    const list = values(descriptors);
+    // User code can replace the array iterator before calling promisify.
+    for (let i = 0; i < list.length; i++) {
+      const descriptor = list[i];
+      if (descriptor) setPrototypeOf(descriptor, null);
+    }
+    return defineProperties(wrapped, descriptors);
+  }
+  defineProperty(promisify, "name", {value: "promisify", configurable: true});
+  promisify.custom = custom;
+  return promisify;
+}
+
 function callbackifyOnRejected(rej: unknown, cb: Callback): void {
   if (!rej) {
     const err = new Error("Promise was rejected with falsy value") as Error & {code?: string; reason?: unknown};
     err.code = "ERR_FALSY_VALUE_REJECTION";
     err.reason = rej;
+    (Error as ErrorConstructor & {captureStackTrace?: (error: Error, ctor: Function) => void}).captureStackTrace?.(err, callbackifyOnRejected);
     rej = err;
   }
   cb(rej);
@@ -45,8 +98,8 @@ function callbackify(original: Function): Function {
   for (const key of Reflect.ownKeys(descriptors)) {
     Object.setPrototypeOf(descriptors[key]!, null);
   }
-  if (typeof descriptors.length?.value === "number") descriptors.length.value++;
-  if (typeof descriptors.name?.value === "string") descriptors.name.value += "Callbackified";
+  if (typeof descriptors.length!.value === "number") descriptors.length!.value++;
+  if (typeof descriptors.name!.value === "string") descriptors.name!.value += "Callbackified";
   Object.defineProperties(callbackified, descriptors);
   return callbackified;
 }
@@ -88,18 +141,19 @@ function wrapDeprecated(fn: Function, emit: () => void, modifyPrototype: boolean
 export function deprecate(fn: Function, message: string, code?: string, {modifyPrototype = true} = {}): Function {
   if (code !== undefined) validateString("code", code);
   let warned = false;
-  return wrapDeprecated(fn, () => {
+  const deprecated = wrapDeprecated(fn, () => {
     if (warned) return;
     warned = true;
     if (code === "ExperimentalWarning") {
-      process.emitWarning(message, code);
+      Reflect.apply(process.emitWarning, process, [message, code, deprecated]);
     } else if (code === undefined) {
-      process.emitWarning(message, "DeprecationWarning");
+      Reflect.apply(process.emitWarning, process, [message, "DeprecationWarning", deprecated]);
     } else if (!warnedCodes.has(code)) {
+      Reflect.apply(process.emitWarning, undefined, [message, "DeprecationWarning", code, deprecated]);
       warnedCodes.add(code);
-      process.emitWarning(message, "DeprecationWarning", code);
     }
   }, modifyPrototype);
+  return deprecated;
 }
 
 Object.defineProperty(callbackify, "name", {value:"callbackify", configurable:true});

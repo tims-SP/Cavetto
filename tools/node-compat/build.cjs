@@ -12,8 +12,19 @@ for(const [rawId,info] of Object.entries(reference.modules)){
 function exportName(key){
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)&&key!=='default'?key:undefined;
 }
-function esmWrapper(id){
-  const keys=referenceExports[id]??[];
+// The browser host has no socket provider. Keep these local interfaces explicit
+// so both CJS and named ESM imports expose only the implemented operations.
+const webExports={
+  worker_threads:["MessageChannel","MessagePort","receiveMessageOnPort","BroadcastChannel",
+    "isMainThread","isInternalThread","threadName","threadId","workerData","parentPort","resourceLimits","locks",
+    "getEnvironmentData","setEnvironmentData","markAsUntransferable","isMarkedAsUntransferable","markAsUncloneable"],
+  http:["METHODS","STATUS_CODES","maxHeaderSize","validateHeaderName","validateHeaderValue","isValidHeaderName","isValidHeaderValue"],
+  http2:["constants","sensitiveHeaders","getDefaultSettings","getPackedSettings","getUnpackedSettings"],
+  tls:["checkServerIdentity","convertALPNProtocols"],
+  net:["isIP","isIPv4","isIPv6","BlockList","SocketAddress"],
+};
+function esmWrapper(id, web){
+  const keys=web && Object.hasOwn(webExports,id) ? webExports[id] : referenceExports[id]??[];
   const lines=['const __cavettoModule = globalThis.__cavettoNodeModules['+JSON.stringify(id)+'];','export default __cavettoModule;'];
   const locals=[];
   for(const key of keys){
@@ -38,6 +49,15 @@ function makeBoot(web) {
   return {
     name: "shared-pure-modules",
     setup(build) {
+      // Match Node's slashed protocols in the pinned URL parser and resolver.
+      const urlModule=fs.realpathSync(path.join(here,"node_modules",pure.url));
+      build.onLoad({filter:/url[.]js$/},args=>{
+        if(fs.realpathSync(args.path)!==urlModule)return;
+        const contents=fs.readFileSync(urlModule,"utf8");
+        const marker="slashedProtocol = {\n    http: true,";
+        if(contents.split(marker).length!==2) throw Error("Unexpected url slashedProtocol table");
+        return {contents:contents.replace(marker,"slashedProtocol = {\n    ws: true,\n    wss: true,\n    'ws:': true,\n    'wss:': true,\n    http: true,"),loader:"js"};
+      });
       // The pinned util fallback enumerates properties after user code starts.
       const utilModule=fs.realpathSync(path.join(here,"node_modules",pure.util));
       build.onLoad({filter:/util[.]js$/},args=>{
@@ -97,8 +117,13 @@ function makeBoot(web) {
       } else {
         build.onResolve({filter: /^(http|https|zlib)$/}, args => {
           if (!args.importer.endsWith("/node-fetch/lib/index.js")) return;
-          return {path:path.join(here,args.path==="zlib"?"zlib-native.cjs":args.path+".cjs")};
+          if (args.path === "zlib") return {path: path.join(here, "zlib-native.cjs")};
+          return {path: args.path, namespace: "fetch-transport"};
         });
+        build.onLoad({filter: /^https?$/, namespace: "fetch-transport"}, args => ({
+          contents: 'module.exports = require("./fetch-timing.ts").transport(require("./' + args.path + '.cjs"));',
+          loader: "js", resolveDir: here,
+        }));
         // Only the pinned Node stream module sees these internal bindings.
         const utf8=path.join(here,"vendor/node/fast-utf8-stream.js");
         build.onLoad({filter:/fast-utf8-stream[.]js$/}, args => {
@@ -126,8 +151,8 @@ function makeBoot(web) {
     },
   };
 }
-const nativeOnly = new Set(["fs", "fs/promises", "constants", "net", "tls", "http", "https", "http2",
-  "dns", "dns/promises", "timers", "timers/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "repl", "wasi"]);
+const nativeOnly = new Set(["fs", "fs/promises", "https",
+  "dns", "dns/promises", "dgram", "node:sqlite", "child_process", "cluster", "wasi"]);
 const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
 // Share a single table per application realm. Prefix-only modules such as
@@ -150,7 +175,7 @@ function resolver(available, mainFile = "", recordInput) { return {
       if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
     });
     build.onLoad({filter: /.*/, namespace: "core"}, args => {
-      const contents = args.suffix === "?esm" ? esmWrapper(args.path)
+      const contents = args.suffix === "?esm" ? esmWrapper(args.path, available===webNames)
         : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];";
       recordInput?.(args.namespace + ":" + args.path + args.suffix, contents);
       return {contents, loader: "js"};
@@ -164,7 +189,12 @@ const webApp = resolver(webNames);
 async function buildBootstrap(web = false) {
   fs.mkdirSync(path.join(here, "dist"), {recursive: true});
   await esbuild.build({...base, entryPoints: ["bootstrap.cjs"], outfile: web ? "dist/bootstrap-web.js" : "dist/bootstrap.js",
-    define: {__CAVETTO_WEB__: String(web), __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
+    // Keep the driver inside a lexical wrapper. The Worker roots the script's
+    // completion value directly, without publishing a callable global.
+    ...(web ? {globalName: "cavettoTimerDriver", banner: {js: "(() => {"},
+      footer: {js: "return cavettoTimerDriver; })();"}} : {}),
+    define: {__CAVETTO_WEB__: String(web), __CAVETTO_CHILD__: "false", __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)]),
+      __CAVETTO_WEB_EXPORTS__: JSON.stringify(web ? webExports : {})},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
 // The loader transform must run inside each factory build as well as the
@@ -214,26 +244,106 @@ async function mainBanner(entries, factoryPlugin) {
 // Worker inputs are compiled separately and covered by the parent bundle digest.
 // They run in isolated SpiderMonkey realms without ambient host callbacks.
 /** @param {string} entry
- * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string}} options
+ * @param {{plugins?: import('esbuild').Plugin[], define?: Record<string,string>, after?: string, internalLoader?: boolean}} options
  */
-async function workerSource(entry, {plugins = [], define = {}, after = ""} = {}) {
+async function workerSource(entry, {plugins = [], define = {}, after = "", internalLoader = false} = {}) {
+  // Bare and node:-prefixed requires, ESM imports and getBuiltinModule
+  // must all observe the same per-realm exports. The loader stays separate.
+  /** @param {"http"|"http2"|"tls"} id @param {string} source */
+  function localAlias(id,source) {
+    return 'require("./local-builtin.cjs")('+JSON.stringify(id)+','+JSON.stringify(webExports[id])+','+source+')';
+  }
+  /** @type {Record<string,string>} */
+  const aliases = internalLoader ? {} : {
+    assert: 'require("./assert-install.cjs")',
+    "assert/strict": 'require("./assert-install.cjs").strict',
+    "path/posix": 'require("./path-install.cjs").posix',
+    "path/win32": 'require("./path-install.cjs").win32',
+    "util/types": 'require("util").types',
+    sys: 'require("util")',
+    string_decoder: 'require("./string-decoder.ts")',
+    diagnostics_channel: 'require("./diagnostics.ts")',
+    perf_hooks: 'require("./performance-install.cjs")',
+    querystring: 'require("./querystring.cjs")',
+    url: 'require("./url-install.cjs")',
+    http: localAlias("http",'require("./http-headers.ts")'),
+    http2: localAlias("http2",'require("./http2-settings.ts")'),
+    tls: localAlias("tls",'{...require("./tls-identity.ts"), ...require("./alpn.ts")}'),
+    readline: 'require("./readline.ts")',
+    "readline/promises": 'require("./readline.ts").promises',
+    "stream/web": 'require("./web-stream-install.cjs").web',
+    "stream/consumers": 'require("./stream-consumers.ts")',
+  };
+  const lookup = internalLoader ? [] : [
+    ...Object.keys(aliases), "path", "net",
+  ];
   const workerPort = {name: "worker-port", setup(build) {
+    build.onResolve({filter: /^(?:node:)?[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/}, args => {
+      const id=args.path.replace(/^node:/,"");
+      if (!Object.hasOwn(aliases,id)) return;
+      // Installation patches the original npm module, not its public proxy.
+      if (id==="assert" && path.dirname(args.importer)===here &&
+          /^assert(?:ions|-[a-z]+)\.ts$/.test(path.basename(args.importer))) return;
+      return {path:id, namespace:"worker-builtin"};
+    });
+    build.onLoad({filter:/.*/,namespace:"worker-builtin"}, args => ({
+      // Cache the util alias before warning listeners can reenter sys.
+      contents:"module.exports = "+aliases[args.path]+";"+
+        (args.path === "sys" ? 'process.emitWarning("sys is deprecated. Use util instead.", "DeprecationWarning", "DEP0025");' : ""),
+      loader:"js", resolveDir:here,
+    }));
     build.onResolve({filter: /^node:sqlite$/}, () => ({path: path.join(here, "sqlite.ts")}));
     build.onResolve({filter: /^\.\/bridge\.cjs$/}, args => {
       if (args.importer === path.join(here, "sqlite.ts")) return {path: path.join(here, "worker-sqlite-provider.ts")};
     });
     build.onResolve({filter: /^(node:)?crypto$/}, () => ({path: path.join(here, "crypto.cjs")}));
     build.onResolve({filter: /^(node:)?child_process$/}, () => ({path: path.join(here, "command-sync.ts")}));
+    // The Worker constructor is shared, but only the root application can
+    // own file/socket leases or call its general-purpose control provider.
+    build.onResolve({filter: /^\.\/worker-provider\.ts$/}, args => {
+      if (args.importer === path.join(here, "worker-instance.ts")) {
+        return {path: path.join(here, "worker-child-provider.ts")};
+      }
+    });
     build.onResolve({filter: /^\.\/command-provider\.ts$/}, () => ({path: path.join(here, "worker-command-provider.ts")}));
     build.onResolve({filter: /^(node:)?fs$/}, () => ({path: path.join(here, "worker-fs.ts")}));
     build.onResolve({filter: /^(node:)?net$/}, () => ({path: path.join(here, "worker-net.ts")}));
+    build.onResolve({filter: /^(node:)?timers(\/promises)?$/}, args => {
+      if (internalLoader) return {errors: [{text: "Unsupported loader builtin " + args.path}]};
+      return {path: path.join(here, args.path.endsWith("/promises") ? "timer-promises.cjs" : "timers.cjs")};
+    });
     build.onResolve({filter: /^(node:)?worker_threads$/}, () => ({path: path.join(here, "child-port.ts")}));
   }};
   const start = `
     globalThis.process=require('./pure-process.cjs');
-    globalThis.Buffer=require('buffer').Buffer;
+    if (__CAVETTO_INTERNAL_LOADER__) {
+      globalThis.Buffer=require('buffer').Buffer;
+    } else {
+      require("./buffer-install.cjs");
+      // SocketAddress.parse uses the same in-realm parser as the application.
+      const {URL,URLSearchParams}=require("whatwg-url");
+      Object.assign(globalThis,{URL,URLSearchParams});
+      require("./thread-timers.ts").install();
+      const {on,once}=require("./event-iterator.ts");
+      const {addAbortListener}=require("./event-abort-listener.ts");
+      Object.assign(require("events"),{on,once,addAbortListener},require("./event-listeners.ts"));
+    }
     globalThis.crypto=require('crypto').webcrypto;
     const util=Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
+    if (!__CAVETTO_INTERNAL_LOADER__) {
+      require("./timer-wait.cjs");
+      require("perf_hooks");
+      require("./path-install.cjs");
+      require("./web-stream-install.cjs");
+      globalThis.URLPattern=require("url").URLPattern;
+      // Project the local allowlists before user code can modify builtins.
+      require("http");
+      require("http2");
+      require("tls");
+      require("./stream-install.cjs");
+      require("./util-install.cjs");
+      require("./assert-install.cjs");
+    }
     function setTraceSigInt(enable) {
       throw Object.assign(new TypeError("Calling util.setTraceSigInt is not supported in workers"),
         {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
@@ -245,14 +355,25 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
         {code:"ERR_WORKER_UNSUPPORTED_OPERATION"});
     };
     require('worker_threads');
+    if (!__CAVETTO_INTERNAL_LOADER__) {
+      process.emitWarning=require("./process-warning.ts").warningEmitter(process,(...args)=>process.nextTick(...args));
+    }
     require('./worker-sqlite-provider.ts');
     process.getBuiltinModule=id=>{
       if(typeof id!=="string")throw Object.assign(new TypeError('Expected a string module id'),{code:"ERR_INVALID_ARG_TYPE"});
       if(id==="node:sqlite")return require('node:sqlite');
-      switch(id.replace(/^node:/,"")){
+      const name=id.replace(/^node:/,"");
+      if(!__CAVETTO_INTERNAL_LOADER__){
+        if(name==="timers")return require("./timers.cjs");
+        if(name==="timers/promises")return require("./timer-promises.cjs");
+        if(name==="stream")return require("stream");
+        if(name==="stream/promises")return require("./stream-promises.cjs");
+      }
+      switch(name){
+        ${lookup.map(id => `case ${JSON.stringify(id)}:return require(${JSON.stringify(id)});`).join("\n")}
         case "fs":return require("fs");
         case "worker_threads":return require("worker_threads");
-        case "util":case "sys":return util;
+        case "util":${internalLoader ? 'case "sys":' : ''}return util;
         case "process":return process;
         case "crypto":return require("crypto");
         case "buffer":return require("buffer");
@@ -263,7 +384,7 @@ async function workerSource(entry, {plugins = [], define = {}, after = ""} = {})
     ${after}
   `;
   const result = await esbuild.build({...base, stdin:{contents:start,resolveDir:here},
-    define:{__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",...define},
+    define:{...define,__CAVETTO_WEB__:"false",__CAVETTO_CHILD__:"true",__CAVETTO_INTERNAL_LOADER__:String(internalLoader)},
     plugins: [workerPort,...plugins,makeBoot(true)], minify: true, write: false,
     banner: {js: "globalThis.__cavettoThreadStart = input => { globalThis.__cavettoThreadInput = input;"},
     footer: {js: "};"}});

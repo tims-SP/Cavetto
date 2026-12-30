@@ -3,7 +3,7 @@ use cavetto_core::app::InstalledApp;
 use cavetto_spidermonkey::{Bundle, Runtime, Target};
 use serde::Deserialize;
 use serde_json::json;
-use std::{str::FromStr, sync::Arc};
+use std::{str::FromStr, sync::Arc, time::Duration};
 
 /// Limits for one desktop Runtime. Separate --app processes count independently.
 #[derive(Clone, Debug)]
@@ -13,9 +13,22 @@ pub struct LaunchLimits(Input);
 #[serde(deny_unknown_fields)]
 struct Input {
     turn_ms: u64,
+    #[serde(default, deserialize_with = "explicit_limit")]
+    unfocused_turn_ms: Option<u64>,
     gc_heap_bytes: u32,
     total_workers: usize,
     group_workers: usize,
+}
+
+// Missing means no focus policy. An explicit null is not a valid duration.
+fn explicit_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(d).map(Some)
+}
+
+impl LaunchLimits {
+    pub(crate) fn unfocused_turn_budget(&self) -> Option<Duration> {
+        self.0.unfocused_turn_ms.map(Duration::from_millis)
+    }
 }
 
 impl FromStr for LaunchLimits {
@@ -27,6 +40,12 @@ impl FromStr for LaunchLimits {
             return Err("expected a runtime policy JSON object".into());
         }
         let input: Input = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+        if input
+            .unfocused_turn_ms
+            .is_some_and(|ms| !(1..=input.turn_ms).contains(&ms))
+        {
+            return Err("expected unfocused_turn_ms in 1..=turn_ms".into());
+        }
         if !(1..=3000).contains(&input.turn_ms)
             || !(16 << 20..=128 << 20).contains(&input.gc_heap_bytes)
             || input.total_workers == 0
@@ -83,6 +102,25 @@ pub(crate) fn activate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_unfocused_limit_cannot_raise_the_startup_allowance() {
+        let mut input = json!({
+            "turn_ms": 500, "gc_heap_bytes": 33554432,
+            "total_workers": 2, "group_workers": 1,
+        });
+        for limit in [1, 75, 500] {
+            input["unfocused_turn_ms"] = json!(limit);
+            assert!(input.to_string().parse::<LaunchLimits>().is_ok(), "{input}");
+        }
+        for invalid in [json!(0), json!(-1), json!(501), json!("10"), json!(null)] {
+            input["unfocused_turn_ms"] = invalid;
+            assert!(
+                input.to_string().parse::<LaunchLimits>().is_err(),
+                "{input}"
+            );
+        }
+    }
 
     #[test]
     fn launcher_cannot_supply_identity_or_skip_validation() {

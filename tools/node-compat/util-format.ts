@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {inspect, type InspectOptions} from "node:util";
+import {inspect, types, type InspectOptions} from "node:util";
 
 const defaults = {colors:false,depth:2,numericSeparator:false,showHidden:false,customInspect:true};
 const legacyInspect = inspect;
@@ -20,6 +20,9 @@ const arrayBufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.protot
 const sharedArrayBufferByteLength = typeof SharedArrayBuffer === "undefined" ? undefined :
   Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, "byteLength")!.get!;
 const arrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached")?.get;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
 
 function isBinaryBuffer(value: unknown) {
   return value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer);
@@ -60,8 +63,8 @@ function displayBuffer(value: unknown, options: InspectOptions): string | undefi
     }
   }
   const byteLabel = colors ? "\x1b[32m[byteLength]\x1b[39m" : "[byteLength]";
-  const byteValue = colors ? "\x1b[33m" + length + "\x1b[39m" : String(length);
-  const contentsLabel = colors ? "\x1b[36m[Uint8Contents]\x1b[39m" : "[Uint8Contents]";
+  const byteValue = colors ? stylizeWithColor(String(length), "number") : String(length);
+  const contentsLabel = colors ? stylizeWithColor("[Uint8Contents]", "special") : "[Uint8Contents]";
   const extras: string[] = [];
 
   for (const key of Reflect.ownKeys(value)) {
@@ -159,7 +162,8 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
       return "[Circular *"+referenced.get(item)+"]";
     }
     if (depth<0) return Array.isArray(item) ? "[Array]" : "[Object]";
-    if (Array.isArray(item) || isBinaryBuffer(item) || custom in item) return display(item,{...options,depth});
+    if (Array.isArray(item) || ArrayBuffer.isView(item) || isBinaryBuffer(item) ||
+        (options.customInspect !== false && custom in item)) return display(item,{...options,depth});
     return render(item,depth,descriptors(item));
   }
 
@@ -179,7 +183,7 @@ function displayGetters(value: unknown, options: InspectOptions): string | undef
     const start=(referenced.has(obj) ? "<ref *"+referenced.get(obj)+"> " : "")+prefix;
     if (!parts.length) return start+"{}";
     const single=start+"{ "+parts.join(", ")+" }";
-    if (!single.includes("\n") && single.length<=breakLength) return single;
+    if (options.compact !== false && !single.includes("\n") && single.length<=breakLength) return single;
     return start+"{\n  "+parts.join(",\n").replaceAll("\n","\n  ")+"\n}";
   }
   return render(value,depthLimit,fields);
@@ -221,9 +225,10 @@ function inspectSpecial(value: unknown, options: InspectOptions): string | undef
   return start + "\n  " + parts.join(",\n").replaceAll("\n", "\n  ") + "\n}";
 }
 
-function compactBytes(value: Uint8Array): string {
-  const length = value.length;
-  const entries = Array.from(Uint8Array.prototype.subarray.call(value, 0, 100), String);
+function compactBytes(value: Uint8Array, length: number): string {
+  // Inspect existing elements without invoking a species constructor.
+  const entries: string[] = [];
+  for (let i = 0; i < Math.min(length, 100); i++) entries.push(String(value[i]));
   const header = "Uint8Array(" + length + ") [";
   if (length === 0) return header + "]";
   if (entries.length <= 6) return header + " " + entries.join(", ") + " ]";
@@ -254,23 +259,28 @@ function displayTypedArray(value: unknown, options: InspectOptions): string | un
   if (!ArrayBuffer.isView(value) || value instanceof DataView || options.compact !== false ||
       options.customInspect !== false || options.showHidden) return undefined;
   const array = value as unknown as ArrayLike<number | bigint>;
-  const tag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)!.get!.call(value);
+  const tag = typedArrayTag.call(value);
+  if (tag === undefined) return undefined;
+  const length: number = typedArrayLength.call(value);
   const buffer = Buffer.isBuffer(value);
-  const header = (buffer ? "Buffer(" + array.length + ") [" + tag + "]" : String(tag) + "(" + array.length + ")") + " [";
+  const header = (buffer ? "Buffer(" + length + ") [" + tag + "]" : String(tag) + "(" + length + ")") + " [";
   const limit = Math.max(0, options.maxArrayLength === null ? Infinity : options.maxArrayLength ?? 100);
   const nested = {...options, depth: options.depth == null ? options.depth : options.depth - 1};
   const parts: string[] = [];
-  const count = Math.min(array.length, limit);
+  const count = Math.min(length, limit);
+  // Node 24 uses the intrinsic length to bound access but the public length
+  // to calculate the truncation label.
+  const remaining = array.length - count;
   for (let i = 0; i < count; i++) parts.push(display(array[i], nested));
-  if (array.length > limit) parts.push("... " + (array.length - limit) + " more item" + (array.length - limit > 1 ? "s" : ""));
+  if (remaining > 0) parts.push("... " + remaining + " more item" + (remaining > 1 ? "s" : ""));
   const extras: string[] = [];
   for (const key of Reflect.ownKeys(value)) {
-    if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < array.length) continue;
+    if (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < length) continue;
     const d = Object.getOwnPropertyDescriptor(value, key);
     if (!d?.enumerable) continue;
     if (!("value" in d)) return undefined;
     if (d.value && typeof d.value === "object") return undefined;
-    const label = typeof key === "symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
+    const label = typeof key === "symbol" ? "[" + display(key, options) + "]" : /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
     extras.push(label + ": " + display(d.value, nested));
   }
   if (options.sorted) extras.sort(typeof options.sorted === "function" ? options.sorted : undefined);
@@ -298,7 +308,7 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
     if (options.customInspect !== false && custom in item) return undefined;
     if (active.has(item) || active.size >= 64) return undefined;
     if(item instanceof Date || item instanceof RegExp || item instanceof Set || item instanceof Map ||
-       ArrayBuffer.isView(item) || item instanceof ArrayBuffer) return undefined;
+       ArrayBuffer.isView(item) || isBinaryBuffer(item)) return undefined;
     const array = Array.isArray(item);
     const proto = Object.getPrototypeOf(item);
     let prefix = proto === null ? "[Object: null prototype] " : "";
@@ -353,40 +363,120 @@ function displayExpanded(value: unknown, options: InspectOptions): string | unde
   return value && typeof value==="object" ? format(value,depthLimit) : undefined;
 }
 
-export function display(value:unknown, options:InspectOptions):string {
-  if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false) {
+type Collection = Map<unknown, unknown> | Set<unknown>;
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!;
+
+function stylizeWithColor(text: string, style: keyof typeof inspect.styles) {
+  const name = inspectValue.styles[style];
+  const color = typeof name === "string" ? inspectValue.colors[name] : undefined;
+  return color ? "\x1b[" + color[0] + "m" + text + "\x1b[" + color[1] + "m" : text;
+}
+
+function hookOptions(options: InspectOptions) {
+  // Hooks receive their own copy. The remaining depth is a separate argument.
+  const user: InspectOptions & {stylize?: typeof stylizeWithColor} = {...defaultOptions, ...options};
+  return {
+    ...user,
+    showProxy: user.showProxy ?? false, breakLength: user.breakLength ?? 80,
+    compact: user.compact ?? 3, sorted: user.sorted ?? false, getters: user.getters ?? false,
+    maxArrayLength: user.maxArrayLength === null ? Infinity : user.maxArrayLength ?? 100,
+    maxStringLength: user.maxStringLength === null ? Infinity : user.maxStringLength ?? 10000,
+    stylize: user.colors ? stylizeWithColor : user.stylize ?? ((text: string) => text),
+  };
+}
+
+interface InspectContext {
+  options: InspectOptions;
+  format?: (collection: Collection, depth: number | null) => string;
+}
+
+function displayCollection(value: Collection, options: InspectOptions) {
+  const active = new Set<Collection>();
+  const references = new Map<Collection, number>();
+  const max = options.maxArrayLength === null ? Infinity : Math.max(0, options.maxArrayLength ?? 100);
+  const special = (text: string) => options.colors ? "\x1b[36m" + text + "\x1b[39m" : text;
+
+  const context = {options, format};
+  function format(collection: Collection, depth: number | null): string {
+    if (active.has(collection)) {
+      const id = references.get(collection) ?? references.size + 1;
+      references.set(collection, id);
+      return special("[Circular *" + id + "]");
+    }
+    const map = collection instanceof Map;
+    const kind = map ? "Map" : "Set";
+    let size: number;
+    try { size = (map ? mapSize : setSize).call(collection); }
+    catch { return legacyInspect(collection, options); }
+    if ((depth !== null && depth < 0 && size > 0) || active.size >= 64) return special("[" + kind + "]");
+    const childDepth = depth === null ? null : depth - 1;
+    const nested = {...options, depth: childDepth};
+    const render = (item: unknown) => display(item, nested, context);
+
+    active.add(collection);
+    const entries: string[] = [];
+    // Bound the walk by the initial size even if an inspection hook adds entries.
+    const limit = Math.min(size, max) || 0;
+    if (map) {
+      for (const [key, item] of Map.prototype.entries.call(collection)) {
+        if (entries.length >= limit) break;
+        entries.push(render(key) + " => " + render(item));
+      }
+    } else {
+      for (const item of Set.prototype.values.call(collection)) {
+        if (entries.length >= limit) break;
+        entries.push(render(item));
+      }
+    }
+    const remaining = size - entries.length;
+    if (remaining > 0) entries.push("... " + remaining + " more item" + (remaining > 1 ? "s" : ""));
+    for (const key of Reflect.ownKeys(collection)) {
+      const d = Object.getOwnPropertyDescriptor(collection, key);
+      if (!d || (!d.enumerable && !options.showHidden)) continue;
+      const name = typeof key === "symbol" ? "[" + display(key, options) + "]" : !d.enumerable ? "[" + key + "]" :
+        /^[a-zA-Z_$][\w$]*$/.test(key) ? key : display(key, options);
+      entries.push(name + ": " + ("value" in d ? render(d.value) : accessorText(collection, d, options, render)));
+    }
+    active.delete(collection);
+    if (options.sorted) entries.sort(typeof options.sorted === "function" ? options.sorted : undefined);
+    const ref = references.get(collection);
+    const prefix = ref ? special("<ref *" + ref + ">") + " " : "";
+    const title = prefix + kind + "(" + size + ")";
+    if (!entries.length) return title + " {}";
+    const inline = title + " { " + entries.join(", ") + " }";
+    const width = options.colors ? inline.replace(/\x1b\[\d+m/g, "").length : inline.length;
+    if (options.compact !== false && !inline.includes("\n") && width <= (options.breakLength ?? 80)) return inline;
+    return title + " {\n  " + entries.join(",\n").replaceAll("\n", "\n  ") + "\n}";
+  }
+  return format(value, options.depth === undefined ? 2 : options.depth);
+}
+
+export function display(value:unknown, options:InspectOptions, context?:InspectContext, replacements?:Set<object>):string {
+  const depth = options.depth === undefined ? 2 : options.depth;
+  // Run every replacement at the same depth and retain the active collection
+  // path, including when an ordinary object's hook returns its containing Set.
+  if(value && (typeof value==="object" || typeof value==="function") && options.customInspect!==false &&
+     !replacements?.has(value) && (replacements?.size ?? 0)<64) {
     const hook=Reflect.get(value,custom);
     if (Buffer.isBuffer(value) && typeof hook !== "function") {
       const typed = displayTypedArray(value,{...options,compact:false,customInspect:false});
       if (typed !== undefined) return typed;
     }
-    if(typeof hook==="function" && hook!==inspectValue) {
-      const result:unknown=Reflect.apply(hook,value,[options.depth ?? 2,options,inspectValue]);
+    if(typeof hook==="function" && hook!==inspectValue &&
+       Object.getOwnPropertyDescriptor(value,"constructor")?.value?.prototype!==value) {
+      const user = hookOptions(context?.options ?? options);
+      const result:unknown=Reflect.apply(hook,value,[depth,user,inspectValue]);
       if(typeof result==="string") return result;
-      if(result!==value) return display(result,{...options,customInspect:false});
+      if(result!==value) {
+        replacements ??= new Set();
+        replacements.add(value);
+        return display(result,options,context,replacements);
+      }
     }
   }
-  if (options.compact === false && !options.showHidden && (value instanceof Map || value instanceof Set) &&
-      !Reflect.ownKeys(value).some(key=>Object.prototype.propertyIsEnumerable.call(value,key))) {
-    const primitive = (item:unknown) => item === null || typeof item !== "object" && typeof item !== "function";
-    const entries: string[] = [];
-    let flat = true;
-    if (value instanceof Map) {
-      for (const [key,item] of Map.prototype.entries.call(value)) {
-        if (!primitive(item) || !primitive(key)) {flat=false;break;}
-        entries.push(display(key,options)+" => "+display(item,options));
-      }
-    } else {
-      for (const item of Set.prototype.values.call(value)) {
-        if (!primitive(item)) {flat=false;break;}
-        entries.push(display(item,options));
-      }
-    }
-    if (flat) {
-      if (options.sorted) entries.sort(typeof options.sorted==="function" ? options.sorted : undefined);
-      const title = (value instanceof Map ? "Map" : "Set")+"("+entries.length+")";
-      return title+(entries.length ? " {\n  "+entries.join(",\n  ")+"\n}" : " {}");
-    }
+  if (value instanceof Map || value instanceof Set) {
+    return context?.format ? context.format(value,depth) : displayCollection(value,options);
   }
   const buffer = displayBuffer(value,options);
   if (buffer !== undefined) return buffer;
@@ -394,15 +484,17 @@ export function display(value:unknown, options:InspectOptions):string {
   if (expanded!==undefined) return expanded;
   const special = inspectSpecial(value,options);
   if (special !== undefined) return special;
-  if (ArrayBuffer.isView(value) && !(value instanceof DataView) && !Buffer.isBuffer(value) &&
-      value.byteLength === 0 && !options.showHidden && !Reflect.ownKeys(value).length) {
-    const name=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)!.get!.call(value);
-    return name+"(0) []";
+  if (ArrayBuffer.isView(value) && !options.showHidden && !Buffer.isBuffer(value)) {
+    const name = typedArrayTag.call(value);
+    if (name !== undefined) {
+      const length: number = typedArrayLength.call(value);
+      if (length === 0 && !Reflect.ownKeys(value).length) return name+"(0) []";
+      if (name === "Uint8Array" && value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype && !options.colors &&
+          !options.sorted && (options.compact ?? 3) === 3 && (options.breakLength ?? 80) === 80 &&
+          (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
+          Reflect.ownKeys(value).length === length) return compactBytes(value, length);
+    }
   }
-  if (value instanceof Uint8Array && Object.getPrototypeOf(value) === Uint8Array.prototype &&
-      !options.showHidden && !options.colors && !options.sorted && (options.compact ?? 3) === 3 &&
-      (options.breakLength ?? 80) === 80 && (options.maxArrayLength === undefined || options.maxArrayLength === 100) &&
-      Reflect.ownKeys(value).length === value.length) return compactBytes(value);
   const typed = displayTypedArray(value,options);
   if (typed !== undefined) return typed;
   const getters = displayGetters(value,options);
@@ -421,7 +513,7 @@ export function display(value:unknown, options:InspectOptions):string {
     if (elements.length === value.length && objectKeys(value).length === value.length &&
         elements.every(item=>item && typeof item === "object" && custom in item)) {
       const opts = {...options,depth:options.depth == null ? options.depth : options.depth-1};
-      const fields = elements.map(item=>display(item,opts));
+      const fields = elements.map(item=>display(item,opts,context));
       const inline = "[ " + fields.join(", ") + " ]";
       if (!inline.includes("\n") && inline.length <= (options.breakLength ?? 80)) return inline;
       return "[\n  " + fields.join(",\n").replaceAll("\n","\n  ") + "\n]";
@@ -429,11 +521,12 @@ export function display(value:unknown, options:InspectOptions):string {
   }
   if (typeof value==="symbol") {
     const text = String(value);
-    return options.colors ? "\x1b[32m" + text + "\x1b[39m" : text;
+    return options.colors ? stylizeWithColor(text,"symbol") : text;
   }
   if (typeof value==="bigint" || typeof value==="number") {
     const text = numeric(value,options);
-    return options.colors ? "\x1b[33m"+text+"\x1b[39m" : text;
+    const style = typeof value === "bigint" ? "bigint" : "number";
+    return options.colors ? stylizeWithColor(text,style) : text;
   }
   if (options.compact === false && !options.showHidden && value && typeof value === "object" &&
       Object.getPrototypeOf(value) === Object.prototype && objectKeys(value).length &&
@@ -508,6 +601,19 @@ function shallow(value:object,options:InspectOptions):string {
     if(gap>0) fields.push("<"+gap+" empty item"+(gap>1?"s":"")+">");
   };
   const opts={...options,depth:0,colors:false};
+  let circular=false;
+  function member(item:unknown) {
+    if (item===value) {
+      circular=true;
+      return "[Circular *1]";
+    }
+    if (item instanceof Map || item instanceof Set) return display(item,{...opts,depth:-1},{options:opts});
+    if (item && typeof item==="object" &&
+        (objectKeys(item).length || Object.getOwnPropertySymbols(item).some(key=>Object.getOwnPropertyDescriptor(item,key)?.enumerable))) {
+      return Array.isArray(item) ? "[Array]" : "[Object]";
+    }
+    return display(item,opts);
+  }
   let trailing=false;
   for(const key of Reflect.ownKeys(value)){
     const d=Object.getOwnPropertyDescriptor(value,key);
@@ -521,15 +627,21 @@ function shallow(value:object,options:InspectOptions):string {
       label=(typeof key==="symbol" ? String(key) : /^[a-zA-Z_$][\w$]*$/.test(key)?key:display(key,opts))+": ";
     }
     const item:unknown=d.value;
-    const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" :
-      item && typeof item==="object" && objectKeys(item).length ?
-      (Array.isArray(item) ? "[Array]" : "[Object]") : display(item,opts);
+    const text=d.get ? (d.set?"[Getter/Setter]":"[Getter]") : d.set ? "[Setter]" : member(item);
     fields.push(label+text);
   }
   if(array && !trailing) skip(value.length);
-  if(!array && fields.join(", ").length+prefix.length+4>(options.breakLength??80))
-    return prefix+"{\n  "+fields.join(",\n  ")+"\n}";
-  return prefix+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
+  const start=(circular?"<ref *1> ":"")+prefix;
+  if(!array && fields.join(", ").length+start.length+4>(options.breakLength??80))
+    return start+"{\n  "+fields.join(",\n  ")+"\n}";
+  return start+(array?"[":"{")+(fields.length?" "+fields.join(", ")+" ":"")+(array?"]":"}");
+}
+
+function ownsToString(value: object) {
+  // Node checks the target directly. Never trust a proxy's virtual own
+  // descriptor. Hosts without proxy detection may still deny the query.
+  try { return !types.isProxy(value) && Object.hasOwn(value,"toString"); }
+  catch { return false; }
 }
 
 function stringValue(value:unknown, options:InspectOptions) {
@@ -539,10 +651,10 @@ function stringValue(value:unknown, options:InspectOptions) {
   if (typeof convert==="function" && convert!==Object.prototype.toString &&
       convert!==Array.prototype.toString && convert!==Date.prototype.toString &&
       !ArrayBuffer.isView(value)) return String(value);
-  if(value instanceof Set || value instanceof Map) {
-    const entries=value instanceof Map ?
-      Array.from(value,([k,v])=>display(k,options)+" => "+display(v,options)) : Array.from(value,v=>display(v,options));
-    return (value instanceof Map?"Map":"Set")+"("+value.size+") {"+(value.size?" "+entries.join(", ")+" ":"")+"}";
+  // Node treats an own converter as explicit even if it reuses a built-in.
+  if (typeof convert==="function" && ownsToString(value)) return String(value);
+  if (value instanceof Map || value instanceof Set) {
+    return display(value, {...options, depth:0, colors:false, compact:3});
   }
   if (Object.prototype.toString.call(value)==="[object Object]" || Array.isArray(value)) return shallow(value,options);
   return display(value,{...options,depth:0,colors:false,compact:3});
@@ -550,15 +662,26 @@ function stringValue(value:unknown, options:InspectOptions) {
 
 // Detect the host's own cycle diagnostic. Exceptions from a user toJSON
 // method (including TypeError) must otherwise escape unchanged.
-const cycleMessage = (() => {
-  const cycle: unknown[] = [];
-  cycle.push(cycle);
-  try { JSON.stringify(cycle); } catch(e) { if(e instanceof TypeError) return e.message.split("\n")[0]; }
-})();
+const jsonStringify = JSON.stringify;
+const reflectApply = Reflect.apply;
+const stringSplit: (this: unknown, separator: string, limit?: number) => string[] = String.prototype.split;
+function firstErrorLine(error:unknown) {
+  return reflectApply(stringSplit,(error as {message:unknown}).message,["\n",1])[0];
+}
+let cycleMessage: string | undefined;
 function json(value:unknown) {
-  try {return String(JSON.stringify(value));}
+  try {return jsonStringify(value) ?? "undefined";}
   catch (e) {
-    if(e instanceof TypeError && e.message.split("\n")[0]===cycleMessage) return "[Circular]";
+    if (!cycleMessage) {
+      try {
+        const a: {a?:unknown} = {};
+        a.a = a;
+        jsonStringify(a);
+      } catch (circularError) {
+        cycleMessage = firstErrorLine(circularError);
+      }
+    }
+    if ((e as {name:unknown}).name==="TypeError" && firstErrorLine(e)===cycleMessage) return "[Circular]";
     throw e;
   }
 }
@@ -605,3 +728,6 @@ export const inspectValue = Object.assign(function inspect(value:unknown,options
   if(typeof options==="boolean" || arguments.length>2) return legacyInspect(value,!!options,depth,colors);
   return display(value,{...defaultOptions,...options});
 },legacyInspect,{defaultOptions,custom:Symbol.for("nodejs.util.inspect.custom")});
+// The bundled util predates these primitive styles.
+inspectValue.styles.bigint ??= "yellow";
+inspectValue.styles.symbol ??= "green";

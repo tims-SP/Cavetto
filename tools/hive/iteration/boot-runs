@@ -1,0 +1,38 @@
+#!/bin/bash
+set -euo pipefail
+kit=$1; label=$2
+"$I/run" dx bash -s -- "$kit" "$label" >"$E/$label.log" 2>&1 <<'INNER'
+set -euo pipefail
+cd /next
+kit="/tmp/$1/cavetto-dev";out="/tmp/$2"
+mkdir "$out"
+start_load() {
+    pids=()
+    for i in $(seq 1 "$1"); do
+        timeout 75 python3 -c 'import zlib
+d=b"Cavetto workload " * 8192
+while True:zlib.compress(d)' &
+        pids+=($!)
+    done
+}
+cleanup_load() {
+    if [ "${#pids[@]}" -gt 0 ]; then
+        kill "${pids[@]}" 2>/dev/null || :
+        wait || :
+    fi
+}
+trap cleanup_load EXIT
+for k in idle4 busy4 idle5 busy5 idle6 busy6; do
+    count=0
+    [[ $k == busy* ]] && count=4
+    start_load "$count"
+    (echo "workers=$count"; nproc;cat /proc/stat |head -1;date -u) >"$out/$k.txt"
+    rc=0
+    xvfb-run -a python3 -B tools/e2e/run-preview-startup.py --kit "$kit" --out "$out/$k" || rc=$?
+    (cat /proc/stat|head -1;date -u;echo "exit=$rc") >>"$out/$k.txt"
+    cleanup_load
+    pids=()
+    echo "$k $rc"
+done
+INNER
+"$I/run" docker cp "cavetto-p0:/tmp/$label" "$I/$label"

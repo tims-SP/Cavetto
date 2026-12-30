@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+umask 022  # private runtime directories are created by hive init
+I=$(cd "$(dirname "$0")" && pwd -P)
+ROOT=$(cd "$I/../../.." && pwd -P)
+export ROOT I N="$ROOT" P="$I/../p0" E="$I/logs"
+export BASE=$(cat "$I/current-sha")
+export PATH="$I/../.venv/bin:$PATH"
+export TMPDIR=$(python3 -c 'import tempfile,os;print(os.path.realpath(tempfile.gettempdir()))')
+cd "$N"
+case "$1" in
+  commit) shift; msg="$1"; shift; git add -- "$@" && git diff --cached --check && git -c user.name='Cavetto Local Swarm' -c user.email=swarm@localhost commit -m "$msg";;
+  pick) shift; git -c user.name='Cavetto Local Swarm' -c user.email=swarm@localhost cherry-pick -x "$@";;
+  dx) shift; exec docker exec -i -w /next cavetto-p0 bash -ec 'source /opt/qa/bin/activate; source /root/.cargo/env; export CARGO_PROFILE_DEV_DEBUG=0 CARGO_BUILD_JOBS=4 PATH=/opt/test-browser:$PATH; "$@"' -- "$@";;
+  *) exec "$@";;
+esac

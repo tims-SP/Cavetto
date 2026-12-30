@@ -1,0 +1,1704 @@
+{
+  "build": {
+    "app_source": "28bcb62262ad3a1fd35793de21740f644a3935b3cc681d59921578818c10b5ad",
+    "archives": {
+      "linux": "82a1ce18244e98489af7a81d9dc02d9d82bd9e62dc2da46308e304e7e7e2ecc5",
+      "web": "1621649994a204e7dfae8267affb75a4f8684bd7d0e0a78ca4df4f56e8386268"
+    },
+    "commit": "90ab762247c4db20a98223c317644c412cf88ec1",
+    "dist_files": 65,
+    "native": {
+      "cavetto-dev": "4a016ebf2213c5f594ffa208c4c2cb67634490b4854afb611e6c61c316d84865",
+      "cavetto-dev-host": "6e664232683ac2f837abc41ffe903537bb6849021fb9a43125725b0a27895d02",
+      "cavetto-web-bridge": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2"
+    },
+    "pkg_files": 30,
+    "uikit": {
+      "dist/uikit-showcase.debug.js": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "dist/uikit-showcase.debug.js.manifest.json": "d6219eb905b3e9444c97385a5e3e4716614f31c4e278c1f5e30a365f3ee73289",
+      "dist/uikit-showcase.debug.js.map": "e81bc4801125b41f7909d3951d5d97e405c94b09656ff3ac7f0f1be75d26f42c"
+    },
+    "web_bindgen": {
+      "pkg/cavetto_rune_web_host.d.ts": "a43f7e30f28807d17c54d7e7ac59bf3c1d8ed233bdfd2a9e3fdcadeba2f484c7",
+      "pkg/cavetto_rune_web_host.js": "d85254e70950ea01ed95d76f267a98b44de8223591f3bdbcd48e8c89ffdc5678",
+      "pkg/cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+      "pkg/cavetto_rune_web_host_bg.wasm.d.ts": "dc054e4e4c8e33a8ff3887e6216764d91cf6ef081fed0d4d233b86c5edf746cd"
+    },
+    "web_raw": "6decba685caf7a0f1ea35a4217ed5adf354446f790860090078de9492b36a9b9",
+    "web_resources": 24,
+    "worker": "12247f92d79b98f1c6fee5920614e9db7889f8eb76817ee2cddf85c3487d7655",
+    "worker_dependency": "54a9e57b4e7bcd19b9779d0e5904604a20a176c8280a22c12c3017e7fa4aac0a"
+  },
+  "cleanup_sha256": "ed70e79c189e9f66a7f8fc3cb60143595d2f815e9cf92b803824cf565760cb7b",
+  "day": "2026-12-28",
+  "driver": "1fe35266bb839acb143f542fee6525f67d754c16fb68da4f4ceef6227bb92e8b",
+  "graph": {
+    "rows": 1853,
+    "sha256": "f2d21c8fb610a9b4cb21f936b20d724520b3a600db9884b59b79fa151e826be2"
+  },
+  "initial_status": {
+    "graph": 1,
+    "graph2": 0,
+    "interactive": 0,
+    "npm-ci": 0,
+    "wasi": 0
+  },
+  "lineage": "7a5f19c1f21c19988730da31b8375355661c2773",
+  "linux": {
+    "actions": [
+      [
+        2,
+        43
+      ],
+      [
+        3,
+        56
+      ],
+      [
+        4,
+        61
+      ],
+      [
+        5,
+        67
+      ],
+      [
+        6,
+        92
+      ],
+      [
+        7,
+        97
+      ],
+      [
+        8,
+        102
+      ],
+      [
+        9,
+        109
+      ],
+      [
+        10,
+        114
+      ],
+      [
+        11,
+        131
+      ],
+      [
+        18,
+        151
+      ],
+      [
+        19,
+        154
+      ],
+      [
+        20,
+        157
+      ],
+      [
+        21,
+        160
+      ],
+      [
+        22,
+        180
+      ],
+      [
+        23,
+        183
+      ],
+      [
+        25,
+        187
+      ],
+      [
+        26,
+        189
+      ],
+      [
+        27,
+        191
+      ],
+      [
+        28,
+        193
+      ],
+      [
+        29,
+        196
+      ],
+      [
+        30,
+        198
+      ],
+      [
+        31,
+        201
+      ],
+      [
+        32,
+        204
+      ],
+      [
+        33,
+        207
+      ],
+      [
+        34,
+        209
+      ],
+      [
+        35,
+        212
+      ],
+      [
+        36,
+        215
+      ],
+      [
+        37,
+        218
+      ],
+      [
+        38,
+        221
+      ],
+      [
+        39,
+        224
+      ],
+      [
+        40,
+        226
+      ],
+      [
+        41,
+        229
+      ],
+      [
+        42,
+        231
+      ],
+      [
+        43,
+        234
+      ],
+      [
+        44,
+        237
+      ],
+      [
+        57,
+        280
+      ],
+      [
+        58,
+        289
+      ],
+      [
+        59,
+        293
+      ],
+      [
+        60,
+        296
+      ],
+      [
+        61,
+        299
+      ],
+      [
+        62,
+        302
+      ],
+      [
+        63,
+        305
+      ],
+      [
+        64,
+        308
+      ],
+      [
+        65,
+        310
+      ],
+      [
+        66,
+        312
+      ],
+      [
+        67,
+        315
+      ],
+      [
+        68,
+        319
+      ],
+      [
+        69,
+        322
+      ],
+      [
+        70,
+        345
+      ],
+      [
+        71,
+        361
+      ],
+      [
+        72,
+        377
+      ],
+      [
+        73,
+        383
+      ],
+      [
+        74,
+        387
+      ],
+      [
+        75,
+        391
+      ],
+      [
+        76,
+        395
+      ],
+      [
+        77,
+        398
+      ],
+      [
+        78,
+        402
+      ],
+      [
+        79,
+        406
+      ],
+      [
+        80,
+        415
+      ],
+      [
+        81,
+        421
+      ],
+      [
+        82,
+        427
+      ],
+      [
+        83,
+        432
+      ]
+    ],
+    "anchors": {
+      "popover": {
+        "columns": 132,
+        "gestures": [
+          [
+            "trigger",
+            [
+              228,
+              227
+            ],
+            [
+              228,
+              227
+            ],
+            50,
+            51,
+            52
+          ],
+          [
+            "outside",
+            [
+              228,
+              227
+            ],
+            [
+              266,
+              227
+            ],
+            52,
+            53,
+            54
+          ],
+          [
+            "Escape",
+            [
+              228,
+              227
+            ],
+            null,
+            54,
+            55,
+            56
+          ]
+        ],
+        "panel": [
+          192.546875,
+          249.25,
+          203.59375,
+          73.25
+        ],
+        "png": [
+          "0df0da9d128247f037d68caa0249f3c0ee1707b79a202f3416f62355ae3edb21",
+          "f60628b209bfc12bf61005a05296674bfc71bfadf7597970ebfc05c995a38b2a"
+        ],
+        "trigger": [
+          192.546875,
+          209.0,
+          71.0625,
+          36.25
+        ]
+      },
+      "tooltip": {
+        "columns": 66,
+        "gestures": [
+          [
+            "trigger",
+            [
+              302,
+              227
+            ],
+            [
+              302,
+              227
+            ],
+            44,
+            45,
+            46
+          ],
+          [
+            "outside",
+            [
+              302,
+              227
+            ],
+            [
+              335,
+              227
+            ],
+            46,
+            47,
+            48
+          ],
+          [
+            "Escape",
+            [
+              302,
+              227
+            ],
+            null,
+            48,
+            49,
+            50
+          ]
+        ],
+        "panel": [
+          271.609375,
+          179.25,
+          98.1875,
+          25.75
+        ],
+        "png": [
+          "ab656075d84b85bee54520ab8ca737c19ed0163ad3c4008233fc62b817f84b98",
+          "79219ca62d70b70eb49a8890034b98c766abcfc7faddc3f68a9261edadf8dd1e"
+        ],
+        "trigger": [
+          271.609375,
+          209.0,
+          61.671875,
+          36.25
+        ]
+      }
+    },
+    "build_profile": "debug",
+    "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+    "controls": 74,
+    "engine": "spidermonkey",
+    "inputs": 63,
+    "mode": "native-window",
+    "node50": {
+      "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "completeOwners": 6,
+      "cycles": [
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            35,
+            39,
+            45
+          ],
+          "lookup": [
+            [
+              251,
+              2,
+              584,
+              [
+                251
+              ],
+              1,
+              3
+            ],
+            [
+              251,
+              3,
+              584,
+              [
+                251
+              ],
+              1,
+              3
+            ],
+            [
+              251,
+              5,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              366,
+              6,
+              408,
+              [
+                366
+              ],
+              1,
+              10
+            ],
+            [
+              366,
+              7,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            68,
+            72,
+            78
+          ],
+          "lookup": [
+            [
+              407,
+              8,
+              584,
+              [
+                407
+              ],
+              1,
+              3
+            ],
+            [
+              407,
+              9,
+              584,
+              [
+                407
+              ],
+              1,
+              3
+            ],
+            [
+              407,
+              11,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              522,
+              12,
+              408,
+              [
+                522
+              ],
+              1,
+              10
+            ],
+            [
+              522,
+              13,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "width": [
+            240.0,
+            120.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            101,
+            104,
+            110
+          ],
+          "lookup": [
+            [
+              563,
+              14,
+              584,
+              [
+                563
+              ],
+              1,
+              3
+            ],
+            [
+              563,
+              15,
+              584,
+              [
+                563
+              ],
+              1,
+              3
+            ],
+            [
+              563,
+              17,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              678,
+              18,
+              408,
+              [
+                678
+              ],
+              1,
+              10
+            ],
+            [
+              678,
+              19,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        }
+      ],
+      "reload": "gen-2",
+      "report_sha256": "1b5feffff417be15cf67c5a8772dc79de9c8172aa8c08056ffd961a5f3d32404",
+      "retiredRejects": 6,
+      "screens": 9,
+      "sourceLookups": 15
+    },
+    "overlays": 10,
+    "paintedOnReturn": 63,
+    "recentTraceCount": 100,
+    "reload": "gen-2",
+    "remount": {
+      "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "completeOwners": 0,
+      "cycles": [
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            24,
+            28,
+            34
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            56,
+            60,
+            66
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "width": [
+            240.0,
+            120.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            88,
+            92,
+            98
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        }
+      ],
+      "reload": "gen-2",
+      "report_sha256": "477df862048b6f49eae0534ca1bfeb1d775a0641ca80392446e1f21063a0baf6",
+      "retiredRejects": 6,
+      "screens": 9,
+      "sourceLookups": 0
+    },
+    "scale": 1.0,
+    "screens": 18,
+    "scrolls": 14,
+    "sha256": "297003fab33c9eaa7ee8b66eb54063bb32469ea6e5655db5b95ed1e81184efd6",
+    "targets_sha256": "603016bca45c5307994c253578a6acff0859f115a741c9ee5a86be73bb0b4409",
+    "worker": null,
+    "xtest_anchor_actions": 12
+  },
+  "locks": {
+    "Cargo.lock": "78a1ba8088d5fa78a4c78d88905eb752fa8826d2bc878bc8e42974721c6ee219",
+    "Cargo.toml": "e709a47f29cb92d784393b4526c49a46935143ff249ec33f57361acc2749b8ed",
+    "package-lock.json": "68a973bd4fdba7ca668a4225f464093abf95d5cc5419ab8bbdaee2c40afbc6b9",
+    "tools/build-core-web.sh": "2f63bff5bad57b595039c5f75eef6f8f5a850da0e98970b8c7580b3e90e3c924",
+    "tools/verify_rune_dependencies.py": "a925fada7d783afc9beb8d9ffa13ce7a4cc364b7c3ebcb883a2bbc5a69a1a790"
+  },
+  "node50_driver": {
+    "different": [
+      "tools/e2e/run-uikit-cli-suite.py",
+      "tools/e2e/uikit_remount.py",
+      "tools/e2e/uikit_remount_sources.py"
+    ],
+    "driverSha": "7fdb3e71da0391f4098a8e5efa65959df9b5e73ef0788e2752d19c02f5e33c55",
+    "patch": "63139df7567558a36ca20af7ce2359dab936508d8c6b1c63aadbafbec4a2ea2f",
+    "revision": "f06c64e1607bcf15c37aa1b1f4e440ebfc406d4f"
+  },
+  "packages": 807,
+  "recipe_source": "recovered-after-run",
+  "record": "M1-RUNE/1",
+  "rune": "dbc123fea7ed079d32b496bfdcfea5623bf8735a",
+  "rune_packages": 54,
+  "saved_sha256": "5461a3c70c7124a1178fb102a8fcb71fbf819056f049acb94b1781659d4b0894",
+  "stages": {
+    "js": {
+      "end": "08:56:59",
+      "inventory_recorded": "08:56:56",
+      "inventory_sha256": "6583f9184992098ee205e8c087616dfcfabc4a38e30655eef1a2927aa09110dd",
+      "log_sha256": "9a2c1cf53a85210beeef2c3cad5d9fd33d58da1b1ac7c844d1211ade8c6ed206",
+      "recipe_sha256": "98ebd55413c642362b7b707ea287a401bb2d121bb0d546dcf539568b52f36363",
+      "start": "08:56:34",
+      "status": 0
+    },
+    "linux-kit": {
+      "end": "09:35:20",
+      "start": "09:34:57",
+      "status": 0
+    },
+    "linux-node50": {
+      "end": "09:58:00",
+      "start": "09:57:44",
+      "status": 0
+    },
+    "linux-remount": {
+      "end": "09:35:37",
+      "start": "09:35:28",
+      "status": 0
+    },
+    "native": {
+      "compiled_lines": 466,
+      "end": "09:32:29",
+      "inventory_recorded": "09:32:29",
+      "inventory_sha256": "e71cc188faacf7fd8139bcabdc2222b72ca7ecfb6185eb61ea7266e624062084",
+      "log_sha256": "60c2f9832d2e659912c3bea52fe09aadae5b7fc4acf4e672b467ad6b84f99ce7",
+      "recipe_sha256": "5ef421d7c6cc56df8d16047bb203576690bfd62dceb7f4baa25cebaa685e3b71",
+      "start": "08:57:05",
+      "status": 0,
+      "target_recorded": "08:57:05"
+    },
+    "wasm": {
+      "compiled_lines": 94,
+      "end": "09:30:10",
+      "inventory_recorded": "09:29:48",
+      "inventory_sha256": "fbfd3cbf46a0e827fc26ed1367a86c3ab09234998711d5b3c9cfd0b320191e3c",
+      "log_sha256": "371f7fb08af4abe851e3d4b9a9f7f07648614f86f54c0f871034a832290632e0",
+      "recipe_sha256": "89b45743cf6efaf315922cf53bba17314d21f4c7cb8e9597c92b9fb40a92bbe5",
+      "start": "09:05:14",
+      "status": 0,
+      "target_recorded": "09:05:14"
+    },
+    "wasmSave": {
+      "end": "09:30:59",
+      "inventory_recorded": "09:30:57",
+      "inventory_sha256": "60a2b9de81ab32a97a33358970a8565cf73f363dc6c305dcaade39256245a96b",
+      "start": "09:30:55",
+      "status": 1
+    },
+    "wasmSave2": {
+      "end": "09:33:50",
+      "start": "09:33:49",
+      "status": 0
+    },
+    "web-kit": {
+      "end": "09:38:31",
+      "start": "09:37:48",
+      "status": 0
+    },
+    "web-node50": {
+      "end": "09:58:24",
+      "start": "09:58:02",
+      "status": 0
+    },
+    "web-remount": {
+      "end": "09:39:21",
+      "start": "09:39:00",
+      "status": 0
+    },
+    "worker": {
+      "compiled_lines": 167,
+      "end": "09:36:50",
+      "inventory_recorded": "09:36:50",
+      "inventory_sha256": "32c7e9b4b9c0099acbbe222ab41895e374b2dd5c89e3aac3456678b372df51cf",
+      "log_sha256": "b5424e727aa9cb89f2d937049bab7cad1a05121996f6045ecd833ce47bcac675",
+      "recipe_sha256": "01d540339d295f0a7e229963a99e7c3ee3e0b5f958919ac2b1f6d778fd4812b1",
+      "start": "09:33:50",
+      "status": 0,
+      "target_recorded": "09:33:50"
+    },
+    "workerCache": {
+      "end": "09:37:28",
+      "start": "09:37:28",
+      "status": 1
+    },
+    "workerCache2": {
+      "end": "09:37:40",
+      "inventory_recorded": "09:37:39",
+      "inventory_sha256": "9a52179bebf4675e24edb33b32e5bd96e6bea05f9b22a639bb346551cb7ec95c",
+      "start": "09:37:37",
+      "status": 0
+    }
+  },
+  "web": {
+    "actions": [
+      [
+        2,
+        34
+      ],
+      [
+        3,
+        37
+      ],
+      [
+        4,
+        39
+      ],
+      [
+        5,
+        41
+      ],
+      [
+        6,
+        45
+      ],
+      [
+        7,
+        50
+      ],
+      [
+        8,
+        59
+      ],
+      [
+        9,
+        66
+      ],
+      [
+        10,
+        76
+      ],
+      [
+        11,
+        85
+      ],
+      [
+        18,
+        103
+      ],
+      [
+        19,
+        106
+      ],
+      [
+        20,
+        108
+      ],
+      [
+        21,
+        110
+      ],
+      [
+        22,
+        114
+      ],
+      [
+        23,
+        116
+      ],
+      [
+        25,
+        126
+      ],
+      [
+        26,
+        131
+      ],
+      [
+        27,
+        134
+      ],
+      [
+        28,
+        140
+      ],
+      [
+        29,
+        142
+      ],
+      [
+        30,
+        147
+      ],
+      [
+        31,
+        149
+      ],
+      [
+        32,
+        151
+      ],
+      [
+        33,
+        153
+      ],
+      [
+        34,
+        155
+      ],
+      [
+        35,
+        157
+      ],
+      [
+        36,
+        162
+      ],
+      [
+        37,
+        166
+      ],
+      [
+        38,
+        173
+      ],
+      [
+        39,
+        175
+      ],
+      [
+        40,
+        183
+      ],
+      [
+        41,
+        186
+      ],
+      [
+        42,
+        192
+      ],
+      [
+        43,
+        194
+      ],
+      [
+        44,
+        196
+      ],
+      [
+        57,
+        244
+      ],
+      [
+        58,
+        252
+      ],
+      [
+        59,
+        254
+      ],
+      [
+        60,
+        256
+      ],
+      [
+        61,
+        258
+      ],
+      [
+        62,
+        260
+      ],
+      [
+        63,
+        262
+      ],
+      [
+        64,
+        264
+      ],
+      [
+        65,
+        267
+      ],
+      [
+        66,
+        273
+      ],
+      [
+        67,
+        276
+      ],
+      [
+        68,
+        284
+      ],
+      [
+        69,
+        287
+      ],
+      [
+        70,
+        299
+      ],
+      [
+        71,
+        312
+      ],
+      [
+        72,
+        325
+      ],
+      [
+        73,
+        330
+      ],
+      [
+        74,
+        333
+      ],
+      [
+        75,
+        336
+      ],
+      [
+        76,
+        339
+      ],
+      [
+        77,
+        341
+      ],
+      [
+        78,
+        344
+      ],
+      [
+        79,
+        347
+      ],
+      [
+        80,
+        359
+      ],
+      [
+        81,
+        363
+      ],
+      [
+        82,
+        364
+      ],
+      [
+        83,
+        370
+      ]
+    ],
+    "anchors": {
+      "popover": {
+        "columns": 132,
+        "gestures": [
+          [
+            "trigger",
+            [
+              228,
+              267
+            ],
+            [
+              228,
+              267
+            ],
+            50,
+            51,
+            52
+          ],
+          [
+            "outside",
+            [
+              228,
+              267
+            ],
+            [
+              266,
+              267
+            ],
+            52,
+            53,
+            54
+          ],
+          [
+            "Escape",
+            [
+              228,
+              267
+            ],
+            null,
+            54,
+            55,
+            56
+          ]
+        ],
+        "panel": [
+          192.546875,
+          289.25,
+          203.59375,
+          73.25
+        ],
+        "png": [
+          "a6a14b888856c2beab6a17001f2c654ecea27cd861143cdfc5b3d813b6870d02",
+          "92c5acfea7df4e5cfef0046dc3e4bedab034203cc0d353feea6d90dbb870349f"
+        ],
+        "trigger": [
+          192.546875,
+          249.0,
+          71.0625,
+          36.25
+        ]
+      },
+      "tooltip": {
+        "columns": 66,
+        "gestures": [
+          [
+            "trigger",
+            [
+              302,
+              267
+            ],
+            [
+              302,
+              267
+            ],
+            44,
+            45,
+            46
+          ],
+          [
+            "outside",
+            [
+              302,
+              267
+            ],
+            [
+              335,
+              267
+            ],
+            46,
+            47,
+            48
+          ],
+          [
+            "Escape",
+            [
+              302,
+              267
+            ],
+            null,
+            48,
+            49,
+            50
+          ]
+        ],
+        "panel": [
+          271.609375,
+          219.25,
+          98.1875,
+          25.75
+        ],
+        "png": [
+          "c50e610fec813a059ffc87c4c3c1d378da29f6f2d8c098abe58c1a5d9d9cf7a2",
+          "d7295181281a4ab0dd7dadf0d53ac9d4a770dd945360840a9aad3ad55f3a6449"
+        ],
+        "trigger": [
+          271.609375,
+          249.0,
+          61.671875,
+          36.25
+        ]
+      }
+    },
+    "build_profile": "web-wasi-debug",
+    "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+    "controls": 74,
+    "engine": "spidermonkey",
+    "inputs": 63,
+    "mode": "web-wasi-worker",
+    "node50": {
+      "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "completeOwners": 6,
+      "cycles": [
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            33,
+            42,
+            47
+          ],
+          "lookup": [
+            [
+              251,
+              2,
+              584,
+              [
+                251
+              ],
+              1,
+              3
+            ],
+            [
+              251,
+              3,
+              584,
+              [
+                251
+              ],
+              1,
+              3
+            ],
+            [
+              251,
+              5,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              366,
+              6,
+              408,
+              [
+                366
+              ],
+              1,
+              10
+            ],
+            [
+              366,
+              7,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            68,
+            77,
+            82
+          ],
+          "lookup": [
+            [
+              407,
+              8,
+              584,
+              [
+                407
+              ],
+              1,
+              3
+            ],
+            [
+              407,
+              9,
+              584,
+              [
+                407
+              ],
+              1,
+              3
+            ],
+            [
+              407,
+              11,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              522,
+              12,
+              408,
+              [
+                522
+              ],
+              1,
+              10
+            ],
+            [
+              522,
+              13,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "width": [
+            240.0,
+            120.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            98,
+            106,
+            111
+          ],
+          "lookup": [
+            [
+              563,
+              14,
+              584,
+              [
+                563
+              ],
+              1,
+              3
+            ],
+            [
+              563,
+              15,
+              584,
+              [
+                563
+              ],
+              1,
+              3
+            ],
+            [
+              563,
+              17,
+              584,
+              [],
+              0,
+              0
+            ],
+            [
+              678,
+              18,
+              408,
+              [
+                678
+              ],
+              1,
+              10
+            ],
+            [
+              678,
+              19,
+              408,
+              [],
+              1,
+              2
+            ]
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        }
+      ],
+      "reload": "gen-2",
+      "report_sha256": "30957d351d60c8cad33f699575deb128e7262b8d2576a08bf08d7811dd1b12de",
+      "retiredRejects": 6,
+      "screens": 9,
+      "sourceLookups": 15
+    },
+    "overlays": 10,
+    "paintedOnReturn": 63,
+    "recentTraceCount": 100,
+    "reload": "gen-2",
+    "remount": {
+      "bundle_sha256": "0f51becdc0b287afd4ffc84ff2878f1180e39c9dc33782a76747d2ebb8320046",
+      "completeOwners": 0,
+      "cycles": [
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            21,
+            24,
+            29
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            47,
+            50,
+            55
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "width": [
+            240.0,
+            120.0
+          ]
+        },
+        {
+          "counts": [
+            [
+              1,
+              5,
+              3
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "evicted": "evicted",
+          "frames": [
+            73,
+            76,
+            81
+          ],
+          "pixels": 10669,
+          "retired": 2,
+          "revisions": [
+            14,
+            15,
+            16,
+            17,
+            18,
+            19
+          ],
+          "width": [
+            120.0,
+            240.0
+          ]
+        }
+      ],
+      "reload": "gen-2",
+      "report_sha256": "349fd9f27c863b3f778dcd2fc7626b1851b3a53e6628c052b18b6389e9d3afc9",
+      "retiredRejects": 6,
+      "screens": 9,
+      "sourceLookups": 0
+    },
+    "scale": 1.0,
+    "screens": 18,
+    "scrolls": 2,
+    "sha256": "87dabf3354de332b84f5eacf47e8ae3d61e0c23181ab7da4be77f16664c31529",
+    "targets_sha256": "603016bca45c5307994c253578a6acff0859f115a741c9ee5a86be73bb0b4409",
+    "worker": {
+      "engine": "JavaScript-C153.9.0",
+      "instances": 1,
+      "nodes": 184,
+      "revision": 1
+    },
+    "xtest_anchor_actions": 12
+  },
+  "worker_recipe": "unconfirmed-prerequisite"
+}

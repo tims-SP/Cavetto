@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {inspect} from "node:util";
-import {WriteStream} from "./tty.ts";
+import {shouldColorize} from "./tty-output.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidType(argument: string, value: unknown): never {
@@ -99,34 +99,38 @@ function replaceClose(text: string, open: string, close: string, keepClose?: boo
   return out + text.slice(last);
 }
 
-function isNodeStream(stream: unknown): boolean {
-  if (!stream || typeof stream !== "object") return false;
-  const candidate = stream as {write?: unknown; on?: unknown; pipe?: unknown; read?: unknown};
-  if (typeof candidate.write === "function" || typeof candidate.read === "function") return true;
-  return typeof candidate.on === "function" && typeof candidate.pipe === "function";
-}
-function isWebStream(stream: unknown, name: "ReadableStream" | "WritableStream"): boolean {
-  const ctor = (globalThis as Record<string, unknown>)[name];
-  return typeof ctor === "function" && stream instanceof (ctor as new () => object);
-}
-function shouldColorize(stream: {isTTY?: unknown; getColorDepth?: () => unknown}): boolean {
-  if (process.env.FORCE_COLOR !== undefined) return WriteStream.prototype.getColorDepth(process.env) > 2;
-  if (!stream.isTTY) return false;
-  return typeof stream.getColorDepth === "function" ? Number(stream.getColorDepth()) > 2 : true;
-}
+type StreamCheck = (stream: unknown) => boolean;
+const {isNodeStream, isReadableStream, isWritableStream}: {
+  isNodeStream: StreamCheck; isReadableStream: StreamCheck; isWritableStream: StreamCheck;
+} = require("readable-stream/lib/internal/streams/utils.js");
 
 export function styleText(format: string | string[], text: string, options?: StyleOptions) {
+  const validateStream = options?.validateStream ?? true;
+  if (!validateStream && typeof format === "string" && typeof text === "string") {
+    if (format === "none") return text;
+    const style = Object.hasOwn(colors, format) ? colors[format] : undefined;
+    if (style !== undefined) {
+      const open = "\x1b[" + style[0] + "m";
+      const close = "\x1b[" + style[1] + "m";
+      return open + replaceClose(text, open, close, style[2]) + close;
+    }
+    if (format[0] === "#" && hexPattern.test(format)) {
+      const open = hexOpen(format);
+      return open + replaceClose(text, open, hexClose) + hexClose;
+    }
+  }
   if (typeof text !== "string") invalidType("text", text);
   if (options !== undefined && (options === null || typeof options !== "object" || Array.isArray(options))) optionError(options);
-  const validateStream = options?.validateStream ?? true;
   if (typeof validateStream !== "boolean") booleanError(validateStream);
   let skipColorize = false;
   if (validateStream) {
     const stream = (options?.stream ?? process.stdout) as {isTTY?: unknown};
-    if (!isWebStream(stream, "ReadableStream") && !isWebStream(stream, "WritableStream") && !isNodeStream(stream)) {
-      streamError(stream);
+    // The Web bootstrap has no stdout. Keep the default output plain there.
+    if (stream === undefined) skipColorize = true;
+    else {
+      if (!isReadableStream(stream) && !isWritableStream(stream) && !isNodeStream(stream)) streamError(stream);
+      skipColorize = !shouldColorize(stream);
     }
-    skipColorize = !shouldColorize(stream);
   }
   const formats = Array.isArray(format) ? format : [format];
   let openCodes = "";

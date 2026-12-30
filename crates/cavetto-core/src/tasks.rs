@@ -1,5 +1,5 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md (CON-PROVIDER-TASK, FTR-ECO-003)
-//! File Manager's local save operation. Each invocation means create a new file
+//! File Manager save operations. Each invocation means create a new file
 //! with no overwrite. Repeat saves to a name that still exists report Conflict.
 //! Only the accepted snapshot and terminal receipt are journaled. A reconnect
 //! reads the latest snapshot. Intermediate progress is transient and coalesced.
@@ -17,6 +17,20 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 use tempfile::NamedTempFile;
 use uuid::Uuid;
+
+pub mod admission;
+mod destination;
+mod external;
+
+pub use external::{
+    ExternalCancellation, ExternalCreate, ExternalReceipt, ExternalSave, ExternalSaveProvider,
+};
+
+use admission::{
+    current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
+    VerifyAuthority,
+};
+use destination::Directory;
 
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ACTIVE: usize = 4;
@@ -84,17 +98,7 @@ pub trait SaveJournal: Send + 'static {
 /// # Errors
 /// Rejects links, oversized files, I/O errors, and digest or size mismatches.
 pub fn verify_saved_file(path: &Path, expected_sha256: &str) -> io::Result<u64> {
-    let metadata = path.symlink_metadata()?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
-        return Err(io::Error::other("invalid save target"));
-    }
-    let file = File::open(path)?;
-    let mut hash = Sha256::new();
-    let bytes = io::copy(&mut file.take(MAX_BYTES as u64 + 1), &mut hash)?;
-    if bytes != metadata.len() || format!("{:x}", hash.finalize()) != expected_sha256 {
-        return Err(io::Error::other("saved content failed verification"));
-    }
-    Ok(bytes)
+    destination::verify(path, expected_sha256, None)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -103,6 +107,7 @@ pub enum Status {
     Running,
     CancellationRequested,
     Succeeded(SaveReceipt),
+    ExternalSucceeded(ExternalReceipt),
     Failed(SaveError),
     Cancelled,
 }
@@ -120,7 +125,10 @@ impl Snapshot {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.status,
-            Status::Succeeded(_) | Status::Failed(_) | Status::Cancelled
+            Status::Succeeded(_)
+                | Status::ExternalSucceeded(_)
+                | Status::Failed(_)
+                | Status::Cancelled
         )
     }
 
@@ -155,12 +163,33 @@ impl Owner {
     }
 }
 
+enum Admission {
+    Local,
+    External,
+    Signed([u8; 16], Option<RecoveryBinding>),
+}
+
+fn is_local(external: &bool) -> bool {
+    !*external
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     caller: Owner,
     provider: Owner,
     created: SystemTime,
     snapshot: Snapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission_authority: Option<[u8; 16]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_binding: Option<RecoveryBinding>,
+    // Keep existing journal encodings and committed digests byte-for-byte.
+    #[serde(default, skip_serializing_if = "is_local")]
+    external: bool,
+    // Stop accepting cancellation before either journal sees the decision.
+    // The snapshot stays nonterminal until its durable write completes.
+    #[serde(skip)]
+    deciding: bool,
 }
 
 #[cfg(unix)]
@@ -173,6 +202,10 @@ fn sync_directory(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn result_commit_path(root: &Path, id: &TaskId) -> PathBuf {
+    root.join(format!("{}.committed", id.as_str()))
+}
+
 impl Record {
     fn persist(&self, root: &Path) -> io::Result<()> {
         let mut file = NamedTempFile::new_in(root)?;
@@ -180,6 +213,33 @@ impl Record {
         file.as_file().sync_all()?;
         file.persist(root.join(format!("{}.json", self.snapshot.id.0)))?;
         sync_directory(root)
+    }
+
+    fn result_digest(&self) -> io::Result<[u8; 32]> {
+        Ok(Sha256::digest(serde_json::to_vec(self)?).into())
+    }
+
+    fn persist_result_commit(&self, root: &Path) -> io::Result<()> {
+        let mut file = NamedTempFile::new_in(root)?;
+        file.write_all(&self.result_digest()?)?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(result_commit_path(root, &self.snapshot.id))?;
+        sync_directory(root)
+    }
+
+    fn has_committed_result(&self, root: &Path) -> bool {
+        let path = result_commit_path(root, &self.snapshot.id);
+        let mut stored = [0; 32];
+        if !path
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == stored.len() as u64)
+        {
+            return false;
+        }
+        File::open(path)
+            .and_then(|mut file| file.read_exact(&mut stored))
+            .is_ok()
+            && self.result_digest().is_ok_and(|digest| digest == stored)
     }
 
     fn permits(&self, who: &Subject) -> bool {
@@ -203,7 +263,23 @@ impl Job {
 
     fn cancel(&self) -> bool {
         let mut record = self.record.lock().unwrap();
-        let state = &mut record.snapshot;
+        !record.deciding && self.request_cancel(&mut record.snapshot)
+    }
+
+    fn cancel_admitted(&self, root: &Path) -> bool {
+        let mut record = self.record.lock().unwrap();
+        let unstarted = record.snapshot.status == Status::Accepted;
+        let requested = self.request_cancel(&mut record.snapshot);
+        drop(record);
+        // An accepted but unstarted task has no worker to record cancellation.
+        // The transition above also prevents any later execution of this ID.
+        if unstarted {
+            self.complete(root, Status::Cancelled);
+        }
+        requested
+    }
+
+    fn request_cancel(&self, state: &mut Snapshot) -> bool {
         if state.is_terminal() {
             return false;
         }
@@ -228,6 +304,21 @@ impl Job {
         true
     }
 
+    fn start_accepted(&self, total: usize) -> Result<(), String> {
+        let mut record = self.record.lock().unwrap();
+        let snapshot = &mut record.snapshot;
+        if snapshot.status != Status::Accepted {
+            return Err("task is no longer awaiting execution".into());
+        }
+        if snapshot.total != total as u64 {
+            return Err("task payload size differs from acceptance".into());
+        }
+        snapshot.status = Status::Running;
+        snapshot.revision += 1;
+        self.changed.notify_all();
+        Ok(())
+    }
+
     fn complete(&self, root: &Path, status: Status) {
         let mut final_record = self.record.lock().unwrap().clone();
         final_record.snapshot.finish(status);
@@ -237,6 +328,10 @@ impl Job {
             final_record
                 .snapshot
                 .finish(Status::Failed(SaveError::UnknownOutcome));
+        } else if final_record.recovery_binding.is_some() {
+            // Only the original successful commit can certify the result.
+            // A restart may reconcile uncertainty, but never creates this proof.
+            let _ = final_record.persist_result_commit(root);
         }
         *self.record.lock().unwrap() = final_record;
         self.changed.notify_all();
@@ -248,7 +343,7 @@ impl Job {
 
     fn run(
         &self,
-        dir: &Path,
+        dir: &Directory,
         name: &str,
         content: &[u8],
         mut journal: Option<&mut dyn SaveJournal>,
@@ -282,7 +377,7 @@ impl Job {
 
     fn write(
         &self,
-        dir: &Path,
+        directory: &Directory,
         name: &str,
         content: &[u8],
         journal: Option<&dyn SaveJournal>,
@@ -294,10 +389,8 @@ impl Job {
         }
         // A provider may have waited for another writer. Do not follow a
         // redirected destination after it has been authorized.
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(SaveError::Io);
-        }
-        let mut file = NamedTempFile::new_in(dir).map_err(|_| SaveError::Io)?;
+        let dir = directory.checked_path().map_err(|_| SaveError::Io)?;
+        let mut file = NamedTempFile::new_in(&dir).map_err(|_| SaveError::Io)?;
         let mut hash = Sha256::new();
         let mut bytes = 0;
         for chunk in content.chunks(CHUNK) {
@@ -312,23 +405,26 @@ impl Job {
             }
         }
         file.as_file().sync_all().map_err(|_| SaveError::Io)?;
+        file.reopen().map_err(|_| SaveError::Io)?;
+        directory.checked_path().map_err(|_| SaveError::Io)?;
         if cancelled() {
             return Ok(Status::Cancelled);
         }
         // The atomic create is the last cancellation boundary. Existing files
         // and symlinks are never replaced, even under concurrent saves.
         let path = dir.join(name);
-        file.persist_noclobber(&path).map_err(|error| {
+        let published = file.persist_noclobber(&path).map_err(|error| {
             if error.error.kind() == io::ErrorKind::AlreadyExists {
                 SaveError::Conflict
             } else {
                 SaveError::Io
             }
         })?;
-        sync_directory(dir).map_err(|_| SaveError::UnknownOutcome)?;
+        sync_directory(&dir).map_err(|_| SaveError::UnknownOutcome)?;
         let sha256 = format!("{:x}", hash.finalize());
-        let verified = verify_saved_file(&path, &sha256).map_err(|_| SaveError::UnknownOutcome)?;
-        if verified != bytes {
+        let verified = destination::verify(&path, &sha256, Some(&published))
+            .map_err(|_| SaveError::UnknownOutcome)?;
+        if verified != bytes || directory.checked_path().is_err() {
             return Err(SaveError::UnknownOutcome);
         }
         Ok(Status::Succeeded(SaveReceipt {
@@ -444,6 +540,62 @@ impl Watch {
     }
 }
 
+/// A coalesced progress observer for one admitted task. The trusted Host
+/// supplies fresh authority on every poll. Terminal delivery uses a task cursor
+/// through [Tasks::read_admission_result].
+pub struct AdmittedWatch {
+    requester: Subject,
+    caller: Subject,
+    provider: Subject,
+    job: Arc<Job>,
+    seen: Option<u64>,
+}
+
+impl AdmittedWatch {
+    /// Read the next available progress update without waiting. Missing
+    /// progress or a terminal task returns `None`.
+    ///
+    /// # Errors
+    /// Denies another requester, a retired participant, or changed authority.
+    pub fn try_next(
+        &mut self,
+        requester: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<Snapshot>, String> {
+        if *requester != self.requester {
+            return Err("task admission denied".into());
+        }
+        let authority = current_authority(&self.caller, &self.provider, verify)?;
+        let record = self.job.record.lock().unwrap();
+        if record.admission_authority != Some(authority) {
+            return Err("task admission denied".into());
+        }
+        let snapshot = &record.snapshot;
+        if snapshot.is_terminal() || self.seen == Some(snapshot.revision) {
+            return Ok(None);
+        }
+        self.seen = Some(snapshot.revision);
+        Ok(Some(snapshot.clone()))
+    }
+}
+
+/// An already authorized create-only file operation supplied by the Host.
+pub struct AdmittedSave<'a> {
+    pub directory: &'a Path,
+    pub name: &'a str,
+    pub content: Vec<u8>,
+    pub journal: Option<Box<dyn SaveJournal>>,
+}
+
+impl std::fmt::Debug for AdmittedSave<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destination names, file bytes and the provider journal are private.
+        formatter
+            .debug_struct("AdmittedSave")
+            .finish_non_exhaustive()
+    }
+}
+
 /// Host service. Only the trusted File Manager adapter chooses the existing
 /// destination directory after grant and user-intent checks.
 pub struct Tasks {
@@ -479,10 +631,8 @@ impl Tasks {
                 Ok(record) => {
                     jobs.insert(record.snapshot.id.clone(), Job::new(record));
                 }
-                Err(reason) => issues.push(format!(
-                    "task {} requires recovery: {reason}",
-                    path.file_name().unwrap().to_string_lossy()
-                )),
+                // Filenames and deserialization errors can contain private input.
+                Err(error) => issues.push(format!("task requires recovery: {}", error.kind())),
             }
         }
         Ok(Self {
@@ -512,7 +662,41 @@ impl Tasks {
         if snapshot.total > MAX_BYTES as u64 || snapshot.completed > snapshot.total {
             return Err(io::Error::other("invalid task progress"));
         }
-        if !record.snapshot.is_terminal() {
+        // A receipt is historical evidence, never authority to reopen a path.
+        // Keep contradictory evidence intact on disk for independent inspection.
+        if record.external
+            && (record.admission_authority.is_some() || record.recovery_binding.is_some())
+        {
+            return Err(io::Error::other("invalid external admission"));
+        }
+        if matches!(
+            (record.external, &snapshot.status),
+            (false, Status::ExternalSucceeded(_)) | (true, Status::Succeeded(_))
+        ) {
+            // Downgrading a contradictory destination to Unknown could
+            // make an external task eligible for local file recovery.
+            return Err(io::Error::other("task destination mismatch"));
+        }
+        let valid_receipt = |bytes: u64, sha256: &str| {
+            snapshot.completed == snapshot.total
+                && bytes == snapshot.total
+                && sha256.len() == 64
+                && sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        let invalid = match &snapshot.status {
+            Status::Succeeded(receipt) => {
+                !valid_name(&receipt.name) || !valid_receipt(receipt.bytes, &receipt.sha256)
+            }
+            Status::ExternalSucceeded(receipt) => !valid_receipt(receipt.bytes, &receipt.sha256),
+            _ => false,
+        };
+        if invalid {
+            record
+                .snapshot
+                .finish(Status::Failed(SaveError::UnknownOutcome));
+        } else if !record.snapshot.is_terminal() {
             record
                 .snapshot
                 .finish(Status::Failed(SaveError::UnknownOutcome));
@@ -521,40 +705,371 @@ impl Tasks {
         Ok(record)
     }
 
+    /// Persist an ID before delivery. The owner must retain this ID and both
+    /// participants must commit their cursor before acceptance can enable work.
+    ///
+    /// # Errors
+    /// Denies expired authority or a failed reservation.
+    pub fn reserve_admission(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<TaskId, String> {
+        AdmissionStore(&self.root).reserve(caller, provider, verify)
+    }
+
+    /// Check a known reservation and get the requester's initial terminal cursor.
+    ///
+    /// # Errors
+    /// Rejects unrelated subjects, unusable IDs, and changed authority.
+    pub fn admission_cursor(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<TaskCursor, String> {
+        if requester != caller && requester != provider {
+            return Err("task admission denied".into());
+        }
+        AdmissionStore(&self.root).verify(id, caller, provider, verify)?;
+        Ok(TaskCursor::new(requester, id, false))
+    }
+
+    /// Accept the original ID once. The adapter resolves `provider` from the
+    /// authenticated invoker and serializes admission with grant changes.
+    ///
+    /// # Errors
+    /// An uncertain or failed acceptance requires read-only reconciliation.
+    /// Only a successful acceptance can enable the original work once.
+    pub fn accept_admission(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        total: usize,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<(), String> {
+        let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify)?;
+        self.record_acceptance(
+            id,
+            caller,
+            provider,
+            total,
+            Admission::Signed(authority, None),
+        )?;
+        Ok(())
+    }
+
+    /// Accept an original task and persist the authenticated identity and
+    /// existing durable approval before it can execute. The Host serializes
+    /// this read of the approval with revocation and participant retirement.
+    ///
+    /// # Errors
+    /// Denies unsigned subjects, missing or revoked approval, stale live
+    /// authority, or an absent reservation. No authority is granted here.
+    pub fn accept_recoverable_admission(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        total: usize,
+        verify_live: &VerifyAuthority<'_>,
+        verify_approval: &VerifyApproval<'_>,
+    ) -> Result<(), String> {
+        let binding = RecoveryBinding::capture(caller, provider, verify_approval)?;
+        let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify_live)?;
+        self.record_acceptance(
+            id,
+            caller,
+            provider,
+            total,
+            Admission::Signed(authority, Some(binding)),
+        )?;
+        Ok(())
+    }
+
+    /// Read a missed terminal result and the cursor to commit on consumption.
+    /// No producer call or journal write occurs. An unchanged cursor can
+    /// recover the same uncommitted result after another disconnect.
+    ///
+    /// # Errors
+    /// Denies invalid checkpoints, other subjects, and changed authority.
+    pub fn read_admission_result(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    /// Inspect current progress for a live original participant and grant.
+    /// A terminal task returns `None`; use the cursor-based result reader.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn snapshot_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<Option<Snapshot>, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        let record = job.record.lock().unwrap();
+        Ok((!record.snapshot.is_terminal()).then(|| record.snapshot.clone()))
+    }
+
+    /// Observe progress on the original ID with the live admission authority.
+    /// The Host serializes opening and polling with grant changes.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn watch_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<AdmittedWatch, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        Ok(AdmittedWatch {
+            requester: requester.clone(),
+            caller: caller.clone(),
+            provider: provider.clone(),
+            job: job.clone(),
+            seen: None,
+        })
+    }
+
+    /// Request cancellation under the original live grant. True acknowledges
+    /// the request; publication may already have crossed its commit boundary.
+    ///
+    /// # Errors
+    /// Denies foreign participants, an absent task or changed authority.
+    pub fn cancel_admitted(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<bool, String> {
+        let job = self.admitted_participant(requester, id, caller, provider, verify)?;
+        Ok(job.cancel_admitted(&self.root))
+    }
+
+    /// Trusted Host cleanup on revocation or retirement. Use the original
+    /// pair and ID, and the same current authority check as admission.
+    /// Serialize this with grant changes. No progress or receipt is exposed.
+    ///
+    /// # Errors
+    /// Denies other pairs, an absent task or a still-current grant.
+    pub fn cancel_revoked_admission(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<bool, String> {
+        let (job, original) = self.original_admission(id, caller, provider)?;
+        if current_authority(caller, provider, verify).ok() == Some(original) {
+            return Err("task admission is still authorized".into());
+        }
+        Ok(job.cancel_admitted(&self.root))
+    }
+
+    /// Read an unconsumed terminal result as a verified successor. The task
+    /// owner serializes this read with Host generation changes and revocation.
+    /// The original record and consumer checkpoint are never changed here.
+    ///
+    /// # Errors
+    /// Denies records without a binding or a committed result, invalid cursors,
+    /// changed approval or releases, and unfenced generations.
+    pub fn read_rebound_admission_result(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        caller: &Subject,
+        provider: &Subject,
+        checks: ReconnectChecks<'_>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        let job = self
+            .jobs
+            .get(id)
+            .ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let record = job.record.lock().unwrap().clone();
+        if !record.snapshot.is_terminal() || record.admission_authority.is_none() {
+            return Err("task continuation denied".into());
+        }
+        let original_caller = &record.caller;
+        let original_provider = &record.provider;
+        let original = if requester == caller {
+            original_caller
+        } else if requester == provider {
+            original_provider
+        } else {
+            return Err("task continuation denied".into());
+        };
+        if original.generation == requester.generation()
+            || !original_caller.matches(caller, true)
+            || !original_provider.matches(provider, true)
+        {
+            return Err("task continuation denied".into());
+        }
+        let current = RecoveryBinding::capture(caller, provider, checks.approval)?;
+        if record.recovery_binding.as_ref() != Some(&current)
+            || (original_caller.generation != caller.generation()
+                && !(checks.successor)(&original_caller.generation, caller))
+            || (original_provider.generation != provider.generation()
+                && !(checks.successor)(&original_provider.generation, provider))
+            || !record.has_committed_result(&self.root)
+        {
+            return Err("task continuation denied".into());
+        }
+        Self::read_terminal_after(requester, id, committed, job)
+    }
+
+    fn read_terminal_after(
+        requester: &Subject,
+        id: &TaskId,
+        committed: &TaskCursor,
+        job: &Arc<Job>,
+    ) -> Result<Option<(Snapshot, TaskCursor)>, String> {
+        let mut watch = Self::resume_watch(Self::watch_job(requester, job), id, committed)?;
+        watch
+            .take_initial()?
+            .map(|result| Ok((result, watch.cursor()?)))
+            .transpose()
+    }
+
+    fn admitted_job(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<&Arc<Job>, String> {
+        let authority = current_authority(caller, provider, verify)?;
+        let (job, original) = self.original_admission(id, caller, provider)?;
+        if original != authority {
+            return Err("task admission denied".into());
+        }
+        Ok(job)
+    }
+
+    fn admitted_participant(
+        &self,
+        requester: &Subject,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+    ) -> Result<&Arc<Job>, String> {
+        if requester != caller && requester != provider {
+            return Err("task admission denied".into());
+        }
+        self.admitted_job(id, caller, provider, verify)
+    }
+
+    fn original_admission(
+        &self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+    ) -> Result<(&Arc<Job>, [u8; 16]), String> {
+        let job = self
+            .jobs
+            .get(id)
+            .ok_or("task unavailable: RESYNC_REQUIRED")?;
+        let record = job.record.lock().unwrap();
+        if !record.caller.matches(caller, false) || !record.provider.matches(provider, false) {
+            return Err("task admission denied".into());
+        }
+        let authority = record.admission_authority.ok_or("task admission denied")?;
+        Ok((job, authority))
+    }
+
+    /// Discard a pending reservation belonging to the current caller installation.
+    ///
+    /// # Errors
+    /// Denies other subjects, unknown IDs, or a failed removal.
+    pub fn discard_admission(&mut self, id: &TaskId, caller: &Subject) -> Result<(), String> {
+        AdmissionStore(&self.root).discard(id, caller)
+    }
+
     fn admit(
         &mut self,
         caller: &Subject,
         provider: &Subject,
         len: usize,
     ) -> Result<(TaskId, Arc<Job>), String> {
+        self.admit_direct(caller, provider, len, Admission::Local)
+    }
+
+    fn admit_direct(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        len: usize,
+        target: Admission,
+    ) -> Result<(TaskId, Arc<Job>), String> {
+        let id = TaskId(Uuid::new_v4().to_string());
+        let job = self.record_acceptance(&id, caller, provider, len, target)?;
+        // A worker slot has been reserved. Mark the operation running before
+        // making it possible to request cancellation.
+        job.advance(0);
+        Ok((id, job))
+    }
+
+    fn record_acceptance(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        len: usize,
+        admission: Admission,
+    ) -> Result<Arc<Job>, String> {
+        let external = matches!(admission, Admission::External);
+        let (admission_authority, recovery_binding) = match admission {
+            Admission::Signed(authority, binding) => (Some(authority), binding),
+            _ => (None, None),
+        };
         if !caller.is_live() || !provider.is_live() || len > MAX_BYTES {
             return Err("retired participant or payload too large".into());
         }
-        self.workers.retain(|_, worker| !worker.is_finished());
-        if self.workers.len() >= MAX_ACTIVE {
-            return Err("save workers busy".into());
+        if self.jobs.contains_key(id)
+            || self
+                .root
+                .join(format!("{}.json", id.0))
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            return Err("task ID already in use".into());
         }
+        self.check_worker_slot()?;
         // Bounded receipt retention. Existing watches can still consume an
         // evicted terminal result, but reopening its id requires resync.
         if self.jobs.len() >= MAX_TASKS {
             let oldest = self
-                .jobs
-                .iter()
-                .filter_map(|(id, job)| {
-                    let record = job.record.lock().unwrap();
-                    record
-                        .snapshot
-                        .is_terminal()
-                        .then_some((record.created, id.clone()))
-                })
-                .min_by_key(|(created, _)| *created)
-                .ok_or("save history full")?
-                .1;
+                .retirement_candidate(external)
+                .ok_or("save history full")?;
             fs::remove_file(self.root.join(format!("{}.json", oldest.0)))
                 .map_err(|e| e.to_string())?;
             self.jobs.remove(&oldest);
+            // An orphaned proof cannot recreate an evicted task.
+            let _ = fs::remove_file(result_commit_path(&self.root, &oldest));
         }
-        let id = TaskId(Uuid::new_v4().to_string());
         let record = Record {
             caller: Owner::new(caller),
             provider: Owner::new(provider),
@@ -566,14 +1081,83 @@ impl Tasks {
                 total: len as u64,
                 status: Status::Accepted,
             },
+            admission_authority,
+            recovery_binding,
+            external,
+            deciding: false,
         };
         record.persist(&self.root).map_err(|e| e.to_string())?;
         let job = Job::new(record);
-        // A worker slot has been reserved. Mark the operation running before
-        // making it possible to request cancellation.
-        job.advance(0);
         self.jobs.insert(id.clone(), job.clone());
-        Ok((id, job))
+        Ok(job)
+    }
+
+    fn retirement_candidate(&self, external: bool) -> Option<TaskId> {
+        // An external save must not erase the last non-cancelled local
+        // publication for any provider installation. Missing local journals
+        // rely on this evidence. The combined retention limit stays fixed.
+        let mut history = self
+            .jobs
+            .values()
+            .filter_map(|job| {
+                let record = job.record.lock().unwrap();
+                let snapshot = &record.snapshot;
+                if !snapshot.is_terminal() {
+                    return None;
+                }
+                let preserve = (external
+                    && !record.external
+                    && record.admission_authority.is_none()
+                    && snapshot.status != Status::Cancelled)
+                    .then(|| {
+                        (
+                            record.provider.app.clone(),
+                            record.provider.installation.clone(),
+                        )
+                    });
+                Some((record.created, snapshot.id.clone(), preserve))
+            })
+            .collect::<Vec<_>>();
+        history.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+        let mut protected = std::collections::HashSet::new();
+        let mut oldest = None;
+        for (_, id, provider) in history {
+            if !provider.is_some_and(|key| protected.insert(key)) {
+                oldest = Some(id);
+            }
+        }
+        oldest
+    }
+
+    /// Local recovery must not infer a missing file from an external task.
+    ///
+    /// # Errors
+    /// A retired participant cannot inspect the provider's save history.
+    pub fn has_local_save_history(&self, provider: &Subject) -> Result<bool, String> {
+        if !provider.is_live() {
+            return Err("retired observer".into());
+        }
+        Ok(self.jobs.values().any(|job| {
+            let record = job.record.lock().unwrap();
+            !record.external
+                && record.admission_authority.is_none()
+                && record
+                    .provider
+                    .matches(provider, record.snapshot.is_terminal())
+                && record.snapshot.status != Status::Cancelled
+        }))
+    }
+
+    /// Require an ordinary local save before reconciling a provider's file journal.
+    ///
+    /// # Errors
+    /// Rejects external tasks and all ordinary snapshot access errors.
+    pub fn local_save_snapshot(&self, who: &Subject, id: &TaskId) -> Result<Snapshot, String> {
+        let record = self.lookup(who, id)?.record.lock().unwrap();
+        if record.external {
+            return Err("not a local save".into());
+        }
+        Ok(record.snapshot.clone())
     }
 
     pub fn save(
@@ -600,13 +1184,52 @@ impl Tasks {
         directory: &Path,
         name: &str,
         content: Vec<u8>,
-        mut journal: Option<Box<dyn SaveJournal>>,
+        journal: Option<Box<dyn SaveJournal>>,
     ) -> Result<TaskId, String> {
+        let dir = Self::prepare_save(directory, name, journal.as_deref())?;
+        let (id, job) = self.admit(caller, provider, content.len())?;
+        self.start_save_worker(&id, job, dir, name, content, journal);
+        Ok(id)
+    }
+
+    /// Start the create-only operation for an accepted ID. The trusted Host
+    /// resolves both live subjects and validates its own destination selection.
+    /// Use the original ID plus the committed cursor to observe the result.
+    ///
+    /// # Errors
+    /// Rejects missing, already started, or terminal IDs, changed authority,
+    /// or invalid input. An interrupted operation has an unknown outcome.
+    pub fn save_admitted_with_journal(
+        &mut self,
+        id: &TaskId,
+        caller: &Subject,
+        provider: &Subject,
+        verify: &VerifyAuthority<'_>,
+        save: AdmittedSave<'_>,
+    ) -> Result<(), String> {
+        let dir = Self::prepare_save(save.directory, save.name, save.journal.as_deref())?;
+        let job = self.admitted_job(id, caller, provider, verify)?.clone();
+        self.check_worker_slot()?;
+        job.start_accepted(save.content.len())?;
+        self.start_save_worker(id, job, dir, save.name, save.content, save.journal);
+        Ok(())
+    }
+
+    fn check_worker_slot(&mut self) -> Result<(), String> {
+        self.workers.retain(|_, worker| !worker.is_finished());
+        if self.workers.len() >= MAX_ACTIVE {
+            return Err("save workers busy".into());
+        }
+        Ok(())
+    }
+
+    fn prepare_save(
+        directory: &Path,
+        name: &str,
+        journal: Option<&dyn SaveJournal>,
+    ) -> Result<Directory, String> {
         let check_producer = || {
-            if journal
-                .as_ref()
-                .is_some_and(|writer| !writer.is_authorized())
-            {
+            if journal.is_some_and(|writer| !writer.is_authorized()) {
                 Err("save authority expired".to_string())
             } else {
                 Ok(())
@@ -622,20 +1245,42 @@ impl Tasks {
         if journal.is_some() && dir != directory {
             return Err("save destination changed after approval".into());
         }
-        // Resolving the destination may block. A grant revoked in the
-        // meantime must not create an entry in the user's task history.
+        let dir = Directory::open(&dir).map_err(|_| "invalid save destination")?;
+        // Resolving the destination may block. Recheck before assigning work.
         check_producer()?;
-        let (id, job) = self.admit(caller, provider, content.len())?;
+        Ok(dir)
+    }
+
+    fn start_save_worker(
+        &mut self,
+        id: &TaskId,
+        job: Arc<Job>,
+        dir: Directory,
+        name: &str,
+        content: Vec<u8>,
+        mut journal: Option<Box<dyn SaveJournal>>,
+    ) {
         let content = content.into_boxed_slice();
-        let root = self.root.clone();
         let name = name.to_owned();
+        self.spawn_save_worker(id, job, move |task| {
+            task.run(&dir, &name, &content, journal.as_deref_mut())
+                .unwrap_or_else(Status::Failed)
+        });
+    }
+
+    fn spawn_save_worker(
+        &mut self,
+        id: &TaskId,
+        job: Arc<Job>,
+        mut run: impl FnMut(&Job) -> Status + Send + 'static,
+    ) {
+        let root = self.root.clone();
         let task = job.clone();
         match thread::Builder::new()
             .name("file-save".into())
             .spawn(move || {
-                let status = task
-                    .run(&dir, &name, &content, journal.as_deref_mut())
-                    .unwrap_or_else(Status::Failed);
+                // Keep the provider and its writer lease through journal commit.
+                let status = run(&task);
                 task.complete(&root, status);
             }) {
             Ok(worker) => {
@@ -643,7 +1288,6 @@ impl Tasks {
             }
             Err(_) => job.complete(&self.root, Status::Failed(SaveError::Io)),
         }
-        Ok(id)
     }
 
     fn lookup(&self, who: &Subject, id: &TaskId) -> Result<&Arc<Job>, String> {
@@ -651,7 +1295,8 @@ impl Tasks {
             .jobs
             .get(id)
             .ok_or("task unavailable: RESYNC_REQUIRED")?;
-        if !who.is_live() || !job.record.lock().unwrap().permits(who) {
+        let record = job.record.lock().unwrap();
+        if !who.is_live() || record.admission_authority.is_some() || !record.permits(who) {
             return Err("task access denied".into());
         }
         Ok(job)
@@ -668,8 +1313,7 @@ impl Tasks {
             .values()
             .filter_map(|job| {
                 let record = job.record.lock().unwrap();
-                record
-                    .permits(who)
+                (record.admission_authority.is_none() && record.permits(who))
                     .then(|| (record.created, record.snapshot.clone()))
             })
             .collect();
@@ -688,14 +1332,17 @@ impl Tasks {
     }
 
     pub fn watch(&self, who: &Subject, id: &TaskId) -> Result<Watch, String> {
-        let job = self.lookup(who, id)?;
+        Ok(Self::watch_job(who, self.lookup(who, id)?))
+    }
+
+    fn watch_job(who: &Subject, job: &Arc<Job>) -> Watch {
         let initial = job.record.lock().unwrap().snapshot.clone();
-        Ok(Watch {
+        Watch {
             who: who.clone(),
             job: job.clone(),
             seen: initial.revision,
             first: Some(initial),
-        })
+        }
     }
 
     /// Resume observation after a consumer checkpoint. Recheck the live
@@ -707,7 +1354,11 @@ impl Tasks {
     /// Denies stale authority. Expired, mismatched or ahead-of-stream
     /// checkpoints require a fresh snapshot (`RESYNC_REQUIRED`).
     pub fn resume(&self, who: &Subject, id: &TaskId, cursor: &TaskCursor) -> Result<Watch, String> {
-        let mut watch = self.watch(who, id)?;
+        Self::resume_watch(self.watch(who, id)?, id, cursor)
+    }
+
+    fn resume_watch(mut watch: Watch, id: &TaskId, cursor: &TaskCursor) -> Result<Watch, String> {
+        let who = &watch.who;
         let initial = watch
             .first
             .as_ref()
@@ -872,8 +1523,13 @@ mod tests {
             finished: None,
         };
         assert_eq!(
-            job.run(&path, "late.txt", b"abc", Some(&mut expiry))
-                .unwrap(),
+            job.run(
+                &Directory::open(&path).unwrap(),
+                "late.txt",
+                b"abc",
+                Some(&mut expiry)
+            )
+            .unwrap(),
             Status::Cancelled
         );
         assert_eq!(expiry.finished, Some(Status::Cancelled));
@@ -1064,7 +1720,9 @@ mod tests {
         // Force both sides of the race without relying on scheduler timing.
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
         let mut early = tasks.watch(&caller, &id).unwrap();
-        let written = job.write(dest.path(), "a", b"1", None).unwrap();
+        let written = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         assert!(tasks.cancel(&caller, &id).unwrap());
         assert_eq!(
             early.latest().unwrap().status,
@@ -1095,13 +1753,69 @@ mod tests {
             tasks.snapshot(&provider, &id).unwrap().status,
             Status::CancellationRequested
         );
-        let status = job.write(dest.path(), "a", b"1", None).unwrap();
+        let status = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         job.complete(journal.path(), status);
         assert_eq!(
             tasks.snapshot(&caller, &id).unwrap().status,
             Status::Cancelled
         );
         assert_eq!(fs::read_dir(dest.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn reopened_watch_never_reports_an_inconsistent_receipt_as_saved() {
+        let journal = tempdir().unwrap();
+        let dest = tempdir().unwrap();
+        let caller = Subject::test("board");
+        let provider = Subject::test("files");
+        let mut tasks = Tasks::open(journal.path()).unwrap();
+        let (id, job) = tasks.admit(&caller, &provider, 4).unwrap();
+        let mut watch = tasks.watch(&provider, &id).unwrap();
+        watch.take_initial().unwrap().unwrap();
+        let cursor = watch.cursor().unwrap();
+        let status = job
+            .write(&Directory::open(dest.path()).unwrap(), "a", b"data", None)
+            .unwrap();
+        job.complete(journal.path(), status);
+        drop(tasks);
+
+        let path = journal.path().join(format!("{}.json", id.as_str()));
+        let valid: Record = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for fault in 0..4 {
+            let mut record = valid.clone();
+            let Status::Succeeded(receipt) = &mut record.snapshot.status else {
+                panic!("missing test receipt");
+            };
+            match fault {
+                0 => receipt.bytes += 1,
+                1 => record.snapshot.completed -= 1,
+                2 => receipt.name = "../other".into(),
+                _ => receipt.sha256 = "x".repeat(64),
+            }
+            let damaged = serde_json::to_vec(&record).unwrap();
+            fs::write(&path, &damaged).unwrap();
+            let reopened = Tasks::open(journal.path()).unwrap();
+            let mut resumed = reopened.resume(&provider, &id, &cursor).unwrap();
+            let first = resumed.take_initial().unwrap().unwrap();
+            assert_eq!(first.status, Status::Failed(SaveError::UnknownOutcome));
+            assert_eq!(fs::read(&path).unwrap(), damaged);
+            assert_eq!(fs::read(dest.path().join("a")).unwrap(), b"data");
+        }
+    }
+
+    #[test]
+    fn malformed_task_diagnostics_do_not_echo_private_values() {
+        let journal = tempdir().unwrap();
+        fs::write(
+            journal.path().join("private-marker.json"),
+            br#"{"caller":"private-marker"}"#,
+        )
+        .unwrap();
+        let reopened = Tasks::open(journal.path()).unwrap();
+        assert_eq!(reopened.recovery_issues().len(), 1);
+        assert!(!reopened.recovery_issues()[0].contains("private-marker"));
     }
 
     #[test]
@@ -1112,7 +1826,8 @@ mod tests {
         let provider = Subject::test("files");
         let mut tasks = Tasks::open(journal.path()).unwrap();
         let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
-        job.write(dest.path(), "a", b"1", None).unwrap();
+        job.write(&Directory::open(dest.path()).unwrap(), "a", b"1", None)
+            .unwrap();
         drop(tasks);
         let recovered = Tasks::open(journal.path()).unwrap();
         let state = recovered.snapshot(&caller, &id).unwrap();
@@ -1189,7 +1904,7 @@ mod tests {
             let (id, job) = tasks.admit(&caller, &provider, 1).unwrap();
             let mut watch = tasks.watch(&provider, &id).unwrap();
             let root = journal.path().to_owned();
-            let dir = dest.path().to_owned();
+            let dir = Directory::open(dest.path()).unwrap();
             // Pause each worker before its first write so retirement always
             // precedes the final cancellation point, even on a fast machine.
             let worker = thread::spawn(move || {

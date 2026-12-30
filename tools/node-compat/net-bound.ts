@@ -69,6 +69,7 @@ export class BoundSocket {
   }
   fd() {return live(this).fd;}
   close() {live(this);release(this);}
+  [Symbol.dispose]() {release(this);}
 }
 
 export function transfer(handle:BoundSocket,owner:object) {
@@ -97,4 +98,11 @@ export function release(owner:object) {
     consumed(owner);
     rpc("release_bound",binding.id);
   }
+}
+
+// Only use this when propagating an earlier setup failure. Explicit
+// release must still report any error from the host.
+export function rollback(owner:object) {
+  try { release(owner); }
+  catch { /* Keep the original failure. */ }
 }

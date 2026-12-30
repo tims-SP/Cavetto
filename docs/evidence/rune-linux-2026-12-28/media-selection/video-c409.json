@@ -1,0 +1,160 @@
+{
+  "revision": "c4098d0eefb5244c779bb1063ee56f0faee6502d",
+  "linux_x86_64": {
+    "driverRevision": "42694b2f4c4c175ad5a17c3091dd647568aaf543",
+    "driver": "tools/e2e/run-linux-installed-video.py",
+    "sha256": "86f8115c7d027bbb956f032b2a1b7240184866a99bc544b75e0eae60e8b0237f",
+    "arguments": [
+      "--desktop",
+      "<extracted>/cavetto",
+      "--out",
+      "<empty>"
+    ],
+    "distribution": {
+      "Cavetto-0.1.0-linux-x86_64.tar.gz": "05f43b8204cd77bce3065f664d50f5e2c441ef156894743be36ff8981558dd9f",
+      "cavetto_0.1.0+local1798481393.05f43b8204_amd64.deb": "d329b45b68bb22f9a596b1b61a1d1a6006759846ea72d1747712c5a29e0f9f96"
+    },
+    "desktop_sha256": "95129f46f0ba5f0a838720e2a754b5bc15ee51de8d8d2aff754e4879ccc8ebad",
+    "status": "passed",
+    "display": "Xvfb + xfwm4",
+    "input": "XTEST",
+    "audio_target": "ALSA null + FIFO",
+    "exit_status": 0,
+    "size": [
+      960,
+      680
+    ],
+    "checkpoint": {
+      "clip_sha256": "1b218ee72f224d3f4f3a40f043dd7a042f0b631fbfc537726960e8f21bf7d286",
+      "track_sha256": "6f9079f495b14b52cec7c523c0da89fd1bfac0956bc6223698ee628315aeab34",
+      "frames": [
+        {
+          "image": "home.png",
+          "sha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+          "click": "Video",
+          "point": [
+            519,
+            254
+          ]
+        },
+        {
+          "image": "candidate.png",
+          "sha256": "831005bc36ec5a633ef31eddcf59140ee01b963e71a30c4cc8885200a676c2ef",
+          "click": "Add video",
+          "point": [
+            881,
+            192
+          ]
+        },
+        {
+          "image": "load.png",
+          "sha256": "4142c967aacde210ce34a6ea8a8bcb5df164eb0bf122863502236568bedd980e",
+          "click": "Load subtitles",
+          "point": [
+            793,
+            479
+          ]
+        },
+        {
+          "image": "seek.png",
+          "sha256": "7f810f5f5e0576d3096d813856427bd969c4ad50336088acd00ba0f2d59c71b2",
+          "click": "Forward 10s",
+          "point": [
+            125,
+            178
+          ]
+        },
+        {
+          "image": "saved.png",
+          "sha256": "a3bed5ca9f31c265a05fcc40bcc626ad204be33b0d8affe7b58c33ed991f2b14",
+          "seconds": 10,
+          "state": "paused",
+          "subtitles": "loaded"
+        },
+        {
+          "image": "reopen.png",
+          "sha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+          "click": "Video",
+          "point": [
+            519,
+            254
+          ]
+        },
+        {
+          "image": "restored.png",
+          "sha256": "5d438ce7a893cb6fa8bc6bec3a4abf504830f6acd817284267904befd2ab9080",
+          "seconds": 10,
+          "state": "paused",
+          "subtitles": "loaded"
+        },
+        {
+          "image": "resume.png",
+          "sha256": "be8a5c424f47834f1c3e05210b41732b04ecba44fd539e7be16e3bc6c9397826",
+          "click": "Play",
+          "point": [
+            45,
+            178
+          ]
+        },
+        {
+          "image": "continued.png",
+          "sha256": "cdd674d75b1bcbec5e53536fb9708c82915fafe05f065f038ffd2d1e544a587b",
+          "bounds": [
+            44,
+            206,
+            684,
+            566
+          ],
+          "caption": "Bright Harbor"
+        }
+      ],
+      "exit_status": 0,
+      "seconds": 10.0,
+      "index_sha256": "2d956ee027cf6d4b8e45fb73733ecccd76bbabd4bb0f99e4d85667a2036c8a73",
+      "resume_seconds": 2.496381078992272,
+      "audio": {
+        "samples": 81444480,
+        "nonzero_samples": 199476,
+        "invalid_samples": 0,
+        "peak": 0.08895266056060791
+      }
+    },
+    "reportSHA256": "9638310fcc5be556278bbd260aa5cb080630fc20b8e3b5d6987521bb315580e6",
+    "limits": "ALSA FIFO records PCM, not physical speaker output. Resume latency is a single observation."
+  },
+  "webPreview": {
+    "driver": "tools/e2e/run-web-media.py",
+    "args": [
+      "--profile",
+      "release",
+      "--desktop-window",
+      "--require-static"
+    ],
+    "reportSHA256": "120bf44f06dba845a73cefaa90ab56a3b39cbde21bd17014dacef51aeadb7cad",
+    "bridgeSHA256": "f00c48597779a041b9b9c8b7f3fe8276aaa75f2d2bfea75728b01b435c53dab2",
+    "decoderSHA256": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+    "profile": "release",
+    "browser": "156.0.8078.79",
+    "clip_sha256": "96626a97439401c6f40ef84a624cdcfe444cb7b821813b3820d1bd236c99a1f6",
+    "content": {
+      "x": 0,
+      "y": 40,
+      "width": 960,
+      "height": 680
+    },
+    "paused": 2.3,
+    "held": 2.3,
+    "held_seconds": 2.127922659012256,
+    "first": 2.3,
+    "first_elapsed": 0.2608549500000663,
+    "advanced": 3.3,
+    "captures": {
+      "ready": "a68e761042b6333a78b6a0785f8bc38cc43b829d93f1b44936999ac03d813da7",
+      "red": "d6292a594ebb020f9f458ffecda77195e31678c228c21b6f7f160ecfbe5eddfc",
+      "blue": "dce759b5645314296142f1974d576c89b3514be7c1778a3c77f943ff8bebf7ba",
+      "paused": "8fc34363bb6e277a9a184453ba407635ec27d7ec8e81f2aa1d9a6de576c6215d",
+      "resume": "8fc34363bb6e277a9a184453ba407635ec27d7ec8e81f2aa1d9a6de576c6215d",
+      "resumed": "c6dcef1e2fee4f95b9cab926ac9640d4005b55ab1003099e7d1c8db31d368ce5"
+    }
+  }
+}

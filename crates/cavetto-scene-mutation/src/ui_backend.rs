@@ -118,7 +118,31 @@ pub struct UiInputRequest {
     pub allow_ambiguous: bool,
 }
 
+impl UiInputRequest {
+    /// Resolve the requested offset from a positive painted rectangle.
+    /// Use the midpoint for edges narrower than two logical pixels.
+    pub fn anchored_point(&self, b: &BoundsRect) -> [f32; 2] {
+        use UiInputAnchor as Anchor;
+        let dx = 1_f32.min(b.width * 0.5);
+        let dy = 1_f32.min(b.height * 0.5);
+        let x = match self.anchor {
+            Anchor::Left | Anchor::TopLeft | Anchor::BottomLeft => dx,
+            Anchor::Right | Anchor::TopRight | Anchor::BottomRight => b.width - dx,
+            _ => b.width * 0.5,
+        };
+        let y = match self.anchor {
+            Anchor::Top | Anchor::TopLeft | Anchor::TopRight => dy,
+            Anchor::Bottom | Anchor::BottomLeft | Anchor::BottomRight => b.height - dy,
+            _ => b.height * 0.5,
+        };
+        let [ox, oy] = self.offset.unwrap_or_default();
+        [b.x + x + ox, b.y + y + oy]
+    }
+}
+
 pub struct UiDispatchResult {
+    /// Private recording data: exact events sent to the JS sink, never an RPC receipt.
+    pub delivered_events: Vec<crate::contract::HostEvent>,
     pub resolved_point: Option<[f32; 2]>,
     pub routed_node_id: Option<u64>,
     pub routed_public_id: Option<String>,
@@ -136,6 +160,8 @@ pub struct UiInputJob {
     pub permit: UiInputPermit,
     pub req: UiInputRequest,
     pub generation: u64,
+    /// Optional per-job sink for trusted context carried by an injected input.
+    pub sink: Option<Arc<dyn UiEventSink>>,
     pub reply: Sender<Result<UiDispatchResult, String>>,
 }
 
@@ -518,13 +544,70 @@ fn usable_controls(
         })
 }
 
-/// Sink used by any UI backend to deliver captured event chains back into the active app runtime.
+/// The first drawn frame containing current, visible Scene content for one window start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowFirstFrame {
+    pub generation: u64,
+    pub scene_revision: u64,
+}
+
+/// Receives the new focus state and the monotonic time of the native event.
+pub type WindowFocusHandler = Box<dyn Fn(bool, Instant) + Send + Sync>;
+
+/// Sink used by any UI backend to report window and input events to its host.
 pub trait UiEventSink: Send + Sync {
+    /// Subscribe for this window's initial host generation. This observation
+    /// conveys no input authority. Callbacks must not block or re-enter the UI.
+    fn window_focus_handler(&self, _generation: u64) -> Option<WindowFocusHandler> {
+        None
+    }
+
+    /// Optional one-shot startup receipt from the window opened with this sink.
+    /// Bind a distinct sink per attempt. The callback runs inline and must
+    /// not block or re-enter the backend. Revalidate the generation before
+    /// acting on a frame. This is draw completion, not display scanout.
+    /// Synchronous setup errors are still returned by `run_window`.
+    fn window_start_finished(&self, _result: Result<WindowFirstFrame, String>) {}
+
     /// Request a window's own Find UI. The backend retains the raw key and
     /// modifiers. This is never a click or a user grant. Only an explicitly
     /// interested window consumes the shortcut, all other sinks decline.
     fn request_find(&self, _generation: u64, _origin: &Scene) -> bool {
         false
+    }
+
+    /// Deliver a list's visible range with the scene used for layout.
+    /// This observation is neither a user gesture nor an RPC. Queued hosts
+    /// can retain the origin until the consumer accepts the event.
+    ///
+    /// # Errors
+    /// Returns the sink's error if the observation cannot be queued.
+    fn dispatch_range_change(
+        &self,
+        generation: u64,
+        _origin: &Scene,
+        events: Vec<HostEvent>,
+    ) -> Result<(), String> {
+        self.dispatch_events(generation, events, None)
+    }
+
+    /// Deliver a range observation without granting input authority.
+    /// Queued sinks may call `on_stale` only when an accepted observation's
+    /// snapshot expires before consumption within the same generation.
+    /// Register the stable per-view `on_capacity` only on a full owner queue
+    /// and coalesce notifications when capacity returns. Never replay events.
+    ///
+    /// # Errors
+    /// Returns the sink's error if the observation cannot be queued.
+    fn dispatch_range_change_with_retry(
+        &self,
+        generation: u64,
+        origin: &Scene,
+        events: Vec<HostEvent>,
+        _on_stale: Box<dyn FnOnce() + Send + Sync>,
+        _on_capacity: Option<&std::sync::Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<(), String> {
+        self.dispatch_range_change(generation, origin, events)
     }
 
     /// Deliver a physical UI event with its immutable rendering snapshot.
@@ -552,6 +635,20 @@ pub trait UiEventSink: Send + Sync {
 /// Backend-neutral UI Surface/Window/Capture host contract implemented by `RuneUiBackend`
 /// (and replaceable by alternative backends without changing `cavetto-core` or `cavetto-dev-host`).
 pub trait UiBackendHost: Send + Sync {
+    /// The backend implements a window-bound picker. Actual presentation
+    /// still requires a fresh, visible native gesture on that window.
+    #[cfg(target_os = "ios")]
+    fn has_ios_presenter(&self) -> bool { false }
+
+    /// Main-thread iOS presenter borrowed from this backend's mounted anchor.
+    /// `live` is the Host's owner/session/generation/mount guard; cancellation
+    /// is invoked on explicit retirement, never merely on in_window=false.
+    #[cfg(target_os = "ios")]
+    fn request_ios_presenter(&self, _generation:u64, _revision:u64,
+        _live:Arc<dyn Fn()->bool+Send+Sync>, _cancel:Arc<dyn Fn()+Send+Sync>,
+        _action:Box<dyn FnOnce(Result<*mut std::ffi::c_void,String>)+Send>) -> Result<(),String> {
+        Err("iOS presenter not connected".into())
+    }
     fn identity(&self) -> UiBackendIdentity;
 
     fn capture_frame_png(&self) -> Result<Vec<u8>, String>;
@@ -629,6 +726,40 @@ impl UiBackendHost for NullUiBackend {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn named_points_keep_thin_controls_in_bounds_before_applying_offsets() {
+        let mut req: UiInputRequest = serde_json::from_value(json!({"action":"click"})).unwrap();
+        let mut rect = BoundsRect {
+            x: 12.,
+            y: 8.,
+            width: 0.5,
+            height: 1.,
+            coordinate_space: "window-logical".into(),
+            scale_factor: Some(2.),
+        };
+        use UiInputAnchor::*;
+        for anchor in [
+            TopLeft,
+            Top,
+            TopRight,
+            Left,
+            Center,
+            Right,
+            BottomLeft,
+            Bottom,
+            BottomRight,
+        ] {
+            req.anchor = anchor;
+            assert_eq!(req.anchored_point(&rect), [12.25, 8.5]);
+        }
+        rect.width = 10.;
+        rect.height = 16.;
+        req.offset = Some([-2., 0.5]);
+        assert_eq!(req.anchored_point(&rect), [19., 23.5]);
+        req.anchor = TopLeft;
+        assert_eq!(req.anchored_point(&rect), [11., 9.5]);
+    }
 
     #[test]
     fn collapsed_layout_is_current_and_observable_but_not_actionable() {

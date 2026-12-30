@@ -124,8 +124,21 @@ struct Selection {
     skin: Skin,
 }
 
+// Only compose_active publishes input ownership. Namespace zero is the shell.
+struct PublishedInputs {
+    revision: u64,
+    roots: BTreeMap<u16, MountId>,
+}
+
+impl PublishedInputs {
+    fn contains(&self, id: MountId) -> bool {
+        self.roots.values().any(|mount| *mount == id)
+    }
+}
+
 #[derive(Default)]
 pub struct Presentation {
+    published: Option<PublishedInputs>,
     roots: BTreeMap<MountId, Root>,
     // Most recent focus per root. Pop back to the previous live focus on detach.
     focus: Vec<(MountId, u64)>,
@@ -137,6 +150,24 @@ pub struct Presentation {
 }
 
 impl crate::Core {
+    /// Resolve a saved layout against the current installation before the
+    /// host starts its shell worker. A hint cannot select a new installation.
+    /// A startup quarantine suppresses only the visual preference. Launch,
+    /// repair and installation checks continue to reject the blocked entry.
+    /// The caller still decides which shell it trusts and probes its surface.
+    ///
+    /// # Errors
+    /// Returns an error if a referenced installation cannot be verified.
+    pub fn installed_skin(&self, shell: &str) -> Result<Option<Skin>, String> {
+        if self.presentation.preferred().map(|(app, _)| app) != Some(shell) {
+            return Ok(None);
+        }
+        let installation = self
+            .enabled_installation(shell, self.presentation.shell().is_none())
+            .map_err(|e| e.to_string())?;
+        Ok(installation.and_then(|id| self.presentation.skin_for(shell, &id)))
+    }
+
     /// The trusted Host designates a verified, running generation as its
     /// fallback. Never derive this choice from an application request or a
     /// saved preference. Registration conveys no provider grants.
@@ -174,11 +205,16 @@ impl Presentation {
     }
 
     pub fn desired_skin(&self, shell: &Subject) -> Option<Skin> {
+        if !shell.is_live() {
+            return None;
+        }
+        self.skin_for(shell.app(), shell.installation())
+    }
+
+    fn skin_for(&self, app: &str, installation: &str) -> Option<Skin> {
         self.selection
             .as_ref()
-            .filter(|s| {
-                shell.is_live() && s.app == shell.app() && s.installation == shell.installation()
-            })
+            .filter(|s| s.app == app && s.installation == installation)
             .map(|s| s.skin.clone())
     }
 
@@ -406,6 +442,15 @@ impl Presentation {
         Ok(())
     }
 
+    // Hidden roots remain available for worker updates, never for input.
+    fn input_root(&self, id: MountId) -> Result<&Root, String> {
+        let root = self.root(id)?;
+        if self.published.as_ref().is_some_and(|p| !p.contains(id)) {
+            return Err("inactive input mount".into());
+        }
+        Ok(root)
+    }
+
     /// Resolve a Host event from the specific revision used to build the
     /// listener. A replacement listener cannot inherit an old pending event.
     pub fn route(
@@ -415,7 +460,7 @@ impl Presentation {
         node: u64,
         event: &str,
     ) -> Result<&Subject, String> {
-        let root = self.root(id)?;
+        let root = self.input_root(id)?;
         if root.scene.revision() != revision
             || !root.input_target(node)
             || !root.scene.has_listener(node, event)
@@ -426,7 +471,7 @@ impl Presentation {
     }
 
     pub fn focus(&mut self, id: MountId, node: u64) -> Result<(), String> {
-        if !self.root(id)?.input_target(node) {
+        if !self.input_root(id)?.input_target(node) {
             return Err("unavailable focus target".into());
         }
         self.focus.retain(|(m, _)| *m != id);
@@ -453,7 +498,7 @@ impl Presentation {
     /// One mouse pointer per Host window. A crossing into a second root
     /// cannot steal an active gesture.
     pub fn capture(&mut self, id: MountId, revision: u64, node: u64) -> Result<(), String> {
-        let root = self.root(id)?;
+        let root = self.input_root(id)?;
         if root.scene.revision() != revision || !root.input_target(node) {
             return Err("stale pointer target".into());
         }
@@ -520,7 +565,8 @@ impl Presentation {
     /// state but cannot hold capture or regain a stale focus on the next visit.
     ///
     /// # Errors
-    /// A failed composition leaves focus and capture in the current window intact.
+    /// A failed composition leaves input ownership intact. Within one home,
+    /// changing namespace ownership requires a newer composition revision.
     pub fn compose_active(
         &mut self,
         home: MountId,
@@ -528,9 +574,18 @@ impl Presentation {
         revision: u64,
     ) -> Result<Scene, String> {
         let scene = self.compose(home, mounts, revision)?;
-        let visible = |id| id == home || mounts.iter().any(|(_, mount, _)| *mount == id);
-        self.focus.retain(|(id, _)| visible(*id));
-        self.capture = self.capture.filter(|(id, _)| visible(*id));
+        let mut roots = BTreeMap::from([(0, home)]);
+        roots.extend(mounts.iter().map(|&(_, id, ns)| (ns, id)));
+        if self.published.as_ref().is_some_and(|p| {
+            p.roots.get(&0) == Some(&home)
+                && (revision < p.revision || (revision == p.revision && roots != p.roots))
+        }) {
+            return Err("stale composed scene revision".into());
+        }
+        let published = PublishedInputs { revision, roots };
+        self.focus.retain(|(id, _)| published.contains(*id));
+        self.capture = self.capture.filter(|(id, _)| published.contains(*id));
+        self.published = Some(published);
         Ok(scene)
     }
 
@@ -560,6 +615,17 @@ impl Presentation {
                 .map(|(_, id, _)| *id)
                 .ok_or_else(|| "inactive or unmounted surface slot".to_string())?
         };
+        if let Some(published) = &self.published {
+            if published.revision != composed_revision
+                || published.roots.get(&0) != Some(&home)
+                || published.roots.get(&ns) != Some(&mount_id)
+            {
+                return Err("stale composed input binding".into());
+            }
+        }
+        if !self.root(home)?.home {
+            return Err("invalid home mount".into());
+        }
         let root = self.root(mount_id)?;
         let owner = self.route(mount_id, root.scene.revision(), local_id, event)?;
         Ok((owner, mount_id, local_id))
@@ -609,13 +675,7 @@ mod tests {
         assert_eq!(host.route(right, 1, 2, "click").unwrap(), &b);
     }
 
-    #[test]
-    fn only_visible_roots_retain_input_after_a_successful_composition() {
-        let shell = Subject::test("shell");
-        let left = Subject::test("left");
-        let right = Subject::test("right");
-        let mut host = Presentation::default();
-        host.switch_skin(&shell, Skin::deck(), |_| Ok(())).unwrap();
+    fn two_slots() -> Scene {
         let mut chrome = button();
         chrome
             .apply_batch(&[
@@ -625,7 +685,96 @@ mod tests {
                 json!(["insert", 1, 3, null]),
             ])
             .unwrap();
-        let home = host.mount_home(&shell, chrome).unwrap();
+        chrome
+    }
+
+    #[test]
+    fn dismissed_root_cannot_reclaim_input_or_receive_a_reused_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = crate::Core::open(dir.path()).unwrap();
+        let mut activate = |name: &str| {
+            let bytes = name.as_bytes();
+            core.install(
+                name,
+                "publisher",
+                1,
+                1,
+                bytes,
+                &cavetto_install::sha256(bytes),
+            )
+            .unwrap();
+            core.activate(name, |_| Ok(())).unwrap()
+        };
+        let shell = activate("shell");
+        let a = activate("alpha");
+        let b = activate("beta");
+        let host = core.presentation();
+        host.switch_skin(&shell, Skin::deck(), |_| Ok(())).unwrap();
+        let home = host.mount_home(&shell, two_slots()).unwrap();
+        let left = host.mount(&a, button(), true).unwrap();
+        let right = host.mount(&b, button(), true).unwrap();
+        let old = [("left", left, 1), ("right", right, 2)];
+        let current = [("left", right, 1)];
+        let target = (1u64 << 32) | 2;
+        host.compose_active(home, &old, 1).unwrap();
+        host.focus(right, 2).unwrap();
+        host.focus(left, 2).unwrap();
+        host.capture(left, 1, 2).unwrap();
+        let first = host.route_slot(home, &old, target, 1, 1, "click").unwrap();
+        assert_eq!(first, (&a, left, 2));
+
+        assert!(host.compose_active(home, &current, 1).is_err());
+        assert_eq!(host.captured(), Some((left, 2)));
+        assert!(host
+            .route_slot(home, &current, target, 1, 1, "click")
+            .is_err());
+        host.compose_active(home, &current, 2).unwrap();
+        assert_eq!(host.focused(), Some((right, 2)));
+        assert_eq!(host.captured(), None);
+        assert!(host.scene(left).is_ok());
+        assert!(host.route_slot(home, &old, target, 2, 2, "click").is_err());
+        assert!(host
+            .route_slot(home, &current, target, 1, 1, "click")
+            .is_err());
+        assert!(host.route(left, 1, 2, "click").is_err());
+        assert!(host.focus(left, 2).is_err());
+        assert!(host.capture(left, 1, 2).is_err());
+        host.capture(right, 1, 2).unwrap();
+        assert!(host.unmount(left));
+        assert_eq!(host.focused(), Some((right, 2)));
+        assert_eq!(host.captured(), Some((right, 2)));
+        assert_eq!(
+            host.route_slot(home, &current, target, 2, 2, "click")
+                .unwrap(),
+            (&b, right, 2)
+        );
+
+        // Regrant A a fresh placement, then retire its running generation.
+        host.release_capture();
+        let fresh = host.mount(&a, button(), true).unwrap();
+        let both = [("left", right, 1), ("right", fresh, 2)];
+        host.compose_active(home, &both, 3).unwrap();
+        host.focus(fresh, 2).unwrap();
+        host.capture(fresh, 1, 2).unwrap();
+        assert!(core.close("alpha"));
+        let host = core.presentation();
+        assert_eq!(host.focused(), Some((right, 2)));
+        assert_eq!(host.captured(), None);
+        assert!(host.route(fresh, 1, 2, "click").is_err());
+        assert!(host.route(left, 1, 2, "click").is_err());
+        host.capture(right, 1, 2).unwrap();
+        let live = host.route_slot(home, &both, target, 3, 3, "click").unwrap();
+        assert_eq!(live, (&b, right, 2));
+    }
+
+    #[test]
+    fn only_visible_roots_retain_input_after_a_successful_composition() {
+        let shell = Subject::test("shell");
+        let left = Subject::test("left");
+        let right = Subject::test("right");
+        let mut host = Presentation::default();
+        host.switch_skin(&shell, Skin::deck(), |_| Ok(())).unwrap();
+        let home = host.mount_home(&shell, two_slots()).unwrap();
         let a = host.mount(&left, button(), true).unwrap();
         let b = host.mount(&right, button(), true).unwrap();
         let slots = [("left", a, 1), ("right", b, 2)];
@@ -881,6 +1030,8 @@ mod tests {
         host.focus(id, 2).unwrap();
         host.capture(id, 1, 2).unwrap();
 
+        assert_eq!(core.installed_skin("shell").unwrap(), Some(Skin::rows()));
+        assert_eq!(core.installed_skin("another").unwrap(), None);
         let current = core.reload(&old, |_| Ok(())).unwrap();
         let host = core.presentation();
         assert!(host.route(id, 1, 2, "click").is_err());
@@ -898,9 +1049,11 @@ mod tests {
         assert_eq!(host.route(new_id, 1, 2, "click").unwrap(), &current);
 
         core.uninstall("shell", DataPolicy::Retain).unwrap();
+        assert_eq!(core.installed_skin("shell").unwrap(), None);
         drop(core);
         let mut core = Core::open(dir.path()).unwrap();
         let reinstalled = install(&mut core);
+        assert_eq!(core.installed_skin("shell").unwrap(), None);
         assert_eq!(core.presentation().desired_skin(&reinstalled), None);
         assert_eq!(core.presentation().skin(), Skin::columns());
     }

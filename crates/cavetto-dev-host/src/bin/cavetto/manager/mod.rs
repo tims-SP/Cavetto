@@ -1,6 +1,7 @@
 //! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
 //! Native installation authority. A separate window and process isolate the
 //! confirmation buttons from application JS, RPC and developer hot reload.
+mod confirmation;
 mod model;
 mod registry;
 #[cfg(test)]
@@ -10,7 +11,10 @@ mod view;
 use super::DESKTOP_ID;
 use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, FileDialogResult, InstallationFile};
-use cavetto_dev_host::desktop::{launch_app, matches_visible_click};
+use cavetto_dev_host::desktop::{
+    managed::{ManagedApp, RetiredLaunch},
+    matches_visible_click,
+};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::{
@@ -18,12 +22,12 @@ use cavetto_scene_mutation::{
     ui_backend::{publish_ui_host_state, UiBackendHost, UiEventSink, UiHostState, UiWindowSpec},
     Scene,
 };
+use confirmation::{Confirmation, ReviewId, ReviewIds};
 use model::{Change, Draft, Entry, Pending, Permission};
 use parking_lot::{Condvar, Mutex};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Child,
     sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
@@ -42,7 +46,8 @@ enum Action {
     Open(usize),
     Access(Permission),
     Request(Change),
-    Confirm,
+    Confirm(ReviewId),
+    CancelReview(ReviewId),
     Cancel,
 }
 
@@ -53,7 +58,7 @@ enum Page {
     Review(Box<Draft>),
     Details {
         index: usize,
-        pending: Option<Pending>,
+        pending: Option<Confirmation<Pending>>,
     },
 }
 
@@ -64,9 +69,12 @@ struct Manager {
     library: Vec<Entry>,
     unavailable: usize,
     page: Page,
+    review_ids: ReviewIds,
     dialog: Option<FileDialog>,
-    children: BTreeMap<String, Child>,
+    children: BTreeMap<String, ManagedApp>,
+    retired: BTreeMap<String, RetiredLaunch>,
     notice: String,
+    pending_uninstall_receipt: Option<&'static str>,
     error: bool,
 }
 
@@ -82,9 +90,12 @@ impl Manager {
             library,
             unavailable,
             page,
+            review_ids: ReviewIds::default(),
             dialog: None,
             children: BTreeMap::new(),
+            retired: BTreeMap::new(),
             notice: String::new(),
+            pending_uninstall_receipt: None,
             error: false,
         })
     }
@@ -96,8 +107,22 @@ impl Manager {
         self.library.clear();
         self.unavailable = 0;
         (self.library, self.unavailable) = Entry::list(&self.root)?;
+        self.retired.retain(|id, _| {
+            self.library.iter().any(|entry| &entry.status.id == id)
+        });
         self.page = Page::Library;
+        if let Some(receipt) = self.pending_uninstall_receipt.take() {
+            self.notice = receipt.into();
+        }
         Ok(())
+    }
+
+    fn refresh_after_uninstall(&mut self, receipt: &'static str) -> Result<()> {
+        // The uninstall already committed. Retry only the inventory read.
+        self.pending_uninstall_receipt = Some(receipt);
+        #[cfg(test)]
+        tests::before_uninstall_inventory_reload(&self.root)?;
+        self.reload()
     }
 
     fn reload_details(&mut self, id: &str) -> Result<()> {
@@ -107,6 +132,25 @@ impl Manager {
                 index,
                 pending: None,
             };
+        }
+        Ok(())
+    }
+
+    fn refresh_registry_inventory(&mut self, toggle_updates: bool) -> Result<()> {
+        // Keep the catalog and selection only if the local inventory is readable.
+        // A separate trial may have rolled back while the registry was open.
+        let page = std::mem::replace(&mut self.page, Page::Unavailable);
+        let previous = std::mem::take(&mut self.library);
+        self.reload()?;
+        self.page = page;
+        if let Page::Registry(browser) = &mut self.page {
+            if toggle_updates {
+                browser.toggle_updates(&self.library)?;
+            } else if browser.updates_only() && previous != self.library {
+                // Only the filtered indices change. The selected catalog row
+                // and independent key still refer to the original release.
+                browser.set_updates(&self.library, true)?;
+            }
         }
         Ok(())
     }
@@ -128,9 +172,7 @@ impl Manager {
             (Action::Browse, Page::Library) if FileDialog::can_select_for_installation() => {
                 self.page = Page::Registry(Box::default());
             }
-            (Action::ToggleUpdates, Page::Registry(browser)) => {
-                browser.toggle_updates(&self.library)?;
-            }
+            (Action::ToggleUpdates, Page::Registry(_)) => self.refresh_registry_inventory(true)?,
             (Action::Registry(action), Page::Registry(browser)) => browser.act(action)?,
             (Action::Select(kind), Page::Registry(browser)) if browser.accepts(kind) => {
                 self.dialog =
@@ -170,7 +212,7 @@ impl Manager {
                     entry.status.enabled && !self.children.contains_key(&app.id),
                     "The app is disabled or already open."
                 );
-                let child = launch_app(&self.root, &app.id, &app.digest)?;
+                let child = ManagedApp::open(&self.root, &app.id, &app.digest)?;
                 self.children.insert(app.id.clone(), child);
                 self.notice = "Opening in a separate window…".into();
             }
@@ -182,36 +224,44 @@ impl Manager {
                     .get(*index)
                     .context("Refresh the application list.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                *pending = Some(match action {
+                let reviewed = match action {
                     Action::Access(permission) => entry.review_access(&self.root, permission)?,
                     Action::Request(change) => entry.request(&self.root, change)?,
                     _ => bail!("Invalid permission request."),
-                });
+                };
+                *pending = Some(
+                    self.review_ids.issue(reviewed).context("Too many reviews.")?,
+                );
             }
-            (Action::Cancel, Page::Details { pending, .. }) => {
-                if matches!(
-                    pending.take().map(|request| request.change),
-                    Some(Change::Access(..))
-                ) {
+            (Action::CancelReview(id), Page::Details { pending, .. }) => {
+                let request = Confirmation::take_current(pending, id)
+                    .context("This review has expired.")?;
+                if matches!(request.change, Change::Access(..)) {
                     self.notice = "Cancelled. No permission changes were made.".into();
                 }
             }
-            (Action::Confirm, Page::Details { index, pending }) => {
-                let change = pending
-                    .take()
-                    .context("Review the action before confirming.")?;
+            (Action::Confirm(id), Page::Details { index, pending }) => {
+                let change = Confirmation::take_current(pending, id)
+                    .context("This review has expired. Review the action before confirming.")?;
                 let entry = self
                     .library
                     .get(*index)
                     .context("Refresh the list before changing this app.")?;
                 ensure!(!self.children.contains_key(&entry.status.id), CLOSE_APP);
-                let destructive = change.change.destructive();
+                let kind = change.change;
+                #[cfg(test)]
+                if matches!(kind, Change::Remove(_)) {
+                    tests::record_uninstall_attempt();
+                }
                 let result = entry.apply(&self.root, change);
-                if result.is_ok() {
+                if let Ok(&receipt) = result.as_ref() {
+                    if matches!(kind, Change::Remove(_)) {
+                        return self.refresh_after_uninstall(receipt);
+                    }
                     self.reload()?;
-                } else if destructive {
-                    // A reinstall may have replaced the reviewed record. Never
-                    // reuse its row index or offer deletion from the old card.
+                } else {
+                    // Any review can outlive its installation, even when data
+                    // is kept. Re-read by app ID before offering another action.
                     let id = entry.status.id.clone();
                     self.reload_details(&id)?;
                 }
@@ -258,7 +308,7 @@ impl Manager {
             if browser.busy() {
                 match browser.poll(&self.root)? {
                     registry::Update::Pending => return Ok(false),
-                    registry::Update::Listed => {}
+                    registry::Update::Listed => self.refresh_registry_inventory(false)?,
                     registry::Update::Review(draft) => self.page = Page::Review(draft),
                 }
                 return Ok(true);
@@ -274,10 +324,19 @@ impl Manager {
             _ => None,
         };
         let mut closed = None;
-        self.children.retain(|id, child| match child.try_wait() {
+        let retired = &mut self.retired;
+        self.children.retain(|id, child| match child.poll_exit() {
             Ok(None) => true,
             result => {
-                failed |= !matches!(result, Ok(Some(status)) if status.success());
+                match result {
+                    Ok(Some(exit)) => {
+                        failed |= !exit.status.success();
+                        if let Some(proof) = exit.retired {
+                            retired.insert(id.clone(), proof);
+                        }
+                    }
+                    _ => failed = true,
+                }
                 if selected.as_ref() == Some(id) {
                     closed = selected.take();
                 }
@@ -293,11 +352,12 @@ impl Manager {
             self.reload_details(&id)?;
         } else if library {
             self.reload()?;
+        } else if matches!(self.page, Page::Registry(_)) {
+            self.refresh_registry_inventory(false)?;
         }
         if failed {
-            bail!(
-                "Could not start the app, or it closed unexpectedly. Check the selected version."
-            );
+            // Exit status alone cannot distinguish an existing window from a crash.
+            bail!("App failed to start or closed unexpectedly. If already open, close its window and try again.");
         }
         if library {
             self.error = false;
@@ -377,6 +437,31 @@ fn repeated_activation(
     })
 }
 
+fn suppress_repeat(
+    last: &mut Option<(Instant, Option<[f32; 2]>)>,
+    action: Action,
+    received: Instant,
+    point: Option<[f32; 2]>,
+) -> bool {
+    let previous = last.replace((received, point));
+    if !repeated_activation(previous, received, point) {
+        return false;
+    }
+    match action {
+        Action::Approve
+        | Action::Confirm(_)
+        | Action::Registry(registry::Action::Connect | registry::Action::Download) => true,
+        // The same point can cancel a review or reopen it on the settings
+        // page. Keyboard and accessibility actions have no pointer position.
+        Action::CancelReview(_)
+        | Action::Cancel
+        | Action::Open(_)
+        | Action::Request(_)
+        | Action::Access(_) => point.is_some(),
+        _ => false,
+    }
+}
+
 fn serve(
     mut manager: Manager,
     shared: Shared,
@@ -418,16 +503,7 @@ fn serve(
             let Some(action) = actions.get(&input.events[0].target_node_id) else {
                 continue;
             };
-            let point = input.events[0].point;
-            let repeated = repeated_activation(last, input.received, point);
-            last = Some((input.received, point));
-            if matches!(
-                action,
-                Action::Approve
-                    | Action::Confirm
-                    | Action::Registry(registry::Action::Connect | registry::Action::Download)
-            ) && repeated
-            {
+            if suppress_repeat(&mut last, *action, input.received, input.events[0].point) {
                 continue;
             }
             if let Err(error) = manager.act(*action) {
@@ -443,6 +519,10 @@ pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) ->
     let _lease = Lease::acquire(&root.join("app-manager.lock"))
         .context("Close the other application manager for this profile.")?;
     let manager = Manager::new(root, package, key)?;
+    // Capture the inherited display before libwayland consumes WAYLAND_SOCKET.
+    // FileDialog checks the current portal configuration again at use.
+    #[cfg(target_os = "linux")]
+    let _ = FileDialog::system_support();
     let host = UiHostState {
         started_at: Some(Instant::now()),
         ..Default::default()
@@ -456,7 +536,8 @@ pub(super) fn show(root: PathBuf, package: Option<&Path>, key: Option<&Path>) ->
             let shared = shared.clone();
             move || serve(manager, shared, input, wake)
         })?;
-    let result = RuneUiBackend::for_application(DESKTOP_ID).run_window(
+    let backend = RuneUiBackend::for_application(DESKTOP_ID).with_review_fonts();
+    let result = backend.run_window(
         UiWindowSpec {
             title: "Manage apps — Cavetto".into(),
             width_px: 820.,

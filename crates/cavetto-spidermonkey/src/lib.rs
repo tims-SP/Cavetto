@@ -20,6 +20,11 @@ mod node_cipher;
     all(feature = "node-compat", not(target_os = "wasi")),
     all(feature = "node-compat-web", target_os = "wasi")
 ))]
+mod node_codec;
+#[cfg(any(
+    all(feature = "node-compat", not(target_os = "wasi")),
+    all(feature = "node-compat-web", target_os = "wasi")
+))]
 mod node_crypto;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_files;
@@ -37,17 +42,16 @@ mod node_hpack;
 mod node_server;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_tasks;
-#[cfg(any(not(target_os = "wasi"), feature = "devtools"))]
-mod picker;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 mod node_threads;
+mod picker;
 mod spidermonkey;
 #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
 mod web_storage;
 #[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
 pub use node_host::{NodeConfig, NodeEntry, NodeObserver};
 #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
-pub use web_storage::WebStorageGrant;
+pub use web_storage::{WebPickerGrant, WebStorageGrant};
 
 use cavetto_scene_mutation::{contract::HostEvent, Scene};
 use serde::Deserialize;
@@ -66,7 +70,11 @@ pub use native::InspectorUpdates;
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]
-pub use native::{MessagePort, PickerRequest, Runtime, Target};
+pub use native::{InputDispatchReceipt, MessagePort, PickerRequest, Runtime, Target};
+#[cfg(not(target_os = "wasi"))]
+mod lifecycle;
+#[cfg(not(target_os = "wasi"))]
+pub use lifecycle::{ExecutionPhase, LifecycleError, LifecycleSnapshot, LifecycleUpdate};
 
 pub const fn devtools_supported() -> bool {
     cfg!(feature = "devtools")
@@ -123,6 +131,8 @@ fn storage_request_projects_only_the_bounded_key_and_value() {
 pub struct Bundle {
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
     storage: Option<web_storage::Storage>,
+    #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+    picker_generation: Option<u64>,
     node_compat: bool,
     artifact_id: String,
     #[cfg(not(target_os = "wasi"))]
@@ -134,19 +144,23 @@ pub struct Bundle {
 
 impl Bundle {
     /// Only a verified static host can opt in. Neither a manifest nor a
-    /// declaration alone selects the page's private storage callback.
+    /// declaration alone enables storage or a one-use picker activation.
     #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
     pub fn from_web_boot(
         manifest: &str,
         source: String,
         storage: Option<WebStorageGrant>,
+        picker: Option<WebPickerGrant>,
     ) -> Result<Self, String> {
         let mut bundle = Self::from_trusted_manifest(manifest, source)?;
+        if bundle.requires_node() && (storage.is_some() || picker.is_some()) {
+            return Err("web capability denied".into());
+        }
         if let Some(grant) = storage {
-            if bundle.requires_node() {
-                return Err("storage denied".into());
-            }
             bundle.storage = Some(grant.bind(manifest)?);
+        }
+        if let Some(grant) = picker {
+            bundle.picker_generation = Some(grant.bind(manifest, bundle.storage.as_ref())?);
         }
         Ok(bundle)
     }
@@ -199,6 +213,8 @@ impl Bundle {
         Ok(Self {
             #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
             storage: None,
+            #[cfg(all(target_os = "wasi", not(feature = "devtools")))]
+            picker_generation: None,
             #[cfg(not(target_os = "wasi"))]
             installation: m
                 .installation
@@ -261,12 +277,18 @@ impl WebDevCall {
 pub enum WebInput {
     Events(Vec<HostEvent>),
     /// Delivered only by the browser application's trusted input coordinator.
-    #[cfg(feature = "devtools")]
     PickerEvents {
         picker_events: Vec<HostEvent>,
+        #[cfg(not(feature = "devtools"))]
+        picker_generation: u64,
     },
     Message {
         message: serde_json::Value,
+    },
+    /// Ask a dedicated Node Worker to check its own monotonic deadlines.
+    #[cfg(feature = "node-compat-web")]
+    TimerWake {
+        timer_wake: bool,
     },
     #[cfg(feature = "devtools")]
     DevCall {
@@ -289,13 +311,16 @@ fn run_worker_inner(
         &[Vec<serde_json::Value>],
         &[(String, serde_json::Value)],
         Result<&str, &str>,
+        Option<u32>,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
     let engine =
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
     #[cfg(feature = "node-compat-web")]
-    let state = if bundle.requires_node() {
+    let node_enabled = bundle.requires_node();
+    #[cfg(feature = "node-compat-web")]
+    let state = if node_enabled {
         spidermonkey::State::new_web()
     } else {
         spidermonkey::State::default()
@@ -307,7 +332,7 @@ fn run_worker_inner(
     #[cfg(not(feature = "node-compat-web"))]
     let state = spidermonkey::State::default();
     #[cfg(not(feature = "devtools"))]
-    let state = state.with_storage(bundle.storage);
+    let state = state.with_web_access(bundle.storage, bundle.picker_generation);
     #[cfg_attr(not(feature = "devtools"), allow(unused_mut))]
     let mut dev_turn = false;
     spidermonkey::run(
@@ -327,8 +352,12 @@ fn run_worker_inner(
             let inspector = state.inspector_updates.take();
             #[cfg(not(feature = "devtools"))]
             let inspector: Vec<(String, serde_json::Value)> = Vec::new();
+            #[cfg(feature = "node-compat-web")]
+            let delay = state.web_timer_delay.get();
+            #[cfg(not(feature = "node-compat-web"))]
+            let delay = None;
             let Some(input) =
-                next(&version, &scene, &state.batches.take(), &inspector, reply)?
+                next(&version, &scene, &state.batches.take(), &inspector, reply, delay)?
             else {
                 return Ok(None);
             };
@@ -337,14 +366,26 @@ fn run_worker_inner(
                 WebInput::Events(events) => {
                     spidermonkey::Input::Events(encode_events(&scene, &events)?)
                 }
-                #[cfg(feature = "devtools")]
-                WebInput::PickerEvents { picker_events } => {
+                #[cfg(not(feature = "devtools"))]
+                WebInput::PickerEvents {
+                    picker_generation, ..
+                } if state.picker_generation != Some(picker_generation) => {
+                    return Err("retired picker generation".into());
+                }
+                WebInput::PickerEvents { picker_events, .. } => {
                     let payload = encode_events(&scene, &picker_events)?;
                     if picker::direct_button(&scene, &picker_events) {
                         spidermonkey::Input::PickerEvents(payload)
                     } else {
                         spidermonkey::Input::Events(payload)
                     }
+                }
+                #[cfg(feature = "node-compat-web")]
+                WebInput::TimerWake { timer_wake } => {
+                    if !timer_wake || !node_enabled {
+                        return Err("unexpected Web timer wake".into());
+                    }
+                    spidermonkey::Input::WebTimerWake
                 }
                 WebInput::Message { message } => spidermonkey::Input::Call {
                     name: c"__cavettoReceive",
@@ -385,7 +426,7 @@ pub fn run_worker(
         &str,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
-    run_worker_inner(bundle, |version, scene, batches, _inspector, reply| {
+    run_worker_inner(bundle, |version, scene, batches, _inspector, reply, _delay| {
         next(version, scene, batches, reply?)
     })
 }
@@ -395,12 +436,32 @@ pub fn run_worker(
 #[cfg(all(target_os = "wasi", feature = "devtools"))]
 pub fn run_dev_worker(
     bundle: Bundle,
+    mut next: impl FnMut(
+        &str,
+        &Scene,
+        &[Vec<serde_json::Value>],
+        &[(String, serde_json::Value)],
+        Result<&str, &str>,
+    ) -> Result<Option<WebInput>, String>,
+) -> Result<(), String> {
+    run_worker_inner(bundle, |version, scene, batches, inspector, reply, _delay| {
+        next(version, scene, batches, inspector, reply)
+    })
+}
+
+/// Run a dedicated WASI Worker and report the next optional Node timer delay
+/// in milliseconds. The owner replaces its previous wake after every turn.
+/// Inspector updates and development error replies require `devtools`.
+#[cfg(target_os = "wasi")]
+pub fn run_worker_with_deadlines(
+    bundle: Bundle,
     next: impl FnMut(
         &str,
         &Scene,
         &[Vec<serde_json::Value>],
         &[(String, serde_json::Value)],
         Result<&str, &str>,
+        Option<u32>,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
     run_worker_inner(bundle, next)

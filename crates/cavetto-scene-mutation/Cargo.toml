@@ -18,7 +18,8 @@ async-channel = "2"
 cavetto-motion = { path = "../cavetto-motion" }
 parking_lot = "0.12"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Native and Web consume JS numbers, sometimes over two JSON hops.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 web-time = "1"
 
 [lints]

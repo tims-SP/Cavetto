@@ -5,6 +5,53 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildApplication, workspaceRenderer } from "../app-build.mjs";
+import { verifySdkPackage } from "../sdk-package-contract.mjs";
+
+async function sdkPackage(t) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "cavetto-sdk-pack-"));
+  t.after(() => fs.rm(dir, { force: true, recursive: true }));
+  const manifest = {
+    files: ["dist"],
+    bin: { "cavetto-app": "dist/cli.mjs" },
+    exports: {
+      "./jsx-dev-runtime": {
+        types: "./dist/renderer.d.ts",
+        development: "./dist/debug.js",
+        default: "./dist/renderer.js",
+      },
+    },
+  };
+  const writeManifest = () => fs.writeFile(path.join(dir, "package.json"), JSON.stringify(manifest));
+  await fs.mkdir(path.join(dir, "dist"));
+  for (const file of ["cli.mjs", "notes.tsx", "renderer.d.ts", "renderer.js", "debug.js"]) {
+    await fs.writeFile(path.join(dir, "dist", file), "export {};\n");
+  }
+  await writeManifest();
+  return { dir, manifest, writeManifest };
+}
+
+test("SDK package rejects a missing conditional export before publication", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  await verifySdkPackage(dir);
+  manifest.exports["./jsx-dev-runtime"].types = "./dist/missing.d.ts";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /exports.*jsx-dev-runtime.*types.*missing[.]d[.]ts/);
+});
+
+test("SDK package rejects an export target without its package-relative prefix", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  manifest.exports["./jsx-dev-runtime"].development = "dist/debug.js";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /exports.*development.*package-relative.*dist\/debug[.]js/);
+});
+
+test("SDK package rejects a CLI entry that would be absent from the archive", async t => {
+  const { dir, manifest, writeManifest } = await sdkPackage(t);
+  manifest.bin["cavetto-app"] = "dist/missing.mjs";
+  await writeManifest();
+  await assert.rejects(verifySdkPackage(dir), /bin.*cavetto-app.*missing[.]mjs/);
+});
+
 
 test("workspace JSX keeps an absolute renderer import across Windows drives", () => {
   const root = "D:\\a\\Cavetto\\Cavetto";
@@ -26,6 +73,33 @@ async function project(t) {
   await fs.writeFile(entry, 'console.log("version one");');
   return { entry, output, map, manifest, build, dist: path.dirname(output) };
 }
+
+test("TSX keeps value import initialization but erases explicit type imports", async t => {
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const dir = path.dirname(dist);
+  const entry = path.join(dir, "main.tsx");
+  await fs.writeFile(path.join(dir, "register.ts"),
+    'export const marker = 1; Reflect.set(globalThis, "registered", true);');
+  await fs.writeFile(path.join(dir, "types.ts"),
+    'export type Count = number; throw new Error("type import executed");');
+  await fs.writeFile(entry, [
+    'import { marker } from "./register";',
+    'import type { Count } from "./types";',
+    'const value: typeof marker & Count = 1;',
+    'Reflect.set(globalThis, "value", value);',
+  ].join("\n"));
+  for (const profile of ["debug", "release"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({ entry, output, artifactId: "imports", framework: "solid", profile });
+    const host = {};
+    vm.runInNewContext(await fs.readFile(output, "utf8"), host);
+    assert.equal(host.registered, true, profile);
+    assert.equal(host.value, 1);
+    const { modules } = JSON.parse(await fs.readFile(output + ".manifest.json", "utf8"));
+    assert.deepEqual(modules.map(m => path.basename(m.module_id)).sort(), ["main.tsx", "register.ts"]);
+  }
+});
 
 test("a Node loader can transform a module while preserving its input digest", async t => {
   const { entry, output, manifest } = await project(t);
@@ -121,16 +195,23 @@ test("intrinsic JSX keeps its precise source without changing component owners o
   const vm = await import("node:vm");
   const { dist } = await project(t);
   const entry = path.join(path.dirname(dist), "guide.tsx");
+  await fs.symlink(path.resolve("node_modules"), path.join(path.dirname(dist), "node_modules"), "junction");
   const source = [
+    'import { createContext, Show, useContext } from "solid-js";',
     'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
     'import { createElement as manual } from ' + JSON.stringify(path.resolve("renderers/solid.ts")) + ';',
     'function Nested() { return <label id="nested">Component</label>; }',
+    'Object.defineProperty(Nested, "id", { get() { throw Error("do not read component getters"); } });',
+    'const Theme = createContext();',
+    'function Leaf() { return <label id={useContext(Theme)}>Context</label>; }',
+    'function Group() { return <Theme value="leaf"><panel id="group"><Leaf /></panel></Theme>; }',
     'function Root() {',
     '  const props = { id: "spread" };',
     '  const count = 7;',
     '  const plain = manual("label", {id: "manual"});',
     '  return <column id="root">',
     '    <Nested />',
+    '    <panel><Show when={true}><column id="outer"><Group /></column></Show></panel>',
     '    <label id="single">Before {count} after</label><label {...props}>Spread</label>',
     '    {plain}',
     '  </column>;',
@@ -178,6 +259,7 @@ test("intrinsic JSX keeps its precise source without changing component owners o
     ["single", "label", '<label id="single"'],
     ["spread", "label", "<label {...props}"],
     ["nested", "Nested", "<Nested />"],
+    ["leaf", "Leaf", "<Leaf />"],
   ]) {
     const item = dev.owner(id);
     assert(item, "missing owner " + id);
@@ -188,9 +270,68 @@ test("intrinsic JSX keeps its precise source without changing component owners o
     assert(line.includes(tag), "incorrect JSX line for " + id + ": " + line);
     assert.equal(loc.originalColumn, line.indexOf(tag) + 1, id);
   }
+  // The lazy provider runs after Group returns, while Show is still reading.
+  const parent = item => dev.own.instances[item.parent_instance_id];
+  const provider = dev.owner("group");
+  assert.equal(parent(dev.owner("leaf")), provider);
+  assert.ok(parent(provider), "the outer Show must not swallow the provider's parent");
+  assert.equal(parent(provider).component_name, "Group");
+  assert.equal(parent(parent(provider)), dev.owner("outer"));
+  assert.equal(dev.owner("outer").component_name, "Show");
   assert.equal(dev.owner("single").node_ids.length, 1, "anonymous fragments must not gain an owner");
   assert.equal(dev.owner("manual"), undefined);
   assert.equal(execute(outputs.debug, false).owner("single"), undefined, "do not guess without a stack");
+});
+
+test("a loading button restores its interpolated children and keeps responding", async t => {
+  const vm = await import("node:vm");
+  const { dist } = await project(t);
+  const dir = path.dirname(dist);
+  const entry = path.join(dir, "progress.tsx");
+  // The external fixture must use the same Solid instance as the renderer.
+  await fs.symlink(path.resolve("node_modules"), path.join(dir, "node_modules"), "junction");
+  await fs.writeFile(entry, [
+    'import { createSignal } from "solid-js";',
+    'import { mount } from ' + JSON.stringify(path.resolve("packages/cavetto-sdk/src/index.ts")) + ';',
+    'import { Button } from ' + JSON.stringify(path.resolve("packages/ui-kit/solid/base.tsx")) + ';',
+    'import { getRoot, getText } from ' + JSON.stringify(path.resolve("shared/scene.js")) + ';',
+    'mount(() => {',
+    '  const [value, setValue] = createSignal(65);',
+    '  const [busy, setBusy] = createSignal(false);',
+    '  Object.assign(globalThis, { setValue, finish: () => setBusy(false),',
+    '    button: () => getRoot().children[0], text: () => getText(getRoot()) });',
+    '  return <Button id="save" name="保存进度" loading={busy()} loadingLabel="保存中"',
+    '    onClick={() => setBusy(true)}>保存{" "}{value()}%</Button>;',
+    '});',
+  ].join("\n"));
+  for (const profile of ["debug", "release"]) {
+    const output = path.join(dist, profile + ".js");
+    await buildApplication({ entry, output, artifactId: "progress", framework: "solid", profile });
+    const host = vm.createContext({ console, queueMicrotask, performance, setTimeout, clearTimeout });
+    vm.runInContext(await fs.readFile(output, "utf8"), host);
+    host.__cavettoTick();
+    const button = host.button();
+    const click = () => host.__cavettoDispatchEvent({ publicId: "save", targetNodeId: button.id, eventType: "click" });
+    assert.equal(host.text(), "保存 65%");
+    for (const value of [75, 0]) {
+      assert.equal(click(), true);
+      host.__cavettoTick();
+      assert.equal(button.attrs.disabled, true);
+      assert.equal(click(), false);
+      host.setValue(value);
+      host.__cavettoTick();
+      assert.equal(host.text(), "保存中");
+      host.finish();
+      host.__cavettoTick();
+      assert.equal(host.button(), button);
+      assert.equal(button.attrs.disabled, false);
+      assert.equal(button.attrs.name, "保存进度");
+      assert.equal(host.text(), "保存 " + value + "%");
+    }
+    host.setValue(100);
+    host.__cavettoTick();
+    assert.equal(host.text(), "保存 100%");
+  }
 });
 
 test("Scene interventions are debug-only while both profiles can save and retry", async t => {
@@ -199,7 +340,8 @@ test("Scene interventions are debug-only while both profiles can save and retry"
   const hooks = [
     "__cavettoHmr", "__cavettoHmrApply", "__cavettoReadProviders", "__cavettoEditProvider",
     "__cavettoDispatchStoreAction", "__cavettoHostOverrides", "__cavettoInstallHostOverride",
-    "__cavettoRemoveHostOverride",
+    "__cavettoRemoveHostOverride", "__cavettoSetDependencyBridge", "__cavettoTakeDependencyCalls",
+    "__cavettoResolveDependencyCall", "__cavettoRejectDependencyCalls",
   ];
   for (const profile of ["release", "debug"]) {
     const output = path.join(dist, profile + ".js");
@@ -229,12 +371,22 @@ test("Scene interventions are debug-only while both profiles can save and retry"
       assert.equal(host.__cavettoDispatchEvent({ publicId, eventType: "click" }), true, publicId);
       host.__cavettoTick();
     }
+    // saveWithRetry awaits the dependency bridge before publishing a terminal state.
+    async function clickAndWait(publicId, message) {
+      const first = messages.length;
+      click(publicId);
+      for (let turn = 0; turn < 8; turn++) {
+        if (messages.slice(first).includes(message)) return;
+        await new Promise(resolve => setImmediate(resolve));
+        host.__cavettoTick();
+      }
+      assert.fail(profile + " did not emit " + message);
+    }
     click("retries-inc-btn");
-    click("save-btn");
+    await clickAndWait("save-btn", "save:fault");
     assert(messages.includes("save:fault"));
     assert.equal(requests.length, 0);
-    click("retry-save-btn");
-    await new Promise(resolve => setImmediate(resolve));
+    await clickAndWait("retry-save-btn", "save:saved");
     assert.equal(requests.length, 1);
     assert.equal(requests[0].body.retries, 2);
     assert(messages.includes("save:saved"));
@@ -249,8 +401,18 @@ test("Scene interventions are debug-only while both profiles can save and retry"
       assert.equal(host.__cavettoHmrApply("apps/settings-redux/App.tsx", "rev-test").ok, true);
       assert.equal(read().hmrVersion, 2);
       assert.equal(read().retries, 5);
+      assert.equal(JSON.parse(host.__cavettoSetDependencyBridge({ enabled: true })).enabled, true);
       host.__cavettoInstallHostOverride({ override_id: "fault", port_id: "settings.storage", fault: true });
       click("save-btn");
+      const calls = JSON.parse(host.__cavettoTakeDependencyCalls());
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].port, "settings.storage");
+      assert.equal(read().saveState, "saving");
+      assert.equal(JSON.parse(host.__cavettoResolveDependencyCall({
+        id: calls[0].id, error: "fixture storage failure",
+      })).resolved, true);
+      await new Promise(resolve => setImmediate(resolve));
+      host.__cavettoTick();
       assert.equal(read().saveState, "fault");
       assert.equal(requests.length, 1);
       assert.equal(JSON.parse(host.__cavettoRemoveHostOverride("fault")).removed, true);

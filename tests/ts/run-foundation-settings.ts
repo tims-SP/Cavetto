@@ -31,9 +31,9 @@ function checkSettings(bundle: "shell" | "shell-deck") {
     } });
     scene.__cavettoTick();
   };
-  function click(publicId: string, expected: Record<string, string> | null) {
+  function click(publicId: string, expected: Record<string, string> | null, targetNodeId?: number) {
     operations.length = 0;
-    scene.__cavettoDispatchEvent({ publicId, eventType: "click" });
+    scene.__cavettoDispatchEvent({ publicId, eventType: "click", targetNodeId });
     scene.__cavettoTick();
     assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected, publicId);
   }
@@ -48,6 +48,33 @@ function checkSettings(bundle: "shell" | "shell-deck") {
   click("settings-open-runtime", null);
   checkText("Scene revision 1", "Reader · In layout", "Board · Status unavailable", "Files · Running",
     "Images · Not installed", "Video · Disabled", "Books · Could not load");
+  // Pagination and sorting use the actual host-projected app rows.
+  click("settings-runtime-page-size", null);
+  checkText("Page 1 of 2");
+  click("settings-runtime-next", null);
+  checkText("Images · Not installed", "Reader · In layout", "Video · Disabled", "Page 2 of 2");
+  click("settings-runtime-previous", null);
+  checkText("Board · Status unavailable", "Books · Could not load", "Files · Running");
+  click("settings-runtime-table-sort-name", null);
+  checkText("Images · Not installed", "Reader · In layout", "Video · Disabled");
+  click("settings-runtime-next", null);
+  checkText("Board · Status unavailable", "Books · Could not load", "Files · Running");
+  click("settings-runtime-page-size", null);
+  click("settings-runtime-table-sort-name", null);
+  click("settings-runtime-split-toggle", null);
+  checkText("Left 35% · Right 65%");
+  click("settings-runtime-panels-control-inc", null);
+  checkText("Left 40% · Right 60%");
+  click("settings-runtime-page-size", null);
+  click("settings-runtime-next", null);
+  checkText("Page 2 of 2");
+  click("settings-runtime-split-toggle", null);
+  click("settings-runtime-previous", null);
+  checkText("Page 1 of 2");
+  click("settings-runtime-page-size", null);
+  click("settings-runtime-split-toggle", null);
+  checkText("Left 40% · Right 60%");
+  click("settings-runtime-split-toggle", null);
   click("settings-run-books", null);
   click("settings-run-video", null);
   click("settings-run-images", null);
@@ -154,6 +181,13 @@ function checkSettings(bundle: "shell" | "shell-deck") {
   click("settings-feed-requests", { action: "workspace", section: "apps" });
   desktop("apps");
   checkText("org.storage.app · v1", "Declared · file.picker");
+  const held = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "access-feed-0")?.[1];
+  assert.ok(typeof held === "number");
+  desktop("apps", { installed: [{ ...picker }, { ...journal }] });
+  assert.ok(!created("access-feed-0"), "the same release keeps its focused review control");
+  desktop("apps", { installed: [{ ...picker, digest: "d".repeat(64) }] });
+  assert.ok(created("access-feed-0"), "a replacement digest takes a new control");
+  click("access-feed-0", null, held);
   desktop("apps", { platform: "web" });
   checkText("Feed requests for installed apps are unavailable on the web.");
   desktop("apps");

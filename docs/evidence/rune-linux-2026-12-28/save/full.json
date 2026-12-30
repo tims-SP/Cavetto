@@ -1,0 +1,1307 @@
+{
+  "status": "passed",
+  "release": "38534cf7f33e95603ac70acca93c749ed4f908f6",
+  "driver_base": "755197d6a0c42ac55efc9e23ae13782ab0fceb49",
+  "scope": "linux-x86_64 portable installer / Xvfb / CPU",
+  "launches": [
+    {
+      "step": "cancel",
+      "entry": "gio launch",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "retry",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "18-pristine",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "19-same-size",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "20-restored",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "21-removed",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "22-conflict",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "23-conflict-restart",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "24-archive",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "25-cancel-with-prior-success",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    },
+    {
+      "step": "26-previous-receipt",
+      "entry": "installed command",
+      "wm_class": "WM_CLASS(STRING) = \"io.github.tims_sp.Cavetto\", \"io.github.tims_sp.Cavetto\"",
+      "elf_bound": true,
+      "exit_status": 0,
+      "exit": "Alt+F4"
+    }
+  ],
+  "events": [
+    {
+      "stage": "pinned-package-and-extraction"
+    },
+    {
+      "stage": "portable-install",
+      "elf_sha256": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+      "fresh_profile": true
+    },
+    {
+      "stage": "cancel-start"
+    },
+    {
+      "stage": "01-home",
+      "image": "01-home.png",
+      "sha256": "51d9422abe7fe93f8dd33c331536c47e05bf1850caa7d5e9fcb3f5e8d1e43f90",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Reader",
+      "point": [
+        118,
+        160
+      ]
+    },
+    {
+      "stage": "02-reader",
+      "image": "02-reader.png",
+      "sha256": "d231493f6a4f2eff9be36f5a1fe78a2afe692dc67e3e36bb7d430adfc234e482",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Add to board",
+      "point": [
+        892,
+        266
+      ]
+    },
+    {
+      "stage": "03-board",
+      "image": "03-board.png",
+      "sha256": "bef8057e17d5d7292bda9c2e7404efa9048017831299f224952fbcd62beef447",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "04-picker",
+      "image": "04-picker.png",
+      "sha256": "6c901301d5fe9fe3505ea63eaf4c42769c9ddc84e9d51c8a1db2b57679bcdcd8",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Cancel",
+      "point": [
+        239,
+        249
+      ]
+    },
+    {
+      "stage": "05-picker-cancelled",
+      "image": "05-picker-cancelled.png",
+      "sha256": "eb835c960e658257f7842dcc4ebeb0c2f8d54824e9fd8b91d871a117e966e029",
+      "requires": [
+        "Staging board",
+        "Save cancelled"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Files",
+      "point": [
+        164,
+        76
+      ]
+    },
+    {
+      "stage": "empty-after-picker-cancel",
+      "library": {},
+      "tasks": [],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "06-files",
+      "image": "06-files.png",
+      "sha256": "572c4605d88be4aec9ff4ae293096457bd4bf0ac54ce1401449597b8cce6c492",
+      "requires": [
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Board",
+      "point": [
+        106,
+        76
+      ]
+    },
+    {
+      "stage": "07-board",
+      "image": "07-board.png",
+      "sha256": "ef25ee966ee0cc453e6c49dc2ac22387f67bfa09304ab8c4055a508717a5be1e",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "08-picker",
+      "image": "08-picker.png",
+      "sha256": "5b78fec8aff6ed3ff660e15ff94996bb0a68045b6187657d3aae824dd6d8950e",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "09-waiting",
+      "image": "09-waiting.png",
+      "sha256": "6eff987f409a2efd136c4150dcd0f9150d52dc46acea31fe50ba7aeaba4bc5d1",
+      "requires": [
+        "Waiting for the library",
+        "193 bytes prepared"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "no-publication-while-waiting",
+      "library": {},
+      "tasks": [
+        "Accepted"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "10-cancel-waiter",
+      "image": "10-cancel-waiter.png",
+      "sha256": "6eff987f409a2efd136c4150dcd0f9150d52dc46acea31fe50ba7aeaba4bc5d1",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Cancel save",
+      "point": [
+        392,
+        182
+      ]
+    },
+    {
+      "stage": "11-cancelled",
+      "image": "11-cancelled.png",
+      "sha256": "a55c57964ddeb37ba59c6e9e58123af9ef8d715b71ab6d1c5c6c8aa96296d206",
+      "requires": [
+        "No file was created",
+        "Save cancelled",
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "nothing-published-after-cancel",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "stop-before-lock-released",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": true,
+      "outcome": "cancelled",
+      "prepared": 0,
+      "total": 193
+    },
+    {
+      "stage": "nothing-after-lock-release",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "cancel-exit"
+    },
+    {
+      "stage": "nothing-after-close",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "retry-start"
+    },
+    {
+      "stage": "12-restart",
+      "image": "12-restart.png",
+      "sha256": "8610bcbf9837e4c50e17aa1250443149129430265b519939b2f9f121d07224f7",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "13-no-saved-files",
+      "image": "13-no-saved-files.png",
+      "sha256": "e7333182ca9ff50127845d94c4dda6c109cbd1000f1a20e080d56c97d3015448",
+      "requires": [
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "click": "tab Board",
+      "point": [
+        106,
+        76
+      ]
+    },
+    {
+      "stage": "cancel-retained",
+      "library": {},
+      "tasks": [
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "14-restored-board",
+      "image": "14-restored-board.png",
+      "sha256": "897ea22270596b4cd465cf07e66965d7de850dda625f11d788ef00fbaa09388a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "15-fresh-request",
+      "image": "15-fresh-request.png",
+      "sha256": "2d83c2d53cb17e9930cad9f02cfbf3db279e27e8622114098bb65e036a13c86b",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "16-new-waiter",
+      "image": "16-new-waiter.png",
+      "sha256": "c04a07c6655850df7e3fa8859a305ca69a18927e57bd0db7ec45079a5725e490",
+      "requires": [
+        "Waiting for the library",
+        "193 bytes prepared"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "retry-before-unlock",
+      "library": {},
+      "tasks": [
+        "Accepted",
+        "Cancelled"
+      ],
+      "journal": null,
+      "journal_present": false
+    },
+    {
+      "stage": "17-saved",
+      "image": "17-saved.png",
+      "sha256": "5929273ae67b4bab556930668d39ead906cc87d00da46182c7ebf7555ac87f41",
+      "requires": [
+        "Export complete",
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "published",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "distinct-retry-and-readback",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": true,
+      "outcome": "Documents",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "retry-exit"
+    },
+    {
+      "stage": "saved-after-exit",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "18-pristine-start"
+    },
+    {
+      "stage": "18-pristine-home",
+      "image": "18-pristine-home.png",
+      "sha256": "8b3ad9b8045240aaacc3c1f8dfd9e7b5e7352c020f22c60a31d629455d5b5281",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "18-pristine-files",
+      "image": "18-pristine-files.png",
+      "sha256": "3514edb73485a64cad310b939726f5f0a4de4b499a593657067d478a9631f4b5",
+      "requires": [
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "18-pristine-visible",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "18-pristine-exit"
+    },
+    {
+      "stage": "18-pristine-closed",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "18-pristine-checked",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true,
+      "mode": "ok"
+    },
+    {
+      "stage": "edit-after-close",
+      "same_inode": true,
+      "same_bytes_length": true,
+      "same_mtime_ns": true,
+      "byte_changes": 1,
+      "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+    },
+    {
+      "stage": "before-restart-changed",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "19-same-size-start"
+    },
+    {
+      "stage": "19-same-size-home",
+      "image": "19-same-size-home.png",
+      "sha256": "5fa33d5b0cf1a5f5cd50aa31ed357ef0eb877ba25f3cffa8691a25d25d087f6a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "19-same-size-files",
+      "image": "19-same-size-files.png",
+      "sha256": "dfc8879a56abc46ede4864b4b9057f438393a92139f38272781e0b6311f5bf87",
+      "requires": [
+        "Save unconfirmed",
+        "Check the destination before retrying"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "19-same-size-visible",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "19-same-size-exit"
+    },
+    {
+      "stage": "19-same-size-closed",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "19-same-size-checked",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true,
+      "mode": "changed"
+    },
+    {
+      "stage": "restore-after-close",
+      "same_inode": true,
+      "same_bytes_length": true,
+      "same_mtime_ns": true,
+      "byte_changes": 1,
+      "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+    },
+    {
+      "stage": "before-restart-restored",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "20-restored-start"
+    },
+    {
+      "stage": "20-restored-home",
+      "image": "20-restored-home.png",
+      "sha256": "8b3ad9b8045240aaacc3c1f8dfd9e7b5e7352c020f22c60a31d629455d5b5281",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "20-restored-files",
+      "image": "20-restored-files.png",
+      "sha256": "2ca40e7edb91a59700d8517b2f93f433993bb06adeab54ffb59d917fb0fca86c",
+      "requires": [
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "20-restored-visible",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "20-restored-exit"
+    },
+    {
+      "stage": "20-restored-closed",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "20-restored-checked",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true,
+      "mode": "ok"
+    },
+    {
+      "stage": "moved-outside-library",
+      "library": {},
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "21-removed-start"
+    },
+    {
+      "stage": "21-removed-home",
+      "image": "21-removed-home.png",
+      "sha256": "5fa33d5b0cf1a5f5cd50aa31ed357ef0eb877ba25f3cffa8691a25d25d087f6a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "21-removed-files",
+      "image": "21-removed-files.png",
+      "sha256": "3f72574deaf018dd7a1c28e9628232140117691fb8a9b2e114bb6251c7d759f0",
+      "requires": [
+        "Save unconfirmed",
+        "Check the destination before retrying",
+        "No saved files yet"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "21-removed-visible",
+      "library": {},
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "21-removed-exit"
+    },
+    {
+      "stage": "21-removed-closed",
+      "library": {},
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "21-removed-checked",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true,
+      "mode": "missing"
+    },
+    {
+      "stage": "same-name-different-content-before-conflict",
+      "same_inode": true,
+      "same_bytes_length": true,
+      "same_mtime_ns": true,
+      "byte_changes": 1,
+      "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+    },
+    {
+      "stage": "conflict-precondition",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "22-conflict-start"
+    },
+    {
+      "stage": "22-home",
+      "image": "22-home.png",
+      "sha256": "5fa33d5b0cf1a5f5cd50aa31ed357ef0eb877ba25f3cffa8691a25d25d087f6a",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Board",
+      "point": [
+        318,
+        160
+      ]
+    },
+    {
+      "stage": "22-board",
+      "image": "22-board.png",
+      "sha256": "935eac14425fde02037bd04bda81e8b84720045c62b7912895422d33c4e9b92f",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "22-picker",
+      "image": "22-picker.png",
+      "sha256": "380ddbe3e7ac4266d736af79f7e365421931264aef384de21db6be4640171f90",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "22-conflict",
+      "image": "22-conflict.png",
+      "sha256": "d1577f38bcd74ecfb97d7affa40772ac149efea7bbd592afd5b8f41b341d8581",
+      "requires": [
+        "This file already exists",
+        "Choose a different folder",
+        "Existing file unchanged"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "collision-did-not-overwrite",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "existing-target-intact",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": false,
+      "outcome": "conflict",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "22-conflict-exit"
+    },
+    {
+      "stage": "collision-after-close",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "23-conflict-restart-start"
+    },
+    {
+      "stage": "23-conflict-restart-home",
+      "image": "23-conflict-restart-home.png",
+      "sha256": "b08b17938584209be5ad884a22dae5d9bbcfd32fd8c6a003e8fd1e3b370f902b",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "23-conflict-restart-files",
+      "image": "23-conflict-restart-files.png",
+      "sha256": "438005ba03b5e602fcbb442394e9cc699ef46d9a1f439b0d7f010f726b6c52ff",
+      "requires": [
+        "This file already exists",
+        "Choose a different folder"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "23-conflict-restart-visible",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "23-conflict-restart-exit"
+    },
+    {
+      "stage": "23-conflict-restart-closed",
+      "library": {
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded"
+      ],
+      "journal": "conflict",
+      "journal_present": true
+    },
+    {
+      "stage": "23-conflict-restart-checked",
+      "history_stable": true,
+      "journal_stable": true,
+      "files_stable": true,
+      "mode": "conflict"
+    },
+    {
+      "stage": "24-archive-start"
+    },
+    {
+      "stage": "24-home",
+      "image": "24-home.png",
+      "sha256": "b08b17938584209be5ad884a22dae5d9bbcfd32fd8c6a003e8fd1e3b370f902b",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Board",
+      "point": [
+        318,
+        160
+      ]
+    },
+    {
+      "stage": "24-board",
+      "image": "24-board.png",
+      "sha256": "a03e4ec285fbbd108739c20c5593bedea997e499fb8f4226a6f244bb33239e4e",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "24-picker",
+      "image": "24-picker.png",
+      "sha256": "d6b1a8e3b4ea305dfd86ef458423db15f3f092c07a24902ea441cfc6d20d6e1f",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Archive",
+      "point": [
+        166,
+        249
+      ]
+    },
+    {
+      "stage": "24-archive-saved",
+      "image": "24-archive-saved.png",
+      "sha256": "8aece005f129bae4826a1f0c6989524a8ba9b59d04f446f699c5cd675cad41dd",
+      "requires": [
+        "Export complete",
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "archive-created-documents-unchanged",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "independent-archive-readback",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": false,
+      "outcome": "Archive",
+      "prepared": 193,
+      "total": 193
+    },
+    {
+      "stage": "24-archive-exit"
+    },
+    {
+      "stage": "archive-after-close",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "25-cancel-with-prior-success-start"
+    },
+    {
+      "stage": "25-home",
+      "image": "25-home.png",
+      "sha256": "c08228f6dfa473a360f64dec07db3836413cf9ca465b5206330fe76deb9c4075",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Board",
+      "point": [
+        318,
+        160
+      ]
+    },
+    {
+      "stage": "25-board",
+      "image": "25-board.png",
+      "sha256": "e6811bdcd20706385af9e83f50be211059eb989180c7c4946c5d0ea9ff2fb745",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Save as",
+      "point": [
+        466,
+        224
+      ]
+    },
+    {
+      "stage": "25-picker",
+      "image": "25-picker.png",
+      "sha256": "2c3808809104dbc732f8dac06311ed9edee2299a5d07b06ee93188b9fbb355ea",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Documents",
+      "point": [
+        80,
+        249
+      ]
+    },
+    {
+      "stage": "25-waiting",
+      "image": "25-waiting.png",
+      "sha256": "a14a9bc3faf0573a8a2a360d21e71ca9c145a1390b8cdd379738029c5aa59424",
+      "requires": [
+        "Waiting for the library",
+        "193 bytes prepared"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "held-after-completed-save",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Accepted",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "25-stop",
+      "image": "25-stop.png",
+      "sha256": "a14a9bc3faf0573a8a2a360d21e71ca9c145a1390b8cdd379738029c5aa59424",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "Cancel save",
+      "point": [
+        392,
+        182
+      ]
+    },
+    {
+      "stage": "25-cancelled",
+      "image": "25-cancelled.png",
+      "sha256": "a071ba957a08154b82b2f492dccea4eaa3dcd67928722cdd7f84ff4a92e75dbd",
+      "requires": [
+        "No file was created",
+        "Save cancelled"
+      ],
+      "reject_success_ocr": true,
+      "observed": true
+    },
+    {
+      "stage": "post-cancel-both-unchanged",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "prior-receipt-unchanged",
+      "added_tasks": 1,
+      "older_tasks_unchanged": true,
+      "same_task_as_waiting": true,
+      "outcome": "cancelled",
+      "prepared": 0,
+      "total": 193
+    },
+    {
+      "stage": "25-cancel-with-prior-success-exit"
+    },
+    {
+      "stage": "cancel-after-exit",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "26-previous-receipt-start"
+    },
+    {
+      "stage": "26-home",
+      "image": "26-home.png",
+      "sha256": "4b8b839363575b9738fbbd8e503fa187f52aba834b1d2345f3eacfbf22ddf41c",
+      "requires": [],
+      "reject_success_ocr": false,
+      "click": "tile Files",
+      "point": [
+        519,
+        160
+      ]
+    },
+    {
+      "stage": "26-files",
+      "image": "26-files.png",
+      "sha256": "5366b67f84e9ab8a33f42a1ae938ce7b5f0dc4a946870d9c5c848713238e51a7",
+      "requires": [
+        "Verified",
+        "193 bytes"
+      ],
+      "reject_success_ocr": false,
+      "observed": true
+    },
+    {
+      "stage": "previously-published-archive",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "26-previous-receipt-exit"
+    },
+    {
+      "stage": "final-state",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "portable-uninstalled",
+      "removed_launch_paths": true
+    },
+    {
+      "stage": "uninstall-preserved-data",
+      "library": {
+        "Archive/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+        },
+        "Documents/article-568220dc3deb9ba8.txt": {
+          "bytes": 193,
+          "sha256": "53af3061bf302570b32f3a802cc42c45a161f78040c0845a355b0f98c7b43e3c"
+        }
+      },
+      "tasks": [
+        "Cancelled",
+        "Cancelled",
+        "Failed",
+        "Succeeded",
+        "Succeeded"
+      ],
+      "journal": "saved",
+      "journal_present": true
+    },
+    {
+      "stage": "completed"
+    }
+  ],
+  "archive": "Cavetto-0.1.0-linux-x86_64.tar.gz",
+  "archive_sha256": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+  "pair_checksums": {
+    "Cavetto-0.1.0-linux-x86_64.tar.gz": "47010b3f0005e9e2e6c34bb09446844827ddded0d5094e26afe71cb7d6d58f4b",
+    "cavetto_0.1.0+local1798425386.47010b3f00_amd64.deb": "e23f5e6bbd773b83200cfd1cd6120a1c37f6c6a9aec63ac01888dfc8e03a3842"
+  },
+  "payload_sha256": {
+    "README.txt": "add675b33e21d0b37f3709992c633dbd7633e8cd0ad2e23cd34f2bb5d2e432e5",
+    "SHA256SUMS": "f112ce9e364878fbaa47abb564c9ccbbae98a3355829cd3564a201dadc3a182b",
+    "cavetto": "76c2a0ae8a27d1d4f09bc482155fdb07ce6940638d7f549ccf9ed003cea5b56f",
+    "cavetto.desktop.in": "bac5451704607c369623280f14233a7129ce110d77d350f2321a1335139e725b",
+    "cavetto.svg": "4fd8583a4116640965f44e95bb5e90721566a862907d8bd4beca8d3d69efe373",
+    "install": "c3776576d9b31dd36c41c169245c3e75d677ab527418a3a3edd6cd497d0f0be2"
+  },
+  "cleaned_private_session": true
+}

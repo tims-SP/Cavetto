@@ -22,9 +22,9 @@ import sys
 import time
 import zipfile
 from pathlib import Path
-from PIL import Image, ImageStat
 
-from android_elf import verify_android_library
+from android_build import apk_state, check_local_build, check_new_apks
+from android_elf import ARCHITECTURES, verify_android_library
 from dev_credentials import android_token, control_env
 from foundation_mobile import PACKAGE
 
@@ -39,6 +39,8 @@ def run_cli(cli_bin: str, endpoint: str, token: str, epoch: int | None, *args: s
 
 
 def check_png_non_blank(png_path: Path) -> dict:
+    from PIL import Image, ImageStat
+
     im = Image.open(png_path).convert("RGB")
     stat = ImageStat.Stat(im)
     max_stddev = round(max(stat.stddev), 2)
@@ -315,13 +317,15 @@ def main() -> int:
                     help="Defaults to Foundation unless --all is passed")
     ap.add_argument("--tls", action="store_true")
     ap.add_argument("--abi", default="x86_64", choices=["x86_64", "arm64-v8a"])
-    ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs packaged into app-release.apk")
+    ap.add_argument("--package-abis", default=None, help="Comma-separated ABIs required in each APK, in addition to --abi")
     ap.add_argument("--profile", default="release", choices=["debug", "release"])
     ap.add_argument("--steps", type=int, default=15)
     ap.add_argument("--replays", type=int, default=20)
     ap.add_argument("--apk", type=Path, help="Prebuilt Gradle debug APK for adb run-as, with the chosen Rust profile")
     ap.add_argument("--release-apk", type=Path, help="Additional non-debuggable APK for release launch and drawing")
-    ap.add_argument("--build-only", action="store_true", help="Only build APK and exit before adb install/E2E")
+    operation = ap.add_mutually_exclusive_group()
+    operation.add_argument("--build-only", action="store_true", help="Build or verify APKs and exit before adb")
+    operation.add_argument("--preflight-only", action="store_true", help="Check local build prerequisites without building")
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/android-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
@@ -333,38 +337,50 @@ def main() -> int:
     if args.framework == "foundation" and (args.all or args.tls):
         ap.error("Use --framework foundation on a fresh test emulator, without --all or --tls")
 
-    out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    suite_dir = Path(args.suite_dir)
-    suite_dir.mkdir(parents=True, exist_ok=True)
-    cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
-
     apk_path = args.apk
     release_apk = args.release_apk
+    if args.preflight_only and (apk_path or release_apk):
+        ap.error("--preflight-only checks a local build; omit --apk and --release-apk")
     if release_apk and (not apk_path or args.framework == "foundation"):
         ap.error("--release-apk requires --apk and a standard runtime suite")
     if args.all and args.profile == "release" and apk_path and not release_apk:
         ap.error("A release run of --all requires both --release-apk and --apk")
+    pkg_abis = []
+    for abi in (args.package_abis or "").split(","):
+        abi = abi.strip()
+        if not abi:
+            continue
+        if abi not in ARCHITECTURES:
+            ap.error(f"Unsupported --package-abis entry: {abi}")
+        if abi not in pkg_abis:
+            pkg_abis.append(abi)
+    if args.abi not in pkg_abis:
+        pkg_abis.append(args.abi)
+
     if apk_path is None:
+        android_proj = Path("platforms/mobile/cavetto-dev-host")
+        build_env = control_env()
+        try:
+            toolchain = check_local_build(android_proj, pkg_abis, build_env)
+        except (RuntimeError, OSError) as error:
+            ap.error(f"Android build prerequisite: {error}")
+        if args.preflight_only:
+            print("ANDROID_BUILD_PREFLIGHT_OK:" + ",".join(pkg_abis))
+            return 0
         bundle_env = subprocess.check_output(
             ["python3", "tools/build_mobile_bundles.py", "--out-dir", "target/dev-sm-bundles"],
             text=True,
         )
-        build_env = control_env()
         for line in bundle_env.splitlines():
             if "=" in line:
                 k, v = line.split("=", 1)
                 build_env[k.strip()] = v.strip()
 
-        pkg_abis = [x.strip() for x in (args.package_abis or args.abi).split(",") if x.strip()]
-        if args.abi not in pkg_abis:
-            pkg_abis.append(args.abi)
-        android_proj = Path("platforms/mobile/cavetto-dev-host")
         jni_libs = android_proj / "app/src/main/jniLibs"
         if jni_libs.exists():
             shutil.rmtree(jni_libs)
         jni_libs.mkdir(parents=True, exist_ok=True)
-        ndk_cmd = ["cargo", "ndk"]
+        ndk_cmd = [toolchain.cargo, "ndk"]
         for a in pkg_abis:
             ndk_cmd.extend(["-t", a])
         ndk_cmd.extend(["-P", "31", "-o", str(jni_libs), "rustc", "-p", "cavetto-dev-host-android", "--lib"])
@@ -374,11 +390,8 @@ def main() -> int:
         # Check engine and libc++ imports before Android loads the cdylib.
         ndk_cmd.extend(["--", "-Clink-arg=-Wl,--no-undefined"])
         subprocess.check_call(ndk_cmd, env=build_env)
-        ndk_home = Path(os.environ["ANDROID_NDK_HOME"])
-        for a in pkg_abis:
-            triple = "x86_64-linux-android" if a == "x86_64" else "aarch64-linux-android"
-            cpp_shared = ndk_home / f"toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/{triple}/libc++_shared.so"
-            shutil.copy2(cpp_shared, jni_libs / a / "libc++_shared.so")
+        for abi, library_path in toolchain.libcxx.items():
+            shutil.copy2(library_path, jni_libs / abi / "libc++_shared.so")
 
         # Use a single cargo-ndk product. Never add android:debuggable to a release APK.
         tasks = [":app:assembleDebug"]
@@ -386,18 +399,29 @@ def main() -> int:
         if args.framework != "foundation":
             tasks.append(":app:assembleRelease")
             release_apk = outputs / "release/app-release.apk"
-        gradle = shutil.which("gradle") or str((android_proj / "gradlew").resolve())
-        subprocess.check_call([gradle, *tasks, "--no-daemon"], cwd=android_proj, env=build_env)
         apk_path = outputs / "debug/app-debug.apk"
+        before = {path: apk_state(path) for path in (apk_path, release_apk) if path}
+        subprocess.check_call([toolchain.gradle, *tasks, "--no-daemon"], cwd=android_proj, env=build_env)
+        check_new_apks(before)
 
-    library = native_library(apk_path, args.abi)
-    if release_apk and native_library(release_apk, args.abi) != library:
-        raise RuntimeError("Debug and release APKs contain different Dev Host libraries")
+    libraries = {abi: native_library(apk_path, abi) for abi in pkg_abis}
+    if release_apk:
+        for abi, digest in libraries.items():
+            if native_library(release_apk, abi) != digest:
+                raise RuntimeError(f"Debug and release APKs contain different Dev Host libraries for {abi}")
+    library = libraries[args.abi]
     if args.build_only:
+        result = "ABI_VERIFIED" if args.apk else "BUILT"
         for variant, path in (("debug", apk_path), ("release", release_apk)):
             if path:
-                print(f"ANDROID_INTERACTIVE_APK_BUILT:{variant}:{path}:bytes={path.stat().st_size}")
+                print(f"ANDROID_INTERACTIVE_APK_{result}:{variant}:{path}:bytes={path.stat().st_size}")
         return 0
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suite_dir = Path(args.suite_dir)
+    suite_dir.mkdir(parents=True, exist_ok=True)
+    cli_bin = args.cli_bin or ("target/release/cavetto-dev" if Path("target/release/cavetto-dev").exists() else "target/debug/cavetto-dev")
+
     if args.framework == "foundation":
         serial = subprocess.check_output(["adb", "get-serialno"], text=True).strip()
         if args.android_system:

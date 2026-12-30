@@ -577,3 +577,173 @@ fn damaged_selection_and_journal_do_not_erase_migrated_data_or_block_healthy_app
     let reopened = activate(&mut core, "reader");
     assert_eq!(core.data_dir(&reopened).unwrap(), latest.parent().unwrap());
 }
+
+fn save_candidates(core: &mut Core) -> (Subject, Subject, Subject) {
+    let feature = Feature::new(Save, 1);
+    let mut board = bundle("board", 1);
+    board.provides.push(Feature::new(Collect, 1));
+    let mut dep = Dependency::new("files-a", feature, Requirement::Optional, Phase::OnDemand);
+    dep.alternatives.push("files-b".into());
+    board.dependencies.push(dep);
+    import(core, &board).unwrap();
+    for id in ["files-a", "files-b"] {
+        let mut files = bundle(id, 1);
+        files.provides.push(feature);
+        files.capabilities.push("file.picker".into());
+        import(core, &files).unwrap();
+    }
+    (
+        activate(core, "board"),
+        activate(core, "files-a"),
+        activate(core, "files-b"),
+    )
+}
+
+#[test]
+fn selected_save_keeps_default_order_and_requires_owner_confirmation() {
+    let root = tempdir().unwrap();
+    let out = tempdir().unwrap();
+    let mut core = Core::open(root.path()).unwrap();
+    let (board, a, b) = save_candidates(&mut core);
+    assert_eq!(core.resolve_dependency(&board, Save, 1).unwrap(), a);
+    let name = "article.txt";
+    let authorize = |core: &Core, target: &Subject| {
+        core.authorize_selected_save(&board, target, out.path(), name)
+    };
+    assert_eq!(
+        core.resolve_selected_dependency(&board, Save, 1, &b)
+            .unwrap(),
+        b
+    );
+    core.exchange().grant(&board, &a, Save, 1).unwrap();
+    assert!(authorize(&core, &b).is_err());
+    core.exchange().grant(&board, &b, Save, 1).unwrap();
+    assert!(core.authorize_save(&board, &b, out.path(), name).is_err());
+
+    let mut reader = bundle("reader", 1);
+    reader.dependencies.push(Dependency::new(
+        "board",
+        Feature::new(Collect, 1),
+        Requirement::Optional,
+        Phase::OnDemand,
+    ));
+    import(&mut core, &reader).unwrap();
+    let owner = activate(&mut core, "reader");
+    assert_eq!(
+        core.resolve_selected_dependency(&owner, Collect, 1, &board)
+            .unwrap(),
+        board
+    );
+    let exchange = core.exchange();
+    exchange.grant(&owner, &board, Collect, 1).unwrap();
+    let article = exchange
+        .publish(&owner, "item", b"original".to_vec())
+        .unwrap();
+    let lease = exchange.collect(&owner, &board, &article, WAIT).unwrap();
+    assert!(exchange.delegate_save(&board, &lease, &b).is_err());
+    assert!(exchange.request_save(&board, &b, &lease).is_err());
+    exchange.delegate_save(&owner, &lease, &b).unwrap();
+    assert!(exchange.request_save(&board, &a, &lease).is_err());
+    let wrong_target = exchange.request_save(&board, &b, &lease).unwrap();
+    assert!(exchange.accept_save(&a, wrong_target).is_err());
+    let request = exchange.request_save(&board, &b, &lease).unwrap();
+    let directory = authorize(&core, &b).unwrap();
+    let bytes = core.exchange().accept_save(&b, request).unwrap();
+    let id = core
+        .tasks()
+        .save(&board, &b, &directory, name, bytes)
+        .unwrap();
+    assert!(core.tasks().snapshot(&a, &id).is_err());
+    let status = core
+        .tasks()
+        .watch(&b, &id)
+        .unwrap()
+        .wait(WAIT)
+        .unwrap()
+        .status;
+    assert!(matches!(status, cavetto_core::tasks::Status::Succeeded(_)));
+    assert_eq!(fs::read(out.path().join(name)).unwrap(), b"original");
+
+    let pending = core.exchange().request_save(&board, &b, &lease).unwrap();
+    core.exchange().revoke(&board, &b, Save, 1);
+    assert!(authorize(&core, &b).is_err());
+    assert!(core.exchange().request_save(&board, &a, &lease).is_err());
+    core.exchange().grant(&board, &b, Save, 1).unwrap();
+    assert!(core.exchange().accept_save(&b, pending).is_err());
+    authorize(&core, &a).unwrap();
+    let exchange = core.exchange();
+    exchange.delegate_save(&owner, &lease, &a).unwrap();
+    let fresh = exchange.request_save(&board, &a, &lease).unwrap();
+    assert_eq!(exchange.accept_save(&a, fresh).unwrap(), b"original");
+    assert_eq!(core.resolve_dependency(&board, Save, 1).unwrap(), a);
+}
+
+#[test]
+fn selected_dependency_never_follows_another_provider_or_generation() {
+    let root = tempdir().unwrap();
+    let mut core = Core::open(root.path()).unwrap();
+    let (board, a, b) = save_candidates(&mut core);
+    let resolve = |core: &Core, target: &Subject| {
+        core.resolve_selected_dependency(&board, Save, 1, target)
+    };
+    let mut other = bundle("other", 1);
+    other.provides.push(Feature::new(Save, 1));
+    other.capabilities.push("file.picker".into());
+    import(&mut core, &other).unwrap();
+    let other = activate(&mut core, "other");
+    core.exchange().grant(&board, &other, Save, 1).unwrap();
+    assert!(resolve(&core, &other).is_err());
+    assert!(core
+        .authorize_selected_save(&board, &other, root.path(), "other.txt")
+        .is_err());
+    assert!(core
+        .resolve_selected_dependency(&board, Save, 2, &b)
+        .is_err());
+
+    let fresh = core.reload(&b, |_| Ok(())).unwrap();
+    core.exchange().grant(&board, &fresh, Save, 1).unwrap();
+    assert!(resolve(&core, &b).is_err());
+    assert_eq!(resolve(&core, &fresh).unwrap(), fresh);
+    core.exchange().retire(&fresh);
+    assert!(resolve(&core, &fresh).is_err());
+    let mut incompatible = bundle("files-b", 2);
+    incompatible.provides.push(Feature::new(Save, 2));
+    import(&mut core, &incompatible).unwrap();
+    let v2 = activate(&mut core, "files-b");
+    core.exchange().register(&v2, Save, 1).unwrap();
+    assert!(resolve(&core, &v2).is_err());
+    assert_eq!(resolve(&core, &a).unwrap(), a);
+    core.reload(&board, |_| Ok(())).unwrap();
+    assert!(resolve(&core, &a).is_err());
+}
+
+#[test]
+fn selected_save_requires_picker_declaration_and_live_destination_approval() {
+    let root = tempdir().unwrap();
+    let out = tempdir().unwrap();
+    let mut core = Core::open(root.path()).unwrap();
+    let (board, _, b) = save_candidates(&mut core);
+    core.exchange().grant(&board, &b, Save, 1).unwrap();
+    assert!(core
+        .authorize_selected_save(&board, &b, out.path(), "../escape")
+        .is_err());
+    core.gateway(&b)
+        .unwrap()
+        .set_os_denied(b.generation(), "file.picker", true)
+        .unwrap();
+    assert!(core
+        .authorize_selected_save(&board, &b, out.path(), "denied")
+        .is_err());
+
+    let mut update = bundle("files-b", 2);
+    update.provides.push(Feature::new(Save, 1));
+    import(&mut core, &update).unwrap();
+    let fresh = activate(&mut core, "files-b");
+    core.exchange().grant(&board, &fresh, Save, 1).unwrap();
+    assert_eq!(
+        core.authorize_selected_save(&board, &fresh, out.path(), "missing")
+            .unwrap_err(),
+        "provider did not declare file.picker"
+    );
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+}

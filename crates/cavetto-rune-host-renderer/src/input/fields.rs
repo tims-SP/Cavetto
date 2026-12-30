@@ -3,8 +3,7 @@
 //! An old callback must never address a newly mounted field with the same ID.
 
 use super::{flag, InputState, RuneView};
-use cavetto_scene_mutation::contract::extract_public_id;
-use cavetto_scene_mutation::{Scene, SceneNode};
+use cavetto_scene_mutation::{contract::NodeCategory, Scene, SceneNode};
 use rune::{text_input, Color, El, TextEdit, TextStyle};
 use serde_json::Value;
 
@@ -34,19 +33,6 @@ fn enabled(node: &SceneNode) -> bool {
     !flag(node, "disabled") && node.attrs.get("focusable") != Some(&Value::Bool(false))
 }
 
-fn same_field(previous: &Scene, current: &Scene, node: &SceneNode) -> bool {
-    let id = node.id;
-    let Some(old) = previous.node(id) else {
-        return false;
-    };
-    old.kind == node.kind
-        && old.name == node.name
-        && old.parent == node.parent
-        && extract_public_id(&old.attrs) == extract_public_id(&node.attrs)
-        && (previous.same_input_binding(current, id)
-            || (!previous.has_listener(id, "input") && !current.has_listener(id, "input")))
-}
-
 impl Field {
     fn mount(node: &SceneNode, binding: u64) -> Self {
         let mut edit = TextEdit::new(value(node));
@@ -63,9 +49,6 @@ impl Field {
     }
 
     fn reconcile(&mut self, node: &SceneNode, previous: &SceneNode) {
-        if !enabled(node) || read_only(node) {
-            self.edit.cancel_composition();
-        }
         let text = value(node);
         if let Some(ack) = epoch(node) {
             // A preceding keystroke may be acknowledged well after a newer one.
@@ -87,25 +70,65 @@ impl Field {
 
 impl InputState {
     pub(super) fn sync_fields(&mut self, scene: &Scene) {
+        let mut next_binding = || {
+            self.next_binding += 1;
+            self.next_binding
+        };
         self.fields.retain(|id, field| {
             let Some(node) = scene.node(*id) else {
                 return false;
             };
-            if !same_field(&self.scene, scene, node) {
+            if !self.scene.same_editor_mount(scene, *id) {
                 return false;
             }
             let Some(old) = self.scene.node(*id) else {
                 return false;
             };
+            // Rune's retained callbacks carry the previous edit policy. Keep
+            // the editor for selection and undo, but retire those callbacks.
+            let reachable = scene.input_path(*id, *id);
+            if enabled(old) != enabled(node)
+                || read_only(old) != read_only(node)
+                || self.scene.input_path(*id, *id) != reachable
+            {
+                field.binding = next_binding();
+            }
+            if !reachable || !enabled(node) || read_only(node) {
+                field.edit.cancel_composition();
+            }
             field.reconcile(node, old);
             true
         });
+        // Native text input receives pointer presses before command handlers.
+        // Keep its clipping ancestors stable across animation frames. A sparse
+        // list can acquire an editor on any newly loaded page of rows.
+        self.editor_ancestors.clear();
         for node in scene.nodes().values() {
-            if node.kind == "element" && matches!(node.name.as_str(), "input" | "textarea") {
-                self.fields.entry(node.id).or_insert_with(|| {
-                    self.next_binding += 1;
-                    Field::mount(node, self.next_binding)
-                });
+            let mut parent = if node.is_text_field() {
+                self.fields
+                    .entry(node.id)
+                    .or_insert_with(|| Field::mount(node, next_binding()));
+                node.parent
+            } else if super::category(node) == NodeCategory::VirtualList {
+                Some(node.id)
+            } else {
+                continue;
+            };
+            while let Some(outer) = parent.and_then(|id| scene.node(id)) {
+                if super::is_portal(scene, outer)
+                    || matches!(
+                        super::category(outer),
+                        NodeCategory::Image
+                            | NodeCategory::CustomPaint
+                            | NodeCategory::Input
+                            | NodeCategory::Textarea
+                            | NodeCategory::Comment
+                    )
+                    || !self.editor_ancestors.insert(outer.id)
+                {
+                    break;
+                }
+                parent = outer.parent;
             }
         }
     }
@@ -118,8 +141,32 @@ struct Binding {
 }
 
 impl Binding {
+    // The owner can publish before Rune polls. Reject a retired editor
+    // before lending out its model: declining the emitted event is too late.
+    fn current(self, view: &RuneView, node: &SceneNode) -> bool {
+        if view.input_blocked() || !enabled(node) || !view.scene.input_path(self.id, self.id) {
+            return false;
+        }
+        let scene = {
+            let host = view.shared.0.lock();
+            if host.generation != view.generation {
+                return false;
+            }
+            if host.scene.same_snapshot(&view.scene) {
+                return true;
+            }
+            host.scene.clone()
+        };
+        scene.node(self.id).is_some_and(|next| {
+            enabled(next)
+                && read_only(node) == read_only(next)
+                && view.scene.same_editor_mount(&scene, self.id)
+                && scene.input_path(self.id, self.id)
+        })
+    }
+
     fn access(self, view: &mut RuneView) -> Option<&mut TextEdit> {
-        if !enabled(view.scene.node(self.id)?) {
+        if !self.current(view, view.scene.node(self.id)?) {
             return None;
         }
         let field = view.inputs.fields.get_mut(&self.id)?;
@@ -130,7 +177,7 @@ impl Binding {
         let Some(node) = view.scene.node(self.id) else {
             return;
         };
-        if !enabled(node) || read_only(node) {
+        if read_only(node) || !self.current(view, node) {
             return;
         }
         let Some(field) = view.inputs.fields.get_mut(&self.id) else {
@@ -206,15 +253,18 @@ pub(crate) fn type_text(view: &mut RuneView, id: u64, text: &str) -> Result<(), 
     let field = view
         .inputs
         .fields
-        .get_mut(&id)
+        .get(&id)
         .ok_or("NODE_NOT_ACTIONABLE: expected a text field")?;
-    // TextEdit.paste applies the same plain-text line-break policy and undo
-    // grouping as a native paste. It never reads or replaces the OS clipboard.
-    field.edit.paste(text);
     let binding = Binding {
         id,
         token: field.binding,
     };
+    // A point hit may still refer to the last paint. Check the owner before
+    // mutating text or undo history, just as for a native paste.
+    binding
+        .access(view)
+        .ok_or("STALE_FRAME: input changed before typing")?
+        .paste(text);
     binding.notify(view, false);
     Ok(())
 }
@@ -239,6 +289,50 @@ pub(super) fn placeholder_color(ink: Color, fill: Option<Color>) -> Color {
     }
 }
 
+pub(crate) const FIELD_PADDING: f32 = 8.;
+
+fn placeholder(node: &SceneNode) -> Option<&str> {
+    node.attrs
+        .get("placeholder")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+fn document(editor: El) -> El {
+    editor
+        .padding(FIELD_PADDING)
+        .w_full()
+        .min_h_frac(1.)
+        .shrink_by(0.)
+        .wrap_anywhere()
+        .return_inserts_newline(true)
+}
+
+// In-flow counterpart to an absolutely positioned clipped field. Use the
+// same shaped snapshot (including preedit and placeholder metrics), never
+// a second binding, focus key, text probe or event source. Inert also
+// excludes the measurement subtree from Rune's accessibility mirrors.
+pub(crate) fn measure_field(view: &RuneView, node: &SceneNode, style: TextStyle) -> El {
+    let Some(field) = view.inputs.fields.get(&node.id) else {
+        return rune::text(value(node)).font(style).inert().opacity(0.);
+    };
+    let mut editor = text_input(&field.edit, style).min_w(0.).read_only(true);
+    if let Some(label) = placeholder(node) {
+        editor = editor.placeholder(label, Color::srgb(0));
+    }
+    let measure = if node.name == "textarea" {
+        // A constrained viewport must not contribute the overflow of a
+        // long document to a surrounding scroll container.
+        rune::col()
+            .min_w(0.)
+            .scroll(rune::ScrollSpec::default())
+            .child(document(editor))
+    } else {
+        editor.single_line()
+    };
+    measure.inert().opacity(0.)
+}
+
 pub(crate) fn field(
     view: &RuneView,
     node: &SceneNode,
@@ -246,10 +340,28 @@ pub(crate) fn field(
     ink: Color,
     fill: Option<Color>,
 ) -> El {
+    #[cfg(target_arch = "wasm32")]
+    let observable = view.text_probe.get().is_some()
+        && !node
+            .attrs
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("password"))
+        && !flag(node, "password")
+        && !flag(node, "secureTextEntry");
     let Some(field) = view.inputs.fields.get(&node.id) else {
         // A removed row cannot own an editable model.
-        return rune::text(value(node)).font(style).disabled(true);
+        let current = value(node);
+        #[cfg(target_arch = "wasm32")]
+        if observable && !current.is_empty() {
+            view.observe_text(current);
+        }
+        return rune::text(current).font(style).disabled(true);
     };
+    #[cfg(target_arch = "wasm32")]
+    if observable && !field.edit.text.is_empty() {
+        view.observe_text(&field.edit.text);
+    }
     let binding = Binding {
         id: node.id,
         token: field.binding,
@@ -258,20 +370,20 @@ pub(crate) fn field(
     let mut editor = text_input(&field.edit, style)
         .color(ink)
         .min_w(0.)
-        .padding(8.)
         .line_home_end(true)
         .indent_with_tab(false)
         .read_only(read_only(node))
         .reveal_caret_on_focus(true);
-    if let Some(label) = node
-        .attrs
-        .get("placeholder")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(label) = placeholder(node) {
+        #[cfg(target_arch = "wasm32")]
+        if observable && field.edit.text.is_empty() {
+            view.observe_text(label);
+        }
         editor = editor.placeholder(label, placeholder_color(ink, fill));
     }
     if enabled(node) {
+        // Keep Rune's plain-text paste path. Installing on_input_paste also
+        // asks the system clipboard for rich text, files and images.
         editor = editor
             .on_edit_opt(move |view: &mut RuneView| binding.access(view))
             .on_input_change(move |view: &mut RuneView, _| binding.notify(view, false))
@@ -279,24 +391,18 @@ pub(crate) fn field(
     } else {
         editor = editor.disabled(true);
     }
-    let mut el = if multiline {
+    let el = if multiline {
         // An unconstrained document inside a real scroll viewport lets Rune
         // reveal the caret and map pointer and IME coordinates after a wheel.
         let editor = super::focus_target(view, node, editor)
             .key(super::focus_key(view, node.id))
-            .no_focus_ring()
-            .w_full()
-            .min_h_frac(1.)
-            .shrink_by(0.)
-            .wrap_anywhere()
-            .return_inserts_newline(true);
-        rune::col().min_w(0.).child(editor)
+            .no_focus_ring();
+        rune::col().min_w(0.).child(document(editor))
     } else {
-        editor.single_line()
+        super::command::keyboard(view, node, editor.single_line(), move |view| {
+            binding.access(view).is_none_or(|edit| edit.is_composing())
+        })
     };
-    if !node.attrs.contains_key("height") {
-        el = el.min_h(if multiline { 80. } else { 36. });
-    }
     el.radius(4.)
         .border(
             1.,

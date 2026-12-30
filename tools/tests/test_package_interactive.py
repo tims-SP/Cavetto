@@ -8,7 +8,7 @@ import unittest
 from tools.package_interactive import APPS, WEB_ASSETS, stage
 
 
-def wasm_fixture(*, video=False, wrong_kind=False):
+def wasm_fixture(*, video=False, worker=False, wrong_kind=False):
     """Structural WASM only. Staging inspects imports and exports without running code."""
     def field(data):
         n = len(data)
@@ -18,6 +18,8 @@ def wasm_fixture(*, video=False, wrong_kind=False):
     names = ("_initialize cv_open cv_close cv_duration_us cv_has_audio cv_seek cv_next "
              "cv_pts_us cv_data cv_len cv_width cv_height") if video else (
              "cavetto_web_test cavettocaptions_new cavettocaptions_text_at __wbg_cavettocaptions_free")
+    if worker:
+        names = "_start"
     module = b"\0asm\1\0\0\0\1" + field(b"\1\x60\0\0")
     if video:
         module += b"\2" + field(b"\1" + field(b"cavetto_media") + field(b"read_at") + b"\0\0")
@@ -44,12 +46,16 @@ class InteractivePackageTests(unittest.TestCase):
             source_map.write_text('{"version":3}')
             js.with_suffix(".js.manifest.json").write_text(json.dumps({
                 "artifact_id": f"{app}:debug", "build_profile": "debug",
+                "framework": app.removeprefix("settings-"), "artifact_format": "source_js",
                 "artifact_digest": hashlib.sha256(js.read_bytes()).hexdigest(),
                 "sourcemap_file": source_map.name,
                 "sourcemap_digest": hashlib.sha256(source_map.read_bytes()).hexdigest(),
             }))
         for name in ("cavetto-dev-host", "cavetto-dev", "cavetto-dev-host.exe", "cavetto-dev.exe", "cavetto-web-bridge"):
-            (self.root / "target/release" / name).write_text(name)
+            binary = self.root / "target/release" / name
+            binary.write_text(name)
+            if not name.endswith(".exe"):
+                binary.chmod(0o755)
         for name in WEB_ASSETS:
             (self.root / "platforms/web" / ("cavetto-" + name)).write_text(name)
         pkg = self.root / "pkg"
@@ -57,7 +63,7 @@ class InteractivePackageTests(unittest.TestCase):
             (pkg / name).write_text(name)
         (self.root / "platforms/web/cavetto-web-runtime.js").write_text(
             "import init, { cavetto_web_test } from '/pkg/cavetto_rune_web_host.js';")
-        (pkg / "cavetto_spidermonkey.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+        (pkg / "cavetto_spidermonkey.wasm").write_bytes(wasm_fixture(worker=True))
         (pkg / "cavetto_rune_web_host_bg.wasm").write_bytes(wasm_fixture())
         (pkg / "cavetto_video.wasm").write_bytes(wasm_fixture(video=True))
         for notice in ("LICENSE", "RELINK"):
@@ -72,6 +78,20 @@ class InteractivePackageTests(unittest.TestCase):
         self.snippet.write_text("import './nested/util.js';")
         (self.snippet.parent / "nested").mkdir()
         (self.snippet.parent / "nested/util.js").write_text("export const ready = true;")
+
+    def test_windows_unicode_package_and_missing_host(self):
+        out = self.root / "安装 空格 !"
+        stage("windows", out, self.root)
+        script = (out / "run-interactive.bat").read_bytes()
+        self.assertIn(b"setlocal DisableDelayedExpansion\r\n", script)
+        self.assertIn(b'"%~dp0cavetto-dev-host.exe"', script)
+        self.assertIn(b'"%~dp0dist\\%bundle%.debug.js"', script)
+        self.assertTrue(script.endswith(b"exit /b %errorlevel%\r\n"))
+        (self.root / "target/release/cavetto-dev-host.exe").unlink()
+        failed = self.root / "缺失 host"
+        with self.assertRaisesRegex(FileNotFoundError, "cavetto-dev-host.exe"):
+            stage("windows", failed, self.root)
+        self.assertFalse(failed.exists())
 
     def test_all_launchers_have_their_runtime_and_verified_sources(self):
         for target, launcher, host in (
@@ -96,6 +116,97 @@ class InteractivePackageTests(unittest.TestCase):
                         for path in (self.root / subdir).rglob("*"):
                             if path.is_file():
                                 self.assertEqual((out / path.relative_to(self.root)).read_bytes(), path.read_bytes())
+
+    def test_web_instructions_follow_the_staged_bridge(self):
+        bridge = self.root / "target/release/cavetto-web-bridge"
+        for machine, platform in ((183, "Linux aarch64"), (62, "Linux x86_64"), (0, "Linux")):
+            with self.subTest(platform=platform):
+                # Staging reads the platform hint only. It never executes this fixture.
+                bridge.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+                out = self.root / f"Web Preview {machine}"
+                stage("web", out, self.root)
+                self.assertEqual((out / bridge.name).read_bytes(), bridge.read_bytes())
+                readme = (out / "README.txt").read_text(encoding="utf-8")
+                self.assertIn(f"Web Preview for {platform}.", readme)
+                self.assertIn("python3 serve-web.py", readme)
+                launcher = (out / "serve-web.py").read_text(encoding="utf-8")
+                self.assertIn(f"Run the {platform} Web Preview bridge on loopback.", launcher)
+                self.assertIn("127.0.0.1", launcher)
+                compile(launcher, "serve-web.py", "exec")
+
+    def test_web_preview_includes_foundation_and_file_drop_imports(self):
+        # Independent of WEB_ASSETS. Check both initial imports and the lazy
+        # module used by bindRuntimeFileDrop after the first frame.
+        web = Path("platforms/web")
+        names = ("cavetto-board-item-intake.js", "cavetto-builtin-access.js", "cavetto-file-drop.js")
+        for name in names:
+            (self.root / web / name).write_text(name, encoding="utf-8")
+        out = self.root / "Web preview"
+        stage("web", out, self.root)
+        for name in names:
+            with self.subTest(module=name):
+                self.assertTrue((out / web / name).is_file(), name)
+                self.assertEqual((out / web / name).read_bytes(), name.encode())
+                missing = self.root / web / name
+                missing.unlink()
+                partial = self.root / "incomplete"
+                with self.assertRaisesRegex(ValueError, name):
+                    stage("web", partial, self.root)
+                self.assertFalse(partial.exists())
+                missing.write_text(name, encoding="utf-8")
+
+    def test_launchers_reject_a_bundle_that_requires_node_selection(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        path.write_text(json.dumps({**manifest, "node_compat": True}))
+        for target in ("linux", "web"):
+            out = self.root / target
+            with self.subTest(target=target):
+                with self.assertRaisesRegex(ValueError, "settings-solid"):
+                    stage(target, out, self.root)
+                self.assertFalse(out.exists())
+
+    def test_debug_map_must_be_nonempty_even_if_its_digest_matches(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        (path.parent / manifest["sourcemap_file"]).write_bytes(b"")
+        manifest["sourcemap_digest"] = hashlib.sha256(b"").hexdigest()
+        path.write_text(json.dumps(manifest))
+        out = self.root / "empty-map"
+        with self.assertRaisesRegex(ValueError, "settings-solid"):
+            stage("linux", out, self.root)
+        self.assertFalse(out.exists())
+
+    def test_debug_bundle_must_declare_its_framework_and_format(self):
+        path = self.root / "dist/settings-solid.debug.js.manifest.json"
+        manifest = json.loads(path.read_bytes())
+        for key in ("framework", "artifact_format"):
+            path.write_text(json.dumps({k: v for k, v in manifest.items() if k != key}))
+            out = self.root / key
+            with self.subTest(key=key):
+                with self.assertRaisesRegex(ValueError, "standalone debug bundle for settings-solid"):
+                    stage("web", out, self.root)
+                self.assertFalse(out.exists())
+
+    def test_checked_bytes_are_the_staged_script_manifest_and_map(self):
+        import shutil
+        from unittest.mock import patch
+
+        copy = shutil.copy2
+        for suffix in ("", ".manifest.json", ".map"):
+            filename = "settings-redux.debug.js" + suffix
+            out = self.root / ("package" + suffix)
+
+            def changed_copy(source, dest):
+                saved = Path(copy(source, dest))
+                if saved.name == filename:
+                    saved.write_bytes(b"?" * saved.stat().st_size)
+                return saved
+
+            with self.subTest(filename=filename), patch.object(shutil, "copy2", changed_copy):
+                with self.assertRaisesRegex(ValueError, "settings-redux"):
+                    stage("linux", out, self.root)
+                self.assertFalse(out.exists())
 
     def test_missing_manifest_or_corrupt_assets_never_publish_a_partial_package(self):
         dest = self.root / "package"
@@ -126,6 +237,17 @@ class InteractivePackageTests(unittest.TestCase):
                     stage("web", dest, self.root)
                 self.assertFalse(dest.exists())
                 path.write_bytes(original)
+
+    def test_web_refuses_incomplete_or_mismatched_worker_before_publish(self):
+        worker = self.root / "pkg/cavetto_spidermonkey.wasm"
+        original = worker.read_bytes()
+        for name, data in (("empty", original[:8]), ("truncated", original[:-1]), ("reactor", wasm_fixture(video=True))):
+            with self.subTest(name=name):
+                worker.write_bytes(data)
+                dest = self.root / name
+                with self.assertRaisesRegex(ValueError, "SpiderMonkey Worker"):
+                    stage("web", dest, self.root)
+                self.assertFalse(dest.exists())
 
     def test_web_refuses_missing_video_and_stale_abi_before_publish(self):
         dest = self.root / "preview"
@@ -192,3 +314,56 @@ class InteractivePackageTests(unittest.TestCase):
         with self.assertRaisesRegex(FileNotFoundError, "cavetto-web-bridge"):
             stage("web", dest, self.root)
         self.assertFalse(dest.exists())
+
+    def test_rejects_empty_host_and_bridge(self):
+        cases = (
+            ("linux", "cavetto-dev-host"),
+            ("macos", "cavetto-dev-host"),
+            ("windows", "cavetto-dev-host.exe"),
+            ("web", "cavetto-web-bridge"),
+        )
+        for target, binary in cases:
+            with self.subTest(target=target, binary=binary):
+                path = self.root / "target/release" / binary
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(b"")
+                    out = self.root / ("empty " + target)
+                    with self.assertRaises(ValueError):
+                        stage(target, out, self.root)
+                    self.assertFalse(out.exists())
+                finally:
+                    path.write_bytes(original)
+
+    def test_launcher_owner_needs_execute_permission(self):
+        import os
+        if os.name == "nt":
+            self.skipTest("chmod is not meaningful on Windows")
+        binary = self.root / "target/release/cavetto-dev-host"
+        binary.chmod(0o655)  # Group and other permissions do not apply to the owner.
+        out = self.root / "owner"
+        with self.assertRaisesRegex(ValueError, "executable"):
+            stage("linux", out, self.root)
+        self.assertFalse(out.exists())
+
+    def test_rejects_non_executable_cli_and_bridge(self):
+        import os
+        if os.name == "nt":
+            self.skipTest("chmod is not meaningful on Windows")
+        cases = (
+            ("linux", "cavetto-dev"),
+            ("macos", "cavetto-dev"),
+            ("web", "cavetto-web-bridge"),
+        )
+        for target, binary in cases:
+            with self.subTest(target=target, binary=binary):
+                path = self.root / "target/release" / binary
+                original_mode = path.stat().st_mode & 0o7777
+                try:
+                    path.chmod(original_mode & ~0o111)
+                    out = self.root / ("non-executable " + target)
+                    with self.assertRaises(ValueError):
+                        stage(target, out, self.root)
+                    self.assertFalse(out.exists())
+                finally:
+                    path.chmod(original_mode)

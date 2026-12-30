@@ -32,6 +32,7 @@ int cv_convert_video(CvDecoder *s, int64_t pts) {
     /* The frame covering the target is visible even when no later frame
      * exists (e.g. a seek into the last half-second of a 1 fps clip). */
     if (pts < s->target && s->next_video <= s->target) return CV_AGAIN;
+    if (s->video_probe) return CV_VIDEO;
     /* This output is SDR. Never display an untreated HDR frame as if it had
      * been converted for the display. */
     if (f->color_trc == AVCOL_TRC_SMPTE2084 || f->color_trc == AVCOL_TRC_ARIB_STD_B67)

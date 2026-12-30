@@ -2,9 +2,12 @@
 //! The Reader owns article bytes and a small position checkpoint. The Board
 //! stores ordered references only and never rewrites an unreadable collection.
 use super::storage::{self, Article};
+use super::{board_documents, Runtime, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 fn progress_name(session: bool) -> &'static str {
     if session {
@@ -16,8 +19,25 @@ fn progress_name(session: bool) -> &'static str {
 const PROGRESS_BYTES: u64 = 4096;
 const PAGE_CHARS: usize = 320;
 const BOARD: &str = "board.json";
-const BOARD_BYTES: u64 = 512 * 1024;
+const BOARD_BYTES: u64 = board_documents::LIMIT as u64;
 const MAX_ENTRIES: usize = 4096;
+
+fn save_checkpoint(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    let before = storage::read_index(path, PROGRESS_BYTES)?;
+    storage::write_private_checked(path, &serde_json::to_vec(value)?, || {
+        if storage::read_index(path, PROGRESS_BYTES)? != before {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
+    })
+}
+
+// A checkpoint or resource lease can only address one article.
+pub(super) fn article_index(articles: &[Article], id: &str) -> Option<usize> {
+    let mut hits = articles.iter().enumerate().filter(|(_, a)| a.id == id);
+    let (index, _) = hits.next()?;
+    hits.next().is_none().then_some(index)
+}
 
 impl super::Workspace {
     fn title_path(&self) -> Option<std::path::PathBuf> {
@@ -35,7 +55,7 @@ impl super::Workspace {
             let bytes = storage::read_index(&self.title_path()?, PROGRESS_BYTES).ok()??;
             serde_json::from_slice(&bytes).ok()
         })?;
-        self.articles.iter().any(|a| a.id == id).then_some(id)
+        article_index(&self.articles, &id).map(|_| id)
     }
 
     // Coalesce visible-range changes in memory. Only checkpoint on orderly
@@ -44,16 +64,13 @@ impl super::Workspace {
         let Some(id) = &self.feed.pending_title else {
             return;
         };
-        if !self.articles.iter().any(|a| &a.id == id) {
+        if article_index(&self.articles, id).is_none() {
             return;
         }
         let Some(path) = self.title_path() else {
             return;
         };
-        if let Ok(bytes) = serde_json::to_vec(id) {
-            let _ = storage::check_index(&path, PROGRESS_BYTES)
-                .and_then(|_| storage::write_private(&path, &bytes));
-        }
+        let _ = save_checkpoint(&path, id);
     }
 }
 
@@ -83,12 +100,9 @@ pub(super) struct Position {
 
 impl Position {
     pub(super) fn valid(&self, articles: &[Article]) -> bool {
-        articles
-            .iter()
-            .find(|article| article.id == self.id)
-            .is_some_and(|article| {
-                self.page < article.body.chars().count().div_ceil(PAGE_CHARS).max(1)
-            })
+        article_index(articles, &self.id).is_some_and(|i| {
+            self.page < articles[i].body.chars().count().div_ceil(PAGE_CHARS).max(1)
+        })
     }
 
     pub(super) fn load(dir: &Path, articles: &[Article], session: bool) -> Option<Self> {
@@ -98,19 +112,20 @@ impl Position {
     }
 
     pub(super) fn save(&self, dir: &Path, session: bool) -> std::io::Result<()> {
-        let path = dir.join(progress_name(session));
-        storage::check_index(&path, PROGRESS_BYTES)?;
-        storage::write_private(&path, &serde_json::to_vec(self)?)
+        save_checkpoint(&dir.join(progress_name(session)), self)
     }
 }
 
 #[derive(PartialEq, Eq)]
 pub(super) enum BoardState {
+    #[cfg(test)]
     Ready(Vec<String>),
+    Snapshot {raw:Option<Vec<u8>>, ids:Vec<String>, entries:Vec<Value>},
     Unavailable,
 }
 
 impl BoardState {
+    #[cfg(test)]
     fn valid(ids: &[String]) -> bool {
         let mut seen = BTreeSet::new();
         ids.len() <= MAX_ENTRIES
@@ -123,6 +138,7 @@ impl BoardState {
             })
     }
 
+    #[cfg(test)]
     pub(super) fn load(dir: &Path) -> Self {
         match storage::read_index(&dir.join(BOARD), BOARD_BYTES) {
             Ok(None) => Self::Ready(Vec::new()),
@@ -134,13 +150,61 @@ impl BoardState {
         }
     }
 
+    // The returned JSON is already validated and migrated by the current
+    // Board realm. Rust only holds its transport projection and original bytes.
+    fn projection(raw: Option<Vec<u8>>, projected: &[u8]) -> Result<Self, String> {
+        let value: Value = serde_json::from_slice(projected).map_err(|e| e.to_string())?;
+        let entries = value["entries"].as_array().ok_or("missing Board projection")?.clone();
+        let ids = entries.iter().map(|entry| {
+            let id = entry["id"].as_str().ok_or("missing Board reference")?;
+            Ok(if entry["kind"] == "article" {id.to_owned()} else {format!("excerpt:{id}")})
+        }).collect::<Result<Vec<_>, String>>()?;
+        Ok(Self::Snapshot {raw, ids, entries})
+    }
+
+    pub(super) fn load_with(runtime: &mut Runtime, target: Target, dir: &Path) -> Self {
+        let result = storage::read_index(&dir.join(BOARD), BOARD_BYTES).map_err(|e| e.to_string())
+            .and_then(|raw| board_documents::model(runtime, target, raw.as_deref(), None)
+                .and_then(|projected| Self::projection(raw, &projected)));
+        result.unwrap_or(Self::Unavailable)
+    }
+
+    pub(super) fn commit_model(&mut self, runtime: &mut Runtime, target: Target, dir: &Path, change: Value) -> Result<(), String> {
+        let Self::Snapshot {raw, ..} = self else {return Err("collection unavailable".into())};
+        let path = dir.join(BOARD);
+        let next = board_documents::model(runtime, target, raw.as_deref(), Some(change))?;
+        let projection = Self::projection(Some(next.clone()), &next)?;
+        // Compare after the staged file is synced. Even a restore to [] is
+        // distinct from a missing collection. Never publish an uncertain view.
+        let committed = storage::write_private_checked(&path, &next, || {
+            if storage::read_index(&path, BOARD_BYTES)? != *raw {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            Ok(())
+        });
+        if committed.is_err() {
+            *self = Self::Unavailable;
+            return Err("collection changed or unavailable".into());
+        }
+        *self = projection;
+        Ok(())
+    }
+
+    pub(super) fn excerpt(&self, key: &str) -> Option<&Value> {
+        let Self::Snapshot {ids, entries, ..} = self else {return None};
+        let index = ids.iter().position(|id| id == key)?;
+        entries.get(index)?.get("snapshot")
+    }
+
     pub(super) fn unavailable(&self) -> bool {
         matches!(self, Self::Unavailable)
     }
 
     pub(super) fn as_slice(&self) -> &[String] {
         match self {
+            #[cfg(test)]
             Self::Ready(ids) => ids,
+            Self::Snapshot {ids, ..} => ids,
             Self::Unavailable => &[],
         }
     }
@@ -149,6 +213,7 @@ impl BoardState {
         self.as_slice().len() >= MAX_ENTRIES && !self.as_slice().iter().any(|entry| entry == id)
     }
 
+    #[cfg(test)]
     pub(super) fn commit(&mut self, dir: &Path, next: Vec<String>) -> Result<(), String> {
         // Another generation or a restore may have changed the collection
         // since it was displayed. Require a fresh read before any mutation.
@@ -170,6 +235,25 @@ impl BoardState {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_checkpoint_cannot_overwrite_an_intervening_save() {
+        struct Updated<'a>(&'a Path);
+        impl Serialize for Updated<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                fs::write(self.0, b"new").unwrap();
+                s.serialize_str("old")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(progress_name(false));
+        for _ in 0..2 {
+            let err = save_checkpoint(&path, &Updated(&path)).unwrap_err();
+            assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&path).unwrap(), b"new");
+            save_checkpoint(&path, &"retry").unwrap();
+        }
+    }
 
     #[test]
     fn malformed_oversized_and_linked_boards_are_not_writable() {

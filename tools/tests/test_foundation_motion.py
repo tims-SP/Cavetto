@@ -44,6 +44,26 @@ class ShellMotionReportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete"):
             check_navigation(self.report)
 
+    def test_retarget_requires_one_uninterrupted_completion(self):
+        events = self.report["events"]
+        for kind, frame in (("track_completed", 2), ("track_completed", 4), ("track_completed", 5),
+                            ("track_cancelled", 3), ("track_unsupported", 3),
+                            ("track_interrupted", 3), ("track_started", 3)):
+            with self.subTest(kind=kind, frame=frame):
+                extra = dict(events[2], kind=kind, frame_index=frame)
+                with self.assertRaisesRegex(ValueError, "complete"):
+                    check_navigation({**self.report, "events":events[:2] + [extra] + events[2:]})
+
+    def test_completion_window_starts_at_retarget_and_ends_at_last_sample(self):
+        events = self.report["events"]
+        completed = events[2]
+        # The same track ID can finish an earlier run in the retarget frame.
+        events.insert(1, dict(completed, frame_index=2))
+        # A stepped clock can cross several frames before the last sample.
+        self.report["samples"][-1]["frame"] = 7
+        events.append(dict(completed, frame_index=8))
+        check_navigation(self.report)
+
     def test_rejects_stale_frame(self):
         self.report["samples"][1]["frame"] = 1
         with self.assertRaisesRegex(ValueError, "frame"):

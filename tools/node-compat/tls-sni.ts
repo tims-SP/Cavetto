@@ -84,7 +84,7 @@ export function keyCertIdentity(context:unknown):string {
 // Push the current registry to the native listener. The host rejects any
 // identity that was not installed, so a stale digest surfaces as EACCES.
 function sync(server:object,id:unknown):void {
-  if(typeof id!=="number") return;
+  if(typeof id!=="number" || (server as {_listening?:boolean})._listening!==true) return;
   const map=registries.get(server);
   if(map) {
     for(const [pattern,digest] of map) {
@@ -104,7 +104,7 @@ export function addContext(server:object,servername:unknown,context:unknown):und
     throw Object.assign(new Error("Too many SNI contexts registered"),{code:"ERR_TLS_SNI_CONTEXT_LIMIT"});
   }
   const id=(server as {_id?:unknown})._id;
-  if(typeof id==="number") rpc("tls_context_set",id,pattern,digest);
+  if(typeof id==="number" && (server as {_listening?:boolean})._listening===true) rpc("tls_context_set",id,pattern,digest);
   map.delete(pattern);
   map.set(pattern,digest);
   return undefined;
@@ -116,7 +116,7 @@ export function setSecureContext(server:object,options:unknown):undefined {
   }
   const digest=digestOf(options);
   const id=(server as {_id?:unknown})._id;
-  if(typeof id==="number") rpc("tls_context_set",id,null,digest);
+  if(typeof id==="number" && (server as {_listening?:boolean})._listening===true) rpc("tls_context_set",id,null,digest);
   defaults.set(server,digest);
   return undefined;
 }

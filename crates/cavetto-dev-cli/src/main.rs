@@ -1,8 +1,11 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CON-DEV-RUNTIME, CTR-DEV-RUNTIME-DESIGN, CTR-AGENT-OP-0.2)
 //! `cavetto-dev` CLI: unified developer & agent control surface over the Runtime protocol.
 
+mod inspect;
 mod package;
 mod png_output;
+mod motion_baseline;
+mod motion_watch;
 mod preview_action;
 mod registry;
 mod release;
@@ -11,7 +14,8 @@ mod watch;
 use base64::Engine as _;
 use cavetto_control::{
     allow_loopback_certificate, default_ready_dir, discover_ready_targets, load_ready_file,
-    mcp_url, rpc_url, RuntimeReadyDescriptor, RuntimeRequest,
+    mcp_url, rpc_url, validate_home_export_paths, validate_storage_app, RuntimeReadyDescriptor,
+    RuntimeRequest,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use sha2::{Digest, Sha256};
@@ -80,7 +84,7 @@ enum Cmd {
         /// Opaque data.cursor from a previous watch response.
         #[arg(long)]
         after: Option<watch::Cursor>,
-        /// Require a current Web Preview frame from this SDK code_revision.
+        /// Require a current Linux debug or Web Preview frame from this SDK code_revision.
         #[arg(long, requires = "after", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         expect_revision: Option<String>,
         /// Maximum wait in milliseconds (default 30000).
@@ -240,8 +244,8 @@ enum Cmd {
         max_mismatch_ratio: f64,
     },
     Inspect {
-        sub: String, // catalog | read | expand | history
-        target: Option<String>,
+        #[command(flatten)]
+        args: inspect::Arguments,
     },
     /// Inspect and control a live debugger. Use detach to clear breakpoints and release a pause.
     Debug {
@@ -453,6 +457,9 @@ enum Cmd {
         target: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// Start a journal without capturing a single-application SDK source bundle.
+        #[arg(long, conflicts_with = "file")]
+        no_source: bool,
     },
     Replay {
         sub: String, // open | seek | step | inspect | diff | fork | close
@@ -476,10 +483,15 @@ enum Cmd {
         arg2: Option<String>,
     },
     Motion {
-        sub: String, // snapshot | list | inspect | graph | trace | evaluate | report | trajectory | compare
+        sub: String, // snapshot | list | inspect | graph | trace | watch | evaluate | report | trajectory | compare
         target: Option<String>,
         #[arg(long)]
         file: Option<PathBuf>,
+        /// JSON cursor returned by motion watch; bound to generation and selected track.
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long)]
+        timeout_ms: Option<u64>,
     },
     /// Inspect actual render statistics from the latest frame.
     Render {
@@ -524,8 +536,12 @@ enum StorageAction {
     Export {
         #[arg(long)]
         dest: String,
+        /// Comma-separated relative paths. Use --path for names containing commas.
         #[arg(long, value_delimiter = ',')]
         paths: Option<Vec<String>>,
+        /// One literal relative path. Repeat for multiple files.
+        #[arg(long, conflicts_with = "paths")]
+        path: Option<Vec<String>>,
     },
     Uninstall {
         #[arg(long)]
@@ -548,14 +564,20 @@ impl StorageAction {
                     if !valid(id) || !matches!(scope.as_str(), "app_caches" | "apps" | "retained_app_sandbox" | "retained") {
                         return Err("--app requires a non-empty ID and --scope app_caches or retained_app_sandbox".into());
                     }
+                    validate_storage_app(id).map_err(|reason| format!("--app: {reason}"))?;
                 } else if matches!(scope.as_str(), "retained_app_sandbox" | "retained") {
                     return Err("retained_app_sandbox requires --app".into());
                 }
                 Ok(("storage.cleanup", json!({"scope":scope, "app":app})))
             }
-            Self::Export { dest, paths } => {
-                if !valid(dest) || paths.as_ref().is_some_and(|paths| paths.iter().any(|path| !valid(path))) {
+            Self::Export { dest, paths, path } => {
+                let paths = path.as_ref().or(paths.as_ref());
+                if !valid(dest) {
                     return Err("storage export requires a non-empty destination and valid paths".into());
+                }
+                if let Some(paths) = paths {
+                    validate_home_export_paths(paths)
+                        .map_err(|reason| format!("storage export requires valid paths: {reason}"))?;
                 }
                 Ok(("storage.export", json!({"destDir":dest, "paths":paths})))
             }
@@ -563,6 +585,7 @@ impl StorageAction {
                 if !valid(app) {
                     return Err("storage uninstall requires a non-empty --app".into());
                 }
+                validate_storage_app(app).map_err(|reason| format!("--app: {reason}"))?;
                 Ok(("storage.uninstall", json!({"app":app, "level":level})))
             }
         }
@@ -1302,12 +1325,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             Ok(res)
         }
-        Cmd::Inspect { sub, target } => match sub.as_str() {
-            "catalog" => rpc(cli, "inspect.catalog", json!({})),
-            "read" => rpc(cli, "inspect.read", json!({ "moduleId": target })),
-            "expand" => rpc(cli, "inspect.expand", json!({ "handleId": target })),
-            "history" => rpc(cli, "inspect.history", json!({ "moduleId": target })),
-            other => Err(format!("unknown inspect subcommand '{other}'")),
+        Cmd::Inspect { args } => {
+            let (method, params) = args.request()?;
+            rpc(cli, method, params)
         },
         Cmd::Dev {
             sub,
@@ -1728,17 +1748,41 @@ fn run(cli: &Cli) -> Result<Value, String> {
                     Some("failed") | Some("false") => false,
                     Some(other) => return Err(format!("invalid test finish status '{other}' (expected passed|failed)")),
                 };
-                rpc(cli, "test.finish", json!({ "runId": arg1, "passed": passed }))
+                let mut params = json!({ "runId": arg1, "passed": passed });
+                if let Some(attempt_id) = arg2 {
+                    params["attemptId"] = json!(attempt_id);
+                }
+                rpc(cli, "test.finish", params)
             }
             "pause" => rpc(cli, "test.pause", json!({ "runId": arg1 })),
             "resume" => rpc(cli, "test.resume", json!({ "runId": arg1 })),
-            "abort" => rpc(cli, "test.abort", json!({ "runId": arg1 })),
+            "abort" => {
+                if let Some(attempt_id) = arg2 {
+                    return rpc(cli, "test.abort", json!({ "runId": arg1, "attemptId": attempt_id }));
+                }
+
+                let endpoint = resolve_endpoint(cli)?;
+                let inspected = rpc_at(cli, &endpoint, "test.inspect", json!({ "runId": arg1 }))?;
+                if inspected["ok"] != true {
+                    return Ok(inspected);
+                }
+                // Pin the legacy first-attempt form, even if a retry starts after this read.
+                let first_attempt = match inspected["data"]["attempts"].as_array().map(Vec::as_slice) {
+                    Some([attempt]) if attempt["attempt_index"] == 1 => attempt["attempt_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty()),
+                    _ => None,
+                }
+                .ok_or("TEST_ATTEMPT_REQUIRED: provide the current attempt ID to abort after a retry")?;
+                rpc_at(cli, &endpoint, "test.abort", json!({ "runId": arg1, "attemptId": first_attempt }))
+            }
             "list" => rpc(cli, "test.list", json!({})),
             "inspect" => rpc(cli, "test.inspect", json!({ "runId": arg1 })),
             other => Err(format!("unknown test subcommand '{other}'")),
         },
-        Cmd::Record { sub, target, file } => match sub.as_str() {
-            "start" => rpc(cli, "record.start", json!({ "appId": target })),
+        Cmd::Record { sub, target, file, no_source } => match sub.as_str() {
+            "start" => rpc(cli, "record.start", json!({ "appId": target, "captureSource": !*no_source })),
+            _ if *no_source => Err("--no-source is only valid with record start".into()),
             "stop" => rpc(cli, "record.stop", json!({})),
             "list" => rpc(cli, "record.list", json!({})),
             "inspect" => rpc(cli, "record.inspect", json!({ "recordingId": target })),
@@ -1809,8 +1853,9 @@ fn run(cli: &Cli) -> Result<Value, String> {
             }
             other => Err(format!("unknown clock subcommand '{other}'")),
         },
-        Cmd::Motion { sub, target, file } => match sub.as_str() {
-            "snapshot" | "list" => rpc(cli, "motion.snapshot", json!({})),
+        Cmd::Motion { sub, target, file, after, timeout_ms } => match sub.as_str() {
+            "watch" => motion_watch::run(cli, target.as_deref(), after.as_deref(), timeout_ms.unwrap_or(30_000)),
+            "snapshot" | "list" => rpc(cli, "motion.snapshot", target.as_ref().map_or_else(|| json!({}), |id| json!({"trackId":id}))),
             "inspect" => rpc(cli, "motion.inspect", json!({ "trackId": target })),
             "graph" => rpc(cli, "motion.graph", json!({})),
             "trace" => rpc(
@@ -1835,7 +1880,7 @@ fn run(cli: &Cli) -> Result<Value, String> {
                 let path = file.as_ref().ok_or_else(|| "motion compare requires --file <baseline.json>".to_string())?;
                 let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
                 let baseline: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-                rpc(cli, "motion.compare", json!({ "baseline": baseline }))
+                rpc(cli, "motion.compare", motion_baseline::request(baseline, target.as_deref())?)
             }
             other => Err(format!("unknown motion subcommand '{other}'")),
         },
@@ -1899,6 +1944,40 @@ fn run(cli: &Cli) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recording_source_capture_is_opt_out_only() {
+        let args = ["cavetto-dev", "record", "start", "example"];
+        let default = Cli::try_parse_from(args).unwrap();
+        assert!(matches!(default.cmd, Cmd::Record { no_source: false, .. }));
+        let journal = Cli::try_parse_from(args.into_iter().chain(["--no-source"])).unwrap();
+        assert!(matches!(journal.cmd, Cmd::Record { no_source: true, .. }));
+        assert!(Cli::try_parse_from(args.into_iter().chain(["--file", "x", "--no-source"])).is_err());
+    }
+
+    #[test]
+    fn motion_compare_and_snapshot_parse_the_same_selected_track() {
+        for sub in ["snapshot", "compare"] {
+            let mut args = vec!["cavetto-dev", "motion", sub, "a"];
+            if sub == "compare" { args.extend(["--file", "baseline.json"]); }
+            let cli = Cli::try_parse_from(args).unwrap();
+            assert!(matches!(cli.cmd, Cmd::Motion { target: Some(id), .. } if id == "a"));
+        }
+    }
+
+    #[test]
+    fn motion_watch_arguments_keep_source_watch_distinct() {
+        let cli = Cli::try_parse_from(["cavetto-dev", "motion", "watch", "card-x", "--after", "{}", "--timeout-ms", "0"]).unwrap();
+        match cli.cmd {
+            Cmd::Motion { sub, target, after, timeout_ms, .. } => {
+                assert_eq!(sub, "watch"); assert_eq!(target.as_deref(), Some("card-x"));
+                assert_eq!(after.as_deref(), Some("{}")); assert_eq!(timeout_ms, Some(0));
+            }
+            _ => panic!("motion watch was not parsed as motion"),
+        }
+        let source = Cli::try_parse_from(["cavetto-dev", "watch", "--after", "session:1"]).unwrap();
+        assert!(matches!(source.cmd, Cmd::Watch { .. }));
+    }
+
     use super::*;
 
     #[test]
@@ -2017,6 +2096,67 @@ mod tests {
             None
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn storage_rejects_invalid_selections_before_resolving_a_target() {
+        let check = |args: &[&str]| {
+            let cli =
+                Cli::try_parse_from(["cli", "storage"].into_iter().chain(args.iter().copied()))
+                    .unwrap();
+            let Cmd::Storage { action } = cli.cmd else {
+                panic!("expected a storage command");
+            };
+            action.request()
+        };
+        for args in [
+            &["cleanup", "--scope", "apps", "--app", "bad id"][..],
+            &["cleanup", "--scope", "retained", "--app", "app "],
+            &["uninstall", "--app", "bad id"],
+            &["export", "--dest", "out", "--paths", "one,one"],
+            &["export", "--dest", "out", "--paths", "one,two/"],
+            &["export", "--dest", "out", "--path", "one", "--path", "one"],
+            &[
+                "export",
+                "--dest",
+                "out",
+                "--path",
+                "one",
+                "--path",
+                "../outside",
+            ],
+        ] {
+            assert!(check(args).is_err(), "{args:?}");
+        }
+
+        let longest = "A1._-".to_owned() + &"b".repeat(123);
+        let too_long = longest.clone() + "c";
+        assert!(check(&["uninstall", "--app", &too_long]).is_err());
+        assert_eq!(
+            check(&["uninstall", "--app", &longest]).unwrap(),
+            (
+                "storage.uninstall",
+                json!({"app":longest, "level":"retain"})
+            )
+        );
+        assert_eq!(
+            check(&["cleanup"]).unwrap(),
+            ("storage.cleanup", json!({"scope":"all_caches", "app":null}))
+        );
+        assert_eq!(
+            check(&["export", "--dest", "out", "--paths", "a,b"]).unwrap(),
+            (
+                "storage.export",
+                json!({"destDir":"out", "paths":["a","b"]})
+            )
+        );
+        assert_eq!(
+            check(&["export", "--dest", "out", "--path", "a,b", "--path", "文 件"]).unwrap(),
+            (
+                "storage.export",
+                json!({"destDir":"out", "paths":["a,b","文 件"]})
+            )
+        );
     }
 
     #[test]

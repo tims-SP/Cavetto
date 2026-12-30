@@ -1,0 +1,11 @@
+#!/bin/bash
+set -euo pipefail
+cd "$N"
+test -z "$(git status --porcelain)"
+if ! prev=$("$I/run" dx cat /tmp/next-revision 2>/dev/null); then prev=$BASE; fi
+git rev-parse "$prev^{commit}" >/dev/null
+if git diff --name-only --diff-filter=D --no-renames "$prev" HEAD |grep .; then echo 'File deletion: review sync plan first'; exit 1; fi
+if [ -n "$(git diff --name-only "$prev" HEAD)" ]; then
+  git diff -z --name-only --no-renames "$prev" HEAD | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - | "$I/run" dx tar xf -
+fi
+git rev-parse HEAD | "$I/run" dx tee /tmp/next-revision

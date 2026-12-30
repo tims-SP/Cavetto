@@ -1,0 +1,40 @@
+"""Qualify the shared feed text model and identify one independently verifiable consumer change."""
+P='crates/cavetto-host-feeds/src/lib.rs'
+B='crates/cavetto-foundation-host/src/'
+TASKS={}
+def scope(key,goal,*parts):
+    TASKS[key]=(5,'M4-SOURCE',goal,*[(P,*x) if len(x)==2 else x for x in parts])
+shape=(350,417)
+xml=(496,561)
+json=(438,481)
+titles=(393,429)
+norm=(563,650)
+spec=(650,713)
+ids=(713,797)
+scope('visibility','选择最小模块范围，把纯文本投影与两种输入映射分开。给出移动后要显式导入的符号，以及不应新增的公开 API。',(1,32),shape,titles,xml)
+scope('xml-roles','逐条定位 Node 与 ExpandedName 的用途，迁移投影时哪些只能在父模块里继续使用？给出 Rust 入口约束。',(1,16),titles,(488,549))
+scope('literal','实体解码后的字面尖括号在 Atom 标题和正文必须怎样区分 type=text、默认类型和 html？找现有对照的空白。',titles,xml,ids)
+scope('rss-title','RSS 的 title 与 description 对同一段实体编码文本是否应有相同结果？从既有断言判定能否合并，给出一个保护性样本。',titles,xml,ids)
+scope('json-content','JSON content_text、content_html、summary 的顺序、空字符串与缺字段应如何锁定？找存在歧义的最小输入。',json,norm,ids)
+scope('xhtml-body','Atom XHTML 正文经 XML 现有树投影时，为什么不能再当 HTML 片段解析？给出第二次解析会改变普通正文的最小样本。',shape,xml,ids)
+scope('inline-ident','中文标题内插斜体、超链接和换行时，哪些连续字符不能额外加空格？给出保持文章标识的断言。',shape,titles,norm,ids)
+scope('empty-title','仅空格和无可见文字的标题如何触发订阅名、文章题名兜底？新模块边界放在哪里才能不改变既有业务语义？',titles,xml,norm)
+scope('siblings','遍历时用栈反向入列，哪些同级和嵌套的顺序反例能区分错误实现？给出最短字面预期。',shape,spec)
+scope('close-block','只保留文本块进入时的间隔，删除退出时的间隔，哪条已有测试真正会失败？若缺失给出最短新增样本。',shape,spec,ids)
+scope('html-tree','比较 HTML 片段根与 XML 正文根的节点分类，提出一个在两条路径都应出现相同单词分界的现实输入。',shape,xml,spec)
+scope('caption','图注和表格的文字如果与行内文字相邻，哪些应保留在同一词内，哪些应分开？现有断言能识别哪一种错位？',shape,spec,ids)
+scope('space-fold','普通空格、全角空格、换行和不换行空格分别在纯文本与格式文本路径上如何规范化？用明确例子校验，勿假设英文断词。',shape,titles,xml,ids)
+scope('plain-local','本地选择文件到 parse_foundation 的最终标题和正文在哪个边界被截断？怎样通过外部调用方验证公开签名和最终输出？',norm,(B+'storage.rs',17,78),ids)
+scope('subscribed','在线刷新使用 parse 还是 parse_foundation，和本地内容如何对照？限制测试不发出网络请求，使用相同内存数据。',norm,(B+'feed/resources/delivery.rs',244,306),(B+'storage.rs',22,60))
+scope('identity','比较无 guid、相同链接、相同可见标题的文章键策略，如何证明抽出格式投影不改变旧缓存中的文章标识？',norm,(877,918),ids)
+scope('title-limit','可见字符限制究竟按 UTF8 字节还是字符？结合含中文与相邻内联标记的例子给出边界前后预期。',norm,ids,titles)
+scope('body-fallback','content 只含不可见内容而 summary 可用时是否正确跳到后者？给出覆盖投影与优先级两部分的对照。',shape,xml,spec)
+scope('namespace','合格和不合格 Atom 命名空间与 RSS 的扩展元素各自在哪里判断？指出移动纯文本规则时必须留在原层的匹配顺序。',(483,559),ids)
+scope('imports','判断 OPML 的导入预览是否实际使用正文纯文本化。抽出的模块应避免什么耦合？指定单独的回归用例。',(232,313),shape,(798,839))
+scope('cache-data','旧缓存展示读取到刷新写回的路径是否需要格式迁移？列出最小双版本数据对照，禁止变更缓存版本或公开字段。',(15,91),norm,(842,898))
+scope('rss-markup','RSS 描述中 CDATA 的 HTML 和同名内嵌 XML 元素经过现有读取顺序会输出什么？明确模拟输入、可见差异与契约是否足够。',shape,xml,spec)
+scope('title-html','Atom 的 html 标题包含多个文本节点和注释时，现有处理是否会漏字？设计只验证文本顺序的测试。',titles,xml,ids)
+scope('memory','对深层内联与宽列表的普通出版物，投影有哪些临时分配？提出保序、保持原有空白规则且可实验测量的简化。',shape,json,(482,497))
+scope('visible-empty','文章正文缺失但有题名时，parse 和 parse_foundation 的表现如何区分？按真实输出设计独立调用方断言。',norm,xml,(786,801))
+def witness(key):
+    return 'Reader 会话已单独交付。当前七条旧边界提示集中于同一纯文本投影。限制在纯文本展示、归属、兼容性和行为对照，不更改公开接口、外链、权限、缓存或输入格式。'

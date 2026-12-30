@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { alive, launchProject, projectLock, readInfo, verifyPreviewBinding } from "../project-dev.mjs";
+import {workerWasm} from "./web-worker-fixture.mjs";
+import { alive, launchProject, projectLock, readInfo, retainReady, verifyPreviewBinding } from "../project-dev.mjs";
 import { checkWebBinding, checkWebImports, generatedImports } from "../web-abi.mjs";
 
 test("Runtime imports must bind exactly the functions exposed by the paired Rune host", () => {
@@ -106,6 +107,17 @@ test("the next builder can recover a dead process's lock but cannot erase a malf
   assert.equal(readFileSync(file, "utf8"), '{"pid":0}');
 });
 
+test("project exit preserves a recreated ready file from the same session", t => {
+  const file = path.join(project(t), "native-runtime-ready.json");
+  const bytes = JSON.stringify({ schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "app" });
+  writeFileSync(file, bytes);
+  const retire = retainReady(file, "app", process.pid);
+  renameSync(file, file + ".old");
+  writeFileSync(file, bytes);
+  retire();
+  assert.equal(readFileSync(file, "utf8"), bytes);
+});
+
 test("ready descriptors require a process and session, malformed contents stay private", t => {
   const file = path.join(project(t), "ready.json");
   const valid = { schema: "cavetto-runtime-ready/v1", pid: process.pid, session_id: "s" };
@@ -120,7 +132,7 @@ test("ready descriptors require a process and session, malformed contents stay p
   assert.throws(() => readInfo(file), error => error.message === "Invalid ready descriptor " + file);
 });
 
-test("Web preflight requires the isolated chooser and media adapters before building or starting", async t => {
+test("Web preflight requires Foundation dependencies, the chooser and media adapters before startup", async t => {
   const { root } = assets(t);
   const web = path.join(root, "platforms", "web");
   mkdirSync(web, { recursive: true });
@@ -131,7 +143,7 @@ test("Web preflight requires the isolated chooser and media adapters before buil
     writeFileSync(path.join(web, "cavetto-" + name + ".js"), "export {}");
   }
   writeFileSync(path.join(web, "cavetto-web-runtime.html"), "<!doctype html>");
-  for (const name of ["local-file", "video", "video-static", "video-worker"]) {
+  for (const name of ["board-item-intake", "builtin-access", "local-file", "video", "video-static", "video-worker"]) {
     const file = "cavetto-" + name + ".js";
     await assert.rejects(launchProject({ project: root, binDir: root, web: true, webRoot: root }),
       error => error.code === "ENOENT" && path.basename(error.path) === file);
@@ -153,9 +165,8 @@ function assets(t) {
   for (const name of ["Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-LICENSE.txt"]) {
     write(name, "fixture");
   }
-  for (const name of ["cavetto_rune_web_host_bg.wasm", "cavetto_spidermonkey.wasm"]) {
-    write(name, Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
-  }
+  write("cavetto_rune_web_host_bg.wasm", Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]));
+  write("cavetto_spidermonkey.wasm", workerWasm());
   write("cavetto_rune_web_host.js", 'import { paint } from "./snippets/rune-1/inline.js";');
   write("snippets/rune-1/inline.js", 'import("./nested.js");');
   write("snippets/rune-1/nested.js", 'import "./inline.js"; throw Error("must not execute");');
@@ -188,6 +199,15 @@ test("Web preflight follows only reachable imports, tolerates cycles and rejects
   write("snippets/rune-1/nested.js", "export {}");
   write("cavetto_rune_web_host_bg.wasm", "not a module");
   assert.throws(() => verifyPreviewBinding(root), /Invalid WASM header/);
+});
+
+test("Web preflight requires a SpiderMonkey command with function and memory exports", t => {
+  const { root, write } = assets(t);
+  verifyPreviewBinding(root);
+  for (const invalid of [workerWasm().subarray(0, 8), workerWasm().subarray(0, -1), workerWasm(2), workerWasm(0, 0)]) {
+    write("cavetto_spidermonkey.wasm", invalid);
+    assert.throws(() => verifyPreviewBinding(root), /SpiderMonkey Worker/);
+  }
 });
 
 test("The static media kit must include both redistribution notices and the reactor", t => {

@@ -2,7 +2,7 @@
 //! The generation owns both bounded channels and joins every child on retirement.
 use super::{
     node_io::{Metrics, TaskReference, Wake},
-    spidermonkey::{Input, Worker},
+    spidermonkey::{Completed, Input, Worker},
 };
 use anyhow::{anyhow, bail, Context, Result};
 use mozjs::rust::JSEngineHandle;
@@ -10,35 +10,78 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, TryRecvError},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+mod mailbox;
+pub(crate) use mailbox::{Receiver, Sender};
 
 // Preserve ordering with normal messages without interpreting user data as
 // a broadcast subscription or a lock request.
-enum Inbox {
+pub(crate) enum Inbox {
     Message(String),
+    Packet(ClonePacket),
     Service(String),
+    Descendants,
+}
+
+// Every descendant of one application generation uses the same immutable
+// bundle table, monotonically allocated thread IDs and four Worker slots.
+struct Family {
+    entries: BTreeMap<String, String>,
+    last_id: AtomicU64,
+    active: AtomicUsize,
+}
+
+struct WorkerSlot(Arc<Family>);
+
+impl Family {
+    fn next_id(&self) -> Result<u64> {
+        self.last_id
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id < 9_007_199_254_740_991).then_some(id + 1)
+            })
+            .map(|id| id + 1)
+            .map_err(|_| anyhow!("EAGAIN: worker id limit"))
+    }
+
+    fn reserve(self: &Arc<Self>) -> Result<WorkerSlot> {
+        self.active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 4).then_some(count + 1)
+            })
+            .map_err(|_| anyhow!("EAGAIN: worker limit"))?;
+        Ok(WorkerSlot(self.clone()))
+    }
+}
+
+impl Drop for WorkerSlot {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 struct Child {
+    // Released after the owner has joined, also on failed startup.
+    _slot: WorkerSlot,
     loader: bool,
-    deferred: VecDeque<Value>,
+    deferred: VecDeque<Outgoing>,
     reference: TaskReference,
-    tx: Option<SyncSender<Inbox>>,
-    rx: Option<Receiver<Value>>,
+    tx: Option<Arc<Sender<Inbox>>>,
+    rx: Option<Arc<Receiver<Outgoing>>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     owner: Option<JoinHandle<Result<u8>>>,
 }
 
 fn wait_for_registration(
-    rx: &Receiver<Value>,
-    deferred: &mut VecDeque<Value>,
+    rx: &Receiver<Outgoing>,
+    deferred: &mut VecDeque<Outgoing>,
     key: u64,
 ) -> Result<Value> {
     let deadline = std::time::Instant::now() + Duration::from_millis(750);
@@ -52,8 +95,10 @@ fn wait_for_registration(
                 anyhow!("ERR_WORKER_INIT_FAILED: loader closed")
             }
         })?;
-        if frame[0] == "message" && frame[1]["id"] == key {
-            return Ok(frame[1].clone());
+        if let Outgoing::Frame(value) = &frame {
+            if value[0] == "message" && value[1]["id"] == key {
+                return Ok(value[1].clone());
+            }
         }
         deferred.push_back(frame);
     }
@@ -127,14 +172,28 @@ pub(super) struct Threads {
     pub(super) entry: Option<Arc<super::node_io::WorkerEntry>>,
     metrics: Arc<Metrics>,
     engine: JSEngineHandle,
-    entries: BTreeMap<String, String>,
+    family: Arc<Family>,
     children: BTreeMap<u64, Child>,
+    // At most 4 workers × 16 events. Packets outlive an exit collected
+    // in the same poll, but never the owning application generation.
+    packets: Vec<Option<(u64, ClonePacket)>>,
     environment: Option<Arc<SharedEnvironment>>,
     broadcast_ref: Option<TaskReference>,
     wake: Arc<Wake>,
 }
 
-use super::spidermonkey::worker_data::{ClonePacket, Init};
+use super::spidermonkey::worker_data::{ClonePacket, Init, Outgoing};
+
+impl Drop for Threads {
+    fn drop(&mut self) {
+        // Disconnect every child before any owner join can block. Each VM
+        // owns its descendant table and repeats the same cancellation on
+        // shutdown, even if no further JS service turn can run.
+        for child in self.children.values_mut() {
+            child.cancel();
+        }
+    }
+}
 
 impl Threads {
     pub fn new(
@@ -156,15 +215,82 @@ impl Threads {
         };
         Ok(Self {
             engine,
-            entries,
+            family: Arc::new(Family {
+                entries,
+                last_id: AtomicU64::new(0),
+                active: AtomicUsize::new(0),
+            }),
             #[cfg(target_os = "linux")]
             entry: None,
             metrics,
             children: BTreeMap::new(),
+            packets: Vec::new(),
             environment: None,
             broadcast_ref: None,
             wake,
         })
+    }
+
+    fn descendants(
+        &self,
+        inbox: &Arc<Sender<Inbox>>,
+        environment: Option<Arc<SharedEnvironment>>,
+    ) -> Self {
+        // A descendant wakes only its direct owner. The callback cannot keep
+        // the owner's receiver alive after its parent drops the last sender.
+        let wake = Arc::new(Wake::default());
+        let target = Arc::downgrade(inbox);
+        wake.attach(move || {
+            if let Some(target) = target.upgrade() {
+                // A full FIFO already wakes the owner. The pending Wake bit
+                // stays set until the owner polls it, including if JS drains
+                // all of those packets synchronously in its current turn.
+                let _ = target.try_send(Inbox::Descendants);
+            }
+        });
+        Self {
+            engine: self.engine.clone(),
+            family: self.family.clone(),
+            #[cfg(target_os = "linux")]
+            entry: None,
+            metrics: Arc::default(),
+            children: BTreeMap::new(),
+            packets: Vec::new(),
+            environment,
+            broadcast_ref: None,
+            wake,
+        }
+    }
+
+    pub(crate) fn descendant_op(
+        &mut self,
+        request: &Value,
+        packet: Option<ClonePacket>,
+        crypto: &super::node_crypto::CryptoTable,
+    ) -> Result<Value> {
+        let op = request[0].as_str().context("EINVAL: worker operation")?;
+        let args = &request[1];
+        match op {
+            "worker_poll" => {
+                if !self.wake.take() {
+                    return Ok(Value::Null);
+                }
+                let mut events = Vec::new();
+                self.poll(&mut events);
+                return Ok(Value::Array(events));
+            }
+            "worker_start" => {
+                if args[1] == "cavetto:module-hooks"
+                    || !args[3].as_array().is_some_and(Vec::is_empty)
+                {
+                    bail!("ERR_WORKER_UNSUPPORTED_OPERATION: nested loader or key transfer");
+                }
+            }
+            "worker_next_id" | "worker_env" | "worker_service" | "worker_post_clone"
+            | "worker_stop" | "worker_ref" => {}
+            _ => bail!("ERR_WORKER_UNSUPPORTED_OPERATION: nested worker operation"),
+        }
+        self.op(op, args[0].as_u64().unwrap_or(0), args, packet, crypto)
     }
 
     pub fn op(
@@ -183,6 +309,7 @@ impl Threads {
                 .context("EINVAL: worker message")
         };
         match op {
+            "worker_next_id" => return Ok(json!(self.family.next_id()?)),
             "worker_env" => {
                 if args[0] == "init" {
                     if self.environment.is_some() {
@@ -201,41 +328,50 @@ impl Threads {
             "worker_start" => {
                 let path = args[1].as_str().context("EINVAL: worker path")?;
                 let source = self
+                    .family
                     .entries
                     .get(path)
                     .context("ERR_WORKER_PATH: entry not bundled")?;
-                if self.children.len() >= 4 || self.children.contains_key(&id) {
+                if self.children.contains_key(&id) {
                     bail!("EAGAIN: worker limit");
                 }
+                let slot = self.family.reserve()?;
                 let data = payload(2)?;
                 let stack_size = worker_stack_size(&data)?;
                 let source = source.clone();
                 let engine = self.engine.clone();
                 let wake = self.wake.clone();
-                let (tx, incoming) = mpsc::sync_channel(16);
-                let (outgoing, rx) = mpsc::sync_channel(128);
+                let (tx, incoming) = mailbox::channel(16);
+                let (outgoing, rx) = mailbox::channel(128);
+                let loader = path == "cavetto:module-hooks";
+                let stop = Arc::new(AtomicBool::new(false));
+                let ordinary = cfg!(target_os = "linux") && !loader;
+                let environment = if args[4] == true {
+                    Some(
+                        self.environment
+                            .clone()
+                            .context("EINVAL: worker environment")?,
+                    )
+                } else {
+                    None
+                };
                 let init = Init {
+                    stopped: stop.clone(),
+                    descendants: ordinary.then(|| self.descendants(&tx, environment.clone())),
+                    timer_origin: ordinary.then(Instant::now),
                     #[cfg(feature = "node-compat")]
                     stack_size,
                     #[cfg(target_os = "linux")]
                     entry: self.entry.clone(),
                     #[cfg(target_os = "linux")]
                     wait: Arc::default(),
-                    environment: if args[4] == true {
-                        Some(
-                            self.environment
-                                .clone()
-                                .context("EINVAL: worker environment")?,
-                        )
-                    } else {
-                        None
-                    },
+                    environment,
                     packet,
                     keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
                     sender: outgoing.clone(),
+                    inbox: incoming.clone(),
                     wake: wake.clone(),
                 };
-                let stop = Arc::new(AtomicBool::new(false));
                 let stopped = stop.clone();
                 let done = Arc::new(AtomicBool::new(false));
                 let finished = done.clone();
@@ -254,7 +390,8 @@ impl Threads {
                 self.children.insert(
                     id,
                     Child {
-                        loader: path == "cavetto:module-hooks",
+                        _slot: slot,
+                        loader,
                         deferred: VecDeque::new(),
                         reference: TaskReference::new(&self.metrics),
                         tx: Some(tx),
@@ -293,15 +430,17 @@ impl Threads {
                         .set(args[1].as_bool().context("EINVAL: worker ref")?);
                 }
             }
-            "worker_post" | "worker_service" => {
+            "worker_post" | "worker_post_clone" | "worker_service" => {
                 let service = op == "worker_service";
                 let sent = if let Some(sender) = self.children.get(&id).and_then(|c| c.tx.as_ref())
                 {
-                    let text = payload(1)?;
                     let item = if service {
-                        Inbox::Service(text)
+                        Inbox::Service(payload(1)?)
+                    } else if op == "worker_post_clone" {
+                        Inbox::Packet(packet.context("EINVAL: missing worker clone")?)
                     } else {
-                        Inbox::Message(text)
+                        // Preserve the explicit JSON route for older bundles.
+                        Inbox::Message(payload(1)?)
                     };
                     match sender.try_send(item) {
                         Ok(()) => true,
@@ -311,7 +450,7 @@ impl Threads {
                 } else {
                     false
                 };
-                if service {
+                if service || op == "worker_post_clone" {
                     return Ok(Value::Bool(sent));
                 }
             }
@@ -326,13 +465,45 @@ impl Threads {
         Ok(Value::Null)
     }
 
+    pub fn take_port(&self, id: u64, port: i64) -> Option<ClonePacket> {
+        let child = self.children.get(&id)?;
+        if child.loader || !child.deferred.is_empty() {
+            return None;
+        }
+        match child.rx.as_ref()?.take(port)? {
+            Outgoing::Message(packet) => Some(packet),
+            Outgoing::Frame(_) => unreachable!("only clone packets have port routes"),
+        }
+    }
+
+    pub fn take_packet(&mut self, id: u64, slot: usize) -> Option<ClonePacket> {
+        let item = self.packets.get_mut(slot)?;
+        if item.as_ref()?.0 != id {
+            return None;
+        }
+        item.take().map(|(_, packet)| packet)
+    }
+
     pub fn poll(&mut self, out: &mut Vec<Value>) {
+        // The bridge materializes the complete batch before calling any
+        // application listener. Drop residues of an interrupted prior poll.
+        self.packets.clear();
         self.children.retain(|&id, child| {
             if let Some(rx) = &child.rx {
                 for index in 0..16 {
                     let next = child.deferred.pop_front().map_or_else(|| rx.try_recv(), Ok);
                     match next {
-                        Ok(message) => out.push(json!(["worker", id, message])),
+                        Ok(Outgoing::Frame(frame)) => out.push(json!(["worker", id, frame])),
+                        Ok(Outgoing::Message(packet)) => {
+                            let slot = self.packets.len();
+                            let kind = if packet.port.is_some() {
+                                "port_clone"
+                            } else {
+                                "clone"
+                            };
+                            self.packets.push(Some((id, packet)));
+                            out.push(json!(["worker", id, [kind, slot]]));
+                        }
                         Err(TryRecvError::Disconnected) => break,
                         Err(TryRecvError::Empty) => return true,
                     }
@@ -390,22 +561,75 @@ fn worker_stack_size(data: &str) -> Result<Option<usize>> {
     Ok(Some(requested.max(2 << 20)))
 }
 
+fn timer_delay(value: &Value, observed: Instant) -> Result<Option<Duration>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let ms = value
+        .as_f64()
+        .filter(|n| (0.0..=i32::MAX as f64).contains(n))
+        .context("invalid worker timer delay")?;
+    // Account for decoding and forwarding any already-produced output.
+    let delay = Duration::from_millis(ms.ceil() as u64);
+    Ok(Some(delay.saturating_sub(observed.elapsed())))
+}
+
+fn next_input(
+    incoming: &Receiver<Inbox>,
+    delay: Option<Duration>,
+    last_timer: &mut bool,
+) -> Option<Option<Input>> {
+    // A busy inbox must not starve an overdue timer. After firing one,
+    // give queued messages first refusal, even for chained immediates.
+    let message = match delay {
+        None => Some(incoming.recv().ok()?),
+        Some(wait) if wait.is_zero() && !*last_timer => None,
+        Some(wait) => match incoming.recv_timeout(wait) {
+            Ok(message) => Some(message),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        },
+    };
+    *last_timer = message.is_none();
+    Some(Some(match message {
+        None => Input::Call {
+            name: c"__cavettoThreadTimer",
+            argument: "null".into(),
+        },
+        Some(Inbox::Packet(packet)) => Input::WorkerMessage(packet),
+        // No public callback for a wake hint. The next ThreadTake checks
+        // readiness and applies the usual one-callback-per-turn scheduling.
+        Some(Inbox::Descendants) => return Some(None),
+        Some(Inbox::Message(argument)) => Input::Call {
+            name: c"__cavettoThreadReceive",
+            argument,
+        },
+        Some(Inbox::Service(argument)) => Input::Call {
+            name: c"__cavettoThreadService",
+            argument,
+        },
+    }))
+}
+
 fn run_child(
     init: Init,
     engine: JSEngineHandle,
     source: String,
     data: String,
-    incoming: Receiver<Inbox>,
-    outgoing: &SyncSender<Value>,
+    incoming: Arc<Receiver<Inbox>>,
+    outgoing: &Sender<Outgoing>,
     stopped: &AtomicBool,
     wake: &Wake,
 ) -> Result<u8> {
     #[cfg(target_os = "linux")]
     let wait = init.wait.clone();
-    let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
+    let timers = init.timer_origin.is_some();
+    let (worker, startup) = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
-        outgoing.send(value).context("worker owner closed")?;
+        outgoing
+            .send(Outgoing::Frame(value))
+            .map_err(|_| anyhow!("worker owner closed"))?;
         wake.notify();
         Ok::<_, anyhow::Error>(())
     };
@@ -413,35 +637,62 @@ fn run_child(
         Returned(String),
         Exited(u8),
     }
-    let call = |name, argument| -> Result<Turn> {
-        #[cfg(target_os = "linux")]
-        wait.reset();
-        let started = worker
-            .send(Default::default(), Input::Call { name, argument })
-            .map_err(anyhow::Error::msg)?;
-        #[cfg(target_os = "linux")]
-        let reply = worker.receive_with_wait(started, || wait.elapsed());
-        #[cfg(not(target_os = "linux"))]
-        let reply = worker.receive(started);
-        let completed = reply.map_err(anyhow::Error::msg)?;
+    fn turn(completed: Completed) -> Result<Turn> {
         if let Some(code) = completed.exit_code {
             return Ok(Turn::Exited(code as u8));
         }
-        completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
+        completed
+            .value
+            .map(Turn::Returned)
+            .map_err(anyhow::Error::msg)
+    }
+    // A terminal bootstrap has already closed the realm. Keep its exit
+    // status instead of posting ThreadStart to a disconnected channel.
+    if let Turn::Exited(code) = turn(startup)? {
+        return Ok(code);
+    }
+    let call = |input| -> Result<Turn> {
+        #[cfg(target_os = "linux")]
+        wait.reset();
+        let queued = worker
+            .send(Default::default(), input, None)
+            .map_err(anyhow::Error::msg)?;
+        #[cfg(target_os = "linux")]
+        let reply = worker.receive_with_wait(queued, || wait.elapsed());
+        #[cfg(not(target_os = "linux"))]
+        let reply = worker.receive(queued);
+        turn(reply.map_err(anyhow::Error::msg)?)
     };
     send(json!(["online", null]))?;
-    let mut pending = Some((c"__cavettoThreadStart", data));
+    let mut pending = Some(Input::Call {
+        name: c"__cavettoThreadStart",
+        argument: data,
+    });
     let mut checkpoint = None;
+    let mut exiting = false;
+    let mut last_timer = false;
     while !stopped.load(Ordering::Acquire) {
-        if let Some((name, argument)) = pending.take() {
-            if let Turn::Exited(code) = call(name, argument)? {
+        if let Some(input) = pending.take() {
+            // One timer callback per ordinary worker turn. Its Promise jobs
+            // drain before the owner takes the next idle/deadline snapshot.
+            if let Turn::Exited(code) = call(input)? {
                 return Ok(code);
             }
+            if stopped.load(Ordering::Acquire) {
+                break;
+            }
         }
-        let result = match call(c"__cavettoThreadTake", "null".into())? {
+        let result = match call(Input::Call {
+            name: c"__cavettoThreadTake",
+            argument: "null".into(),
+        })? {
             Turn::Returned(result) => result,
             Turn::Exited(code) => return Ok(code),
         };
+        if stopped.load(Ordering::Acquire) {
+            break;
+        }
+        let observed = Instant::now();
         if result.len() > 1 << 20 {
             bail!("worker output exceeds budget");
         }
@@ -466,14 +717,21 @@ fn run_child(
                 (Some("beforeExit"), Some("exit")) => Some("exit"),
                 _ => bail!("unexpected worker exit checkpoint"),
             };
+            exiting |= checkpoint == Some("exit");
             continue;
         }
         checkpoint = None;
-        let Ok(message) = incoming.recv() else { break };
-        pending = Some(match message {
-            Inbox::Message(value) => (c"__cavettoThreadReceive", value),
-            Inbox::Service(value) => (c"__cavettoThreadService", value),
-        });
+        // Legacy bundles and loaders continue blocking solely on the inbox.
+        // After exit, only outstanding service acknowledgements can be needed.
+        let delay = if timers && !exiting {
+            timer_delay(&batch["timerDelayMs"], observed)?
+        } else {
+            None
+        };
+        let Some(input) = next_input(&incoming, delay, &mut last_timer) else {
+            break;
+        };
+        pending = input;
     }
     Ok(0)
 }
@@ -517,7 +775,7 @@ mod loader_tests {
 
     #[test]
     fn synchronous_registration_preserves_other_frames() -> Result<()> {
-        let (tx, rx) = mpsc::sync_channel(8);
+        let (tx, rx) = mailbox::channel(8);
         let mut deferred = VecDeque::new();
         let frames = [
             json!(["online", null]),
@@ -525,17 +783,23 @@ mod loader_tests {
             json!(["service",{"id":2}]),
         ];
         for frame in &frames {
-            tx.send(frame.clone())?;
+            tx.send(Outgoing::Frame(frame.clone())).unwrap();
         }
-        tx.send(json!(["message",{"id":2,"ok":false}]))?;
-        tx.send(json!(["message",{"id":3}]))?;
+        tx.send(Outgoing::Frame(json!(["message",{"id":2,"ok":false}])))
+            .unwrap();
+        tx.send(Outgoing::Frame(json!(["message",{"id":3}])))
+            .unwrap();
         drop(tx);
         assert_eq!(
             wait_for_registration(&rx, &mut deferred, 2)?,
             json!({"id":2,"ok":false})
         );
-        assert_eq!(deferred, frames);
-        assert_eq!(rx.try_recv()?, json!(["message",{"id":3}]));
+        let frame = |event: Outgoing| match event {
+            Outgoing::Frame(value) => value,
+            Outgoing::Message(_) => panic!("unexpected clone packet"),
+        };
+        assert_eq!(deferred.drain(..).map(frame).collect::<Vec<_>>(), frames);
+        assert_eq!(frame(rx.try_recv()?), json!(["message",{"id":3}]));
         assert!(wait_for_registration(&rx, &mut deferred, 4).is_err());
         Ok(())
     }

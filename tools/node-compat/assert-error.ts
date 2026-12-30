@@ -134,7 +134,8 @@ function equalHalfFloats(a: unknown,b: unknown) {
   if (left.length!==right.length) return false;
   for (let i=0; i<left.length; i++) if (left[i]!==right[i]) return false;
   return [left,right].every(view=>Reflect.ownKeys(view).every(key=>
-    typeof key==="string" && /^\d+$/.test(key) || !Object.prototype.propertyIsEnumerable.call(view,key)));
+    typeof key==="string" && /^(0|[1-9]\d*)$/.test(key) && Number(key)<view.length ||
+    !Object.prototype.propertyIsEnumerable.call(view,key)));
 }
 
 export function installErrorAssertions(equal: Equal): Equal {
@@ -155,8 +156,10 @@ export function installErrorAssertions(equal: Equal): Equal {
             Reflect.ownKeys(b).some(k=>k!=="cause" && Object.prototype.propertyIsEnumerable.call(b,k)))) {
         try { return Reflect.apply(original,this,args); }
         catch (error) {
+          if (error === message) throw error;
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView || b instanceof DataView)) {
+            if (error.operator !== "deepStrictEqual" || !Object.is(error.actual,a) || !Object.is(error.expected,b)) throw error;
             error.message = formatSequenceDiff(a,b) ?? error.message;
           }
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
@@ -185,8 +188,8 @@ export function installErrorAssertions(equal: Equal): Equal {
     apply(target,receiver,args) {
       try { return Reflect.apply(target,receiver,args); }
       catch(error) {
-        if (error instanceof assert.AssertionError && error.generatedMessage &&
-            error.operator==="throws" && error.message.startsWith("Expected values to be strictly deep-equal:\n") &&
+        if (error !== args[2] && error !== args[1] && error instanceof assert.AssertionError &&
+            error.generatedMessage && error.operator==="throws" && error.message.startsWith("Expected values to be strictly deep-equal:\n") &&
             !error.message.endsWith("\n")) error.message+="\n";
         throw error;
       }
@@ -202,7 +205,8 @@ export function installErrorAssertions(equal: Equal): Equal {
       if (equalHalfFloats(a,b)) return;
       try { return Reflect.apply(loose,this,arguments); }
       catch (error) {
-        if (error instanceof assert.AssertionError && error.generatedMessage)
+        if (error !== message && error instanceof assert.AssertionError && error.generatedMessage &&
+            error.operator === "deepEqual")
           error.message = error.message.replace("\n\nshould equal\n\n","\n\nshould loosely deep-equal\n\n");
         throw error;
       }

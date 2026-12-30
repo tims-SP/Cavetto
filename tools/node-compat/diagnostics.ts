@@ -119,11 +119,17 @@ export function subscribe(name: Name, listener: Listener) {
   channel(name).subscribe(listener);
 }
 export function unsubscribe(name: Name, listener: Listener) {
-  const target = channels.get(name)?.deref();
-  if (!target) return false;
-  return target.unsubscribe(listener);
+  return channel(name).unsubscribe(listener);
 }
 
+const define = Object.defineProperty;
+const NativePromise = Promise;
+const resolve = Promise.resolve.bind(Promise);
+const reject = Promise.reject.bind(Promise);
+const promiseThen = Promise.prototype.then;
+const apply = Reflect.apply;
+const arrayAt = Array.prototype.at;
+const arraySplice = Array.prototype.splice;
 const stages = ["start", "end", "asyncStart", "asyncEnd", "error"] as const;
 type Stage = typeof stages[number];
 type Handlers = Partial<Record<Stage, Listener>>;
@@ -137,30 +143,22 @@ function checkChannel(value: unknown, stage: Stage) {
 }
 
 export class TracingChannel {
-  readonly start: Channel;
-  readonly end: Channel;
-  readonly asyncStart: Channel;
-  readonly asyncEnd: Channel;
-  readonly error: Channel;
+  declare readonly start: Channel;
+  declare readonly end: Channel;
+  declare readonly asyncStart: Channel;
+  declare readonly asyncEnd: Channel;
+  declare readonly error: Channel;
 
   constructor(name: string | Record<Stage, Channel>) {
-    if (typeof name === "string") {
-      const get = (stage: Stage) => channel(`tracing:${name}:${stage}`);
-      this.start = get("start");
-      this.end = get("end");
-      this.asyncStart = get("asyncStart");
-      this.asyncEnd = get("asyncEnd");
-      this.error = get("error");
-      return;
-    }
-    if (typeof name !== "object" || name === null) {
+    if (typeof name !== "string" && (typeof name !== "object" || name === null)) {
       throw invalid('The "nameOrChannels" argument must be of type string or an instance of TracingChannel or Object. Received ' + received(name));
     }
-    this.start = checkChannel(name.start, "start");
-    this.end = checkChannel(name.end, "end");
-    this.asyncStart = checkChannel(name.asyncStart, "asyncStart");
-    this.asyncEnd = checkChannel(name.asyncEnd, "asyncEnd");
-    this.error = checkChannel(name.error, "error");
+    for (const stage of stages) {
+      const value = typeof name === "string"
+        ? channel(`tracing:${name}:${stage}`)
+        : checkChannel(name[stage], stage);
+      define(this, stage, Object.assign(Object.create(null), {value}));
+    }
   }
 
   get hasSubscribers() { return stages.some(key => this[key].hasSubscribers); }
@@ -197,49 +195,53 @@ export class TracingChannel {
   traceSync(fn: Callback, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     return this.#call(() => {
-      context.result = Reflect.apply(fn, receiver, args);
-      return context.result;
+      const result = Reflect.apply(fn, receiver, args);
+      context.result = result;
+      return result;
     }, context);
   }
 
-  tracePromise(fn: Callback, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+  tracePromise(fn: Callback, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     const settle = () => {
       this.asyncStart.publish(context);
       this.asyncEnd.publish(context);
     };
-    return this.#call(() => Promise.resolve(Reflect.apply(fn, receiver, args)).then(result => {
-      context.result = result;
-      settle();
-      return result;
-    }, error => {
-      context.error = error;
-      this.error.publish(context);
-      settle();
-      throw error;
-    }), context);
+    return this.#call(() => {
+      const value = Reflect.apply(fn, receiver, args);
+      const promise = value instanceof NativePromise ? value : resolve(value);
+      return apply(promiseThen, promise, [(result: unknown) => {
+        context.result = result;
+        settle();
+        return result;
+      }, (error: unknown) => {
+        context.error = error;
+        this.error.publish(context);
+        settle();
+        return reject(error);
+      }]);
+    }, context);
   }
 
-  traceCallback(fn: Callback, position = -1, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+  traceCallback(fn: Callback, position = -1, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
-    const index = position < 0 ? args.length + position : position;
-    const callback = args[index];
+    const callback = Reflect.apply(arrayAt, args, [position]);
     if (typeof callback !== "function") {
       throw invalid('The "callback" argument must be of type function. Received ' + received(callback));
     }
     const trace = this;
-    args[index] = function(this: unknown, ...received: unknown[]) {
-      if (received[0]) {
-        context.error = received[0];
+    Reflect.apply(arraySplice, args, [position, 1, function wrappedCallback(this: unknown, err: unknown, res: unknown) {
+      if (err) {
+        context.error = err;
         trace.error.publish(context);
       } else {
-        context.result = received[1];
+        context.result = res;
       }
-      return trace.asyncStart.runStores(context, () => {
-        try { return Reflect.apply(callback, this, received); }
+      trace.asyncStart.runStores(context, () => {
+        try { return Reflect.apply(callback, this, arguments); }
         finally { trace.asyncEnd.publish(context); }
       });
-    };
+    }]);
     return this.#call(() => Reflect.apply(fn, receiver, args), context);
   }
 }

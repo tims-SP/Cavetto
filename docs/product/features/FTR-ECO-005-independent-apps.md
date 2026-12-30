@@ -10,6 +10,12 @@ A developer builds one Solid application outside the Cavetto checkout. A Linux u
 - Runtime, developer and registry roots have different owners. No application may use its manifest to name a filesystem path, borrow another application's grants or change the registry. The private application sandbox survives upgrades. A new installation does not inherit runtime permission grants.
 - Retain and delete are separate uninstall choices. Explain what is kept and require an explicit destructive choice. Never remove Cavetto Home. A failed cleanup stays visible for retry. Disabling an app must prevent launch without discarding its state.
 
+### Check a signed name on Linux
+
+The installation window includes Cavetto Han for common Chinese characters and checks available system fonts before showing a verified name. No setting or download is needed for the bundled characters. If some glyphs are still missing, the window keeps the original name and shows its Unicode code points in signed order. For example, `笔记` appears as `U+7B14 U+8BB0`. Spaces and joining characters have their own codes.
+
+Compare the name with an independent record. Always verify the app ID and the publisher’s full fingerprint before accepting. If you cannot verify the name, cancel the review, install a system font that covers its characters and reopen Cavetto.
+
 ## Publication and launch
 
 Keep signing keys and operator credentials outside the SDK project, served data, packaged app and logs. Use separate read and publish credentials. Only configured publisher and ID pairs can enter the controlled registry. Publishing identical content twice must not create a second revision. Changing the bytes of an existing release must fail.
@@ -29,6 +35,47 @@ For a confirmed Linux app declaring `clipboard`, close the app and choose **Mana
 For a confirmed Linux app declaring `notifications`, close the app and choose **Manage → Notifications**. Review the publisher and allow desktop notifications. Open the [SDK reminder](../../../packages/cavetto-sdk/README.md#发送-linux-桌面通知) and send one reminder. Close it, block notifications and reopen it. The initial and blocked states must deny delivery. The runtime controller has separate permissions.
 
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
+
+## Browse site apps on the Web
+
+In **Apps → Manage packages**, choose **Browse site apps** to request the current list from this site. Select an app ID and version with **Download package**. Each click makes a separate request. Close the dialog to cancel. The listing is unverified. Obtain the publisher’s 32-byte `.pub` file independently and choose **Choose public key**. Check the publisher fingerprint against a trusted record before approving the first-frame trial. The signed app ID, version, name, publisher fingerprint, package digest and ordered permissions must all match the selection.
+
+Use **Back to packages** to return to installed apps. If browsing is unavailable, use **Choose package** with a local signed `.cavetto` file. Downloading a package grants no permissions. An app that completes installation can reopen from its local verified copy while the site catalog is offline.
+
+To enable browsing, build the site with [`tools/package_web.py`](../../../tools/package_web.py) and `--app-catalog`. This option is off by default. Deploy the site at the root of an HTTPS origin. Provide two public, read-only routes on that same origin separately from the offline release assets.
+
+| Request | Required response |
+| --- | --- |
+| `GET /v1/apps` | `application/json` containing an `applications` array of up to 256 entries. The UTF-8 catalog and its verified projection must each fit in 512 KiB. Each entry contains `id`, `version`, `name`, `publisher`, `digest` and `capabilities`. |
+| `GET /v1/apps/{id}/{version}` | `application/octet-stream` containing the exact signed package, at most 32 MiB plus 64 signature bytes. The listing’s `digest` covers the entire file. |
+
+Return HTTP 200 with an exact `Content-Length`, no `Content-Encoding` and no redirects. The [site reader](../../../platforms/web/site/app-catalog.js::appCatalog) omits credentials and bypasses caches. Each read has a 30-second limit. The packaging option adds the site entry point only. The operator supplies the public files and keeps publisher keys, private invitations and publishing endpoints outside the site.
+
+## Returning to a confirmed release on the Web
+
+The production [package manager](../../../platforms/web/site/package-review.js::reviewRollback) offers one previous version after an enabled app has completed a signed update in the same installation. The [user guide](../../../packages/cavetto-sdk/README.md#在正式-web-站点回退已更新的应用) explains the confirmation and permission controls. A trial that failed, a retained data snapshot and an anonymous inactive slot cannot establish a rollback target.
+
+- Record the previous confirmed version, digest, installation and frame identity only when the update commits. Before another trial overwrites that package slot, verify and copy the archive, then persist the backup location. An interrupted trial keeps the confirmed selection and any intact previous release. Removing the installation clears the rollback selection and removes the package backup.
+- Review and confirmation each acquire the package selection lock, compare the complete installation record and verify both signed packages against the pinned publisher. A running app, a stale confirmation or a damaged target prevents switching. Cancelling at review leaves the selection unchanged.
+- [Copy the current private data](../../../platforms/web/site/app-storage.js::appStorage) into the inactive slot under a fresh storage epoch. Check the copy and both package digests before changing the selection. The original frame receipt remains attributable to its confirmed epoch. The restored app starts with no permissions. Older code may not understand newer application data.
+- A successful switch consumes the rollback target. Keep the highest selected version and its digest, even after a failed higher trial. Normal installs must still pass [release selection](../../../platforms/web/site/package-review.js::checkSelection).
+
+For acceptance, update an app after saving a note, edit the note again, then cancel and repeat the rollback. Reopen the site and check the version and denied permissions before granting storage again. Confirm the newer edit survives. Repeat with a failed later trial, a corrupt rollback package, insufficient storage and a stale confirmation from a second tab. Check both browser storage backends.
+
+## Registry compatibility review
+
+**Proposed decision.** Use one controlled distribution service and keep signed file installation available independently. Defer migration until the [proposal in PR #162](https://github.com/tims-SP/Cavetto/blob/1b907f782b1ead945151994fafbbfc2261372af6/docs/UNIFIED_SERVER_WEB_EVOLUTION_PLAN.zh-CN.md) explicitly covers signed releases. If adopted, reuse the distribution logic behind the existing client contract. Keep static Web hosting independent of package distribution.
+
+| Area | Current owner | Conditions for a switch |
+| --- | --- | --- |
+| Identity | The [listener](../../../crates/cavetto-dev-cli/src/registry/server.rs::Service::authorize) separates read and publish access. Desktop invitations are read-only for one listener. | Define how to grant and revoke each scope. Preserve independent publisher pins at the registry and recipient. Define browser access separately. |
+| Storage | The [registry](../../../crates/cavetto-dev-cli/src/registry/store.rs::Store) holds an exclusive lease and rebuilds its catalog from signed packages. | Before a switch in either direction, stop writes and verify all signatures and digests under the same pins, including newly published versions. Admit only one writer. Keep installation records, grants and private data on the client. |
+| Publication | The [client](../../../crates/cavetto-registry-client/src/transport.rs::Client) lists releases at `GET /v1/apps` and downloads at `GET /v1/apps/{id}/{version}`. The `publisher` feature enables POST there. | Preserve the routes, limits, digest receipts, safe retries after a lost response and rejection of changed bytes at the same version. Establish compatibility before any write. |
+| Updates | The [Linux manager](../../../crates/cavetto-dev-host/src/bin/cavetto/manager/registry.rs::Browser::set_updates) filters offers. [Core](../../specs/runtime-and-core.md) owns installation trust and recovery. The [Web package manager](../../../platforms/web/site/package-review.js::packageReview) reviews local files and [explicitly selected site packages](#browse-site-apps-on-the-web) using the same installation flow. | Recheck the exact selection and signer at approval. Cancellation or expiry must leave the selection uncommitted. Preserve offline launch, trial recovery and the highest selected version, including failed trials. Keep [Web discovery](../catalog.json#/delivery/decisions/registry/targets/Web) opt-in and exclude listings and downloads from offline caches. |
+
+A failed first trial leaves no confirmed release. Keep visible-frame confirmation bound to the current trial. Preserve [Web rollback](#returning-to-a-confirmed-release-on-the-web) within one installation, with current data and fresh permission review.
+
+The [Linux integration run](../../evidence/rune-linux-2026-12-28/registry/README.md) covered restart, conflicting releases and recovery after directory sync failure. The [manager run](../../evidence/rune-linux-2026-12-28/registry/window-b.json) covered selection, cancellation and retry. Both used loopback. For a proposed migration, compare the same signed releases before and after switching hosts in an isolated copy. Repeat the client workflows after switching back and check the installed version and retained data. Remote deployment and embedding need separate evidence.
 
 ## Acceptance
 

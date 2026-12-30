@@ -10,7 +10,9 @@ import vm from "node:vm";
 
 interface ProviderContext {
   __cavettoReceive?: (message: { type: "drain" | "state"; value?: unknown }) => string;
-  __cavettoDispatchEvent?: (event: { publicId: string; eventType: "click" | "input"; value?: string; inputEpoch?: number }) => void;
+  __cavettoDispatchEvent?: (event: {
+    publicId: string; targetNodeId?: number | undefined; eventType: "click" | "input"; value?: string; inputEpoch?: number;
+  }) => void;
   __cavettoTick?: () => void;
 }
 
@@ -38,15 +40,20 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     receive({ type: "state", value });
     tick();
   };
-  const act = (publicId: string, expected: Record<string, unknown> | null) => {
+  const act = (publicId: string, expected: Record<string, unknown> | null, targetNodeId?: number) => {
     operations.length = 0;
-    dispatch({ publicId, eventType: "click" });
+    dispatch({ publicId, eventType: "click", targetNodeId });
     tick();
     assert.deepEqual(JSON.parse(receive({ type: "drain" })), expected, publicId);
     assert.equal(JSON.parse(receive({ type: "drain" })), null);
   };
   const created = (id: string) => operations.some(op =>
     op[0] === "attr" && op[2] === "id" && op[3] === id);
+  const target = (id: string) => {
+    const node = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === id)?.[1];
+    assert.ok(typeof node === "number", id);
+    return node;
+  };
   const input = (publicId: string, value: string, inputEpoch: number) => {
     operations.length = 0;
     dispatch({ publicId, eventType: "input", value, inputEpoch });
@@ -57,36 +64,56 @@ function provider(bundle: "shell" | "shell-deck" | "feed-reader" | "staging-boar
     (op[0] === "text" && op[2] === text)
     || (op[0] === "create" && op[2] === "text" && op[4] === text)
   ));
-  return { operations, warnings, update, act, created, input, contains };
+  return { operations, warnings, update, act, created, input, contains, target, dispatch, receive };
 }
 
 function verify(shell: "shell" | "shell-deck") {
-  const { operations, warnings, update, act } = provider(shell);
-  const workspace = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "shell-workspace")?.[1];
-  assert.ok(workspace);
+  const { operations, warnings, update, act, contains, target, created } = provider(shell);
+  const homeWorkspace = target("shell-workspace");
   const load = (selected: string, extra: Record<string, unknown> = {}) =>
     update({ rail: false, skin: "columns", selected, ...extra });
   const click = (name: string, expected: Record<string, string>) => act("nav-" + name, expected);
 
   load("reader");
+  const workspace = target("shell-workspace");
+  assert.notEqual(workspace, homeWorkspace);
+  const original = target("nav-images");
   click("images", { action: "images" });
   load("reader", { unavailable: ["images", "video"], disabled: ["books"] });
   for (const text of ["Install Images", "Install Video", "Enable Books"]) {
-    assert.ok(operations.some(op => op[0] === "text" && op[2] === text), text);
+    assert.ok(contains(text), text);
   }
   assert.ok(!operations.some(op => op[0] === "motion"), "availability must not restart navigation");
+  const install = target("nav-images");
+  const enable = target("nav-books");
+  assert.notEqual(original, install);
+  act("nav-images", null, original);
+  // Unrelated refreshes keep the same button, including a pending press.
+  load("reader", { unavailable: ["images", "video"], disabled: ["books"], status: "Ready" });
+  act("nav-images", { action: "install_bundled", app: "images" }, install);
   click("images", { action: "install_bundled", app: "images" });
   click("video", { action: "install_bundled", app: "video" });
   click("books", { action: "enable_bundled", app: "books" });
   load("reader", { failed: ["video"] });
-  assert.ok(operations.some(op => op[0] === "text" && op[2] === "Retry Video"));
+  assert.ok(contains("Retry Video"));
+  const retry = target("nav-video");
+  act("nav-images", null, original);
+  act("nav-images", null, install);
+  act("nav-books", null, enable);
   click("video", { action: "retry_bundled", app: "video" });
+  load("reader");
+  act("nav-video", null, retry);
+  click("video", { action: "video" });
 
   const deck = shell === "shell-deck";
   const width = deck ? 18 : 34;
   const prefix = deck ? "deck-indicator-" : "indicator-";
   const checkSwitch = (before: string, after: string) => {
     load(after, { unavailable: [], disabled: [] });
+    assert.ok(created("app-surface"), "each destination starts with its own scroll position");
+    assert.equal(created("aux-surface"), deck);
+    assert.equal(created("shell-workspace"), deck, "only a scrollable row resets on app changes");
+    assert.ok(!created("shell-nav"), "navigation must keep its focus and animation state");
     const commands = operations.filter(op => op[0] === "motion");
     assert.equal(commands.length, 2);
     const expected = new Set([prefix + before + "-width", prefix + after + "-width"]);
@@ -105,6 +132,8 @@ function verify(shell: "shell" | "shell-deck") {
   checkSwitch("reader", "images");
   for (const name of ["images", "books", "video"]) click(name, { action: name });
   checkSwitch("images", "reader");
+  load("reader", { disabled: ["video"] });
+  assert.ok(!created("app-surface") && !created("aux-surface"), "same destination retains scroll");
   if (!deck) {
     // With a vertical rail a retained height=0 hides the entire app. Only
     // the container's main axis can use a zero flex basis.
@@ -118,6 +147,20 @@ function verify(shell: "shell" | "shell-deck") {
       click("files", { action: "files" });
     }
   }
+  load("home");
+  assert.ok(created("shell-workspace"), "Home starts at the top of its own canvas");
+  load("home", { status: "Updated" });
+  assert.ok(!created("shell-workspace"), "Home updates retain its scroll");
+  load("files");
+  assert.ok(created("shell-workspace"), "Files starts without Home's outer scroll");
+  load("files", { status: "Updated" });
+  assert.ok(!created("shell-workspace") && !created("app-surface"));
+  load("files", { skin: "deck" });
+  load("reader", { skin: "deck" });
+  assert.ok(created("shell-workspace") && created("app-surface") && created("aux-surface"));
+  assert.ok(!created("shell-nav"));
+  load("reader", { skin: "deck", status: "Updated" });
+  assert.ok(!created("shell-workspace") && !created("app-surface") && !created("aux-surface"));
   assert.deepEqual(warnings, [], shell + " should not read reactive props outside a tracking scope");
 }
 
@@ -127,12 +170,22 @@ function verifyReader() {
   const { update, act, operations, warnings, created } = provider("feed-reader");
   update({ articles: [a], trackProgress: true, progress: { id: "gone", page: 3 } });
   assert.ok(!created("article-resume") && !created("article-next") && !created("article-prev"));
+  const oldBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof oldBody, "number");
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 2 } });
   assert.ok(!created("article-resume"));
   update({ articles: [a, b], trackProgress: true, progress: { id: "b", page: 1 } });
   assert.ok(created("article-resume"));
   act("article-resume", { action: "read_progress", id: "b", page: 1 });
-  assert.ok(operations.some(op => op[0] === "text" && op[2] === "beta-2"));
+  const newBody = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "article-body")?.[1];
+  assert.equal(typeof newBody, "number");
+  assert.notEqual(newBody, oldBody, "Resume must create a new body selection identity");
+  assert.ok(operations.some(op => op[0] === "remove" && op[2] === oldBody), "retire the old selection node");
+  assert.ok(operations.some(op => op[0] === "attr" && op[1] === newBody && op[2] === "selectable" && op[3] === true));
+  const text = operations.find(op => op[0] === "create" && op[2] === "text" && op[4] === "beta-2")?.[1];
+  assert.equal(typeof text, "number");
+  assert.ok(operations.some(op => op[0] === "insert" && op[1] === newBody && op[2] === text),
+    "the new active body must contain the exact resumed page");
   act("article-page-prev", { action: "read_progress", id: "b", page: 0 });
   act("article-page", { action: "read_progress", id: "b", page: 1 });
   act("article-next", { action: "read_progress", id: "a", page: 0 });
@@ -245,6 +298,37 @@ function verifyReader() {
   assert.deepEqual(local.warnings, []);
 }
 
+function sameTitleActions() {
+  const { update, operations, act, contains, warnings } = provider("staging-board");
+  const first = { title: "Project log", id: "a".repeat(64), canRead: true };
+  const second = { ...first, id: "a".repeat(16) + "b".repeat(48) };
+  update({ items: [first, second] });
+  const controls = ["board-remove", "save-as", "board-read"].map(id => {
+    const handle = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === id)?.[1];
+    assert.equal(typeof handle, "number");
+    return { id, handle: Number(handle) };
+  });
+  const trigger = controls.find(control => control.id === "save-as")?.handle;
+  const wrapper = operations.find(op => op[0] === "insert" && op[2] === trigger)?.[1];
+  assert.ok(wrapper && operations.some(op => op[0] === "attr" && op[1] === wrapper &&
+    op[2] === "restoreFocus" && op[3] === true));
+  act("save-as", { action: "save_as", id: first.id });
+  act("board-next", null);
+  for (const { id, handle } of controls) act(id, null, handle);
+  act("board-remove", { action: "remove", id: second.id });
+  act("board-prev", null);
+  assert.ok(contains(first.id.slice(0, 17) + " · Project log"));
+  act("save-as", null, trigger);
+  act("save-as", { action: "save_as", id: first.id });
+  act("board-next", null);
+  assert.ok(contains(second.id.slice(0, 17) + " · Project log"));
+  update({ items: [second] });
+  assert.ok(contains("Project log"));
+  assert.deepEqual(warnings, []);
+}
+
+sameTitleActions();
+
 function verifyBoard() {
   const { update, act, warnings, created } = provider("staging-board");
   update({ unavailable: true, items: [] });
@@ -324,7 +408,10 @@ function verifyBoard() {
 }
 
 function verifyWorkspace(bundle: "shell" | "shell-deck") {
-  const { update, act, input, warnings, created, contains, operations } = provider(bundle);
+  const { update, act, input, warnings, created, contains, operations, target, dispatch, receive } = provider(bundle);
+  const homeTab = target("nav-home");
+  const homeSelected = (selected: boolean) => operations.some(op =>
+    op[0] === "attr" && op[1] === homeTab && op[2] === "selected" && op[3] === selected);
   const a = { id: "org.example.notes", label: "Notes", version: 1, publisher: "f".repeat(64),
     digest: "c".repeat(64), capabilities: ["storage.app"], enabled: true };
   const b = { ...a, id: "org.example.calendar", label: "Calendar Café" };
@@ -359,15 +446,62 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("home", { tasks: [] });
   assert.ok(contains("No saves yet."));
   act("home-save-reader", { action: "reader" });
+  // An independently authorized save can provide a result without exposing
+  // a single row through general history. Do not invent a selectable task.
+  for (const [latestSave, label] of [
+    [{ status: "saved", bytes: 193 }, "Saved · 193 bytes"],
+    [{ status: "unknown" }, "Check Files"],
+  ] as const) {
+    // Even an overbroad projection must not display a private receipt on Home.
+    enter("home", { tasks: [], saveHistoryLimited: true, latestSave });
+    assert.ok(contains("Check Activity for the latest result.") && !contains("No saves yet."));
+    assert.ok(!contains(label));
+    assert.ok(!created("home-save-0") && !contains("Add an article from Reader to your board, then choose Save as."));
+    act("home-save-files", { action: "files" });
+    enter("activity", { tasks: [], latestSave });
+    assert.ok(contains(label) && contains("No other entries to show."));
+    assert.ok(!contains("No save tasks in this profile.") && !created("activity-review-board"));
+    act("activity-open-files", { action: "files" });
+  }
+  enter("home", { tasks: null, saveHistoryLimited: true });
+  assert.ok(contains("Task history is unavailable.") && !contains("No saves yet."));
+  const stopped = workspace.apps.map(app => ({ ...app, running: app.name === "board" }));
+  enter("home", { tasks: [], apps: stopped });
+  act("home-save-reader", null);
+  act("home-save-files", null);
+  enter("activity", { apps: stopped, latestSave: { status: "unknown" } });
+  assert.ok(created("activity-files-unavailable") && contains("Unverified") && !contains("Check Files"));
+  act("activity-open-files", null);
   enter("home", { blockedConnection: "save" });
   assert.ok(created("shell-connections") && contains("Review saving access"));
+  const savingAccess = target("shell-connections");
+  act("shell-connections", { action: "workspace", section: "apps" });
+  enter("home", { blockedConnection: "collect" });
+  act("shell-connections", null, savingAccess);
   act("shell-connections", { action: "workspace", section: "apps" });
   enter("apps", { blockedConnection: "save" });
   act("shell-connections", null);
   enter("home", { blockedConnection: "collect" });
   assert.ok(created("shell-connections") && contains("Review sharing access"));
   act("shell-connections", { action: "workspace", section: "apps" });
+  // A blocked connection can retain its kind while its app changes.
+  const blocked = (selected: string, revision: number) => ({
+    selected, skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "home", blockedConnection: "collect", revision },
+  });
+  update(blocked("reader", 2));
+  assert.ok(homeSelected(false), "the launcher is not selected while Reader is open");
+  const readerReview = target("shell-connections");
+  update(blocked("reader", 3));
+  act("shell-connections", { action: "workspace", section: "apps" }, readerReview);
+  update(blocked("board", 4));
+  const boardReview = target("shell-connections");
+  act("shell-connections", null, readerReview);
+  act("shell-connections", { action: "workspace", section: "apps" }, boardReview);
+  receive({ type: "state", value: blocked("reader", 5) });
+  act("shell-connections", null, boardReview);
   enter("home", { blockedConnection: null });
+  assert.ok(homeSelected(true));
   act("shell-connections", null);
   enter("home", { tasks: [
     { id: "waiting", phase: "waiting", prepared: 0, bytes: 79 },
@@ -442,7 +576,8 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   act("apps-launch-1", null);
   act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("apps");
-  act("apps-launch-1", { action: "launch_installed", id: b.id });
+  act("apps-launch-1", null);
+  act("apps-launch-0", { action: "launch_installed", id: a.id });
   navigate("home");
   act("workspace-find", null);
   input("find-input", "File.Picker", 1);
@@ -450,12 +585,25 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("apps");
   assert.ok(created("apps-no-match"));
   const picker = { ...b, version: 2, capabilities: ["file.picker"] };
+  const nativePicker = "This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
+    + "You choose each time. The app receives the text without the file name or path.";
+  const webPicker = "Feed requests for installed apps are unavailable on the web.";
+  const web = provider(bundle);
+  const webApp = { ...picker, capabilities: ["storage.app", "file.picker"] };
+  for (const access of [undefined, { capability: "storage.app", state: "denied" },
+    { capability: "file.picker", state: "unsupported" }]) {
+    web.update({ selected: "home", workspace: { ...workspace, section: "apps", platform: "web",
+      installed: [a, { ...webApp, access }] } });
+    web.act("apps-info-1", null);
+    assert.ok(web.created("apps-picker-access-1") && web.contains("storage.app, file.picker"));
+    assert.ok(web.contains(webPicker) && !web.contains(nativePicker), "Web cannot offer a system feed chooser");
+    web.act("apps-info-1", null);
+  }
   enter("apps", { installed: [a, picker] });
   assert.ok(created("apps-launch-1") && !created("apps-launch-0"), "capability search preserves catalog positions");
   act("apps-info-1", null);
   assert.ok(created("apps-picker-access-1") && !created("apps-storage-access-1"));
-  assert.ok(contains("This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. "
-    + "You choose each time. The app receives the text without the file name or path."));
+  assert.ok(contains(nativePicker) && !contains(webPicker));
   act("apps-launch-0", null);
   act("apps-launch-1", { action: "launch_installed", id: b.id });
   enter("apps", { installed: [a, { ...picker, version: 3, capabilities: [] }] });
@@ -618,6 +766,35 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   const tasks = Array.from({ length: 9 }, (_, n) => ({
     id: "save-" + n, phase: n === 8 ? "conflict" : "saved", bytes: n + 1,
   }));
+  // A publication and a release from the previous page can share one host turn.
+  for (const id of ["activity-open-files", "activity-next", "activity-filter"]) {
+    enter("home");
+    enter("activity", { tasks });
+    const pressed = target(id);
+    const next = id === "activity-filter" ? { section: "activity", tasks: [] } : { section: "settings", tasks };
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, ...next } } });
+    act(id, null, pressed);
+    enter("activity", { tasks });
+    assert.ok(contains("9 tasks") && contains("1 / 2"), id + " must not change a hidden page");
+  }
+  // An off-page row can be replaced without changing either page count or
+  // the first visible task. A press still belongs to the old history.
+  const listed = tasks.map((task, index) => ({ ...task, revision: index + 1 }));
+  const tracking = { selected: null, updated: false, error: false };
+  for (const id of ["activity-next", "activity-filter", "activity-follow-save-0"]) {
+    enter("home");
+    enter("activity", { tasks: listed, activityWatch: tracking });
+    const pressed = target(id);
+    const changed = listed.map((task, index) => index === 8 ? { ...task, id: "replacement" } : task);
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, section: "activity", tasks: changed, activityWatch: tracking } } });
+    act(id, null, pressed);
+    enter("home");
+    enter("activity", { tasks: changed, activityWatch: tracking });
+    assert.ok(contains("9 tasks") && contains("1 / 2"), id + " must retain the new history's page");
+  }
+  enter("home");
   enter("activity", { tasks, latestSave: { status: "unknown" } });
   assert.ok(contains("Check Files") && contains("9 tasks") && contains("1 / 2"));
   assert.ok(!contains("Save · save-8"));
@@ -632,16 +809,60 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   }));
   enter("activity", { tasks: history });
   assert.ok(contains("2 / 3") && contains("Save · item-8"));
+  const earlierPage = target("activity-prev");
   act("activity-next", null);
   assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  const allSaves = target("activity-prev");
+  act("activity-prev", null, earlierPage);
+  assert.ok(!contains("2 / 3"), "a release from the previous page cannot move the current page");
   act("activity-filter", null);
   assert.ok(contains("1 / 2") && contains("Save · item-1"));
+  const showAll = target("activity-filter");
   act("activity-next", null);
   assert.ok(contains("2 / 2") && contains("Save · item-17"));
+  act("activity-prev", null, allSaves);
+  assert.ok(!contains("1 / 2"), "the other filter cannot change this page");
   act("activity-filter", null);
   assert.ok(contains("3 / 3") && contains("Save · item-16"));
+  act("activity-filter", null, showAll);
+  assert.ok(!contains("2 / 2"), "a stale release cannot invert the new filter");
   act("activity-filter", null);
   assert.ok(contains("2 / 2") && !contains("Save · item-1"), "Issues keep their own page");
+  // Opening Files replaces Activity with the home canvas. The host owns the
+  // followed task, while this Shell owns just the filter and the two pages.
+  const selection = { selected: "a0000017", updated: false, error: false };
+  const watchedRows = history.map((task, index) => ({
+    ...task, id: "a" + String(index).padStart(7, "0"), revision: index + 1,
+  }));
+  const revisited = { tasks: watchedRows, activityWatch: selection };
+  const unfollowed = { tasks: watchedRows, activityWatch: { ...selection, selected: null } };
+  enter("activity", unfollowed);
+  const oldFollow = target("activity-follow-a0000017");
+  act("activity-follow-a0000017", { action: "follow_activity_task", id: "a0000017", revision: 18 });
+  enter("activity", revisited);
+  act("activity-open-files", { action: "files" });
+  update({ selected: "files", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "home", tasks: [] } });
+  act("nav-activity", { action: "workspace", section: "activity" });
+  enter("activity", revisited);
+  assert.ok(contains("2 / 2") && contains("Save · a0000017") && contains("Selected · a0000017 · Failed"),
+    "returning from Files keeps the issues page and shows the host selection");
+  assert.ok(created("activity-follow-a0000017") && !created("activity-follow-a0000001"));
+  act("activity-follow-a0000017", null);
+  act("activity-filter", null);
+  assert.ok(contains("3 / 3") && contains("Save · a0000016"));
+  navigate("control");
+  act("nav-activity", { action: "workspace", section: "activity" });
+  enter("activity", revisited);
+  assert.ok(contains("3 / 3") && contains("Save · a0000016"));
+  act("activity-filter", null);
+  assert.ok(contains("2 / 2") && contains("Show all saves"));
+  // The same row can remain mounted on both pages, so check its live
+  // listener instead of requiring a redundant text mutation.
+  enter("activity", unfollowed);
+  act("activity-follow-a0000017", null, oldFollow);
+  act("activity-follow-a0000016", null);
+  act("activity-follow-a0000017", { action: "follow_activity_task", id: "a0000017", revision: 18 });
   enter("activity", { tasks });
   assert.ok(contains("1 task") && contains("Save · save-8"), "Shrink to the last available page");
   enter("activity", { latestSave: { status: "saved", bytes: 1234 } });
@@ -653,6 +874,24 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
   enter("activity", { tasks: [watched] });
   assert.ok(!created("activity-follow-a1b2c3d4"));
   enter("activity", { tasks: [watched], activityWatch });
+  const beforeStop = target("activity-follow-a1b2c3d4");
+  enter("activity", { tasks: [watched], apps: stopped, activityWatch });
+  act("activity-follow-a1b2c3d4", null);
+  enter("activity", { tasks: [watched], activityWatch });
+  act("activity-follow-a1b2c3d4", null, beforeStop);
+  enter("home");
+  enter("activity", { tasks: [watched], activityWatch });
+  const beforeFilter = target("activity-follow-a1b2c3d4");
+  // A filter change and a release on a now hidden task can share one tick.
+  dispatch({ publicId: "activity-filter", eventType: "click" });
+  act("activity-follow-a1b2c3d4", null, beforeFilter);
+  act("activity-filter", null);
+  const beforeRevision = target("activity-follow-a1b2c3d4");
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, section: "activity", tasks: [{ ...watched, revision: 3 }], activityWatch } } });
+  act("activity-follow-a1b2c3d4", null, beforeRevision);
+  act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: watched.id, revision: 3 });
+  enter("activity", { tasks: [watched], activityWatch });
   act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: watched.id, revision: 2 });
   enter("activity", { tasks: [watched], activityWatch: { ...activityWatch, selected: watched.id } });
   assert.ok(contains("Following · a1b2c3d4 · Waiting for the library"));
@@ -660,11 +899,56 @@ function verifyWorkspace(bundle: "shell" | "shell-deck") {
     activityWatch: { ...activityWatch, selected: watched.id, updated: true } });
   assert.ok(contains("Save updated · a1b2c3d4 · Check Files"));
   act("activity-review-board", null);
+  const refreshed = { ...watched, phase: "saved", revision: 1 };
+  enter("activity", { tasks: [refreshed], activityWatch: { ...activityWatch, review: refreshed.id } });
+  assert.ok(contains("Review update") && !created("activity-watch-selected"));
+  const beforeReminderExpires = target("activity-follow-a1b2c3d4");
+  act("activity-follow-a1b2c3d4", { action: "follow_activity_task", id: refreshed.id, revision: 1 });
+  enter("activity", { tasks: [refreshed], activityWatch });
+  assert.ok(contains("Select") && !contains("Review update"));
+  act("activity-follow-a1b2c3d4", null, beforeReminderExpires);
   const failed = { ...watched, phase: "failed", revision: 132 };
   const review = { tasks: [failed], latestSave: { status: "failed" },
     activityWatch: { ...activityWatch, selected: failed.id } };
+  enter("activity", { ...review, activityWatch: { ...review.activityWatch, error: true } });
+  assert.ok(created("activity-watch-error") && contains("Could not update this save. Leave and reopen Activity to check again."));
+  act("activity-follow-a1b2c3d4", null);
+  act("activity-review-board", null);
+  enter("activity", { ...review, activityWatch: { ...activityWatch, error: true } });
+  assert.ok(contains("Could not follow this save. Select a task in the current list."));
+  // A short task label can collide with another row outside this page.
+  enter("home");
+  enter("activity", { ...review, tasks: [failed, ...listed.slice(0, 7), { ...failed, revision: 133 }] });
+  assert.ok(contains("9 tasks") && !created("activity-watch-selected") && !created("activity-follow-a1b2c3d4"));
+  act("activity-review-board", null);
+  for (const name of ["board", "files"]) {
+    enter("activity", review);
+    const oldProvider = target("activity-review-board");
+    const apps = workspace.apps.map(app => app.name === name ? { ...app, generation: "next" } : app);
+    receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+      workspace: { ...workspace, ...review, section: "activity", apps } } });
+    act("activity-review-board", null, oldProvider);
+    act("activity-review-board", { action: "board" });
+  }
   enter("activity", review);
+  const departedReview = target("activity-review-board");
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, ...review, section: "settings" } } });
+  act("activity-review-board", null, departedReview);
+  enter("activity", review);
+  const firstReview = target("activity-review-board");
+  enter("activity", { ...review, tasks: [{ ...failed }] });
+  act("activity-review-board", { action: "board" }, firstReview);
+  // A failure may be withdrawn in the same tick as the release.
+  receive({ type: "state", value: { selected: "home", skin: bundle === "shell" ? "columns" : "deck",
+    workspace: { ...workspace, ...review, section: "activity", latestSave: { status: "saved" } } } });
+  act("activity-review-board", null, firstReview);
+  enter("activity", { ...review, tasks: [{ ...failed, revision: 133 }] });
+  act("activity-review-board", null, firstReview);
   act("activity-review-board", { action: "board" });
+  enter("activity", { ...review, apps: stopped });
+  act("activity-review-board", null);
+  act("activity-open-files", null);
   for (const change of [
     { tasks: [failed, { ...watched, id: "cafebabe" }] },
     { tasks: [{ ...failed, id: "cafebabe" }, failed] },
@@ -772,7 +1056,7 @@ function verifyBrand() {
 }
 
 function verifyHome() {
-  const { update, act, warnings, created } = provider("home");
+  const { update, act, warnings, created, target } = provider("home");
   const entry = { id: 6, provider: "News", contract: 1, size: "Wide", hidden: false };
   const placements = [entry, { ...entry, id: 8, provider: "Files", hidden: true }];
   update({ primary: true, placements });
@@ -786,11 +1070,29 @@ function verifyHome() {
   assert.ok(!created("home-recent-images") && !created("home-recent-unknown"));
   act("home-recent-board", { action: "open_workspace_app", app: "board" });
   act("home-edit", null);
+  const firstRemove = target("home-remove");
   act("home-recent-board", null);
+  update({ primary: true, placements: [...placements].reverse() });
+  act("home-resize", { action: "home_edit", edit: "resize", id: 6 });
+  update({ primary: true, placements });
+  act("home-remove", { action: "home_edit", edit: "remove", id: 6 }, firstRemove);
   act("home-earlier", null);
   act("home-later", { action: "home_edit", edit: "later", id: 6 });
   act("home-next", null);
+  const beforeDone = target("home-remove");
+  act("home-edit", null);
+  update({ primary: true, placements });
+  act("home-edit", null);
+  const secondRemove = target("home-remove");
+  assert.notEqual(beforeDone, secondRemove);
+  update({ primary: true, placements });
+  act("home-remove", null, beforeDone);
+  act("home-remove", null, firstRemove);
   act("home-hide", { action: "home_edit", edit: "hide", id: 8 });
+  update({ primary: true, placements: [entry] });
+  act("home-remove", null, secondRemove);
+  act("home-remove", null, firstRemove);
+  act("home-duplicate", { action: "home_edit", edit: "duplicate", id: 6 });
   act("home-add-files", { action: "home_add", provider: "files" });
   act("home-reset", null);
   act("home-reset-cancel", null);
@@ -815,7 +1117,8 @@ function verifyHome() {
 }
 
 function verifyFiles() {
-  const { update, act, warnings, created, contains, input } = provider("file-manager");
+  const { update, act, warnings, created, contains, input, operations } = provider("file-manager");
+  const stopNode = () => operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "save-stop")?.[1];
   const base = { files: ["Imports/one.txt", "Documents/two.txt"], canImportFiles: true, canOpenHome: true };
   update(base);
   act("files-import", { action: "import_files" });
@@ -851,14 +1154,22 @@ function verifyFiles() {
   act("files-import", null);
   act("save-documents", { action: "documents" });
   update({ ...base, task: { id: "test", phase: "waiting", totalBytes: 42 }, storage: {} });
+  const held = stopNode();
+  assert.ok(typeof held === "number");
   act("storage-cleanup-caches", null);
   act("save-stop", { action: "stop", id: "test" });
-  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing" };
+  // The failed task's terminal frame may be coalesced before a retry reaches Files.
+  const task = { id: "retry", totalBytes: 42, preparedBytes: 17, phase: "preparing", revision: 2 };
+  update({ ...base, task: { ...task, phase: "waiting", revision: 1, preparedBytes: 0 } });
+  const retry = stopNode();
+  act("save-stop", null, held);
+  assert.ok(typeof retry === "number" && retry !== held);
   update({ ...base, task });
   assert.ok(contains("Preparing file  ·  17 / 42 bytes prepared"));
-  act("save-stop", { action: "stop", id: "retry" });
+  act("save-stop", { action: "stop", id: "retry" }, retry);
   update({ ...base, task: { ...task, phase: "verifying", preparedBytes: 42 } });
   assert.ok(contains("Checking saved file  ·  42 / 42 bytes prepared") && !contains("Export complete"));
+  act("save-stop", null, retry);
   act("save-stop", null);
   update({ ...base, task: { ...task, phase: "finished" }, receipt: { status: "cancelled" } });
   assert.ok(contains("No file was created."));
@@ -868,8 +1179,23 @@ function verifyFiles() {
   assert.ok(contains("The folder is unavailable. On Board, choose Save as… and pick a different folder."));
   update({ ...base, receipt: { status: "failed", reason: "I/O failure" } });
   assert.ok(contains("Check storage space and file access. On Board, choose Save as… to try again."));
-  update({ ...base, receipt: { status: "failed", reason: "raw host diagnostic" } });
-  assert.ok(!contains("raw host diagnostic"));
+  const diagnostic = "raw host diagnostic";
+  update({ ...base, task: { ...task, phase: "finished", diagnostic },
+    receipt: { status: "failed", reason: diagnostic, debug: diagnostic } });
+  assert.ok(!JSON.stringify(operations).includes(diagnostic), "Scene attributes must also omit diagnostics");
+  assert.ok(contains("Check your files first. To try again, select the item on Board and choose Save as…"));
+  update({ ...base, backend: "OPFS", receipt: { status: "failed", reason: "Save access expired or revoked" } });
+  assert.ok(contains("This save request expired or was revoked. On Board, select the article and choose Save as… again."));
+  act("save-documents", null);
+  act("save-stop", null);
+  update({ ...base, backend: "OPFS", picker: "Article" });
+  act("save-archive", { action: "archive" });
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1 } });
+  const webStop = stopNode();
+  assert.ok(typeof webStop === "number");
+  update({ ...base, backend: "OPFS", task: { ...task, id: 1, revision: 3, preparedBytes: 28 } });
+  act("save-stop", null, retry);
+  act("save-stop", { action: "stop", id: 1 }, webStop);
   update({ ...base, receipt: { status: "unknown" } });
   assert.ok(contains("Save unconfirmed. Check the destination before retrying."));
   assert.ok(!created("file-recovery") && !contains("Export complete"));
@@ -905,7 +1231,9 @@ function verifyFiles() {
   assert.ok(contains(saved.file) && contains("Matches · 1"));
   input("file-search", saved.file.slice(0, -1), 7);
   assert.ok(contains("Matches · 3"), "editing the located path restores normal substring matching");
-  update({ files, receipt: recovered });
+  const more = saved.file + ".old";
+  update({ files: [...files, more], receipt: recovered });
+  assert.ok(contains("Matches · 4"), "a receipt change must preserve a manual query");
   act("file-receipt-toggle", null);
   assert.ok(created("file-receipt-locate"), "same digest in another folder needs its own receipt");
   act("file-receipt-locate", null);
@@ -914,12 +1242,15 @@ function verifyFiles() {
   assert.ok(contains("This path is no longer listed in Home."));
   act("file-receipt-locate", null);
   update({ files, receipt: { status: "conflict", file: saved.file } });
+  assert.ok(contains(files.join("\n")), "a new result retires only the old exact location");
+  assert.ok(created("file-recovery") && contains("The existing file was not verified. On Board, choose Save as… to try again."));
   act("file-receipt-toggle", null);
   assert.ok(created("file-receipt-locate") && !created("file-digest"));
   assert.ok(contains("The existing file was not verified. Check its contents before using it."));
   act("file-receipt-locate", null);
   assert.ok(contains(saved.file));
   update({ files, receipt: { status: "unknown" } });
+  assert.ok(contains(files.join("\n")), "failure cannot leave an old exact filter active");
   act("file-receipt-toggle", null);
   assert.ok(!created("file-receipt-locate"));
   assert.deepEqual(warnings, []);
@@ -934,4 +1265,48 @@ verifyReader();
 verifyBoard();
 verify("shell");
 verify("shell-deck");
+// OPML is a separate directory; preview and cancellation cannot replace the live RSS source.
+{
+  const reader = provider("feed-reader");
+  const entry = {url:"https://example.com/feed",title:"News",folder:"Birds"};
+  const value = {
+    articles:[{id:"first",title:"First article",pages:["First passage"]},
+      {id:"article",title:"Current article",pages:["Earlier passage","Current passage"]}],
+    trackProgress:true,
+    feed:{source:"local",revision:7,canOpen:true,pending:false,
+      opml:{available:true,catalog:{version:1,entries:[] as typeof entry[]},preview:null}},
+  };
+  reader.update(value);
+  reader.act("article-next",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-source-menu",null);
+  assert.ok(reader.created("reader-open-opml"));
+  reader.act("reader-open-opml",{action:"open_opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,preview:{token:"selected",entries:[entry],skipped:2}}}});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("article-page",{action:"read_progress",id:"article",page:1});
+  reader.act("reader-cancel-opml",{action:"cancel_opml"});
+  reader.act("reader-confirm-opml",{action:"confirm_opml",token:"selected",catalog:{version:1,entries:[entry]}});
+  assert.deepEqual(value.feed.opml.catalog.entries,[]);
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,catalog:{version:1,entries:[entry]},preview:null}}});
+  reader.act("article-page-prev",{action:"read_progress",id:"article",page:0});
+  reader.act("collect",{action:"collect",id:"article"});
+  reader.input("reader-opml-name","Birds.opml",1);
+  reader.act("reader-export-opml",{action:"export_opml",name:"Birds.opml"});
+  reader.update({...value,feed:{...value.feed,opml:{...value.feed.opml,available:false}}});
+  reader.act("reader-open-opml",null);
+  assert.deepEqual(reader.warnings,[]);
+}
 console.log("FOUNDATION_SHELL_NAVIGATION_OK");
+
+// Keep ordinary/session checkpoint isolation in the existing compiled Reader gate.
+await import("./run-reader-progress.js");
+// L37: keep the Reader source-entry busy contract on the compiled gate.
+await import("./run-reader-busy.js");
+
+// Keep a same-title search result active when Source selection fails or is cancelled.
+await import("./run-reader-read-save-source.js");
+
+// L51: exercise duplicate and failed OPML imports through the compiled Reader.
+await import("./run-reader-opml-history.js");

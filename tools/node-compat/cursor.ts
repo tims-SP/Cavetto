@@ -6,8 +6,8 @@ type Callback = (error?: Error | null) => void;
 const csi = "\x1b[";
 const column = (x: number, y?: number) => csi + (typeof y === "number" ? `${y+1};${x+1}H` : `${x+1}G`);
 const motion = (x: number, y: number) =>
-  (x ? csi + Math.abs(x) + (x < 0 ? "D" : "C") : "") +
-  (y ? csi + Math.abs(y) + (y < 0 ? "A" : "B") : "");
+  (x < 0 ? csi + (-x) + "D" : x > 0 ? csi + x + "C" : "") +
+  (y < 0 ? csi + (-y) + "A" : y > 0 ? csi + y + "B" : "");
 const erase = (dir: number) => csi + (dir < 0 ? "1K" : dir > 0 ? "0K" : "2K");
 
 function coded(ErrorClass: new (message?: string) => Error, name: string, code: string, message: string) {
@@ -47,7 +47,12 @@ export function cursorTo(stream: Stream | null, x: number, y?: number | Callback
   return write(stream, typeof x === "number" ? column(x,y) : "",cb);
 }
 export function moveCursor(stream: Stream | null, x: number, y: number, cb?: Callback) {
-  return write(stream, motion(x,y), cb);
+  if (cb !== undefined && typeof cb !== "function") throw invalid("callback", "of type function", cb);
+  if (stream == null || !(x || y)) {
+    if (cb) process.nextTick(cb, null);
+    return true;
+  }
+  return stream.write(motion(x,y), cb);
 }
 export function clearLine(stream: Stream | null, dir: number, cb?: Callback) {
   return write(stream, erase(dir), cb);

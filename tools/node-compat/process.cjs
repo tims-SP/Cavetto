@@ -8,10 +8,12 @@ delete globalThis.__cavettoNodeExit;
 const {dispatchUncaught,hasUncaughtExceptionCaptureCallback,setUncaughtExceptionCaptureCallback} = require("./exception-capture.ts");
 const pending = [];
 let draining = false;
+let exiting = false;
 function nextTick(fn, ...args) {
   if (typeof fn !== "function") {
     throw Object.assign(new TypeError("callback must be a function"), {code: "ERR_INVALID_ARG_TYPE"});
   }
+  if (exiting) return;
   pending.push({fn, args, resource: new AsyncResource("TickObject")});
 }
 // Called by the SpiderMonkey checkpoint before jobs, and after the Promise queue empties.
@@ -34,34 +36,8 @@ function drainTicks() {
 }
 Object.defineProperty(globalThis, "__cavettoNodeTicks", {value: drainTicks});
 
-function hrtime(prev) {
-  const ns = Math.floor(rpc("now") * 1e6);
-  let seconds = Math.floor(ns / 1e9);
-  let remainder = ns % 1e9;
-  if (prev !== undefined) {
-    if (!Array.isArray(prev) || prev.length !== 2) {
-      throw Object.assign(new TypeError("expected a [seconds, nanoseconds] pair"), {code:"ERR_INVALID_ARG_TYPE"});
-    }
-    seconds -= prev[0];
-    remainder -= prev[1];
-    if (remainder < 0) {
-      seconds -= 1;
-      remainder += 1e9;
-    }
-  }
-  return [seconds, remainder];
-}
-hrtime.bigint = () => BigInt(Math.floor(rpc("now") * 1e6));
-
-function emitWarning(warning, options = {}, code) {
-  const opts = typeof options === "string" ? {type: options, code} : options;
-  const error = warning instanceof Error ? warning : Object.assign(new Error(String(warning)), {
-    name: opts.type ?? "Warning", code: opts.code, detail: opts.detail,
-  });
-  nextTick(() => {
-    if (!proc.emit("warning", error)) console.warn(String(error));
-  });
-}
+const events = new EventEmitter();
+const emitWarning = require("./process-warning.ts").warningEmitter(events, (...args) => events.nextTick(...args));
 // Rune does not grant applications a native addon ABI. Match Node's
 // disabled-addon mode, including rejection before coercing guest arguments.
 function dlopen() {
@@ -70,18 +46,10 @@ function dlopen() {
   });
 }
 Object.defineProperty(dlopen,"name",{value:"dlopen",configurable:true});
-function getBuiltinModule(id) {
-  if (typeof id !== "string") {
-    throw Object.assign(new TypeError("expected a module name"), {code: "ERR_INVALID_ARG_TYPE"});
-  }
-  const builtins = globalThis.__cavettoNodeModules;
-  if (!builtins || id.startsWith("node:node:")) return undefined;
-  const key = Object.hasOwn(builtins, id) ? id : id.replace(/^node:/, "");
-  return Object.hasOwn(builtins, key) ? builtins[key] : undefined;
-}
+const {getBuiltinModule} = require("./module-builtins.ts");
 // The working directory is realm-local and always inside the app capability.
 let directory = "/";
-const proc = Object.assign(new EventEmitter(), {
+const proc = Object.assign(events, {
   features: Object.freeze({tls: true, openssl_is_boringssl: false, rustCryptoExtensions: rpc("native_crypto_extensions")}),
   env: require("./process-env.ts").environment(rpc("env")), execPath: "/cavetto", argv: ["/cavetto",...rpc("entry_argv")], argv0: "cavetto", execArgv: [], platform: "cavetto",
   title: "cavetto",
@@ -99,7 +67,7 @@ const proc = Object.assign(new EventEmitter(), {
     if(typeof fn==='function')Reflect.apply(fn,value,[]);
   },
   loadEnvFile(file='.env'){
-    const values=require('./parse-env.ts').parseEnv(require('./fs.cjs').readFileSync(file,'utf8'));
+    const values=require('./parse-env.ts').parseEnv(require('./fs.cjs').readFileSync(file??'.env','utf8'));
     for(const [key,value] of Object.entries(values)){
       if(!Object.hasOwn(proc.env,key))proc.env[key]=value;
     }
@@ -123,10 +91,10 @@ const proc = Object.assign(new EventEmitter(), {
       throw Object.assign(error,{path:directory,dest:path,syscall:"chdir"});
     }
   },
-  uptime: () => rpc("now") / 1000, hrtime, emitWarning, getBuiltinModule, dlopen,
+  ...require("./process-clock.ts").processClock(() => rpc("now")),
+  emitWarning, getBuiltinModule, dlopen,
 });
 let exitCode;
-let exiting = false;
 Object.defineProperty(proc, "_exiting", {get: () => exiting});
 Object.defineProperty(proc, "exitCode", {
   enumerable: true,

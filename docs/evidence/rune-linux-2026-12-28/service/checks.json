@@ -1,0 +1,28 @@
+{
+  "task": "M1-SECRETS",
+  "revision": "d62cb2e72e626c7fb66a7d7b113d826fdbb429f0",
+  "platform": "Linux x86_64",
+  "service": "GNOME Keyring 48.0-1",
+  "runner": "tools/e2e/run-linux-credentials.sh",
+  "isolation": "每轮使用临时主目录、独立会话总线和临时密钥环。切换守护进程后用新进程验证恢复。",
+  "sourceSha256": {
+    "Cargo.lock": "78a1ba8088d5fa78a4c78d88905eb752fa8826d2bc878bc8e42974721c6ee219",
+    "tools/e2e/run-linux-credentials.sh": "4d2679b48cce40407e8c4cea6b47b83d23bf96a1ab1d600b3f266803719d5e91",
+    "crates/cavetto-core/examples/verify_linux_credential_lifecycle.rs": "d8001a49818498b50a3774484e954452b499415479efd31857abb2600848c27c",
+    "crates/cavetto-capability-gateway/examples/verify_linux_credentials.rs": "5d224db9673e536a82c66e620cee5c25dc2c17a816e499c7dee7f6d86ccbef76"
+  },
+  "exampleSha256": {
+    "verify_linux_credentials": "f1814ea37d4db5e4c1da89a02e388777cdcc4b8b7e11fc8ef7d8ce7756225834",
+    "verify_linux_credential_lifecycle": "74960f109699572eb0fc86d84ed204d4f46c87f1acf62cba90110f297004ded1"
+  },
+  "runs": 2,
+  "checksPerRun": [
+    "服务不可达时拒绝访问，不回退到文件。",
+    "授权后支持重启、跨安装隔离、升级、撤权、删除和锁定。",
+    "Core 在重启与更新时保留已授权限，重新安装须再授权。",
+    "离线时保留删除请求，其他应用仍可使用独立存储。",
+    "恢复后完成待删除项，清理用户明确选择移除的保留沙箱。",
+    "解锁后再次检查密钥环，待删除项已清理。"
+  ],
+  "limits": "仅使用隔离的合成数据。未验证真实登录桌面的交互式解锁、发行包和非 Linux 后端。"
+}

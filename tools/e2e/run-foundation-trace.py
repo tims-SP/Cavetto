@@ -53,7 +53,7 @@ def run(args):
             with host():
                 click("nav-reader")
                 initial, _ = replay.observe(cli)
-                started = cli("record", "start", "foundation")["recording"]
+                started = cli("record", "start", "foundation", "--no-source")["recording"]
                 forward = click("article-next")
                 after, rendered = replay.observe(cli, forward["sceneRevision"])
                 replay.require(initial["article-title"] != after["article-title"], "Reader did not advance")

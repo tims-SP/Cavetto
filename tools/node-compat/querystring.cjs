@@ -1,21 +1,46 @@
 // Pure URL form codec. Null prototype prevents special-key prototype mutation.
 const {Buffer}=require('buffer');
 const nibble=code=>code>=48&&code<=57?code-48:code>=65&&code<=70?code-55:code>=97&&code<=102?code-87:-1;
+const stringIndexOf=Function.prototype.call.bind(String.prototype.indexOf);
+const stringCharCodeAt=Function.prototype.call.bind(String.prototype.charCodeAt);
+const stringSlice=Function.prototype.call.bind(String.prototype.slice);
 function unescapeBuffer(value,spaces=false){
+ if(stringIndexOf(value,'%')===-1&&(!spaces||stringIndexOf(value,'+')===-1)){
+  return Buffer.from(value,'latin1');
+ }
  const result=Buffer.alloc(value.length);
- let n=0;
- for(let i=0;i<value.length;i++){
-  let code=value.charCodeAt(i);
-  if(code===43&&spaces)code=32;
-  else if(code===37&&i+2<value.length){
-   const hi=nibble(value.charCodeAt(i+1)),lo=nibble(value.charCodeAt(i+2));
-   if(hi>=0&&lo>=0){code=hi*16+lo;i+=2}
+ let i=0,n=0;
+ const maxLength=value.length-2;
+ let hasHex=false;
+ while(i<value.length){
+  let code=stringCharCodeAt(value,i);
+  if(code===43&&spaces){
+   result[n++]=32;
+   i++;
+   continue;
+  }
+  if(code===37&&i<maxLength){
+   code=stringCharCodeAt(value,++i);
+   const hi=nibble(code);
+   if(hi<0){
+    result[n++]=37;
+    continue;
+   }
+   const lo=nibble(stringCharCodeAt(value,++i));
+   if(lo<0){
+    result[n++]=37;
+    i--;
+   }else{
+    hasHex=true;
+    code=hi*16+lo;
+   }
   }
   result[n++]=code;
+  i++;
  }
- return result.subarray(0,n);
+ return hasHex?result.subarray(0,n):result;
 }
-function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return unescapeBuffer(value,spaces).toString()}}
+function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return exportsObj.unescapeBuffer(value,spaces).toString()}}
 // String-hint conversion keeps the error stable across hosts while propagating
 // exceptions thrown inside application-defined conversion hooks.
 function primitiveString(value) {
@@ -48,8 +73,8 @@ function parse(input, sep, eq, options) {
   const fastPath = (sep === undefined || sep === '&') && (eq === undefined || eq === '=') &&
     exportsObj.unescape === unescape &&
     (!options || (options.maxKeys === undefined && options.decodeURIComponent === undefined));
-  sep = String(sep || '&') || '&';
-  eq = String(eq || '=') || '=';
+  sep = sep ? String(sep) : '&';
+  eq = eq ? String(eq) : '=';
 
   let maxKeys = 1000;
   let decode = unescape;
@@ -70,7 +95,7 @@ function parse(input, sep, eq, options) {
   let pieces = '';
   let hex = 0;
   const finish = end => {
-    const raw = pieces + input.slice(start, end);
+    const raw = pieces + stringSlice(input, start, end);
     const encoded = hex === 3;
     pieces = '';
     hex = 0;
@@ -83,21 +108,24 @@ function parse(input, sep, eq, options) {
   const sepLen = sep.length;
   const eqLen = eq.length;
 
-  let key;
-  let inValue = false;
+  let key = '';
+  let inValue = eqLen === 0;
   const emit = end => {
+    'use strict';
     if (!inValue && start === end && pieces === '') return;
     const last = finish(end);
     if (!inValue) key = last;
     const value = inValue ? last : '';
-    inValue = false;
-    const existing = out[key];
-    if (existing === undefined) {
+    inValue = eqLen === 0;
+    if (out[key] === undefined) {
       out[key] = value;
-    } else if (Array.isArray(existing)) {
-      existing.push(value);
     } else {
-      out[key] = [existing, value];
+      const existing = out[key];
+      if (existing.pop) {
+        existing[existing.length] = value;
+      } else {
+        out[key] = [existing, value];
+      }
     }
   };
 
@@ -127,7 +155,7 @@ function parse(input, sep, eq, options) {
     }
     eqIndex = 0;
     if (input[i] === '+') {
-      pieces += input.slice(start, i) + space;
+      pieces += stringSlice(input, start, i) + space;
       start = i + 1;
       if (!inValue && hex < 3) hex = 0;
     } else if (!custom && hex < 3) {
@@ -135,14 +163,18 @@ function parse(input, sep, eq, options) {
       else if (hex) hex = nibble(input.charCodeAt(i)) < 0 ? 0 : hex + 1;
     }
   }
-  emit(len);
+  if (eqLen === 0 && start === len) return out;
+  emit(inValue && sepLen === 0 ? start : len);
   return out;
 }
 
+const abs = Math.abs;
+const numberIsFinite = Number.isFinite;
+
 function stringifyValue(value) {
   if (typeof value === 'string') return value;
-  if (typeof value === 'boolean' || typeof value === 'bigint') return String(value);
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean' || typeof value === 'bigint') return '' + value;
+  if (typeof value === 'number' && numberIsFinite(value)) return '' + value;
   return '';
 }
 
@@ -153,24 +185,35 @@ function stringify(obj, sep, eq, options) {
   if (options && typeof options.encodeURIComponent === 'function') {
     encode = options.encodeURIComponent;
   }
+  const convert = encode === escape ? value => {
+    if (typeof value === 'string') return value.length ? encode(value) : '';
+    if (typeof value === 'number' && numberIsFinite(value)) {
+      return abs(value) < 1e21 ? '' + value : encode('' + value);
+    }
+    if (typeof value === 'bigint') return '' + value;
+    if (typeof value === 'boolean') return value ? 'true' : 'false';
+    return '';
+  } : value => encode(stringifyValue(value));
   if (obj == null || typeof obj !== 'object') return '';
   let result = '';
   const keys = Object.keys(obj);
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
     const value = obj[key];
-    const prefix = encode(key) + eq;
+    const prefix = convert(key) + eq;
     if (Array.isArray(value)) {
       const len = value.length;
+      if (len === 0) continue;
+      if (result) result += sep;
       for (let j = 0; j < len; j++) {
-        if (result !== '' || j > 0) result += sep;
+        if (j) result += sep;
         result += prefix;
-        result += encode(stringifyValue(value[j]));
+        result += convert(value[j]);
       }
     } else {
-      if (result !== '') result += sep;
+      if (result) result += sep;
       result += prefix;
-      result += encode(stringifyValue(value));
+      result += convert(value);
     }
   }
   return result;

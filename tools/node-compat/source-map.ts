@@ -10,7 +10,7 @@ type MapData = {
 };
 type Entry = {
   generatedLine: number; generatedColumn: number;
-  originalSource: string | undefined; originalLine: number; originalColumn: number;
+  originalSource: string | undefined; originalLine: number | undefined; originalColumn: number | undefined;
   name: string | undefined;
 };
 
@@ -26,6 +26,7 @@ export class SourceMap {
     this.#data = JSON.parse(JSON.stringify(payload));
     this.#lengths = options?.lineLengths?.slice();
     this.#add(this.#data,0,0);
+    this.#entries.sort((a,b) => a.generatedLine-b.generatedLine || a.generatedColumn-b.generatedColumn);
   }
   get payload(): MapData {return JSON.parse(JSON.stringify(this.#data));}
   get lineLengths() {return this.#lengths?.slice();}
@@ -36,17 +37,22 @@ export class SourceMap {
       return;
     }
     if (typeof data.mappings !== "string") throw new TypeError("Expected source map mappings");
-    let nameIndex = 0, sourceIndex = 0, lastLine = 0, lastColumn = 0;
-    for (const [i,segments] of decode(data.mappings).entries()) {
+    let mappings = data.mappings;
+    // Node reads missing VLQs at EOF as zero deltas. A separator ends the segment instead.
+    let fields = 0;
+    for (let i = mappings.length-1; i >= 0; --i) {
+      const char = mappings.charAt(i);
+      if (char === "," || char === ";") break;
+      if (/[A-Za-f]/.test(char)) ++fields;
+    }
+    if (fields === 1) mappings += "AAAA";
+    else if (fields === 4) mappings += "A";
+    for (const [i,segments] of decode(mappings).entries()) {
       for (const [start,source,originalLine,originalColumn,name] of segments) {
-        sourceIndex = source ?? sourceIndex;
-        nameIndex = name ?? nameIndex;
-        lastLine = originalLine ?? lastLine;
-        lastColumn = originalColumn ?? lastColumn;
         this.#entries.push({generatedLine:line+i,generatedColumn:start+(i === 0 ? column : 0),
-          originalSource:data.sources?.[sourceIndex],
-          originalLine:lastLine,originalColumn:lastColumn,
-          name:data.names?.[nameIndex]});
+          originalSource:source === undefined ? undefined : data.sources?.[source],
+          originalLine,originalColumn,
+          name:name === undefined ? undefined : data.names?.[name]});
       }
     }
   }
@@ -62,9 +68,11 @@ export class SourceMap {
   }
   findOrigin(line: number,column: number) {
     const row = this.findEntry(line-1,column-1);
-    if (row.originalSource === undefined) return {};
+    if (row.originalSource === undefined || row.originalLine === undefined ||
+        row.originalColumn === undefined || row.generatedLine === undefined ||
+        row.generatedColumn === undefined) return {};
     return {name:row.name, fileName:row.originalSource,
-      lineNumber:line+row.originalLine!-row.generatedLine!,
-      columnNumber:column+row.originalColumn!-row.generatedColumn!};
+      lineNumber:line+row.originalLine-row.generatedLine,
+      columnNumber:column+row.originalColumn-row.generatedColumn};
   }
 }

@@ -93,12 +93,17 @@ export function createReport() {
       release:{...process.release},osName:os.type(),osRelease:os.release(),
       osVersion:os.version(),osMachine:os.machine(),cpus,host:os.hostname(),
       ...(config.excludeNetwork ? {} : {networkInterfaces:Object.entries(os.networkInterfaces())
-        .flatMap(([name,rows])=>(rows ?? []).map(row=>({name,...row})))}),
+        .flatMap(([name,rows])=>(rows ?? []).map(row=>({
+          name,internal:row.internal,mac:row.mac,address:row.address,netmask:row.netmask,
+          family:row.family,...(row.family==="IPv6" ? {scopeid:row.scopeid} : {}),
+        })))}),
     };
     const stats = process.resourceUsage();
+    const {rss,heapTotal,heapUsed} = process.memoryUsage();
     return {
       header,javascriptStack:stack,
-      resourceUsage:{free_memory:os.freemem(),total_memory:os.totalmem(),rss:process.memoryUsage.rss(),
+      javascriptHeap:{totalMemory:heapTotal,usedMemory:heapUsed},
+      resourceUsage:{free_memory:os.freemem(),total_memory:os.totalmem(),rss,
         constrained_memory:process.constrainedMemory(),available_memory:process.availableMemory(),
         ...usage(stats),maxRss:stats.maxRSS*1024,
         pageFaults:{IORequired:stats.majorPageFault,IONotRequired:stats.minorPageFault}},

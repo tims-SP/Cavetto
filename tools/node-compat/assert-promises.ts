@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import assert from "node:assert";
 import { received } from "./argument-errors.ts";
-import { inspect } from "node:util";
+import { inspect, types } from "node:util";
 
 type PromiseFn = () => Promise<unknown>;
 type PromiseOrFn = Promise<unknown> | PromiseFn;
@@ -10,11 +10,10 @@ type Validation = string | RegExp | ((value: unknown) => boolean) | object | Err
 const fulfilled = Symbol("fulfilled");
 
 function isPromise(value: unknown): value is Promise<unknown> {
-  if (value instanceof Promise) return true;
+  if (types.isPromise(value)) return true;
   if (typeof value !== "object" || value === null) return false;
-  const then = Reflect.get(value, "then");
-  const catchFn = Reflect.get(value, "catch");
-  return typeof then === "function" && typeof catchFn === "function";
+  return typeof Reflect.get(value, "then") === "function" &&
+    typeof Reflect.get(value, "catch") === "function";
 }
 
 async function waitForActual(input: unknown): Promise<unknown> {
@@ -58,7 +57,8 @@ function assertExpected(actual: unknown, error: Validation, message?: string): v
   try {
     assert.throws(() => { throw actual; }, error as RegExp, message as string);
   } catch (err) {
-    if (err instanceof assert.AssertionError) {
+    if (err === actual || err === error || err === message) throw err;
+    if (err instanceof assert.AssertionError && err.operator === "throws") {
       err.operator = "rejects";
       err.actual = actual;
       err.expected = error;
@@ -69,14 +69,55 @@ function assertExpected(actual: unknown, error: Validation, message?: string): v
   }
 }
 
+// Negative assertions distinguish a predicate returning false (propagate
+// the rejection) from the predicate throwing its own error.
+function matchesRejection(actual: unknown, expected: object) {
+  if (typeof expected === "function") {
+    if (expected.prototype !== undefined && actual instanceof expected) return true;
+    if (Object.prototype.isPrototypeOf.call(Error, expected)) return false;
+    return Reflect.apply(expected, {}, [actual]) === true;
+  }
+  if (types.isRegExp(expected)) {
+    return RegExp.prototype.exec.call(expected, String(actual)) !== null;
+  }
+  throw Object.assign(new TypeError(
+    'The "expected" argument must be of type function or an instance of RegExp. Received ' + received(expected)
+  ), {code: "ERR_INVALID_ARG_TYPE"});
+}
+
 const methods = {
   async rejects(
     promiseFn: PromiseOrFn,
     error?: Validation,
     message?: string
   ): Promise<void> {
-    if (typeof error === "string" && message === undefined) { message = error; error = undefined; }
     const actual = await waitForActual(promiseFn);
+    if (typeof error === "string") {
+      if (arguments.length === 3) {
+        throw Object.assign(new TypeError(
+          `The "error" argument must be of type function or an instance of Error, RegExp, or Object. Received ${received(error)}`
+        ), {code:"ERR_INVALID_ARG_TYPE"});
+      }
+      if (typeof actual === "object" && actual !== null) {
+        const rejected = actual as {message?: unknown};
+        if (rejected.message === error) {
+          throw Object.assign(new TypeError(
+            `The "error/message" argument is ambiguous. The error message "${rejected.message}" is identical to the message.`
+          ), {code:"ERR_AMBIGUOUS_ARGUMENT"});
+        }
+      } else if (actual === error) {
+        throw Object.assign(new TypeError(
+          `The "error/message" argument is ambiguous. The error "${actual}" is identical to the message.`
+        ), {code:"ERR_AMBIGUOUS_ARGUMENT"});
+      }
+      if (actual !== fulfilled) return;
+      message = error;
+      error = undefined;
+    } else if (error != null && typeof error !== "object" && typeof error !== "function") {
+      throw Object.assign(new TypeError(
+        `The "error" argument must be of type function or an instance of Error, RegExp, or Object. Received ${received(error)}`
+      ), {code:"ERR_INVALID_ARG_TYPE"});
+    }
     if (actual === fulfilled) {
       const name = error && typeof error !== "string" && "name" in error && error.name ? " (" + error.name + ")" : "";
       throw new assert.AssertionError({
@@ -86,6 +127,7 @@ const methods = {
         stackStartFn: methods.rejects,
       });
     }
+    if (error == null) return;
     assertExpected(actual, error, message);
   },
 
@@ -94,13 +136,10 @@ const methods = {
     error?: Validation,
     message?: string
   ): Promise<void> {
-    if (typeof error === "string" && message === undefined) { message = error; error = undefined; }
     const actual = await waitForActual(promiseFn);
     if (actual !== fulfilled) {
-      if (error !== undefined) {
-        try { assert.throws(()=>{throw actual;},error as RegExp); }
-        catch { throw actual; }
-      }
+      if (typeof error === "string") { message = error; error = undefined; }
+      if (error && !matchesRejection(actual, error)) throw actual;
       const actualMessage = (actual as {message?:unknown} | null)?.message;
       throw new assert.AssertionError({
         message: `Got unwanted rejection${message ? ": "+message : "."}\nActual message: "${actualMessage}"`,

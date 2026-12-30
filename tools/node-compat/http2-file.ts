@@ -24,7 +24,7 @@ export interface FileMethods {
 
 function fail(code:string,message:string) { return Object.assign(new Error(message),{code}); }
 
-export function fileMethods(stream:Output):FileMethods {
+export function fileMethods(stream:Output,headRequest:boolean):FileMethods {
   function send(source:PathLike|Descriptor,owned:boolean,fields:Fields={},options:Options={}) {
     const fs:typeof import("node:fs")=require("./fs.cjs");
     if(stream.destroyed) throw fail("ERR_HTTP2_INVALID_STREAM","The stream has been destroyed");
@@ -35,7 +35,7 @@ export function fileMethods(stream:Output):FileMethods {
     }
     const headers:Fields=Object.assign(Object.create(null),fields);
     const status=Number(headers[":status"]??200);
-    if([204,205,304].includes(status)) throw fail("ERR_HTTP2_PAYLOAD_FORBIDDEN",
+    if(headRequest || [204,205,304].includes(status)) throw fail("ERR_HTTP2_PAYLOAD_FORBIDDEN",
       "Responses with "+status+" status must not have a payload");
     for(const key of ["offset","length","statCheck","onError"] as const) {
       const value=options[key];
@@ -91,9 +91,11 @@ export function fileMethods(stream:Output):FileMethods {
           const checked=!stat ? undefined : owned ? options.statCheck?.call(stream,stat,headers) :
             options.statCheck?.call(stream,stat,headers,range);
           if(checked===false || stream.headersSent || stream.destroyed) return finish();
-          offset=range.offset;
-          remaining=stat ? Math.max(0,stat.size-offset) : Infinity;
-          if(range.length>=0) remaining=Math.min(remaining,range.length);
+          offset=!owned && stat ? range.offset|0 : range.offset;
+          const length=!owned && stat ? range.length|0 : range.length;
+          if(offset < -1) throw fail("ERR_OUT_OF_RANGE","File position must be at least -1");
+          remaining=owned && stat ? Math.max(0,stat.size-Math.max(0,offset)) : Infinity;
+          if(length>=0) remaining=Math.min(remaining,length);
           if(owned) headers["content-length"]=remaining;
           for(const key of Object.keys(headers)) {
             if(key.startsWith(":") && key!==":status") throw fail("ERR_HTTP2_INVALID_PSEUDOHEADER","Invalid pseudoheader "+key);
@@ -105,14 +107,20 @@ export function fileMethods(stream:Output):FileMethods {
           if(writeError || !remaining || stream.destroyed || stream.writableEnded) return finish(writeError);
           const chunk=Buffer.allocUnsafe(Math.min(16384,remaining));
           busy=true;
-          fs.read(descriptor,chunk,0,chunk.length,offset,(err,n)=>{
+          try {
+            fs.read(descriptor,chunk,0,chunk.length,offset,(err,n)=>{
+              busy=false;
+              if(err) return finish(fail("ERR_HTTP2_STREAM_ERROR","Stream closed with error code NGHTTP2_INTERNAL_ERROR"));
+              if(!n || stream.destroyed) return finish();
+              if(offset!==-1) offset+=n;
+              remaining-=n;
+              try { stream.write(chunk.subarray(0,n),next); }
+              catch(e) { finish(e instanceof Error ? e : new Error(String(e))); }
+            });
+          } catch(e) {
             busy=false;
-            if(err) return finish(fail("ERR_HTTP2_STREAM_ERROR","Stream closed with error code NGHTTP2_INTERNAL_ERROR"));
-            if(!n || stream.destroyed) return finish();
-            offset+=n;
-            remaining-=n;
-            stream.write(chunk.subarray(0,n),next);
-          });
+            finish(e instanceof Error ? e : new Error(String(e)));
+          }
         }
         next();
       }

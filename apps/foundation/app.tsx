@@ -1,7 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md, docs/specs/runtime-and-core.md (CON-FOUNDATION-SLICE, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
-import { resetScene, flush } from "../../shared/scene.js";
+import { resetScene, flush, isCurrentEvent } from "../../shared/scene.js";
 
 type PendingAction = Record<string, unknown> | null;
 type ReceiveMessage = { type: string; value?: unknown; theme?: unknown };
@@ -9,10 +9,7 @@ type RenderResult = ReturnType<Parameters<typeof render>[0]>;
 
 export type Theme = "dark" | "light";
 
-/** Compare canonically equivalent text without changing provider keys or display names. */
-export function searchKey(text: string): string {
-  return text.normalize("NFC").toLowerCase();
-}
+export { searchKey } from "./search-key.ts";
 
 const palettes = {
   dark: {
@@ -60,7 +57,10 @@ export function start<T>(
   view: (
     state: () => T,
     request: (action: string, data?: Record<string, unknown>) => void,
+    // Only the one action awaiting this realm's next drain is visible here.
+    hasPending: (action?: string) => boolean,
   ) => RenderResult,
+  handlers: Readonly<Record<string, (value: unknown) => unknown>> = {},
 ) {
   const [state, setState] = createSignal<T>(initial as Exclude<T, Function>);
   let pending: PendingAction = null;
@@ -78,7 +78,11 @@ export function start<T>(
       setState(message.value as Exclude<T, Function>);
       return "null";
     }
-    if (message.type !== "drain") throw Error("Invalid message");
+    if (message.type !== "drain") {
+      const handler = Object.hasOwn(handlers, message.type) ? handlers[message.type] : undefined;
+      if (!handler) throw Error("Invalid message");
+      return JSON.stringify(handler(message.value)) ?? "null";
+    }
     const action = pending;
     pending = null;
     return JSON.stringify(action) ?? "null";
@@ -87,14 +91,15 @@ export function start<T>(
     solidFlush();
     flush();
   };
-  render(() => view(state, request), resetScene());
+  const hasPending = (action?: string) => pending !== null && (action === undefined || pending.action === action);
+  render(() => view(state, request, hasPending), resetScene());
   flush();
 }
 
 export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unknown }) {
   return (
-    <label id={props.id} role="heading" color={theme().ink} fontWeight="bold"
-      fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
+    <label id={props.id} role="heading" aria-level={props.level ?? 1}
+      color={theme().ink} fontWeight="bold" fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
       {props.children}
     </label>
   );
@@ -102,7 +107,7 @@ export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unkn
 
 export function Action(props: {
   id?: string;
-  onClick?: () => void;
+  onClick?: ((event: unknown) => void) | undefined;
   primary?: boolean;
   quiet?: boolean;
   compact?: boolean;
@@ -156,30 +161,43 @@ export interface DestinationProps {
   request: (action: string, data?: Record<string, unknown>) => void;
 }
 
+// A workspace press belongs to the pane that showed it. Other apps may
+// need to capture the displayed item or fragment before flushing state.
+export function WorkspaceAction(props: Parameters<typeof Action>[0]) {
+  const activate = (event: unknown) => {
+    const click = props.onClick;
+    solidFlush();
+    if (isCurrentEvent(event)) click?.(event);
+  };
+  return <Action {...props} onClick={props.onClick && activate} />;
+}
+
 export function DestinationAction(props: DestinationProps) {
   const operation = () => {
     if (props.state.unavailable?.includes(props.name)) return "install_bundled";
     if (props.state.disabled?.includes(props.name)) return "enable_bundled";
     if (props.state.failed?.includes(props.name)) return "retry_bundled";
-    return undefined;
+    return "open";
   };
-  const label = () => {
-    switch (operation()) {
-      case "install_bundled": return `Install ${props.label}`;
-      case "enable_bundled": return `Enable ${props.label}`;
-      case "retry_bundled": return `Retry ${props.label}`;
-      default: return props.label;
-    }
-  };
-  const activate = () => {
-    const method = operation();
-    if (method) props.request(method, { app: props.name });
-    else props.request(props.name);
-  };
+  // Keep the surrounding navigation and indicator mounted. A press belongs
+  // to the operation shown when it began, even if the same app changes state.
   return (
-    <Action id={`nav-${props.name}`} primary={props.state.selected === props.name}
-      rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
-      {label()}
-    </Action>
+    <Show when={operation()} keyed>
+      {method => {
+        const activate = () => {
+          if (method !== operation()) return;
+          if (method === "open") props.request(props.name);
+          else props.request(method, { app: props.name });
+        };
+        const prefix = method === "install_bundled" ? "Install " : method === "enable_bundled" ? "Enable "
+          : method === "retry_bundled" ? "Retry " : "";
+        return (
+          <WorkspaceAction id={`nav-${props.name}`} primary={props.state.selected === props.name}
+            rail={!!props.rail} fullWidth={!!props.rail} onClick={activate}>
+            {prefix + props.label}
+          </WorkspaceAction>
+        );
+      }}
+    </Show>
   );
 }

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+label=$1
+git rev-parse HEAD > "$E/$label.source"
+"$I/run" dx bash -ec '
+  cat /tmp/next-revision
+  cargo build --locked --release -p cavetto-dev-host --bin cavetto-web-bridge --bin cavetto-dev-host -p cavetto-dev-cli --bin cavetto-dev
+  node tools/build.mjs --all
+  node tools/build.mjs --all --profile=debug
+  sha256sum target/release/{cavetto-dev-host,cavetto-dev,cavetto-web-bridge} dist/*.js
+  cat /tmp/next-revision
+' >"$E/$label.log" 2>&1

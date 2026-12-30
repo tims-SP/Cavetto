@@ -1,0 +1,22 @@
+#!/bin/bash
+set -eu
+label="$1";shift
+mkdir -p "$I/$label" "$E/$label"
+for item in "$@"; do
+  echo "$item begin"
+  rc=0
+  "$I/run" dx bash -s -- "$label" "$item" "${STAGE:-}" >"$E/$label/$item.log" 2>&1 <<'INNER' || rc=$?
+set -euo pipefail
+dir=/tmp/"$1-$2"
+mkdir "$dir"; chown nobody:nogroup "$dir"
+if [ -n "$3" ];then cd "/tmp/stage-$3"; cat revision;else cat /tmp/next-revision;fi
+setpriv --reuid=nobody --regid=nogroup --clear-groups bash -ec '
+    export HOME=$(mktemp -d) PATH=/opt/qa/bin:/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1 RUNE_CPU_FIRST=only VK_DRIVER_FILES=/dev/null
+    trap '\''rm -rf "$HOME"'\'' EXIT
+    timeout -k 15s 240s python3 -B -u "tools/e2e/run-linux-$1.py" --host target/release/cavetto-dev-host --cli target/release/cavetto-dev --profile release --out "$2"
+' -- "$2" "$dir"
+INNER
+  "$I/run" docker cp "cavetto-p0:/tmp/$label-$item" "$I/$label/$item"
+  echo "$item $rc" | tee -a "$E/$label/status"
+  tail -1 "$E/$label/$item.log" | cut -c1-152
+done

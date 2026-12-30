@@ -1,20 +1,46 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md
-// Worker-only projection of cavetto-host-feeds, matching Foundation's
-// plain-text exports. The parent terminates a slow or cancelled selection.
-import init, { parse_local_feed } from "./pkg/cavetto_rune_web_host.js";
+// Worker-only projection of local documents. The parent terminates a slow
+// or cancelled selection.
+import init, * as host from "./pkg/cavetto_rune_web_host.js";
 
-/** @param {MessageEvent<{module:WebAssembly.Module, text:string}>} event */
-self.onmessage = async event => {
+// Match Rust str::trim in Foundation exports. JS trim drops U+FEFF at field
+// edges and leaves U+0085, changing article identity and page offsets.
+/** @param {string} value */
+function trimField(value) {
+  const space = /\p{White_Space}/u;
+  let start = 0, end = value.length;
+  while (start < end && space.test(value.charAt(start))) start++;
+  while (end > start && space.test(value.charAt(end - 1))) end--;
+  return value.slice(start, end);
+}
+
+/** @param {MessageEvent<{module:WebAssembly.Module,text?:string,mode?:string,catalog?:unknown,name?:string,bytes?:Uint8Array}>} event */
+self.onmessage = async ({data}) => {
   try {
-    await init({module_or_path:event.data.module});
+    if (!(data?.module instanceof WebAssembly.Module)) throw Error("Missing compiled host module");
+    if (data.mode === "epub" && (typeof data.name !== "string" || !(data.bytes instanceof Uint8Array) ||
+        !data.bytes.byteLength || data.bytes.byteLength > (32 << 20))) throw Error("Invalid EPUB input");
+    await init({module_or_path:data.module});
+    if (data.mode === "epub") {
+      self.postMessage(JSON.parse(host.parse_local_epub(data.name, data.bytes)));
+      return;
+    }
     const encoder = new TextEncoder();
-    const stories = JSON.parse(parse_local_feed(encoder.encode(event.data.text)));
+    if (data.mode === "preview-opml") {
+      self.postMessage(JSON.parse(host.preview_local_opml(encoder.encode(data.text),JSON.stringify(data.catalog))));
+      return;
+    }
+    if (data.mode === "export-opml") {
+      self.postMessage(JSON.parse(host.export_local_opml(JSON.stringify(data.catalog), data.name)));
+      return;
+    }
+    const stories = JSON.parse(host.parse_local_feed(encoder.encode(data.text)));
     const records = [];
     const ids = new Set();
     for (const story of stories) {
       const {title} = story;
-      const link = story.link.trim();
-      const body = story.text.trim();
+      const link = trimField(story.link);
+      const body = trimField(story.text);
       const text = title + "\n" + (link ? link + "\n" : "") + "\n" + body + "\n";
       const bytes = encoder.encode(text);
       if (bytes.byteLength > (256 << 10)) throw new Error("Article too large");

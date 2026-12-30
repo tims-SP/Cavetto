@@ -26,7 +26,7 @@ export function installStreamDisposal(): void {
               ? (this as Readable).readableEnded
               : (this as Writable).writableFinished;
           reason = ended ? undefined : createAbortError();
-          this.destroy(reason);
+          Reflect.apply(this.destroy, this, [reason ?? null]);
         }
         // A synchronous _destroy has settled before finished() subscribes.
         // The queued error event may carry a different error from the stored one.

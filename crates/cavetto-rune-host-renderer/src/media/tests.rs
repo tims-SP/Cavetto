@@ -146,7 +146,11 @@ fn replacement_detachment_and_last_publisher_drop_erase_existing_pixels() {
     assert_eq!(pixel(&draw(&mut rt), 60, 80), RED);
     let old_texture = rt.state.media.0.as_ref().unwrap().texture.clone();
     assert!(next.publish(1, 1, BLUE.into()));
+    let previous_frame = rt.state.shared.0.lock().frame_seq;
     republish(&mut rt, &scene, Some(&next));
+    // An outstanding draw callback still sees the outgoing element tree.
+    frame_drawn(&rt);
+    assert_eq!(rt.state.shared.0.lock().frame_seq, previous_frame);
     assert!(first.publish(1, 1, RED.into()));
     assert_eq!(old_texture.pixels.size(), (0, 0));
     assert_eq!(pixel(&draw(&mut rt), 60, 80), BLUE);
@@ -186,4 +190,22 @@ fn older_delivery_cannot_rollback_or_resurrect_a_texture() {
     texture.retire();
     texture.present(frame(3, RED));
     assert_eq!(pixels.size(), (0, 0));
+}
+
+#[test]
+fn a_second_retirement_finishes_an_interrupted_clear() {
+    let texture = Texture {
+        pixels: Pixels::new(),
+        serial: Mutex::new(Some(0)),
+    };
+    texture.present(UiMediaFrame {
+        serial: 1,
+        width: 1,
+        height: 1,
+        rgba: BLUE.into(),
+    });
+    // A stream revoker stopped deliveries but has not cleared Pixels yet.
+    *texture.serial.lock() = None;
+    texture.retire();
+    assert_eq!(texture.pixels.size(), (0, 0));
 }

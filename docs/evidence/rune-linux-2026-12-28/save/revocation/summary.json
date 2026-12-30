@@ -1,0 +1,151 @@
+{
+  "kit": {
+    "platform": "linux-x86_64",
+    "commit": "6530d4f0b003496f1365882004f645cc2c158a74",
+    "archive_sha256": "4089d175178790d1e0a66830850ab44a42bc1af02b2f21286fe59b58efa3949c"
+  },
+  "driver_commit": "85106fcb3de3d83f04665e91d28f97e1550f57d4",
+  "driver_sha256": {
+    "run-linux-save-revocation.py": "f50b914f291fd4cf046fcc0b18901b25d788d62569dc436619c43285d9a4251c",
+    "foundation_x11.py": "e097b9132222d50b765779e835e995e6bb7b57f7faf94b7e4e526755541975a8",
+    "foundation_task.py": "dbef7f155dc20a5a3a5a118003f57a6fb50e210c54c30e4d9db45e66aafd9129",
+    "run-linux-board-recovery.py": "99cf86e3f500ff581a0dfb3810d516b1e99c8b2dd168cc3b2ffb0f083b0de2cf",
+    "run-linux-connections.py": "090b735c26ffbb6a7ba96406c427897bad68e264620382b033c6bb62fe443120",
+    "run-linux-save-receipt.py": "aa3d611a35165f90e8558048e9ba8f492ffabe42aeeca26e0df575ca3949d6be",
+    "run-foundation-cli.py": "8c6262ac04b616058351a9150e63964ca6a663d632858be80b32e502e97f1ec3",
+    "project_x11.py": "589f515eb5e11de37750e8d5f806081e312888810c6eacc9ffce6383435f8d26"
+  },
+  "samples": [
+    {
+      "checkout": "60b25980e71361a1c6e48ff85df71c946da9a424",
+      "patch_sha256": "686460af9a8f6ed4ec40bbdb28d92b684c9818b5a83ebe7d906c5b82a83a5e8d",
+      "project_sdk_sha256": "1cfb40271aafff2077c34e0eebfc11eb1d91b164240ce4e1c0e03caf146d96f9",
+      "sources_sha256": "de79a5c2d1e89f9daf6b40307806a631041a7c46a55cbb14f4c39f9063ef3b94",
+      "report_sha256": "8b4fd8e707531f10a17c30ed0325d98e98fefcae3760166b4b2a5d48b617b747",
+      "blocked_png_sha256": "0b1045f34e5e23f6dbe38d881f321c9423e520dd4fbddc27bc9b35bef4de83aa",
+      "exit": 0
+    },
+    {
+      "checkout": "d62cb2e72e626c7fb66a7d7b113d826fdbb429f0",
+      "patch_sha256": null,
+      "project_sdk_sha256": "e75a6fa9242b09d618eaf038a9f798571f0ef9a6f57b5c89adacb12cbeb032ba",
+      "sources_sha256": "b36c67781bcc311982875e2a9a023cd540f4140befe4e7f8b23be50d44126adb",
+      "report_sha256": "5b6bbbd7f741d8bec830a5616f0d44338dba2cfebbe824583c3b82f2459d1fe3",
+      "blocked_png_sha256": "6334b6c08f2822f34c78710b903a98cd14b9ec7ced2da3632d98e69b1526ef30",
+      "exit": 0
+    }
+  ],
+  "common": {
+    "bundleProfile": "release",
+    "display": "Xvfb",
+    "input": "X11 XTEST",
+    "width": 960,
+    "height": 1080,
+    "scale": 1.0,
+    "inputs": {
+      "cavetto-dev-host": "c10b88936ac97b1c1fbb16c7eaca8b734f37a8251e3573c966a280ebb07bf598",
+      "cavetto-dev": "6667609d78aac61b2624a7e5145e77f74c7eadf4cccf4ed18658a483d879bd8f",
+      "welcome.xml": "798ab0c585279e017320b7da77d2c1623601d6bfe0b466b198a8226e2204ebdf",
+      "shell.js": "5a5ce054a424f4b581471ad2c74bbd80adeb01dc685c8de5f4979f663eee83df",
+      "shell-deck.js": "10028ee7d7618d6f4cac639a49f0a9ccbf4085bc02fe649a9dcf1c806b37ee92",
+      "feed-reader.js": "5bd5f2a471183b0fb43fd7ed80f3e17c828f2b52d00f5a262d6b5dbece43a733",
+      "staging-board.js": "23fbd4f4b0a720e907c92f4a2bd3fbdcba4c1b870a0aff82f0dad12314004233",
+      "file-manager.js": "9c9904587857fd72e0402119ca0b4884aab2798c81a16b0f9dbbd4ff94a75dad",
+      "home.js": "5625487e86a1c57f8cc73b91b176d69ca80f1ea31ed76839baa30d2f74382461",
+      "images.js": "3165fb99bf5780f7ac2c6b935f90b2522b39760e7cbec75ddd92a7620c0e8f07",
+      "books.js": "e1058ec7572f9a4804a6f4d7d371e0edbec5e0317bd45b01b3eda0feb55f8b78",
+      "video.js": "fedd92e7e0dd5a63e57c1e48efdc13400aa2811d58e4cbbba995a5bf09abb683"
+    },
+    "captures": {
+      "first": "f1b0579ec4177c5d1968e34e12346b98abfede7505c59215fd60744fefd84fc0",
+      "waiting": "7db0056a16c2534310d1b4d23e623ce08a171e33845128135b0114760d042241",
+      "revoked": "3d61472315f5ab88805587f2940b934b8462adff9610c320ca5ed62c8f5ac2f2",
+      "cancelled": "6e4168b0e9fb012fb0f8a5410d4f4e58e0d1281b12fd7dc8ad46fec262b66048",
+      "still-revoked": "a06ac1bc781fb862e6d5ead0492be14e30c0a7c3d4a326b7dd1456857b9ac1dc",
+      "blocked-reopened": "93293fb0c464ee291dbe2ade3359329a0a91ab1d68be46c015585e915ed0f49a",
+      "first-reopened": "cc3f1c627d1cf7b16038bb77366708e3304d60e9e7fc80a6e0fafae424ff0902",
+      "review-save": "4809a25fcf58c4e5f97f41f0059ba5f78a2f45e3e6fe109f8bac9984b54264bf",
+      "restored": "90a944bf6f7d6529d884a6bb11ead149a4d2a146bf870cc40274a89796785e0a",
+      "retry": "040f669a10a488dc1fc986708304ad0d52627a16960fd78e934c0d97084aa073",
+      "retry-reopened": "9501344406cfb99779abf4479f9870197b44188b280763c0beb27670104baf9e"
+    },
+    "clicks": [
+      [
+        ["nav-reader", 118, 160, 3, 4, "article-title"],
+        ["collect", 892, 266, 4, 5, "board-title"],
+        ["save-as", 466, 224, 5, 6, "picker-title"],
+        ["save-documents", 80, 249, 6, 8, "file-receipt"],
+        ["file-receipt-toggle", 204, 210, 8, 9, "file-digest"],
+        ["nav-reader", 40, 76, 9, 10, "article-title"],
+        ["article-next", 172, 184, 10, 11, "article-title"],
+        ["collect", 892, 266, 11, 12, "board-title"],
+        ["save-as", 591, 224, 12, 13, "picker-title"],
+        ["save-archive", 167, 249, 13, 14, "save-stop"],
+        ["nav-apps", 374, 28, 14, 15, "provider-save-revoke"],
+        ["provider-save-revoke", 895, 238, 15, 18, "provider-save-allow"],
+        ["nav-files", 60, 526, 18, 19, "file-receipt"],
+        ["nav-board", 106, 76, 19, 20, "board-title"],
+        ["nav-files", 164, 76, 20, 21, "file-receipt"]
+      ],
+      [
+        ["nav-apps", 374, 28, 3, 4, "provider-save-allow"],
+        ["nav-board", 64, 478, 4, 5, "board-title"],
+        ["nav-files", 164, 76, 5, 6, "file-receipt"],
+        ["file-receipt-toggle", 204, 178, 6, 7, "file-digest"],
+        ["nav-apps", 374, 28, 7, 8, "provider-save-allow"],
+        ["provider-save-allow", 880, 238, 8, 10, "provider-save-confirm"],
+        ["provider-save-confirm", 170, 349, 10, 12, "provider-save-revoke"],
+        ["nav-board", 64, 490, 12, 13, "board-title"],
+        ["save-as", 591, 224, 13, 14, "picker-title"],
+        ["save-archive", 167, 249, 14, 16, "file-receipt"],
+        ["file-receipt-toggle", 207, 210, 16, 17, "file-digest"]
+      ],
+      [["nav-files", 519, 160, 3, 4, "file-receipt"], ["file-receipt-toggle", 207, 178, 4, 5, "file-digest"]]
+    ],
+    "exits": [0, 0, 0],
+    "saves": {
+      "first": {"outcome": "saved", "revision": 132, "preparedBytes": 193, "totalBytes": 193},
+      "waiting": {"outcome": "waiting", "revision": 2, "preparedBytes": 0, "totalBytes": 206},
+      "cancelled": {"outcome": "cancelled", "revision": 132, "preparedBytes": 0, "totalBytes": 206},
+      "retry": {"outcome": "saved", "revision": 132, "preparedBytes": 206, "totalBytes": 206}
+    },
+    "clientSizes": [[960, 1080], [960, 1080], [960, 1080]],
+    "engine": "spidermonkey",
+    "engineVersion": "JavaScript-C153.9.0",
+    "host": "native-window",
+    "receipts": {
+      "first": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "cancelled": {"status": "cancelled"},
+      "first-reopened": {
+        "status": "saved",
+        "file": "Documents/article-568220dc3deb9ba8.txt",
+        "bytes": 193,
+        "sha256": "568220dc3deb9ba8a0ee44fcbd6a47abee793518dba50ca2d822718f9362d30b"
+      },
+      "retry": {
+        "status": "saved",
+        "file": "Archive/article-26d96f136a194e48.txt",
+        "bytes": 206,
+        "sha256": "26d96f136a194e48bad960befeb8f36f4950f78b2080ad0cc1c61a2b50ad4327"
+      },
+      "retry-reopened": {
+        "status": "saved",
+        "file": "Archive/article-26d96f136a194e48.txt",
+        "bytes": 206,
+        "sha256": "26d96f136a194e48bad960befeb8f36f4950f78b2080ad0cc1c61a2b50ad4327"
+      }
+    },
+    "connections": {
+      "revoked": {"collect": "Allowed", "save": "Not allowed"},
+      "still-revoked": {"collect": "Allowed", "save": "Not allowed"},
+      "restored": {"collect": "Allowed", "save": "Allowed"}
+    },
+    "blocked": ["save-as", "save-as"],
+    "disabledClicks": {"blocked": [591, 224], "blocked-reopened": [591, 224]}
+  }
+}

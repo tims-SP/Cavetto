@@ -1,0 +1,237 @@
+{
+  "adapter_sha256": "3f1de7eb70c91d8d9732f30281d7e2dc70ec6ccafbcb9247b0b8d0c02be18965",
+  "base_driver_sha256": "4e114c5c9e2b5f6f62b0e6a3b58dd073c6f9f69ca4a128890dfcac0c4f631c73",
+  "candidate_driver_sha256": "5eb03c3396fca585ff03b44abcf413196dfcc0434a0270fd2905a500398f2783",
+  "inputs_sha256": "36c749ac8f0417a4f5cbbb66c9df54eff1aa7094a429d92f5864b7766db13486",
+  "patch_sha256": "b847bbbbe23ea82cc2ae5a808b398155448443267c1f8270130e2de545eb5217",
+  "revision": "8f0b3c5424224092519840e2de490e4e0c74c47f",
+  "runs": {
+    "access-guard-chromium-1": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "expired source save was not rejected",
+      "stderr_sha256": "a84a4aa78df197a0de481c0614e5d7036a976ad44f0b7ba6b9b999a506261890"
+    },
+    "access-guard-chromium-2": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "expired source save was not rejected",
+      "stderr_sha256": "a84a4aa78df197a0de481c0614e5d7036a976ad44f0b7ba6b9b999a506261890"
+    },
+    "access-guard-firefox-1": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "expired source save was not rejected",
+      "stderr_sha256": "a56d86825a1dfa75c1b6d503f8d2a1361cb9136275d3ae10c622b84ea59c6f4a"
+    },
+    "access-guard-webkit-1": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "OPFS not available in this browser",
+      "stderr_sha256": "1c1471c88c6fa6eb8216993dcd646ddfbed8a939e763feead3d90fd88f70b98f"
+    },
+    "cache-cleanup-chromium-1": {
+      "driver": "base",
+      "exit": 0,
+      "rows": [
+        {
+          "backend": "OPFS",
+          "remaining": 5,
+          "retry": "Cleaned 5 B caches · Home preserved",
+          "status": "Cache cleanup failed. Some caches may have been cleared. Try again."
+        },
+        {
+          "backend": "IndexedDB",
+          "remaining": 8,
+          "retry": "Cleaned 8 B caches · Home preserved",
+          "status": "Cache cleanup failed. No caches were cleared. Try again."
+        }
+      ],
+      "stdout_sha256": "a63eb160dedab2ccca1fa028a0ea1c83a1e11730ce9a8c4d24a9440e77593a6c"
+    },
+    "context-persistent-webkit-1": {
+      "actual": "IndexedDB",
+      "driver": "candidate",
+      "exit": 0,
+      "features": {
+        "directory": false,
+        "indexedDB": true,
+        "locks": true,
+        "move": false,
+        "secure": true
+      },
+      "report_sha256": "5fb7f067355d30f3bf012e2f6ff981fdf030c7a8bab5486e17a91a601dcd1747",
+      "version": "26.5"
+    },
+    "context-private-webkit-1": {
+      "actual": "IndexedDB",
+      "driver": "candidate",
+      "exit": 0,
+      "features": {
+        "directory": false,
+        "indexedDB": true,
+        "locks": true,
+        "move": false,
+        "secure": true
+      },
+      "report_sha256": "12ccdaca5046c8ff99108a973f2c6926782a42ed0b3cd5679ed0722533d1d8c9",
+      "version": "26.5"
+    },
+    "controls-access-guard-chromium-1": {
+      "driver": "candidate",
+      "exit": 0,
+      "negative": 6,
+      "positive": 2,
+      "report_sha256": "35f9c2b7898aa0ab9ae047a43eade770184f8b9f1a3256c339ec43bf1406e559",
+      "version": "156.0.8078.79"
+    },
+    "fixed-access-guard-chromium-1": {
+      "cases": [
+        {
+          "backend": "OPFS",
+          "details": [
+            "create revoke aborts and removes new name",
+            "write revoke aborts and removes new name",
+            "cleanup failure explicitly reports possible residual name",
+            "policy and target CAS checked in one backend critical section",
+            "close revoked once, scope denied once, no residue, original and same-name retry verified",
+            "source scope expires after staging before public publication",
+            "write revoked once, scope denied once, no residue, original and same-name retry verified",
+            "authorized Files save verifies complete bytes and preserves conflict"
+          ]
+        },
+        {
+          "backend": "IndexedDB",
+          "details": [
+            "policy and target CAS checked in one backend critical section",
+            "authorized Files save verifies complete bytes and preserves conflict"
+          ]
+        }
+      ],
+      "driver": "candidate",
+      "exit": 0,
+      "report_sha256": "210183cb9e56774759760baf5c1fe05ef4bed522c279636546e31303ceeb8cca",
+      "version": "156.0.8078.79"
+    },
+    "fixed-access-guard-firefox-1": {
+      "cases": [
+        {
+          "backend": "OPFS",
+          "details": [
+            "create revoke aborts and removes new name",
+            "write revoke aborts and removes new name",
+            "cleanup failure explicitly reports possible residual name",
+            "policy and target CAS checked in one backend critical section",
+            "close revoked once, scope denied once, no residue, original and same-name retry verified",
+            "source scope expires after staging before public publication",
+            "write revoked once, scope denied once, no residue, original and same-name retry verified",
+            "authorized Files save verifies complete bytes and preserves conflict"
+          ]
+        },
+        {
+          "backend": "IndexedDB",
+          "details": [
+            "policy and target CAS checked in one backend critical section",
+            "authorized Files save verifies complete bytes and preserves conflict"
+          ]
+        }
+      ],
+      "driver": "candidate",
+      "exit": 0,
+      "report_sha256": "1ffd630184409a9dea47e5bdf5ef13400ab7a55f009c50dce00538cf48b3648c",
+      "version": "153.0"
+    },
+    "fixed-access-guard-webkit-1": {
+      "driver": "candidate",
+      "exit": 1,
+      "failure": "OPFS not available in this browser",
+      "stderr_sha256": "586fa3babb588a055277e962cc27cf93f509b20c9409264fa3c77c228ca46e92"
+    },
+    "gtk-persistent-webkit-2": {
+      "actual": "IndexedDB",
+      "driver": "candidate",
+      "exit": 0,
+      "features": {
+        "directory": false,
+        "indexedDB": true,
+        "locks": true,
+        "move": false,
+        "secure": true
+      },
+      "report_sha256": "5fb7f067355d30f3bf012e2f6ff981fdf030c7a8bab5486e17a91a601dcd1747",
+      "version": "26.5"
+    },
+    "gtk-private-webkit-1": {
+      "driver": "candidate",
+      "exit": 1,
+      "failure": "libgtk-4.so.1",
+      "stderr_sha256": "a1f8736f61bb52018dae4719646ac1a15a6cd0272f215af8ec75b2d66120b269"
+    },
+    "gtk-private-webkit-2": {
+      "actual": "IndexedDB",
+      "driver": "candidate",
+      "exit": 0,
+      "features": {
+        "directory": false,
+        "indexedDB": true,
+        "locks": true,
+        "move": false,
+        "secure": true
+      },
+      "report_sha256": "12ccdaca5046c8ff99108a973f2c6926782a42ed0b3cd5679ed0722533d1d8c9",
+      "version": "26.5"
+    },
+    "storage-chromium-1": {
+      "cases": [
+        {
+          "backend": "OPFS",
+          "boardRecovery": "replacement, empty, damaged, deletion and concurrent writers",
+          "imageCandidates": 101,
+          "saveRecoveryCases": 18
+        },
+        {
+          "backend": "IndexedDB",
+          "boardRecovery": "replacement, empty, damaged, deletion and concurrent writers",
+          "imageCandidates": 101,
+          "saveRecoveryCases": 0
+        }
+      ],
+      "driver": "base",
+      "exit": 0,
+      "report_sha256": "017c15acee7abfca63f8519ec10088398bf0e20f0b3d478224f22db965ed0bf8",
+      "version": "156.0.8078.79"
+    },
+    "storage-firefox-1": {
+      "cases": [
+        {
+          "backend": "OPFS",
+          "boardRecovery": "replacement, empty, damaged, deletion and concurrent writers",
+          "imageCandidates": 101,
+          "saveRecoveryCases": 18
+        },
+        {
+          "backend": "IndexedDB",
+          "boardRecovery": "replacement, empty, damaged, deletion and concurrent writers",
+          "imageCandidates": 101,
+          "saveRecoveryCases": 0
+        }
+      ],
+      "driver": "base",
+      "exit": 0,
+      "report_sha256": "b77b5838f6a43289e760a5babc83957bc74c6b73fe788fd5f9bde08cb6b9e183",
+      "version": "153.0"
+    },
+    "storage-webkit-1": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "libGLESv2.so.2",
+      "stderr_sha256": "f1c2d7f59762c43ccf80f2842c13d7b8779cecfcdf532262ac127659dc1b242a"
+    },
+    "storage-webkit-2": {
+      "driver": "base",
+      "exit": 1,
+      "failure": "OPFS not available in this browser",
+      "stderr_sha256": "282e6a6bdeb23cd4f7e68394ea1d1b4ce8b0982ff1db49aecb382aaa1d58c3da"
+    }
+  }
+}

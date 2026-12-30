@@ -38,6 +38,23 @@ fn real_video_audio_tail_without_a_picture_terminates_with_an_error() {
     assert!(decoder.duration().is_some_and(|us| us > 2_000_000));
     drop(decoder);
 
+    // Playback can reach the audio tail, but reopening there would have
+    // no picture. Its checkpoint must still land inside the final frame.
+    let open =
+        |start| Player::launch_file(File::open(&file).unwrap(), start, |_, _, _| true).unwrap();
+    let playing = open(0.8);
+    playing
+        .set_captions(Some("1\n00:00:01,500 --> 00:00:03,900\nAudio tail\n"))
+        .unwrap();
+    let tail = tests::wait(&playing, |s| s.caption.as_deref() == Some("Audio tail"));
+    let saved = tail.checkpoint_position().unwrap();
+    assert!((0.9..1.1).contains(&saved), "{tail:?}");
+    drop(playing);
+    let restored = open(saved);
+    restored.set_paused(true).unwrap();
+    tests::wait(&restored, |s| s.paused && s.checkpoint_position().is_some());
+    drop(restored);
+
     let player = Player::launch_file(File::open(file).unwrap(), 2., |_, _, _| {
         panic!("a seek into the audio tail cannot restart at the first picture")
     })

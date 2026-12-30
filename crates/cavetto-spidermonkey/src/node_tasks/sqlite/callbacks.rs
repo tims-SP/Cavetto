@@ -4,6 +4,7 @@ use super::{handle, parameter, sql_value, InvalidQuery, MAX_RESULT};
 use rusqlite::{
     functions::{Aggregate, Context, FunctionFlags, WindowAggregate},
     hooks::{AuthAction, AuthContext, Authorization, TransactionOperation},
+    session::{ConflictAction, ConflictType},
     types::Value as SqlValue,
     Connection, Result,
 };
@@ -29,27 +30,84 @@ pub(super) struct Callbacks(pub SyncSender<Frame>);
 
 impl Callbacks {
     fn invoke(&self, args: Value) -> Result<Value> {
+        if super::APPLYING.is_set() {
+            return super::APPLYING.with(|scope| {
+                let result = self.exchange(args, || scope.remaining());
+                if result.is_err() {
+                    scope
+                        .failed
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                result
+            });
+        }
+        self.exchange(args, || Ok(Duration::from_secs(5)))
+    }
+
+    fn exchange(&self, args: Value, remaining: impl Fn() -> Result<Duration>) -> Result<Value> {
+        // A changeset shares one statement deadline across every callback.
+        // Check before sending and after receiving, including a late resume.
+        remaining()?;
         let (send, recv) = sync_channel(1);
         self.0
             .send(Frame::Callback(args, send))
             .map_err(|_| InvalidQuery)?;
         loop {
-            match recv
-                .recv_timeout(Duration::from_secs(5))
-                .map_err(|_| InvalidQuery)?
-            {
+            let reply = recv.recv_timeout(remaining()?).map_err(|_| InvalidQuery)?;
+            remaining()?;
+            match reply {
                 Reply::Return(value) => return value.ok_or(InvalidQuery),
                 Reply::Query(op, params) => {
                     if !CURRENT.is_set() {
                         return Err(InvalidQuery);
                     }
                     let result = CURRENT
-                        .with(|db| super::execute(db, &op, &params))
+                        .with(|db| self.execute(db, &op, &params))
                         .map_err(super::message)
                         .and_then(super::super::empty);
                     self.0.send(Frame::Done(result)).map_err(|_| InvalidQuery)?;
                 }
             }
+        }
+    }
+
+    pub(super) fn execute(&self, db: &Connection, op: &str, args: &Value) -> Result<Value> {
+        if op != "sqlite.exec" || args.get(2).and_then(Value::as_bool) != Some(true) {
+            return super::execute(db, op, args);
+        }
+        use rusqlite::fallible_iterator::FallibleIterator;
+        let sql = super::query_sql(args)?;
+        // Use SQLite's own tail offsets (including bodies with embedded
+        // semicolons). Match execute_batch's single step per statement.
+        let mut batch = rusqlite::Batch::new(db, sql);
+        while let Some(mut stmt) = batch.next()? {
+            let expanded = stmt.expanded_sql();
+            let start = std::time::Instant::now();
+            stmt.raw_query().next()?;
+            drop(stmt);
+            let duration = start.elapsed().as_nanos() as f64;
+            // Never substitute the entire batch for missing statement text.
+            if let Some(text) = expanded {
+                self.invoke(json!(["profile", 0, 0, [text, duration]]))?;
+            }
+        }
+        Ok(Value::Null)
+    }
+
+    pub(super) fn filter(&self, table: &str) -> Result<bool> {
+        self.invoke(json!(["filter", 0, 0, [table]]))?
+            .as_bool()
+            .ok_or(InvalidQuery)
+    }
+
+    pub(super) fn conflict(&self, kind: ConflictType) -> Result<ConflictAction> {
+        use ConflictAction::*;
+        let code = self.invoke(json!(["conflict", kind as i32, 0, []]))?;
+        match code.as_i64() {
+            Some(0) => Ok(SQLITE_CHANGESET_OMIT),
+            Some(1) => Ok(SQLITE_CHANGESET_REPLACE),
+            Some(2) => Ok(SQLITE_CHANGESET_ABORT),
+            _ => Err(InvalidQuery),
         }
     }
 

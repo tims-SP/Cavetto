@@ -29,6 +29,7 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
   async function selection() {
     const row = await store.read(id);
     if (row?.schema !== 1 || row.id !== id || row.publisher !== publisher ||
+        (row.enabled !== undefined && row.enabled !== true) ||
         !valid(row.highest) || !hash(row.digest) || !Array.isArray(row.publicKey) ||
         row.publicKey.length !== 32 || !Array.from(row.publicKey).every(n =>
           Number.isInteger(n) && n >= 0 && n <= 255)) throw failed();
@@ -54,9 +55,9 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength <= 64 || buffer.byteLength > limit) throw failed();
   const bytes = new Uint8Array(buffer);
   const worker = new Worker(new URL("./verify-app.js", import.meta.url), {type:"module"});
-  let timer, cancel;
+  let timer, cancel, entry;
   try {
-    const entry = await new Promise((resolve, reject) => {
+    entry = await new Promise((resolve, reject) => {
       cancel = () => reject(failed());
       signal.addEventListener("abort", cancel, {once:true});
       timer = setTimeout(cancel, 15000);
@@ -64,15 +65,15 @@ export async function loadApprovedEntry(store, {id, version, publisher, digest:e
       worker.onmessage = ({data}) => data ? resolve(data) : cancel();
       worker.postMessage({bytes, key, expected}, [bytes.buffer, key.buffer]);
     });
-    const {info} = entry;
-    if (info?.id !== id || info.version !== version || info.publisher !== publisher ||
-        info.digest !== expected || (await selection()).name !== name) throw failed();
-    return entry;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", cancel);
     worker.terminate();
   }
+  const {info} = entry;
+  if (info?.id !== id || info.version !== version || info.publisher !== publisher ||
+      info.digest !== expected || (await selection()).name !== name) throw failed();
+  return entry;
 }
 
 // Importing this module in the host must never install a window message handler.
@@ -87,23 +88,35 @@ if (typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof Dedicat
   };
 }
 
-async function verify({bytes, key, expected}) {
+async function verify({bytes, key, expected, mode}) {
+  const catalog = mode === 2;
   const load = expected !== undefined;
-  if (!(key instanceof Uint8Array) || key.length !== 32 || !(bytes instanceof Uint8Array) ||
-      bytes.length <= 64 || bytes.length > limit || (load && !hash(expected))) throw failed();
+  if (catalog) {
+    if (key !== undefined || load || !(bytes instanceof Uint8Array) ||
+        !bytes.length || bytes.length > (512 << 10)) throw failed();
+  } else if (mode !== undefined || !(key instanceof Uint8Array) || key.length !== 32 ||
+      !(bytes instanceof Uint8Array) || bytes.length <= 64 || bytes.length > limit ||
+      (load && !hash(expected))) throw failed();
   const module = await WebAssembly.compileStreaming(fetch("/pkg/cavetto_web_verify_app.wasm", {
     mode:"same-origin", redirect:"error", credentials:"omit", integrity:verifierIntegrity,
   }));
   if (WebAssembly.Module.imports(module).some(entry => entry.kind !== "function" ||
       entry.module !== "wasi_snapshot_preview1" || !imports.has(entry.name))) throw failed();
-  const parts = [Uint8Array.of(load ? 1 : 0), key];
+  const parts = catalog ? [Uint8Array.of(2)] : [Uint8Array.of(load ? 1 : 0), key];
   if (load) parts.push(new TextEncoder().encode(expected));
   parts.push(bytes);
+  const outputLimit = catalog ? (512 << 10) : 4096 + (load ? bytes.length : 0);
   let output = "";
   await runWasi(module, () => parts.shift() ?? new Uint8Array(), (fd, text) => {
-    if (fd !== 1 || output.length + text.length > 4096 + (load ? bytes.length : 0)) throw failed();
+    if (fd !== 1 || output.length + text.length > outputLimit) throw failed();
     output += text;
   });
+  if (catalog) {
+    if (new TextEncoder().encode(output).length > outputLimit) throw failed();
+    const result = JSON.parse(output);
+    if (!Array.isArray(result?.applications)) throw failed();
+    return result.applications;
+  }
   const split = load ? output.indexOf("\n") : output.length;
   if (split < 1 || split > 4096) throw failed();
   const result = JSON.parse(output.slice(0, split));

@@ -8,11 +8,16 @@ const { outputFiles: [bundle] } = await build({
   stdin: {
     contents: [
       'import { mount } from "./packages/cavetto-sdk/src/index.ts";',
-      'import { createComponent, createElement, setProp } from "./renderers/solid.ts";',
+      'import { createSignal } from "solid-js";',
+      'import { createComponent, createElement, mergeProps, setProp } from "./renderers/solid.ts";',
       'import { getRoot } from "./shared/scene.js";',
       'import * as kit from "./packages/ui-kit/solid/index.js";',
       'Object.assign(globalThis, { scene: getRoot, createElement, setProp });',
-      'mount(() => createComponent(kit[globalThis.control], globalThis.props));',
+      'mount(() => {',
+      '  const [props, setProps] = createSignal(globalThis.props);',
+      '  globalThis.updateProps = patch => setProps(current => ({ ...current, ...patch }));',
+      '  return createComponent(kit[globalThis.control], mergeProps(props));',
+      '});',
     ].join("\n"),
     resolveDir: process.cwd(),
   },
@@ -37,12 +42,20 @@ export function render(control, props, Clock = Date) {
       queue.push(...current.children);
     }
   }
-  function dispatch(id, eventType, detail = {}) {
-    assert(node(id), id);
-    const accepted = ctx.__cavettoDispatchEvent({ ...detail, publicId: id, eventType });
+  function dispatchEvents(payload) {
+    const accepted = ctx.__cavettoDispatchEvent(payload);
     ctx.__cavettoTick();
     return accepted;
   }
+  function dispatch(id, eventType, detail = {}) {
+    assert(node(id), id);
+    return dispatchEvents({ ...detail, publicId: id, eventType });
+  }
   const click = id => dispatch(id, "click");
-  return { node, click, dispatch, createElement: ctx.createElement, setProp: ctx.setProp };
+  function update(patch) {
+    ctx.updateProps(patch);
+    ctx.__cavettoTick();
+  }
+  return { node, click, dispatch, update, dispatchEvents, queueUpdate: ctx.updateProps,
+    createElement: ctx.createElement, setProp: ctx.setProp };
 }

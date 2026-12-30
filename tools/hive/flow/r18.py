@@ -1,0 +1,31 @@
+"""G1–G6. Product questions with separate CPU, web, and SDK observables."""
+C,R,M,A,B,L,E,W,P,H,T,X,D=["crates/cavetto-rune-host-renderer/src/compositor.rs","crates/cavetto-rune-host-renderer/src/renderer.rs","crates/cavetto-rune-host-renderer/src/motion.rs","crates/cavetto-rune-host-renderer/src/capabilities.rs","crates/cavetto-rune-host-renderer/src/backend/commands.rs","crates/cavetto-rune-host-renderer/src/lib.rs","crates/cavetto-rune-host-renderer/examples/surface_effects.rs","crates/cavetto-rune-web-host/src/page.rs","tools/e2e/effect_pixels.py","tools/e2e/run-web-rendering.py","tools/tests/test_surface_effects.py","tools/tests/test_xvfb_renderer.py","docs/product/features/FTR-SCN-006-rune-compositor-transform-blur.md"]
+TASKS={}
+def add(k,q,*parts,r=5,t='M1-CPU-BLUR'):TASKS[k]=(r,t,q,*parts)
+add('redraw','同一已构建树多次 CPU 绘制，首次成功而第二次失败或零请求时，统计与像素是否可能沿用前一帧？提出可执行负控。',(C,28,44),(C,116,148),(L,435,474))
+add('nested-alpha','两重带模糊的父子树叠加应用透明度时，逐层还原合成系数可能扰动有效透明度吗？给一组可复现数值。',(C,41,95),(C,292,329),(L,448,504))
+add('layer-order','带模糊的组中两个半透明子元素重叠，父组动画降至一半时的颜色与背景应满足什么约束？定位真实绘制顺序。',(C,64,95),(R,232,286),(D,9,16))
+add('quota','按单帧像素预算为连续三个可见模糊节点选择尺寸，验证某节点失败后小节点是否仍可绘制，给出统计预期。',(C,1,27),(C,124,207),(B,92,107))
+add('fraction','亚像素 sigma 向整数半径过渡的最坏跳变可用什么真实测试分离？与现有测试比较。',(C,211,275),(C,355,385))
+add('screen-scale','逻辑单位上限在 1x 与 2x 时怎样变化？设计同一视图在缩放后应有的回退计数。',(C,1,24),(C,64,93),(C,155,187),(L,159,180))
+add('edge-clip','父裁剪与透明外沿能否同时成立？指出需要采样的源内、溢出、裁剪外三个像素和应保持不变的参照。',(C,75,92),(C,155,209),(P,44,81))
+add('rect-stride','非方形输入与非零 scissor 起点时行换算和转置是否存在偏移？给出能捕获错误的最小对照。',(C,155,207),(C,239,291),(C,330,354))
+add('occluded','不可见叶、裁剪和退出动画会被计入遗漏吗？分析调用链并提出对照以确认契约。',(R,236,293),(C,64,95),(L,437,481))
+add('unsupported','不接收子元素的节点的支持标记是否和逐帧降级计数一致？定位最短的真实验收入口。',(R,250,282),(C,64,90),(A,1,21),(A,100,161))
+add('precision','动画快照遇到接近 1 的真实透明度时，如何区分宿主内置隔离系数？寻找未覆盖的边界。',(C,43,80),(C,292,329),(M,257,281))
+add('scratch','中途资源读取失败后复用缓冲区会暴露哪些旧像素？根据实际读写和修剪实现给出验证。',(C,146,211),(C,385,396))
+add('fallthrough','渲染时表面丢失重试，已成功和已跳过节点的计数能否混到同一帧？列明还需追踪的 Rune 接口。',(C,120,156),(L,160,182),(L,434,460))
+add('mask','内容模糊和背景模糊同时存在时，怎样识别混入本节点或无关兄弟的背景采样？给低误报像素判据。',(R,249,282),(R,420,455),(P,44,81))
+add('motion','由零过渡到超出支持区间再回到零，顶层属性和能力报告在何处重置？指出可观察的运动帧失配。',(M,378,420),(C,28,43),(R,245,284),(L,350,380))
+add('hud','真正的效果层和 HUD 警告在 Web 上是否取自同一次绘制？检查何种失败会被上一帧掩盖。',(W,273,312),(W,495,528),(H,263,321))
+add('web-failure','Web 跳过模糊时，如何保证已经检查清晰对照且不会把降级算作成功验收？',(H,274,330),(H,375,402),(P,9,42))
+add('nonblank','清晰参照、模糊点两侧被同色或纯灰像素替换时，现有验证能否错误通过？构造最小变异。',(P,24,81),(T,38,80))
+add('neighbor','现有像素断言是否能检出整个层被一并模糊？选择错误影响最小的兄弟节点变异。',(P,23,81),(H,266,316),(T,38,65))
+add('native-count','桌面效果样例真实画了哪些层，计数从何处来？区分一般背景层和内容模糊，不能把一者当成另一者。',(E,1,64),(E,147,196),(P,1,24))
+add('backend','Linux Xvfb 选择软件 CPU 时，如何排除错误后端标签及预先成功结果？给出现有断言的遗漏。',(X,18,77),(X,93,139),(B,92,109),t='M1-RUNE')
+add('capture','Web capture 的时序如何影响像素和计数对应？找一个可实测的旧帧反例或给出证据缺口。',(W,273,341),(H,32,49),(H,268,305))
+add('reselect','在其他页面切换回来或重载后如何验证相同节点 ID 不继承旧模糊？利用已有目标切换和帧接口。',(H,193,247),(H,306,330),(C,28,43))
+add('transform','CPU 变换与过滤同时应用后，怎样验证命中范围、位置和视觉效果一致？指出必须按平台补充的观测。',(R,248,285),(R,468,537),(H,253,288),r=4,t='M1-PAINT')
+add('evidence','哪些已验证的像素或计数不能支持平台通过声明？按 G6 只列最关键的一项和可以解除阻塞的真实操作。',(D,10,22),(E,166,194),(H,263,322),r=4)
+def witness(k):
+    return '7231c6eb 这组 Linux 和 Web Preview 新像素实验尚待执行。只读，给出独立可执行验证和反例，严格区分未知与已实测。'

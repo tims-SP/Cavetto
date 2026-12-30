@@ -47,6 +47,13 @@ const payload = {
     const last=util.styleText("red","prefix"+inner,{validateStream:false});
     return {outer, boldNested, sameMount, last};
   }),
+  streamShapes: [
+    run("missingEvents", () => util.styleText("red", "t", {stream: {write(){}}})),
+    run("readOnly", () => util.styleText("red", "t", {stream: {read(){}}})),
+    run("webReader", () => util.styleText("red", "t", {stream: {pipeThrough(){}, getReader(){}, cancel(){}}})),
+    run("webWriter", () => util.styleText("red", "t", {stream: {getWriter(){}, abort(){}}})),
+    run("nodeSink", () => util.styleText("red", "t", {stream: {on(){}, write(){}, isTTY:true}})),
+  ],
   streamValidationFalse: [
     run("noTTY", () => util.styleText("#ffcc00", "test", {validateStream: false, stream: {isTTY: false}})),
     run("dumbTerm", () => util.styleText("bold", "test", {validateStream: false, stream: {isTTY: false, write() {}}})),

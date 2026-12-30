@@ -1,0 +1,366 @@
+{
+  "revision": "90ab762247c4db20a98223c317644c412cf88ec1",
+  "browser": "156.0.8078.79",
+  "samples": [
+    {
+      "report": "6e52489ef47e2a4102f30b5c86e08295b659b14a98f06e9690e5a7ad6a2ae061",
+      "observation": "a79e7a1ba763f5ac30558d7d6fd279358fc018203744e7e3ef6bdbb748d5e732",
+      "wrapper": "c063f9ec8b3d41898a266723594bf5b19886039571a90350243f20859e312d98",
+      "inputs": {
+        "packageFiles": 47,
+        "allFiles": 49,
+        "stagedDigest": "62bcb4f4b3de4089cf87fe8300a6eec2696f43affa4a1fa7858f70f4e44cbad6",
+        "inputDigest": "974c62ac56dd06a46bc0242fffad33312a8c9325cc3c09798bdb8dead78989b5",
+        "scripts": "151696216e2fa6bfb1104026dbe2b5203a33ad2afaab5fc7c4db6fe400a6016e"
+      },
+      "services": [
+        {
+          "boot": 1,
+          "initialRandomWeb": true,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 19.672,
+          "readyRetired": true
+        },
+        {
+          "boot": 2,
+          "initialRandomWeb": false,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 39.906,
+          "readyRetired": true
+        },
+        {
+          "boot": 3,
+          "initialRandomWeb": false,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 74.076,
+          "readyRetired": true
+        }
+      ],
+      "images": {
+        "startup-01-offline": "8320399b290d65fcda1270f7a1c86335b35ac393b83e4fdb1e71fbfd2a4f14c8",
+        "startup-02-restarted": "8320399b290d65fcda1270f7a1c86335b35ac393b83e4fdb1e71fbfd2a4f14c8",
+        "startup-04-ready": "5b8e8d2b6728ea976882f598501b3ea6d3bea50410f8791b52ba8f08018b2889",
+        "startup-05-collections": "17f9f2adf38831554bfb2e0ded3dcf7bb4f2de85311982c7dab6e96a83246e33",
+        "startup-06-hud": "06cb9cefdf915b9d1c5d62a6604fe7cfd81787962c602d4c1c242d64642326c6",
+        "running-01-offline": "49d2effe9c8ac081975fee3e477ab8af5399f963181e3b9f84ddf145d28b6bd1",
+        "running-02-restarted": "49d2effe9c8ac081975fee3e477ab8af5399f963181e3b9f84ddf145d28b6bd1",
+        "running-04-ready": "34218db637bf5f349ae0543a0e3d99407b6e4b7069a94d6b3e21e214f848e936",
+        "running-05-collections": "9c4961c18fee420e84142250abc608b83622d29cd8378c0afab784d5b307eb18",
+        "running-06-hud": "f56b32a6db1bc0ce23cd7052eeb69a976c83aeca29069c4c0b23f1966d7fe38a"
+      },
+      "consoleErrors": 3,
+      "startup": {
+        "down": {
+          "startupVisible": true,
+          "startFailedTitle": true,
+          "hint": "host guidance",
+          "retry": true,
+          "hudInert": true,
+          "hudVisible": false,
+          "banner": false,
+          "workers": 0
+        },
+        "freshBridge": {"frame": 0, "revision": 0, "nodes": 0, "telemetry": 0},
+        "observationMs": 3027.408,
+        "automaticRequest": false,
+        "mode": "Try again",
+        "document": {"status": 200, "originUnchanged": true},
+        "connectionFailures": ["refused"],
+        "recovered": {
+          "frame": 7,
+          "generation": 1,
+          "revision": 1,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 184,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "initialSlider": 65,
+        "actions": {"count": 5, "lastHostFrame": 29, "extra": 0, "ahead": 0, "gaps": 0, "finalSlider": 70, "finalRevision": 6},
+        "after": {
+          "frame": 29,
+          "generation": 1,
+          "revision": 6,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 423,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "hud": {"opened": true, "closedByEscape": true, "revision": 6, "pageFrame": 29},
+        "pixels": {"crop": [0, 80, 1280, 1600], "changedLumaPixels": 859867, "uniqueRGB": [1464, 1259]},
+        "newBoot": true,
+        "page": {
+          "firstFrame": 3,
+          "firstFrameMs": 5554.45,
+          "interactiveMs": 5568.82,
+          "workerBootMs": 2810.5,
+          "offset": 0,
+          "actions": [
+            [2, 20, 20, 20, 20, [], 123.55, 1.635, 67.505, 189.155, 396.99, 0.08],
+            [3, 23, 23, 23, 23, [], 309.09, 0.17, 31.67, 341.995, 414.8, 0.03],
+            [4, 25, 25, 25, 25, [], 42.315, 0.14, 11.78, 54.71, 177.95, 0.01],
+            [5, 27, 27, 27, 27, [], 21.245, 0.145, 20.305, 42.11, 195.15, 0.01],
+            [6, 29, 29, 29, 29, [], 400.935, 24.085, 150.84, 544.66, 846.88, 0.01]
+          ]
+        }
+      },
+      "running": {
+        "down": {
+          "startupVisible": true,
+          "startFailedTitle": true,
+          "hint": "controller closed",
+          "retry": true,
+          "hudInert": true,
+          "hudVisible": false,
+          "banner": false,
+          "workers": 1
+        },
+        "freshBridge": {"frame": 0, "revision": 0, "nodes": 0, "telemetry": 0},
+        "observationMs": 3021.646,
+        "automaticRequest": false,
+        "mode": "Try again",
+        "document": {"status": 200, "originUnchanged": true},
+        "connectionFailures": [],
+        "recovered": {
+          "frame": 5,
+          "generation": 1,
+          "revision": 1,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 184,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "initialSlider": 65,
+        "actions": {"count": 5, "lastHostFrame": 38, "extra": 0, "ahead": 0, "gaps": 0, "finalSlider": 70, "finalRevision": 6},
+        "after": {
+          "frame": 38,
+          "generation": 1,
+          "revision": 6,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 423,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "hud": {"opened": true, "closedByEscape": true, "revision": 6, "pageFrame": 38},
+        "pixels": {"crop": [0, 80, 1280, 1600], "changedLumaPixels": 859867, "uniqueRGB": [1486, 1259]},
+        "newBoot": true,
+        "page": {
+          "firstFrame": 3,
+          "firstFrameMs": 2013.08,
+          "interactiveMs": 2021.41,
+          "workerBootMs": 536.465,
+          "offset": 0,
+          "actions": [
+            [2, 29, 29, 29, 29, [], 73.31, 0.845, 15.185, 88.81, 406.62, 0.01],
+            [3, 32, 32, 32, 32, [], 101.725, 0.15, 7.515, 110.075, 230.81, 0.01],
+            [4, 34, 34, 34, 34, [], 78.485, 0.21, 22.645, 100.43, 260.15, 0.01],
+            [5, 36, 36, 36, 36, [], 34.17, 0.335, 16.11, 50.67, 218.7, 0.01],
+            [6, 38, 38, 38, 38, [], 209.2, 5.325, 85.86, 294.95, 443.95, 0.01]
+          ]
+        },
+        "replacedWorker": true
+      }
+    },
+    {
+      "report": "764687810c98eda5a0ebd4f0648cb8226887c95a9372fef418472c1a5b6d7d16",
+      "observation": "69b7c1c5207b2221680a7b6d6bb2b286d155c2ae632479da63245e3509aad020",
+      "wrapper": "c063f9ec8b3d41898a266723594bf5b19886039571a90350243f20859e312d98",
+      "inputs": {
+        "packageFiles": 47,
+        "allFiles": 49,
+        "stagedDigest": "62bcb4f4b3de4089cf87fe8300a6eec2696f43affa4a1fa7858f70f4e44cbad6",
+        "inputDigest": "974c62ac56dd06a46bc0242fffad33312a8c9325cc3c09798bdb8dead78989b5",
+        "scripts": "151696216e2fa6bfb1104026dbe2b5203a33ad2afaab5fc7c4db6fe400a6016e"
+      },
+      "services": [
+        {
+          "boot": 1,
+          "initialRandomWeb": true,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 34.625,
+          "readyRetired": true
+        },
+        {
+          "boot": 2,
+          "initialRandomWeb": false,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 20.591,
+          "readyRetired": true
+        },
+        {
+          "boot": 3,
+          "initialRandomWeb": false,
+          "randomControl": true,
+          "ready": true,
+          "verifiedOrigin": true,
+          "exit": 0,
+          "termWaitMs": 66.958,
+          "readyRetired": true
+        }
+      ],
+      "images": {
+        "startup-01-offline": "8320399b290d65fcda1270f7a1c86335b35ac393b83e4fdb1e71fbfd2a4f14c8",
+        "startup-02-restarted": "8320399b290d65fcda1270f7a1c86335b35ac393b83e4fdb1e71fbfd2a4f14c8",
+        "startup-04-ready": "e9afb2147779a76995f3c820732c2077eb2a7cd59f99c2090a674d976981ef28",
+        "startup-05-collections": "20d9617470f2f0368e4d2d71e606963e33e08a29a5e59c098fd48568fdbe431f",
+        "startup-06-hud": "bbd7fa7381f98dd06d49cc2242954d63dfcef0cae041e7878cd1f62f6afcc94c",
+        "running-01-offline": "49d2effe9c8ac081975fee3e477ab8af5399f963181e3b9f84ddf145d28b6bd1",
+        "running-02-restarted": "49d2effe9c8ac081975fee3e477ab8af5399f963181e3b9f84ddf145d28b6bd1",
+        "running-04-ready": "d0e838799d1bbbf4b561b60490225103c67d1a590f16c7ca665ff96485a15005",
+        "running-05-collections": "67147d18073b33a418bfb367f8741f44d57dac9847855bd0f79fa3411fa53bad",
+        "running-06-hud": "7407d1b9247ffe8dc44b4ee3248b1949f5c7d3898ece2dc4d0915361b31e7769"
+      },
+      "consoleErrors": 3,
+      "startup": {
+        "down": {
+          "startupVisible": true,
+          "startFailedTitle": true,
+          "hint": "host guidance",
+          "retry": true,
+          "hudInert": true,
+          "hudVisible": false,
+          "banner": false,
+          "workers": 0
+        },
+        "freshBridge": {"frame": 0, "revision": 0, "nodes": 0, "telemetry": 0},
+        "observationMs": 3018.546,
+        "automaticRequest": false,
+        "mode": "Try again",
+        "document": {"status": 200, "originUnchanged": true},
+        "connectionFailures": ["refused"],
+        "recovered": {
+          "frame": 7,
+          "generation": 1,
+          "revision": 1,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 184,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "initialSlider": 65,
+        "actions": {"count": 5, "lastHostFrame": 20, "extra": 0, "ahead": 0, "gaps": 0, "finalSlider": 70, "finalRevision": 6},
+        "after": {
+          "frame": 20,
+          "generation": 1,
+          "revision": 6,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 423,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "hud": {"opened": true, "closedByEscape": true, "revision": 6, "pageFrame": 20},
+        "pixels": {"crop": [0, 80, 1280, 1600], "changedLumaPixels": 859867, "uniqueRGB": [1464, 1259]},
+        "newBoot": true,
+        "page": {
+          "firstFrame": 3,
+          "firstFrameMs": 8937.385,
+          "interactiveMs": 9096.055,
+          "workerBootMs": 4886.895,
+          "offset": 0,
+          "actions": [
+            [2, 12, 12, 12, 12, [], 323.675, 2.005, 219.745, 539.965, 895.94, 0.07],
+            [3, 14, 14, 14, 14, [], 329.845, 0.165, 79.09, 416.95, 827.87, 0.04],
+            [4, 16, 16, 16, 16, [], 153.73, 0.355, 111.13, 265.655, 706.49, 0.01],
+            [5, 18, 18, 18, 18, [], 78.73, 0.145, 24.97, 107.41, 632.31, 0.01],
+            [6, 20, 20, 20, 20, [], 1117.085, 53.525, 634.905, 1739.68, 2314.37, 0.12]
+          ]
+        }
+      },
+      "running": {
+        "down": {
+          "startupVisible": true,
+          "startFailedTitle": true,
+          "hint": "controller closed",
+          "retry": true,
+          "hudInert": true,
+          "hudVisible": false,
+          "banner": false,
+          "workers": 1
+        },
+        "freshBridge": {"frame": 0, "revision": 0, "nodes": 0, "telemetry": 0},
+        "observationMs": 3031.766,
+        "automaticRequest": false,
+        "mode": "Try again",
+        "document": {"status": 200, "originUnchanged": true},
+        "connectionFailures": [],
+        "recovered": {
+          "frame": 4,
+          "generation": 1,
+          "revision": 1,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 184,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "initialSlider": 65,
+        "actions": {"count": 5, "lastHostFrame": 22, "extra": 0, "ahead": 0, "gaps": 0, "finalSlider": 70, "finalRevision": 6},
+        "after": {
+          "frame": 22,
+          "generation": 1,
+          "revision": 6,
+          "workers": 1,
+          "hudInert": false,
+          "overlayHidden": true,
+          "nodeCount": 423,
+          "renderer": "cpu",
+          "backend": "rune",
+          "workerBooted": true
+        },
+        "hud": {"opened": true, "closedByEscape": true, "revision": 6, "pageFrame": 22},
+        "pixels": {"crop": [0, 80, 1280, 1600], "changedLumaPixels": 859867, "uniqueRGB": [1483, 1259]},
+        "newBoot": true,
+        "page": {
+          "firstFrame": 3,
+          "firstFrameMs": 4163.715,
+          "interactiveMs": 4173.18,
+          "workerBootMs": 2115.715,
+          "offset": 0,
+          "actions": [
+            [2, 13, 13, 13, 13, [], 131.565, 0.565, 81.35, 213.88, 827.75, 0.01],
+            [3, 16, 16, 16, 16, [], 460.735, 0.32, 36.465, 493.745, 780.06, 0.02],
+            [4, 18, 18, 18, 18, [], 143.89, 0.265, 23.835, 168.505, 464.21, 0.01],
+            [5, 20, 20, 20, 20, [], 39.01, 0.11, 15.48, 55.42, 307.73, 0.01],
+            [6, 22, 22, 22, 22, [], 822.255, 11.15, 162.035, 979.445, 1607.54, 0.02]
+          ]
+        },
+        "replacedWorker": true
+      }
+    }
+  ]
+}

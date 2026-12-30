@@ -261,7 +261,14 @@ async function portableModules() {
   }));
   logger.log("items: %d", 2);
   logger.assert(false, "missing");
-  assert.deepEqual(output, ["items: 2\n", "Assertion failed: missing\n"]);
+  logger.assert(false, 42);
+  assert.deepEqual(output, ["items: 2\n", "Assertion failed: missing\n", "Assertion failed 42\n"]);
+  const warnings: unknown[][] = [];
+  logger.warn = (...args: unknown[]) => { warnings.push(args); };
+  logger.assert(true, "ignored");
+  logger.assert(false, "items: %d", 2);
+  logger.assert(false, {reason: "missing"});
+  assert.deepEqual(warnings, [["Assertion failed: items: %d", 2], ["Assertion failed", {reason: "missing"}]]);
   const emitter = new EventEmitter();
   const abort = new AbortController();
   const waiter = once(emitter, "sample", {signal: abort.signal});
@@ -297,7 +304,33 @@ async function portableModules() {
 }
 
 async function reporterOutputs() {
-  const {junit,lcov,spec} = require("node:test/reporters") as typeof import("./test-reporters.ts");
+  const {junit,lcov,spec,tap} = require("node:test/reporters") as typeof import("./test-reporters.ts");
+  const error = Object.assign(new Error("broken"), {code:"EFAIL"});
+  Object.defineProperty(error, "stack", {value:"", enumerable:false});
+  const tapLines: string[] = [];
+  for await (const line of tap([
+    {type:"test:start",data:{name:"group"}},
+    {type:"test:pass",data:{name:"child #1",nesting:1,testNumber:4,skip:"later"}},
+    {type:"test:plan",data:{nesting:1,count:4}},
+    {type:"test:stdout",data:{message:"first\r\n\nsecond\n"}},
+    {type:"test:fail",data:{name:"group",testNumber:1,file:"app.ts",line:4,column:8,
+      details:{duration_ms:2,type:"suite",error}}},
+    {type:"test:plan",data:{count:1}},
+  ])) tapLines.push(line);
+  assert.deepEqual(tapLines, [
+    "TAP version 13\n", "# Subtest: group\n", "    ok 4 - child \\#1 # SKIP later\n",
+    "      ---\n      ...\n", "    1..4\n", "# first\n", "# second\n", "not ok 1 - group\n",
+    "  ---\n  duration_ms: 2\n  type: 'suite'\n  location: 'app.ts:4:8'\n  error: 'broken'\n  code: 'EFAIL'\n  ...\n",
+    "1..1\n",
+  ]);
+  const wrapped = Object.assign(new Error("wrapper", {
+    cause: {message:"mismatch",expected:1,actual:2,operator:"strictEqual"},
+  }), {code:"ERR_TEST_FAILURE",failureType:"testCodeFailure"});
+  let assertion = "";
+  for await (const part of tap([{type:"test:fail",data:{testNumber:1,details:{error:wrapped}}}])) assertion += part;
+  assert.ok(assertion.includes("  error: 'mismatch'\n  code: 'ERR_TEST_FAILURE'\n"));
+  assert.ok(assertion.includes("  expected: 1\n  actual: 2\n  operator: 'strictEqual'\n"));
+  assert.ok(!assertion.includes("\n1.."));
   const suite = {name:"group",nesting:0,details:{duration_ms:123}};
   const leaf = {name:'a < "&',nesting:1,details:{duration_ms:5},skip:"later"};
   const events = [
@@ -364,6 +397,23 @@ async function histogramTiming() {
 }
 
 async function timeline() {
+  const batches: string[][] = [];
+  const marks = new PerformanceObserver(list => batches.push(list.getEntries().map(entry => entry.name)));
+  marks.observe({entryTypes: ["mark", "mark"]});
+  performance.mark("discarded");
+  marks.observe({entryTypes: []});
+  assert.deepEqual(marks.takeRecords(), []);
+  await setImmediate();
+  assert.deepEqual(batches, []);
+  marks.observe({type: "mark"});
+  assert.throws(() => marks.observe({entryTypes: ["measure"]}), {name: "InvalidModificationError"});
+  performance.mark("drained");
+  assert.deepEqual(marks.takeRecords().map(entry => entry.name), ["drained"]);
+  await setImmediate();
+  assert.deepEqual(batches, [[]]);
+  marks.disconnect();
+  performance.clearMarks("discarded");
+  performance.clearMarks("drained");
   const observed = new Promise<number>((resolve, reject) => {
     const observer = new PerformanceObserver(list => {
       observer.disconnect();

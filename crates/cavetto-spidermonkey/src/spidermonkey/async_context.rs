@@ -59,9 +59,11 @@ pub(super) struct AsyncContext {
     empty: RefCell<Root>,
     queued: RefCell<VecDeque<(usize, Root)>>,
     #[cfg(not(target_os = "wasi"))]
-    rejections: RefCell<VecDeque<(Root, bool)>>,
+    rejections: RefCell<VecDeque<(Root, Root)>>,
     #[cfg(not(target_os = "wasi"))]
-    notifying: RefCell<VecDeque<(Root, bool)>>,
+    notifying: RefCell<VecDeque<(Root, Root)>>,
+    #[cfg(not(target_os = "wasi"))]
+    handled: RefCell<VecDeque<Root>>,
     count: Cell<usize>,
     cleanup: RefCell<VecDeque<(Box<Heap<*mut JSFunction>>, Root)>>,
     tracer_installed: Cell<bool>,
@@ -100,6 +102,8 @@ impl AsyncContext {
             rejections: RefCell::default(),
             #[cfg(not(target_os = "wasi"))]
             notifying: RefCell::default(),
+            #[cfg(not(target_os = "wasi"))]
+            handled: RefCell::default(),
             count: Cell::new(0),
             cleanup: RefCell::default(),
             tracer_installed: Cell::new(false),
@@ -205,6 +209,7 @@ impl AsyncContext {
         {
             self.rejections.borrow_mut().clear();
             self.notifying.borrow_mut().clear();
+            self.handled.borrow_mut().clear();
         }
         self.cleanup.borrow_mut().clear();
         self.queued.borrow_mut().clear();
@@ -221,18 +226,20 @@ impl AsyncContext {
     // attached during the same checkpoint cancels the pending notification.
     #[cfg(not(target_os = "wasi"))]
     pub(super) fn track_rejection(&self, promise: *mut JSObject, handled: bool) {
-        if handled {
-            for queue in [&self.rejections, &self.notifying] {
-                let mut pending = queue.borrow_mut();
-                if let Some(index) = pending.iter().position(|(item, _)| item.get() == promise) {
-                    pending.remove(index);
-                    return;
-                }
-            }
+        if !handled {
+            self.rejections.borrow_mut().push_back((root(promise), self.current.borrow().clone()));
+            return;
         }
-        self.rejections
-            .borrow_mut()
-            .push_back((root(promise), handled));
+        // Roots follow a moving GC. Only compare the current pointer while
+        // the queue is borrowed and no application code can run.
+        let mut pending = self.rejections.borrow_mut();
+        if let Some(index) = pending.iter().position(|(item, _)| item.get() == promise) {
+            pending.remove(index);
+        } else if !self.notifying.borrow().iter().any(|(item, _)| item.get() == promise) {
+            // A later entry in the frozen batch has not been announced yet.
+            // Only an already announced rejection gets a handled event.
+            self.handled.borrow_mut().push_back(root(promise));
+        }
     }
 
     // Keep the current batch rooted across callbacks. New rejections wait until
@@ -248,14 +255,30 @@ impl AsyncContext {
             jsapi::HandleValueArray,
             jsval::{ObjectValue, UndefinedValue},
         };
-        if self.rejections.borrow().is_empty() {
+        if self.rejections.borrow().is_empty() && self.handled.borrow().is_empty() {
             return Ok(false);
         }
-        self.notifying.swap(&self.rejections);
+        // Drain late handlers first, including those installed by a handler.
+        // Only then freeze this checkpoint's unhandled notifications.
+        let mut frozen = false;
         loop {
-            let next = self.notifying.borrow_mut().pop_front();
-            let Some((target, handled)) = next else { break };
+            let next = if frozen { None } else { self.handled.borrow_mut().pop_front() };
+            let (target, frame) = if let Some(target) = next {
+                (target, None)
+            } else {
+                if !frozen {
+                    self.notifying.swap(&self.rejections);
+                    frozen = true;
+                }
+                let Some((target, frame)) = self.notifying.borrow_mut().pop_front() else { break };
+                (target, Some(frame))
+            };
+            let handled = frame.is_none();
             rooted!(&in(cx) let promise = target.get());
+            rooted!(&in(cx) let saved = self.current.borrow().get());
+            if let Some(frame) = frame {
+                self.current.replace(frame);
+            }
             rooted!(&in(cx) let mut reason = UndefinedValue());
             rooted!(&in(cx) let mut result = UndefinedValue());
             // SAFETY: The queue traces rejected promises until they are moved onto
@@ -268,13 +291,21 @@ impl AsyncContext {
                 } else {
                     c"__cavettoNodeUnhandledRejection"
                 };
-                if !api::JS_CallFunctionName(
+                let called = api::JS_CallFunctionName(
                     cx,
                     global,
                     name.as_ptr(),
                     &HandleValueArray::from(&args),
                     result.handle_mut(),
-                ) {
+                );
+                // Microtasks queued by this event inherit its frame, even
+                // when the next notification belongs to another store.
+                let recorded = if called { self.record(cx) } else { Ok(()) };
+                if !handled {
+                    self.current.replace(root(saved.get()));
+                }
+                recorded?;
+                if !called {
                     return Err(exception(cx));
                 }
             }
@@ -359,12 +390,17 @@ unsafe extern "C" fn trace(trc: *mut JSTracer, data: *mut c_void) {
         a.current.borrow().trace(trc);
         a.empty.borrow().trace(trc);
         #[cfg(not(target_os = "wasi"))]
-        for (promise, _) in a
+        for (promise, frame) in a
             .rejections
             .borrow()
             .iter()
             .chain(a.notifying.borrow().iter())
         {
+            promise.trace(trc);
+            frame.trace(trc);
+        }
+        #[cfg(not(target_os = "wasi"))]
+        for promise in a.handled.borrow().iter() {
             promise.trace(trc);
         }
         for (_, r) in a.queued.borrow().iter() {
@@ -556,9 +592,48 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
             }
         }
         a.record(&cx)?;
-        // SAFETY: Only check whether the live engine queue is empty. No GC
-        // or retained pointer is possible in this query.
-        while unsafe { js::HasRegularMicroTasks(cx.raw_cx_no_gc()) } {
+        // Snapshot the cleanup batch once, after the initial microtasks.
+        // Each registry job gets its own microtask checkpoint, including
+        // the last one. A GC during a callback cannot extend this batch.
+        let mut cleanups_left = None;
+        loop {
+            // SAFETY: Only check whether the live engine queue is empty.
+            // No GC or retained pointer is possible in this query.
+            if !unsafe { js::HasRegularMicroTasks(cx.raw_cx_no_gc()) } {
+                let left = cleanups_left.get_or_insert_with(|| a.cleanup.borrow().len());
+                if *left == 0 {
+                    break;
+                }
+                *left -= 1;
+                let (f, g) = a
+                    .cleanup
+                    .borrow_mut()
+                    .pop_front()
+                    .ok_or("cleanup queue underflow")?;
+                rooted!(&in(&mut cx) let function=f.get());
+                rooted!(&in(&mut cx) let global=g.get());
+                if global.get().is_null() {
+                    return Err("cleanup realm unavailable".into());
+                }
+                let mut realm = AutoRealm::new_from_handle(&mut cx, global.handle());
+                let (global, cx) = realm.global_and_reborrow();
+                rooted!(&in(cx) let mut result=mozjs::jsval::UndefinedValue());
+                let args = js::HandleValueArray {
+                    length_: 0,
+                    elements_: ptr::null(),
+                };
+                // SAFETY: The registry supplied a function and global, both
+                // rooted on the owner stack in that realm. A zero-length array
+                // has no elements to access. The result slot is rooted too.
+                if !unsafe {
+                    api::JS_CallFunction(cx, global, function.handle(), &args, result.handle_mut())
+                } {
+                    return Err(exception(cx));
+                }
+                a.record(cx)?;
+                a.current.replace(a.empty.borrow().clone());
+                continue;
+            }
             #[cfg(not(target_os = "wasi"))]
             if state
                 .interrupt
@@ -614,38 +689,6 @@ unsafe extern "C" fn run_jobs(raw: *mut RawJSContext) {
             // SAFETY: The current realm is the job's execution global, the
             // job is rooted and no RefCell borrow crosses the JS call.
             if !unsafe { api::RunJSMicroTask(cx, job.handle()) } {
-                return Err(exception(cx));
-            }
-            a.record(cx)?;
-            a.current.replace(a.empty.borrow().clone());
-        }
-        // FinalizationRegistry callbacks are separate cleanup jobs. The
-        // engine does not run them automatically in an embedding.
-        let count = a.cleanup.borrow().len();
-        for _ in 0..count {
-            let (f, g) = a
-                .cleanup
-                .borrow_mut()
-                .pop_front()
-                .ok_or("cleanup queue underflow")?;
-            rooted!(&in(&mut cx) let function=f.get());
-            rooted!(&in(&mut cx) let global=g.get());
-            if global.get().is_null() {
-                return Err("cleanup realm unavailable".into());
-            }
-            let mut realm = AutoRealm::new_from_handle(&mut cx, global.handle());
-            let (global, cx) = realm.global_and_reborrow();
-            rooted!(&in(cx) let mut result=mozjs::jsval::UndefinedValue());
-            let args = js::HandleValueArray {
-                length_: 0,
-                elements_: ptr::null(),
-            };
-            // SAFETY: The registry supplied a function and global, both
-            // rooted on the owner stack in that realm. A zero-length array
-            // has no elements to access. The result slot is rooted too.
-            if !unsafe {
-                api::JS_CallFunction(cx, global, function.handle(), &args, result.handle_mut())
-            } {
                 return Err(exception(cx));
             }
             a.record(cx)?;

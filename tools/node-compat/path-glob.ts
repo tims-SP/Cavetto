@@ -11,8 +11,8 @@ export function matchesGlob(win32: boolean) {
       }
     }
     return minimatch(path,pattern,{
-      platform:win32 ? "win32" : "linux", windowsPathsNoEscape:win32,
-      nocase:win32, nocomment:true, nonegate:true, optimizationLevel:2,
+      platform:win32 ? "win32" : "linux", windowsPathsNoEscape:true,
+      nocase:false, nocaseMagicOnly:true, nocomment:true, nonegate:true, optimizationLevel:2,
     });
   };
 }

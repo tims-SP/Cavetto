@@ -1,0 +1,74 @@
+{
+  "task": "M1-SHELL",
+  "platform": "Linux x86_64",
+  "scope": "Isolated Rust host tests and release-profile Solid applications in Node. No window, upgrade or device run.",
+  "host": {
+    "head": "0fed881de6814437f09d5cf00cb59b8fd53ead37",
+    "binaries": {
+      "foundation": "2266e8d75454996efce9196c255f2e6be72d781329ec10662b1899b689e3a361",
+      "dev-host": "af3e1d97a8eb45fc09854c42db1e79b540a9db472c1115baef7c5295c802f206"
+    },
+    "release": {
+      "shell": "5a5ce054a424f4b581471ad2c74bbd80adeb01dc685c8de5f4979f663eee83df",
+      "shell-deck": "10028ee7d7618d6f4cac639a49f0a9ccbf4085bc02fe649a9dcf1c806b37ee92",
+      "feed-reader": "5bd5f2a471183b0fb43fd7ed80f3e17c828f2b52d00f5a262d6b5dbece43a733",
+      "staging-board": "23fbd4f4b0a720e907c92f4a2bd3fbdcba4c1b870a0aff82f0dad12314004233",
+      "file-manager": "9c9904587857fd72e0402119ca0b4884aab2798c81a16b0f9dbbd4ff94a75dad",
+      "home": "5625487e86a1c57f8cc73b91b176d69ca80f1ea31ed76839baa30d2f74382461",
+      "images": "3165fb99bf5780f7ac2c6b935f90b2522b39760e7cbec75ddd92a7620c0e8f07",
+      "books": "e1058ec7572f9a4804a6f4d7d371e0edbec5e0317bd45b01b3eda0feb55f8b78",
+      "video": "fedd92e7e0dd5a63e57c1e48efdc13400aa2811d58e4cbbba995a5bf09abb683"
+    },
+    "cases": [
+      {
+        "test": "js_queue::tests::storage_changes_wake_an_idle_owner_without_pinning_its_queue",
+        "explicitlySelectedIgnored": false,
+        "passed": true,
+        "exit": 0
+      },
+      {
+        "test": "js_queue::tests::a_retired_storage_waker_cannot_signal_a_replacement_queue",
+        "explicitlySelectedIgnored": false,
+        "passed": true,
+        "exit": 0
+      },
+      {
+        "test": "permissions::provider_storage_tests::storage_regrant_refreshes_the_current_board_and_reader_without_navigation",
+        "explicitlySelectedIgnored": false,
+        "passed": true,
+        "exit": 0
+      },
+      {
+        "test": "permissions::provider_storage_tests::retiring_a_board_projection_invalidates_the_picker_without_a_task",
+        "explicitlySelectedIgnored": false,
+        "passed": true,
+        "exit": 0
+      },
+      {
+        "test": "permissions::provider_storage_tests::release_board_storage_recovers_on_the_mounted_scene",
+        "explicitlySelectedIgnored": true,
+        "passed": true,
+        "exit": 0
+      },
+      {
+        "test": "permissions::provider_storage_tests::restored_split_view_keeps_independent_article_and_board_selections",
+        "explicitlySelectedIgnored": true,
+        "passed": true,
+        "exit": 0
+      }
+    ],
+    "complete": true
+  },
+  "hostReportSha256": "131f979c61e99318caf9c70b4d3ef627b5d2e2d33596752d18ce3b03fb01de0c",
+  "applications": {
+    "revision": "b561921a4441493b530cfe2292a00c1624606306",
+    "test": "tools/tests/test_foundation_access_recovery.mjs",
+    "sourceSha256": "e4492339908bbb4b7501e19bf5ac7d655e3cce6915d6a5f8dfe10e06d8f1bc91",
+    "tapSha256": "1f5b897265e345989120c053467a828f133c2d58f5b038d4da33ce8cb4d0ac23",
+    "passed": [
+      "Apps waits for the host decision and retires a prior Reader sharing review",
+      "Board storage recovery restores the mounted selection without moving Reader",
+      "Home restores the canvas and recent apps without reopening an unconfirmed reset"
+    ]
+  }
+}

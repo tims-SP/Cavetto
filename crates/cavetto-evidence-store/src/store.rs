@@ -314,6 +314,26 @@ pub struct AppUpdateReceiptRecord {
     pub created_utc: String,
 }
 
+/// Event filters applied before a bounded query selects records.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EventQuery<'a> {
+    pub session_id: Option<&'a str>,
+    pub operation_id: Option<&'a str>,
+    pub event_name: Option<&'a str>,
+    pub trace_id: Option<&'a str>,
+    pub after_sequence: Option<u64>,
+    pub level: Option<&'a str>,
+}
+
+/// Span filters applied before the oldest matching starts are selected.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SpanQuery<'a> {
+    pub trace_id: Option<&'a str>,
+    pub operation_id: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+    pub after_sequence: Option<u64>,
+}
+
 /// Platform-independent Evidence Store interface (`P9` kernel boundary).
 pub trait EvidenceStoreBackend: Send + Sync {
     fn submit(&self, record: EvidenceRecordEnvelope) -> Result<CommitAck, String>;
@@ -347,6 +367,36 @@ pub trait EvidenceStoreBackend: Send + Sync {
         operation_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<StoredSpan>, String>;
+
+    /// Query events without dropping matches before cursor or level filtering.
+    ///
+    /// # Errors
+    /// Returns storage failures, invalid bounds, or unsupported filters.
+    fn query_events_filtered(
+        &self,
+        query: &EventQuery<'_>,
+        limit: usize,
+    ) -> Result<Vec<StoredEvent>, String> {
+        if query.trace_id.is_some() || query.after_sequence.is_some() || query.level.is_some() {
+            return Err("UNSUPPORTED_CAPABILITY: filtered event queries".into());
+        }
+        self.query_events(query.session_id, query.operation_id, query.event_name, limit)
+    }
+
+    /// Query matching spans without dropping starts before filtering.
+    ///
+    /// # Errors
+    /// Returns storage failures, invalid bounds, or unsupported filters.
+    fn query_spans_filtered(
+        &self,
+        query: &SpanQuery<'_>,
+        limit: usize,
+    ) -> Result<Vec<StoredSpan>, String> {
+        if query.session_id.is_some() || query.after_sequence.is_some() {
+            return Err("UNSUPPORTED_CAPABILITY: filtered span queries".into());
+        }
+        self.query_spans(query.trace_id, query.operation_id, limit)
+    }
 
     fn upsert_intervention(&self, _rec: &InterventionRecord) -> Result<(), String> {
         Err("UNSUPPORTED_CAPABILITY: upsert_intervention".into())
@@ -710,6 +760,7 @@ impl SqliteEvidenceStore {
                 );
                 CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id, start_store_sequence);
                 CREATE INDEX IF NOT EXISTS idx_spans_op ON spans(operation_id, start_store_sequence);
+                CREATE INDEX IF NOT EXISTS idx_spans_session ON spans(session_id, start_store_sequence);
 
                 CREATE TABLE IF NOT EXISTS causal_links (
                     link_id TEXT PRIMARY KEY,
@@ -1558,20 +1609,39 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
         event_name: Option<&str>,
         limit: usize,
     ) -> Result<Vec<StoredEvent>, String> {
+        self.query_events_filtered(&EventQuery { session_id, operation_id, event_name, ..Default::default() }, limit)
+    }
+
+    fn query_events_filtered(
+        &self,
+        query: &EventQuery<'_>,
+        limit: usize,
+    ) -> Result<Vec<StoredEvent>, String> {
         self.flush()?;
         let conn = Self::configure_connection(&self.db_path)?;
+        let order = if query.after_sequence.is_some() { "ASC" } else { "DESC" };
+        let level = query.level.map(|level| level.trim().to_ascii_lowercase());
         let mut stmt = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT store_sequence, envelope_json FROM event_records
                  WHERE (?1 IS NULL OR session_id = ?1)
                    AND (?2 IS NULL OR operation_id = ?2)
                    AND (?3 IS NULL OR event_name = ?3)
-                 ORDER BY store_sequence DESC LIMIT ?4",
-            )
+                   AND (?4 IS NULL OR trace_id = ?4)
+                   AND (?5 IS NULL OR store_sequence > ?5)
+                   AND (?6 IS NULL OR lower(capture_level) = ?6 OR lower(
+                     CASE WHEN json_type(payload_json, '$.level') = 'text'
+                       THEN json_extract(payload_json, '$.level')
+                       WHEN json_type(payload_json, '$.level') IS NULL
+                         AND json_type(payload_json, '$.severity') = 'text'
+                       THEN json_extract(payload_json, '$.severity') END) = ?6)
+                 ORDER BY store_sequence {order} LIMIT ?7"
+            ))
             .map_err(|e| e.to_string())?;
         let mut out = stmt
             .query_map(
-                params![session_id, operation_id, event_name, limit as i64],
+                params![query.session_id, query.operation_id, query.event_name, query.trace_id,
+                    query.after_sequence, level, i64::try_from(limit).map_err(|_| "event query limit out of range")?],
                 |r| {
                     let seq: u64 = r.get(0)?;
                     let raw: String = r.get(1)?;
@@ -1587,7 +1657,9 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        out.reverse();
+        if query.after_sequence.is_none() {
+            out.reverse();
+        }
         Ok(out)
     }
 
@@ -1595,6 +1667,14 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
         &self,
         trace_id: Option<&str>,
         operation_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<StoredSpan>, String> {
+        self.query_spans_filtered(&SpanQuery { trace_id, operation_id, ..Default::default() }, limit)
+    }
+
+    fn query_spans_filtered(
+        &self,
+        query: &SpanQuery<'_>,
         limit: usize,
     ) -> Result<Vec<StoredSpan>, String> {
         self.flush()?;
@@ -1607,11 +1687,14 @@ impl EvidenceStoreBackend for SqliteEvidenceStore {
                  FROM spans
                  WHERE (?1 IS NULL OR trace_id = ?1)
                    AND (?2 IS NULL OR operation_id = ?2)
-                 ORDER BY start_store_sequence ASC LIMIT ?3",
+                   AND (?3 IS NULL OR session_id = ?3)
+                   AND (?4 IS NULL OR start_store_sequence > ?4)
+                 ORDER BY start_store_sequence ASC LIMIT ?5",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![trace_id, operation_id, limit as i64], |r| {
+            .query_map(params![query.trace_id, query.operation_id, query.session_id, query.after_sequence,
+                i64::try_from(limit).map_err(|_| "span query limit out of range")?], |r| {
                 let attrs_s: String = r.get(11)?;
                 let sum_s: Option<String> = r.get(12)?;
                 Ok(StoredSpan {

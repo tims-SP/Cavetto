@@ -8,8 +8,18 @@ use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
 pub(super) struct Search {
-    focused: Option<u64>,
+    target: Option<u64>,
     typing: TypeAhead,
+}
+
+impl Search {
+    pub(super) fn blur(&mut self, id: u64) {
+        // A prefix match records its destination before Rune blurs the old
+        // row. Only leaving the matched row ends the search.
+        if self.target == Some(id) {
+            *self = Self::default();
+        }
+    }
 }
 
 // Accept direct menu items or the UI Kit's single layout column. Mixed
@@ -88,7 +98,7 @@ pub(super) fn word_navigation(view: &RuneView, menu: &SceneNode, group: El) -> E
         let Some(at) = items.iter().position(|id| Some(*id) == view.inputs.focused) else {
             return false;
         };
-        if search.focused != view.inputs.focused {
+        if search.target != view.inputs.focused {
             search.typing.reset();
         }
         let prefix = search.typing.step(text, tx.clock());
@@ -107,7 +117,7 @@ pub(super) fn word_navigation(view: &RuneView, menu: &SceneNode, group: El) -> E
             let key = node_key(generation, items[i]);
             tx.focus_in(scope.clone(), key.clone(), true);
             tx.scroll_into_view_in(scope.clone(), key);
-            search.focused = Some(items[i]);
+            search.target = Some(items[i]);
         } else {
             search.typing.reset();
         }

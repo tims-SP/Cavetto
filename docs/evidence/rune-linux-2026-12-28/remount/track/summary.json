@@ -1,0 +1,118 @@
+{
+  "build": {
+    "commit": "6530d4f0b003496f1365882004f645cc2c158a74",
+    "devkit_sha256": "4089d175178790d1e0a66830850ab44a42bc1af02b2f21286fe59b58efa3949c",
+    "kit_files_sha256": {
+      "bin/cavetto-dev": "6667609d78aac61b2624a7e5145e77f74c7eadf4cccf4ed18658a483d879bd8f",
+      "bin/cavetto-dev-host": "c10b88936ac97b1c1fbb16c7eaca8b734f37a8251e3573c966a280ebb07bf598",
+      "bin/cavetto-web-bridge": "f66768043f020373ec0f73c39085cfca067829fd0a733f554858ac9f10af8713",
+      "pkg/cavetto_rune_web_host_bg.wasm": "a13fb125e394fcc2594eb5c53d7c1fb67fdeddd0d4c75e1f455f010318c7f7d1",
+      "pkg/cavetto_spidermonkey.wasm": "e8d5a16f11a63d8384ee96c5e452c14a82456e7b0d7d88497b74f61f312730ba",
+      "pkg/cavetto_video.wasm": "0c13f96f2d0184f51122edd7c64e325a72380e2c380ab631bac5904d44c6d17c",
+      "SHA256SUMS": "194f3edcc2f77af5f931d7d1cc4409ee93e32da9271bd5e40343880192029e56",
+      "cavetto-sdk-0.1.0.tgz": "8a5f5d0b0c0f716726e901354376e7fd82083b6ecafb98de9810ebbac235db95"
+    },
+    "app_sha256": {
+      "source": "7141aea687a97813e1e8fecca2b0942e0f8d29d8f2dab6b1da0d4e81ca4af544",
+      "bundle": "00860586127f58417e9d3796048f92862dbf1c87ca5524c4e8d7f1f71568edaa",
+      "map": "9a1688e914c62828d41bfa2385b8ca6ec803581665bb3acfe009cede1cb0a7db"
+    }
+  },
+  "first": {
+    "native": {"status": "pass", "report_sha256": "aa544b067ef5717765fa491a2e2557414cfb5acf72adcd78f57bac2cb9fe5c07"},
+    "web": {
+      "status": "incomplete",
+      "category": "Test-code",
+      "emitted": 6,
+      "dropped": 0,
+      "report_sha256": "f1df88cfd885ab6330c46a6f410d4970caa208316d230ac3ea0ed6dd74250eaa",
+      "old_sha256": "97991efc53a904f352b5fea733691af6206d1f00652edf495166d0e4fabda17a"
+    }
+  },
+  "native": {
+    "capture": "window_frame",
+    "viewport": [0, 0, 960, 680],
+    "host_input": [["start", 2, 5], ["remove", 3, 10], ["remount", 4, 14]],
+    "drawn": [6, 10, 14, 17],
+    "emitted": 14,
+    "dropped": 0,
+    "png_sha256": {
+      "old": "5e1e3c460ad940de79a59f3e94eed63cbee2aacdf2a394a4fedafedae402db3d",
+      "removed": "ab92a67270292d4e3d1c9192e4b3ddbeb9297db1540e3326caf18e2c56e00e4c",
+      "handoff": "4d95c63893b0589e6da24e884f076c9b0cc277a39340d36deb49ad0859259794",
+      "new": "fd3e9d51a5c240a1db5888ecbb04d3c924529a251de93c0c8345896c8f0dfeff"
+    },
+    "report_sha256": "fadb46856100760e7f64ca7edf98627a8da2df59123531f399434ae942cf874e"
+  },
+  "web": {
+    "capture": "canvas_readback",
+    "viewport": [0, 40, 1120, 680],
+    "host_input": [["start", 2, 13], ["remove", 3, 24], ["remount", 4, 35]],
+    "drawn": [14, 24, 35, 39],
+    "emitted": 14,
+    "dropped": 0,
+    "png_sha256": {
+      "old": "97991efc53a904f352b5fea733691af6206d1f00652edf495166d0e4fabda17a",
+      "removed": "a1f96f230dd221e8e9b8835e97fc111f7ba258f26c83a91a8913720c6466aab0",
+      "handoff": "8e84c4b73166701420460c4e9f1aeec02efcca02b299fee21560b73a4449420b",
+      "new": "306fc50e8948e491783b0f70a6f3ee7270be2007a6fde64a8024f9e4bc656512"
+    },
+    "report_sha256": "bc70595d83b01b87cc9b7fc5d7dba79c890e29a321ed93367ac6e4bd9c8ae5b2",
+    "browser": "156.0.8078.79",
+    "hud": [0, 0, 1120, 40]
+  },
+  "samples": [
+    {
+      "stage": "old",
+      "scene": 2,
+      "motion": 1,
+      "owners": ["A", "B", "C"],
+      "source": ["running", "running", "peer"],
+      "winners": ["fresh-old", "reuse-enter", "peer-hold"],
+      "left": [75, 75, 75]
+    },
+    {
+      "stage": "removed",
+      "scene": 3,
+      "motion": 1,
+      "owners": [null, null, "C"],
+      "source": [null, null, "peer"],
+      "winners": [null, null, "peer-hold"],
+      "left": [null, null, 75]
+    },
+    {
+      "stage": "handoff",
+      "scene": 4,
+      "motion": 1,
+      "owners": ["D", "E", "C"],
+      "source": ["remounted", "remounted", "peer"],
+      "winners": ["fresh-enter", "reuse-enter", "peer-hold"],
+      "left": [24, 24, 75]
+    },
+    {
+      "stage": "new",
+      "scene": 4,
+      "motion": 2,
+      "owners": ["D", "E", "C"],
+      "source": ["remounted", "remounted", "peer"],
+      "winners": ["fresh-enter", "reuse-enter", "peer-hold"],
+      "left": [93, 93, 75]
+    }
+  ],
+  "left_trace": [
+    [1, 0, 0, "track_started", "fresh-old", 0, "retarget_preserve_velocity"],
+    [2, 0, 0, "track_started", "reuse-enter", 0, "retarget_preserve_velocity"],
+    [3, 0, 0, "track_started", "peer-hold", 0, "retarget_preserve_velocity"],
+    [4, 1, 32000, "track_sampled", "fresh-old", 75, null],
+    [5, 1, 32000, "track_sampled", "peer-hold", 75, null],
+    [6, 1, 32000, "track_sampled", "reuse-enter", 75, null],
+    [7, 1, 32000, "track_cancelled", "fresh-old", 75, null],
+    [8, 1, 32000, "track_cancelled", "reuse-enter", 75, null],
+    [9, 1, 32000, "track_started", "fresh-base", 24, "retarget_preserve_velocity"],
+    [10, 1, 32000, "track_started", "reuse-base", 24, "retarget_preserve_velocity"],
+    [11, 1, 32000, "track_started", "fresh-enter", 24, "cancel"],
+    [12, 1, 32000, "track_started", "reuse-enter", 24, "cancel"],
+    [13, 2, 64000, "track_sampled", "fresh-enter", 93, null],
+    [14, 2, 64000, "track_sampled", "reuse-enter", 93, null]
+  ]
+}

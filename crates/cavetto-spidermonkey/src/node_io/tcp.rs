@@ -75,10 +75,32 @@ impl NodeIo {
             "keepalive" => {
                 let enabled = value[0].as_bool().ok_or("EINVAL: keepalive")?;
                 socket.set_keepalive(enabled).map_err(err)?;
-                if let Some(delay) = value[1].as_u64().filter(|&n| enabled && n >= 1000) {
-                    let config = socket2::TcpKeepalive::new()
-                        .with_time(std::time::Duration::from_secs(delay / 1000));
-                    socket.set_tcp_keepalive(&config).map_err(err)?;
+                if enabled {
+                    let delay = value[1].as_u64().filter(|&n| n >= 1000);
+                    #[cfg(target_os = "linux")]
+                    let delay = delay.filter(|&n| n / 1000 <= 32767);
+                    let mut config = socket2::TcpKeepalive::new();
+                    if let Some(delay) = delay {
+                        config = config.with_time(std::time::Duration::from_secs(delay / 1000));
+                    }
+                    let apply = delay.is_some();
+                    #[cfg(target_os = "linux")]
+                    let apply = {
+                        let interval = value[2].as_u64()
+                            .filter(|&n| (1..=32767).contains(&(n / 1000)));
+                        let count = value[3].as_u64()
+                            .filter(|&n| (1..=127).contains(&n));
+                        if let Some(interval) = interval {
+                            config = config.with_interval(std::time::Duration::from_secs(interval / 1000));
+                        }
+                        if let Some(count) = count {
+                            config = config.with_retries(count as u32);
+                        }
+                        apply || interval.is_some() || count.is_some()
+                    };
+                    if apply {
+                        socket.set_tcp_keepalive(&config).map_err(err)?;
+                    }
                 }
             }
             "tos" => {

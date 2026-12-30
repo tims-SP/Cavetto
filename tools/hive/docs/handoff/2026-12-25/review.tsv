@@ -1,0 +1,81 @@
+scope	rule	path	reason
+both	REVIEW-ASSERT	crates/cavetto-capability-gateway/src/app_gateway/confirmed_read/tests.rs	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	crates/cavetto-runtime/src/lib.rs	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	crates/cavetto-scene-mutation/tests/motion_ownership.rs	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	tests/ts/run-books-export.ts	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	tests/ts/run-foundation-shell.ts	registered evidence changed; verify independent expectations
+resume	REVIEW-ASSERT	tests/ts/run-mounted-files.ts	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	tests/ts/run-reader-online-subscriptions.ts	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	tools/tests/test_foundation_access.py	registered evidence changed; verify independent expectations
+both	REVIEW-ASSERT	tools/tests/test_web_article_pair_removal.py	registered evidence changed; verify independent expectations
+both	REVIEW-CATALOG	docs/product/catalog.json	verify behavior, evidence provenance and target coverage
+both	REVIEW-CONTRACT	docs/specs/capability-and-platform.md	contract, compatibility or evidence changed
+both	REVIEW-CONTRACT	docs/specs/dev-runtime-control-plane.md	contract, compatibility or evidence changed
+both	REVIEW-CONTRACT	docs/specs/runtime-and-core.md	contract, compatibility or evidence changed
+both	REVIEW-API	crates/cavetto-capability-gateway/src/app_gateway/confirmed_read.rs	compare public signatures, consumers and behavior
+both	REVIEW-BOUNDARY	crates/cavetto-capability-gateway/src/lib.rs	verify authority and lifecycle: CMP-CAPABILITY-GATEWAY
+both	REVIEW-BOUNDARY	crates/cavetto-capability-gateway/src/network.rs	verify authority and lifecycle: CMP-CAPABILITY-GATEWAY
+both	REVIEW-BOUNDARY	crates/cavetto-capability-gateway/src/permission.rs	verify authority and lifecycle: CMP-CAPABILITY-GATEWAY
+both	REVIEW-BOUNDARY	crates/cavetto-capability-gateway/src/persistence.rs	verify authority and lifecycle: CMP-CAPABILITY-GATEWAY
+both	REVIEW-API	crates/cavetto-core/src/execution/resource_registration.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-core/src/lib.rs	compare public signatures, consumers and behavior
+both	REVIEW-ASSERT	crates/cavetto-core/tests/authority_recovery.rs	assertions removed or replaced
+both	REVIEW-API	crates/cavetto-dev-host/src/desktop/managed.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-dev-host/src/desktop/managed/continuation.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-dev-host/src/desktop/managed/mounted.rs	compare public signatures, consumers and behavior
+both	REVIEW-ASSERT	crates/cavetto-dev-host/src/desktop/managed/tests.rs	assertions removed or replaced
+both	REVIEW-API	crates/cavetto-dev-host/src/desktop/save_mounts.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-dev-host/src/js_queue.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-dev-host/src/lib.rs	compare public signatures, consumers and behavior
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/feed.rs:320	::Workspace::replace_feed 1bb538ce19c3925b18c45c0fc2545a5d923bd631af54ed6f93689d3dbebd5c56 (+1)
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/feed.rs:234	::Workspace::feed_state 91deee8d2dd862bbd1340cce2ea0046aeaa857540fd2b9121e42da28708072b3 (+1)
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/feed.rs:208	::Workspace::can_open_feed 21cb003882bb2553a643ba2e8103e2af983bd4347db510e451a99eafe9d3dcbb (+1)
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/feed.rs:187	"::Workspace::bind_ios_reader#[cfg(any(target_os=""ios"",test))] 1a45d3220a3d03742a0aaf46e9b514f0e774e7113861b4d487effe7d166cd208 (+1)"
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/feed.rs:69	::Feed::restore 9ca2d68ba1b2e59af01c8c197c227a065ef6b342ca18783951356ade9e46355e (+1)
+both	REVIEW-API	crates/cavetto-foundation-host/src/feed.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-foundation-host/src/feed/request.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-foundation-host/src/feed/resources.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-foundation-host/src/feed/resources/delivery.rs	compare public signatures, consumers and behavior
+both	REVIEW-ASSERT	crates/cavetto-foundation-host/src/feed/tests.rs	assertions removed or replaced
+both	REVIEW-API	crates/cavetto-foundation-host/src/lib.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-foundation-host/src/provider_access.rs	compare public signatures, consumers and behavior
+both	REVIEW-LOGIC	crates/cavetto-foundation-host/src/providers.rs:1196	::BooksState::payload bec7a60921218e192ec874f70f77e0c6b929b81d0e286b7ccc06128606cc351b (+1)
+both	REVIEW-API	crates/cavetto-foundation-host/src/save/admission.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-foundation-host/src/save/admission/reconnect.rs	compare public signatures, consumers and behavior
+both	REVIEW-LOGIC	crates/cavetto-host-feeds/src/lib.rs:491	::read_data 95938cfcda3ff30b53f6ffa3af91605578fa505d5caacc8066f2b1c483ca6c7d (+1)
+both	REVIEW-LOGIC	crates/cavetto-host-feeds/src/lib.rs:471	::xml_title dbd29607ab3ed02d608af3ebb3eafcc4672c4452fbaab9fea1593c9499959c2c (+1)
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:471	new declaration in a mixed legacy boundary
+both	REVIEW-LOGIC	crates/cavetto-host-feeds/src/lib.rs:459	::rich_text edba374992b490712198dba701d711b854c09d1d43d980523deba92d70e49157 (+1)
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:459	new declaration in a mixed legacy boundary
+both	REVIEW-LOGIC	crates/cavetto-host-feeds/src/lib.rs:446	::plain 3b380ad525df46daff5070189c1e7ca0649ee989b118372958a1ed0d089ec4d0 (+1)
+both	REVIEW-LOGIC	crates/cavetto-host-feeds/src/lib.rs:359	::project_text 3e83461f06254204d4a96b3f6f988db72c1079b07f1fb8fe88a92b739a2eec30 (+1)
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:359	new declaration in a mixed legacy boundary
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:350	new declaration in a mixed legacy boundary
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:353	new declaration in a mixed legacy boundary
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:352	new declaration in a mixed legacy boundary
+both	REVIEW-LEGACY-Reader	crates/cavetto-host-feeds/src/lib.rs:351	new declaration in a mixed legacy boundary
+both	REVIEW-API	crates/cavetto-runtime/src/lib.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	crates/cavetto-scene-mutation/src/ui_backend.rs	compare public signatures, consumers and behavior
+both	REVIEW-BOUNDARY	crates/cavetto-spidermonkey/src/native.rs	verify authority and lifecycle: CMP-CAPABILITY-GATEWAY
+both	REVIEW-API	crates/cavetto-spidermonkey/src/native/admission.rs	compare public signatures, consumers and behavior
+both	REVIEW-API	packages/cavetto-sdk/src/admission-result.ts	compare public signatures, consumers and behavior
+both	REVIEW-API	packages/cavetto-sdk/src/index.ts	compare public signatures, consumers and behavior
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:1924	::foundation c230ae96098fc429cc8e9c77c7fc10b59b2bbcedebefaa7d0e4d070a0914f081 (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3977	::foundation::finishEpubImport bfc1c88ab3de3aeb1b89f148b618e838552653e63443f7f1e559820ba9039a6e (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3987	::foundation::finishEpubImport 3c8700d353c60e8e2f89fe921603a6f4765e409ee23826fdd28bb0c012dc0a01 (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3932	::foundation::startEpubImport f683c5fcaddaada3190a5b72ad86ea632299c97a79b177ab1b5d5400ee814424 (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3893	::foundation::cancelEpubImport 77334bf42918c964740980cad55a6ffcaaaf0bcce7d95cb8b9f58502072c381c (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3434	::foundation::apply 27792242f6f3cc50c4c677ece2beed10cfacdd67f4764ff8223f9b681322291e (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3719	::foundation::apply::valid 1874da35e7a324e91b8da42b5ccba60b1edde5e89a76329e54b3ae01a8e0b43d (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3122	::foundation::bookStatePayload 437a98072ab1cfc20f8cc38bd5d157571b641199f5f4604d1a40748dd97d9ccd (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3138	::foundation::bookStatePayload 9c0a81c0736200ccf6391f1898373425d60bfd68d216a6db2eeac92c0f18dca6 (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3132	::foundation::bookStatePayload 3329641a88d3cdb47c61c3846062395c622987b30fa2b3b6e90b58405035272a (+1)
+both	REVIEW-LOGIC	platforms/web/cavetto-foundation.js:3132	::foundation::bookStatePayload b34db945bf2163f08fc34d501a9cba5ee4caf04374bb9fcc6eae9929db11857f (+1)
+both	REVIEW-ASSERT	tests/ts/run-contract-and-parity.ts	assertions removed or replaced
+resume	REVIEW-ASSERT	tests/ts/run-mounted-files.ts	assertions removed or replaced
+both	REVIEW-ASSERT	tools/e2e/run-foundation-cli.py	assertions removed or replaced
+both	REVIEW-ASSERT	tools/e2e/run-linux-board-restore.py	assertions removed or replaced
+both	REVIEW-ASSERT	tools/e2e/run-linux-feeds.py	assertions removed or replaced
+both	REVIEW-ASSERT	tools/e2e/run-web-save-recovery.py	assertions removed or replaced
+both	REVIEW-ASSERT	tools/e2e/uikit_remount.py	assertions removed or replaced
+both	REVIEW-ASSERT	tools/tests/test_mobile_spidermonkey.py	assertions removed or replaced

@@ -41,19 +41,26 @@ impl SceneData {
                 .get(&id)
                 .is_some_and(|n| n.attrs.contains_key("selectable"))
         };
-        let child = match mutation {
-            Mutation::Insert { parent, .. } if selectable(*parent) => return true,
-            Mutation::Insert { id, .. }
-            | Mutation::Remove { id, .. }
-            | Mutation::Attribute { id, .. }
-            | Mutation::Event { id, .. }
-            | Mutation::EventV2 { id, .. } => id,
-            _ => return false,
+        let owner = |id: &u64| self.nodes.get(id).and_then(|n| n.parent);
+        // A fragment must be a leaf. Moving a descendant can change that
+        // condition for both the old and new fragment in a single insert.
+        let children_changed = |id| {
+            self.nodes.get(&id).is_some_and(|n| {
+                n.attrs.contains_key("selectable")
+                    || matches!(n.kind.as_str(), "text" | "comment")
+                        && n.parent.is_some_and(selectable)
+            })
         };
-        self.nodes
-            .get(child)
-            .and_then(|n| n.parent)
-            .is_some_and(selectable)
+        match mutation {
+            Mutation::Insert { parent, id, .. } => {
+                children_changed(*parent) || owner(id).is_some_and(children_changed)
+            }
+            Mutation::Remove { id, .. } => owner(id).is_some_and(children_changed),
+            Mutation::Attribute { id, .. }
+            | Mutation::Event { id, .. }
+            | Mutation::EventV2 { id, .. } => owner(id).is_some_and(selectable),
+            _ => false,
+        }
     }
 
     pub(super) fn parse_node_layout(
@@ -157,6 +164,25 @@ mod tests {
             }
         };
         check(&scene, 2, None);
+        let mut nested = scene.clone();
+        nested
+            .apply_batch(&[
+                json!(["create", 5, "comment", "", ""]),
+                json!(["insert", 2, 5, null]),
+            ])
+            .unwrap();
+        for fragment in [3, 5] {
+            nested
+                .apply_batch(&[json!(["insert", fragment, 4, null])])
+                .unwrap();
+            assert!(nested.plain_text_children(2).is_none());
+            check(&nested, 2, Some(DiagnosticCode::UnsupportedProperty));
+            nested
+                .apply_batch(&[json!(["insert", 1, 4, null])])
+                .unwrap();
+            assert_eq!(nested.plain_text_children(2).as_deref(), Some("标题  "));
+            check(&nested, 2, None);
+        }
         let mut raw = Vec::new();
         let _ = parse_layout_and_visual(2, None, &scene.node(2).unwrap().attrs, &mut raw);
         assert_eq!(raw.len(), 1);

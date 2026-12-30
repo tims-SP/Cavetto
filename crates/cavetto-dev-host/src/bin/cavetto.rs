@@ -11,7 +11,10 @@ use cavetto_core::{
     app::{default_data_dir, InstalledApp},
     Core,
 };
-use cavetto_dev_host::{start_host, start_signed_host, BundleSource, HostRuntimeInit, LaunchLimits};
+use cavetto_dev_host::{
+    desktop::save_mounts::DesktopSaveMounts, start_host, start_mounted_host, start_signed_host,
+    BundleSource, HostRuntimeInit, LaunchLimits,
+};
 use cavetto_install::Lease;
 use cavetto_rune_host_renderer::RuneUiBackend;
 use cavetto_scene_mutation::ui_backend::UiWindowSpec;
@@ -32,11 +35,26 @@ struct Args {
     #[arg(long, value_name = "XML")]
     feed: Option<PathBuf>,
 
+    /// Use a trusted operator policy for installed, signed Board and Save roles.
+    /// With --check, verify only the supplied releases and bundled resources.
+    #[arg(long, value_name = "POLICY", conflicts_with_all = ["app", "apps", "install"])]
+    trusted_save_mounts: Option<PathBuf>,
+
+    /// Reopen once to check a registered save if the signed workspace crashes.
+    #[cfg(unix)]
+    #[arg(long, requires = "trusted_save_mounts", conflicts_with_all = ["check", "expect_save_digest"])]
+    recover_after_crash: bool,
+
+    #[cfg(unix)]
+    #[arg(long, requires = "trusted_save_mounts", conflicts_with = "check", hide = true)]
+    expect_save_digest: Option<String>,
+
     /// Open a signed app already installed for this user.
     #[arg(long, value_name = "ID", conflicts_with = "feed")]
     app: Option<String>,
 
     /// Inline JSON with turn_ms, gc_heap_bytes, total_workers and group_workers.
+    /// Optional unfocused_turn_ms (1..=turn_ms) applies only while the window lacks focus.
     /// Only this Runtime counts main workers. The selected app forms its own group.
     #[arg(long, value_name = "JSON", requires = "app", conflicts_with = "check")]
     runtime_policy: Option<LaunchLimits>,
@@ -97,14 +115,19 @@ fn profile_dir(choice: Option<PathBuf>) -> Result<PathBuf> {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn configured(name: &str) -> bool {
+    env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
 fn run(args: Args) -> Result<()> {
     #[cfg(target_os = "linux")]
     // A compositor may have connected the client already. In that case
     // libwayland consumes WAYLAND_SOCKET and neither display name is needed.
     if !args.check
         && !["WAYLAND_SOCKET", "WAYLAND_DISPLAY", "DISPLAY"]
-            .iter()
-            .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
+            .into_iter()
+            .any(configured)
     {
         bail!("A running Wayland or X11 session is required");
     }
@@ -118,7 +141,7 @@ fn run(args: Args) -> Result<()> {
     if let Some(id) = args.app {
         let root = profile_dir(args.data_dir)?;
         let mut core = Core::open_apps(&root)?;
-        if let Some(digest) = args.expect_digest {
+        if let Some(digest) = args.expect_digest.as_deref() {
             // Check before marking a launch trial under this same lease.
             if core.trusted_app_info(&id)?.digest != digest {
                 bail!("The installed app changed. Refresh the app list before opening it.");
@@ -135,19 +158,33 @@ fn run(args: Args) -> Result<()> {
             .join("host");
         let app = Arc::new(core.begin_trusted_app(&id)?);
         let candidate = app.needs_confirmation.then_some(app.info.version);
-        let result = open_installed(core, app, &cache, args.runtime_policy);
+        let result = open_installed(
+            core,
+            app,
+            &cache,
+            args.runtime_policy,
+            args.expect_digest.is_some(),
+        );
         return match candidate {
             Some(version) => result.with_context(|| trial::failure(&root, &id, version)),
             None => result,
         };
     }
 
-    let source = BundleSource::Bundled { feed: args.feed };
+    let mounts = args
+        .trusted_save_mounts
+        .as_deref()
+        .map(DesktopSaveMounts::read)
+        .transpose()
+        .context("Invalid trusted Save policy")?;
     if args.check {
-        source
+        BundleSource::Bundled { feed: args.feed }
             .load_bundle()
             .map_err(anyhow::Error::msg)
             .context("Invalid desktop resources")?;
+        if mounts.is_some() {
+            println!("Signed Save inputs verified. Installation and access have not been checked.");
+        }
         println!(
             "Cavetto {} desktop resources verified",
             env!("CARGO_PKG_VERSION")
@@ -155,14 +192,37 @@ fn run(args: Args) -> Result<()> {
         return Ok(());
     }
     let root = profile_dir(args.data_dir)?;
+    #[cfg(unix)]
+    let mounts = match (mounts, args.trusted_save_mounts.as_deref()) {
+        (Some(policy), Some(path)) if args.recover_after_crash => {
+            // The child owns the profile lease until the OS confirms its exit.
+            let exit = policy.supervise(&root, path, args.feed.as_deref())?;
+            if exit.status.success() {
+                return Ok(());
+            }
+            let proof = exit.retired.context(
+                "The signed workspace closed without a verified save registration. Reopen it to check Files.",
+            )?;
+            Some(policy.after_exit(path, proof)?)
+        }
+        (Some(policy), _) => Some(match args.expect_save_digest {
+            Some(pin) => policy.managed(&pin).map_err(anyhow::Error::msg)?,
+            None => policy,
+        }),
+        _ => None,
+    };
     let _profile = open_profile(&root)?;
-    let init = start_host(
-        source,
-        "foundation".into(),
-        "release".into(),
-        &root,
-        Arc::new(RuneUiBackend::for_application(DESKTOP_ID)),
-    )
+    let backend = Arc::new(RuneUiBackend::for_application(DESKTOP_ID));
+    let init = match mounts {
+        Some(mounts) => start_mounted_host(args.feed, mounts, &root, backend),
+        None => start_host(
+            BundleSource::Bundled { feed: args.feed },
+            "foundation".into(),
+            "release".into(),
+            &root,
+            backend,
+        ),
+    }
     .map_err(anyhow::Error::msg)
     .context("Could not open your Cavetto workspace")?;
     show(init, "Cavetto".into())
@@ -173,6 +233,7 @@ fn open_installed(
     app: Arc<InstalledApp>,
     cache: &Path,
     limits: Option<LaunchLimits>,
+    checked_archive_pin: bool,
 ) -> Result<()> {
     // A confirmed application now owns its own VM lease. Release the
     // profile transaction before starting any publisher-supplied code.
@@ -185,6 +246,11 @@ fn open_installed(
     )
     .map_err(anyhow::Error::msg)
     .context("Could not open the installed application")?;
+    if checked_archive_pin {
+        if let Some(launch) = init.lifetime.signed_launch() {
+            cavetto_dev_host::desktop::managed::serve_signed_launch(launch, &app);
+        }
+    }
     let title = format!("{} — Cavetto", app.info.name);
     if let Some(core) = trial {
         return trial::launch(init, title, core, app);
@@ -195,7 +261,18 @@ fn open_installed(
 }
 
 fn show(init: HostRuntimeInit, title: String) -> Result<()> {
-    init.ui_backend
+    // Xlib calls exit(1) on a broken connection, bypassing stack destructors.
+    // On glibc the main thread's TLS destructors run before atexit shuts down
+    // SpiderMonkey. Let the existing lifetime close the queue and join the VM.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    thread_local! {
+        static WINDOW_LIFETIME: std::cell::Cell<Option<cavetto_dev_host::HostLifetime>> =
+            const { std::cell::Cell::new(None) };
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    WINDOW_LIFETIME.set(Some(init.lifetime));
+    let result = init
+        .ui_backend
         .run_window(
             UiWindowSpec {
                 title,
@@ -207,7 +284,10 @@ fn show(init: HostRuntimeInit, title: String) -> Result<()> {
             Arc::new(init.js_tx),
             init.wake_rx,
         )
-        .map_err(|error| window_error(error, init.shared.0.lock().frame_seq))
+        .map_err(|error| window_error(error, init.shared.0.lock().frame_seq));
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    drop(WINDOW_LIFETIME.take());
+    result
 }
 
 // A compositor may disconnect long after a successful launch. Only the
@@ -215,7 +295,7 @@ fn show(init: HostRuntimeInit, title: String) -> Result<()> {
 // scene alone never changes a startup error into a session interruption.
 fn window_error(reason: String, drawn_frames: u64) -> anyhow::Error {
     anyhow::Error::msg(reason).context(if drawn_frames == 0 {
-        "Could not open the application window"
+        "Could not open the application window. Check your graphical session and reopen Cavetto"
     } else {
         "The application window closed unexpectedly"
     })
@@ -234,7 +314,11 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
     #[cfg(target_os = "linux")]
     if interactive {
         use std::{io::IsTerminal, process::Command};
-        if std::io::stderr().is_terminal() {
+        // An inherited Wayland connection belongs to this process. A separate
+        // dialog needs its own named display, even if the host had a socket.
+        if std::io::stderr().is_terminal()
+            || !(configured("DISPLAY") || configured("WAYLAND_DISPLAY"))
+        {
             return;
         }
         let text: String = dialog_text(error)
@@ -246,7 +330,7 @@ fn report_error(error: &anyhow::Error, interactive: bool) {
             let mut cmd = Command::new("/usr/bin/zenity");
             cmd.args(["--error", "--no-markup", "--title=Cavetto", "--text", &text]);
             cmd
-        } else if env::var_os("DISPLAY").is_some() && Path::new("/usr/bin/xmessage").is_file() {
+        } else if configured("DISPLAY") && Path::new("/usr/bin/xmessage").is_file() {
             let mut cmd = Command::new("/usr/bin/xmessage");
             cmd.args(["-center", "-title", "Cavetto", "-buttons", "Close:0", &text]);
             cmd
@@ -282,7 +366,7 @@ mod tests {
         let startup = window_error("No display".into(), 0);
         assert_eq!(
             format!("{startup:#}"),
-            "Could not open the application window: No display"
+            "Could not open the application window. Check your graphical session and reopen Cavetto: No display"
         );
         for frames in [1, 1536] {
             let disconnected = window_error("Broken pipe".into(), frames);
@@ -291,6 +375,23 @@ mod tests {
                 "The application window closed unexpectedly: Broken pipe"
             );
         }
+    }
+
+    #[test]
+    fn trusted_save_mounts_are_only_for_the_bundled_workspace() {
+        let cli = ["cavetto", "--trusted-save-mounts=pins.json"];
+        for arg in ["--install=package", "--app=org.example.demo", "--apps"] {
+            assert!(Args::try_parse_from(cli.into_iter().chain([arg])).is_err());
+        }
+        assert!(Args::try_parse_from(cli).is_ok());
+        assert!(Args::try_parse_from(cli.into_iter().chain(["--check", "--feed=feed.xml"])).is_ok());
+        let recover = "--recover-after-crash";
+        let pin = "--expect-save-digest=changed";
+        assert!(Args::try_parse_from(["cavetto", recover]).is_err());
+        assert!(Args::try_parse_from(["cavetto", pin]).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover, pin])).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover, "--check"])).is_err());
+        assert!(Args::try_parse_from(cli.into_iter().chain([recover])).is_ok());
     }
 
     #[test]

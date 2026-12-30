@@ -1,0 +1,897 @@
+run	node	role	state	attempts	task	case	verdict	opinion	receipts
+check-0819	uikit_remount	control	done	1			passed		89
+check-0819	uikit_remount_trace	control	done	1			passed		90
+check-0819	uikit_anchors	control	done	1			passed		88
+check-0819	package_interactive	control	done	1			passed		77
+check-0819	verify_and_collect_matrix	control	done	1			passed		92
+check-0819	verify_core_targets	control	done	1			passed		93
+check-0819	platform_verify	control	done	1			passed		80
+check-0819	browser_metrics	control	done	1			passed		53
+check-0819	panel_cost	control	done	1			passed		79
+check-0819	rune_dependencies	control	done	1			passed		83
+check-0819	surface_effects	control	done	1			passed		87
+check-0819	shell_apps	control	done	1			passed		84
+check-0819	foundation_pixels	control	done	1			passed		64
+check-0819	foundation_motion	control	done	1			passed		63
+check-0819	build_core_web	control	done	1			passed		54
+check-0819	dev_preview_assets	control	done	1			passed		58
+check-0819	package_web	control	done	1			passed		78
+check-0819	build_media	control	done	1			passed		55
+check-0819	linux_debugger	control	done	1			passed		71
+check-0819	motion_host_baseline	control	done	1			passed		73
+check-0819	uikit_viewport	control	done	1			passed		91
+check-0819	linux_board_references	control	done	1			passed		70
+check-0819	web_article_pair_removal	control	done	1			passed		95
+check-0819	image_gallery	control	done	1			passed		66
+check-0819	xvfb_renderer	control	done	1			passed		96
+check-0819	desktop_release	control	done	1			passed		57
+check-0819	android_build_preflight	control	done	1			passed		50
+check-0819	prepare_android_ndk	control	done	1			passed		81
+check-0819	ios_spidermonkey_build	control	done	1			passed		68
+check-0819	verify_mozjs_prebuilt	control	done	1			passed		94
+check-0819	android_upgrade	control	done	1			passed		51
+check-0819	ios_upgrade	control	done	1			passed		69
+check-0819	foundation_access	control	done	1			passed		62
+check-0819	reader_control_expiry	control	done	1			passed		82
+check-0819	linux_picker	control	done	1			passed		72
+check-0819	ios_picker	control	done	1			passed		67
+check-0819	signed_notes	control	done	1			passed		85
+check-0819	signed_trial	control	done	1			passed		86
+check-0819	node_api_ledger	control	done	1			passed		74
+check-0819	node_stage_a	control	done	1			passed		75
+check-0819	node_worklist	control	done	1			passed		76
+check-0819	export_trace	control	done	1			passed		61
+check-0819	foundation_replay	control	done	1			passed		65
+check-0819	agents_md	control	done	1			passed		49
+check-0819	docs_catalog	control	done	1			passed		59
+check-0819	catalog_history	control	done	1			passed		56
+check-0819	ecosystem	control	done	1			passed		60
+check-0819	book_fixture	control	done	1			passed		52
+field-0824	build	bundle	done	1					175,176
+field-0824	uikit_remount	measure	done	1	M1-REMOUNT	uikit_remount	passed		216
+field-0824	uikit_remount_trace	measure	done	1	M1-REMOUNT	uikit_remount_trace	passed		157
+field-0824	uikit_anchors	measure	done	1	M1-REMOUNT	uikit_anchors	passed		203
+field-0824	package_interactive	measure	done	1	M1-CI	package_interactive	passed		224
+field-0824	verify_and_collect_matrix	measure	done	1	M1-CI	verify_and_collect_matrix	passed		191
+field-0824	verify_core_targets	measure	done	1	M1-CI	verify_core_targets	passed		188
+field-0824	platform_verify	measure	done	1	M1-CI	platform_verify	passed		181
+field-0824	browser_metrics	measure	done	1	M2-BOOT	browser_metrics	passed		162
+field-0824	panel_cost	measure	done	1	M2-BOOT	panel_cost	passed		126
+field-0824	rune_dependencies	measure	done	1	M1-RUNE	rune_dependencies	passed		139
+field-0824	surface_effects	measure	done	1	M1-RUNE	surface_effects	passed		165
+field-0824	shell_apps	measure	done	1	M1-SHELL	shell_apps	passed		214
+field-0824	foundation_pixels	measure	done	1	M1-SHELL	foundation_pixels	passed		137
+field-0824	foundation_motion	measure	done	1	M1-SHELL	foundation_motion	passed		201
+field-0824	ts.foundation-shell	measure	done	1	M1-SHELL	ts.foundation-shell	passed		173
+field-0824	ts.foundation-settings	measure	done	1	M1-SHELL	ts.foundation-settings	passed		212
+field-0824	ts.foundation-settings-appearance	measure	done	1	M1-SHELL	ts.foundation-settings-appearance	passed		183
+field-0824	build_core_web	measure	done	1	M2-WORKER	build_core_web	passed		141
+field-0824	dev_preview_assets	measure	done	1	M2-WORKER	dev_preview_assets	passed		223
+field-0824	package_web	measure	done	1	M2-WORKER	package_web	passed		122
+field-0824	build_media	measure	done	1	M4-VIDEO	build_media	passed		134
+field-0824	linux_audio	measure	done	1	M4-VIDEO	linux_audio	skipped		142
+field-0824	ts.foundation-media	measure	done	1	M4-VIDEO	ts.foundation-media	passed		179
+field-0824	linux_debugger	measure	done	1	M1-DEBUG	linux_debugger	passed		178
+field-0824	x11_supervisor	measure	done	1	M1-DEBUG	x11_supervisor	skipped		125
+field-0824	motion_host_baseline	measure	done	1	M1-PAINT	motion_host_baseline	passed		129
+field-0824	ts.motion-watch-sdk	measure	done	1	M1-PAINT	ts.motion-watch-sdk	passed		166
+field-0824	uikit_viewport	measure	done	1	M1-SCROLL	uikit_viewport	passed		128
+field-0824	linux_board_references	measure	done	1	M1-SAVE	linux_board_references	passed		200
+field-0824	web_article_pair_removal	measure	done	1	M1-SAVE	web_article_pair_removal	passed		127
+field-0824	image_gallery	measure	done	1	M1-SELECTION	image_gallery	passed		154
+field-0824	ts.foundation-image-tags	measure	done	1	M1-SELECTION	ts.foundation-image-tags	passed		168
+field-0824	ts.foundation-images-search	measure	done	1	M1-SELECTION	ts.foundation-images-search	passed		170
+field-0824	ts.foundation-images-selection	measure	done	1	M1-SELECTION	ts.foundation-images-selection	passed		187
+field-0824	ts.foundation-tag-feedback	measure	done	1	M1-SELECTION	ts.foundation-tag-feedback	passed		182
+field-0824	xvfb_renderer	measure	done	1	M1-DISPLAY	xvfb_renderer	passed		204
+field-0824	linux_desktop_wayland	measure	done	1	M1-DISPLAY	linux_desktop_wayland	skipped		207
+field-0824	linux_desktop_packages	measure	done	1	M1-INSTALL	linux_desktop_packages	skipped		174
+field-0824	desktop_release	measure	done	1	M1-INSTALL	desktop_release	passed		140
+field-0824	android_build_preflight	measure	done	1	M1-CFG	android_build_preflight	passed		197
+field-0824	prepare_android_ndk	measure	done	1	M1-CFG	prepare_android_ndk	passed		229
+field-0824	ios_spidermonkey_build	measure	done	1	M1-CFG	ios_spidermonkey_build	passed		132
+field-0824	mobile_spidermonkey	measure	done	1	M1-CFG	mobile_spidermonkey	skipped		158
+field-0824	verify_mozjs_prebuilt	measure	done	1	M1-CFG	verify_mozjs_prebuilt	passed		198
+field-0824	android_upgrade	measure	done	1	M1-RECOVERY	android_upgrade	passed		209
+field-0824	ios_upgrade	measure	done	1	M1-RECOVERY	ios_upgrade	passed		185
+field-0824	foundation_access	measure	done	1	M1-RECOVERY	foundation_access	passed		156
+field-0824	reader_control_expiry	measure	done	1	M1-RECOVERY	reader_control_expiry	passed		218
+field-0824	ts.shell-connection-recovery	measure	done	1	M1-RECOVERY	ts.shell-connection-recovery	passed		180
+field-0824	ts.app-sdk	measure	done	1	M3-SDK	ts.app-sdk	passed		124
+field-0824	ts.sdk-r1-contract	measure	done	1	M3-SDK	ts.sdk-r1-contract	passed		144
+field-0824	ts.contract-and-parity	measure	done	1	M3-SDK	ts.contract-and-parity	passed		136
+field-0824	linux_picker	measure	done	1	M3-PICKER	linux_picker	passed		150
+field-0824	ios_picker	measure	done	1	M3-PICKER	ios_picker	passed		221
+field-0824	signed_notes	measure	done	1	M5-SIGN	signed_notes	passed		167
+field-0824	signed_trial	measure	done	1	M5-SIGN	signed_trial	passed		161
+field-0824	ts.workspace-find-keys	measure	done	1	M1-FIND	ts.workspace-find-keys	passed		159
+field-0824	ts.command-keys	measure	done	1	M1-FIND	ts.command-keys	passed		163
+field-0824	ts.menu-refresh	measure	done	1	M1-CONTEXT	ts.menu-refresh	passed		135
+field-0824	ts.select-refresh	measure	done	1	M1-CONTEXT	ts.select-refresh	passed		131
+field-0824	node_api_ledger	measure	done	1	M3-NODE	node_api_ledger	passed		151
+field-0824	node_stage_a	measure	done	1	M3-NODE	node_stage_a	passed		133
+field-0824	node_worklist	measure	done	1	M3-NODE	node_worklist	passed		143
+field-0824	export_trace	measure	done	1	M3-TOOLS	export_trace	passed		222
+field-0824	foundation_replay	measure	done	1	M3-TOOLS	foundation_replay	passed		130
+field-0824	agents_md	measure	done	1	M0-MAP	agents_md	passed		152
+field-0824	docs_catalog	measure	done	1	M0-MAP	docs_catalog	passed		145
+field-0824	catalog_history	measure	done	1	M0-MAP	catalog_history	passed		196
+field-0824	ecosystem	measure	done	1	M0-MAP	ecosystem	passed		172
+field-0824	ts.board-document	measure	done	1	M1-SAVE	ts.board-document	passed		202
+field-0824	ts.board-files-selection	measure	done	1	M1-SAVE	ts.board-files-selection	passed		231
+field-0824	ts.board-files-share-receiver	measure	done	1	M1-SAVE	ts.board-files-share-receiver	passed		220
+field-0824	ts.board-list-compiled	measure	done	1	M1-SAVE	ts.board-list-compiled	passed		148
+field-0824	ts.board-list	measure	done	1	M1-SAVE	ts.board-list	passed		227
+field-0824	ts.files-cache	measure	done	1	M1-SAVE	ts.files-cache	passed		160
+field-0824	ts.files-picker-identity	measure	done	1	M1-SAVE	ts.files-picker-identity	passed		149
+field-0824	ts.files-remote-save	measure	done	1	M1-SAVE	ts.files-remote-save	passed		219
+field-0824	ts.mounted-files	measure	done	1	M1-SAVE	ts.mounted-files	passed		194
+field-0824	ts.reader-body-selection	measure	done	1	M4-SOURCE	ts.reader-body-selection	passed		228
+field-0824	ts.reader-busy	measure	done	1	M4-SOURCE	ts.reader-busy	passed		199
+field-0824	ts.reader-find-focus	measure	done	1	M4-SOURCE	ts.reader-find-focus	passed		164
+field-0824	ts.reader-find-state	measure	done	1	M4-SOURCE	ts.reader-find-state	passed		215
+field-0824	ts.reader-online-subscriptions	measure	done	1	M4-SOURCE	ts.reader-online-subscriptions	passed		210
+field-0824	ts.reader-opml-history	measure	done	1	M4-SOURCE	ts.reader-opml-history	passed		177
+field-0824	ts.reader-progress	measure	done	1	M4-SOURCE	ts.reader-progress	passed		205
+field-0824	ts.reader-read-save-source	measure	done	1	M4-SOURCE	ts.reader-read-save-source	passed		169
+field-0824	ts.reader-subscription-cache	measure	done	1	M4-SOURCE	ts.reader-subscription-cache	passed		213
+field-0824	ts.reader-subscriptions	measure	done	1	M4-SOURCE	ts.reader-subscriptions	passed		232
+field-0824	ts.reader-viewport	measure	done	1	M4-SOURCE	ts.reader-viewport	passed		153
+field-0824	node.uikit_motion	measure	done	1	M1-PAINT	node.uikit_motion	passed		171
+field-0824	node.uik_resizable	measure	done	1	M1-PAINT	node.uik_resizable	passed		206
+field-0824	node.uik_chart	measure	done	1	M1-CANVAS	node.uik_chart	passed		193
+field-0824	node.uik_codeblock_trace	measure	done	1	M1-CANVAS	node.uik_codeblock_trace	passed		123
+field-0824	node.uik_data_table	measure	done	1	M1-SCROLL	node.uik_data_table	passed		217
+field-0824	node.uik_data_table_edges	measure	done	1	M1-SCROLL	node.uik_data_table_edges	passed		155
+field-0824	node.carousel_drag	measure	done	1	M1-SCROLL	node.carousel_drag	passed		138
+field-0824	node.preview_preparation	measure	done	1	M2-BOOT	node.preview_preparation	passed		226
+field-0824	node.web_startup	measure	done	1	M2-BOOT	node.web_startup	passed		195
+field-0824	node.file_receipt_details	measure	done	1	M1-SAVE	node.file_receipt_details	passed		225
+field-0824	node.files_receipt_disclosure	measure	done	1	M1-SAVE	node.files_receipt_disclosure	passed		192
+field-0824	node.preview_recording_capture	measure	done	1	M3-TOOLS	node.preview_recording_capture	passed		184
+field-0824	node.sdk_build	measure	done	1	M3-SDK	node.sdk_build	passed		208
+field-0824	node.project_dev	measure	done	1	M3-SDK	node.project_dev	passed		190
+field-0824	summary	aggregate	done	1					211
+field-0824	linux_desktop_packages/linux	linux	done	1	M1-INSTALL	linux_desktop_packages	passed		146,147
+field-0824	x11_supervisor/linux	linux	done	1	M1-DEBUG	x11_supervisor	passed		189
+field-0824	linux_audio/linux	linux	done	1	M4-VIDEO	linux_audio	passed		186
+field-0824	linux_desktop_wayland/linux	linux	done	1	M1-DISPLAY	linux_desktop_wayland	passed		230
+field-0824	mobile_spidermonkey/linux	linux	done	1	M1-CFG	mobile_spidermonkey	passed		233
+reader-15a9	uikit_remount	control	done	1			passed		891
+reader-15a9	uikit_remount_trace	control	done	1			passed		892
+reader-15a9	uikit_anchors	control	done	1			passed		890
+reader-15a9	package_interactive	control	done	1			passed		879
+reader-15a9	verify_and_collect_matrix	control	done	1			passed		894
+reader-15a9	verify_core_targets	control	done	1			passed		895
+reader-15a9	platform_verify	control	done	1			passed		882
+reader-15a9	browser_metrics	control	done	1			passed		855
+reader-15a9	panel_cost	control	done	1			passed		881
+reader-15a9	rune_dependencies	control	done	1			passed		885
+reader-15a9	surface_effects	control	done	1			passed		889
+reader-15a9	shell_apps	control	done	1			passed		886
+reader-15a9	foundation_pixels	control	done	1			passed		866
+reader-15a9	foundation_motion	control	done	1			passed		865
+reader-15a9	build_core_web	control	done	1			passed		856
+reader-15a9	dev_preview_assets	control	done	1			passed		860
+reader-15a9	package_web	control	done	1			passed		880
+reader-15a9	build_media	control	done	1			passed		857
+reader-15a9	linux_debugger	control	done	1			passed		873
+reader-15a9	motion_host_baseline	control	done	1			passed		875
+reader-15a9	uikit_viewport	control	done	1			passed		893
+reader-15a9	linux_board_references	control	done	1			passed		872
+reader-15a9	web_article_pair_removal	control	done	1			passed		897
+reader-15a9	image_gallery	control	done	1			passed		868
+reader-15a9	xvfb_renderer	control	done	1			passed		898
+reader-15a9	desktop_release	control	done	1			passed		859
+reader-15a9	android_build_preflight	control	done	1			passed		852
+reader-15a9	prepare_android_ndk	control	done	1			passed		883
+reader-15a9	ios_spidermonkey_build	control	done	1			passed		870
+reader-15a9	verify_mozjs_prebuilt	control	done	1			passed		896
+reader-15a9	android_upgrade	control	done	1			passed		853
+reader-15a9	ios_upgrade	control	done	1			passed		871
+reader-15a9	foundation_access	control	done	1			passed		864
+reader-15a9	reader_control_expiry	control	done	1			passed		884
+reader-15a9	linux_picker	control	done	1			passed		874
+reader-15a9	ios_picker	control	done	1			passed		869
+reader-15a9	signed_notes	control	done	1			passed		887
+reader-15a9	signed_trial	control	done	1			passed		888
+reader-15a9	node_api_ledger	control	done	1			passed		876
+reader-15a9	node_stage_a	control	done	1			passed		877
+reader-15a9	node_worklist	control	done	1			passed		878
+reader-15a9	export_trace	control	done	1			passed		863
+reader-15a9	foundation_replay	control	done	1			passed		867
+reader-15a9	agents_md	control	done	1			passed		851
+reader-15a9	docs_catalog	control	done	1			passed		861
+reader-15a9	catalog_history	control	done	1			passed		858
+reader-15a9	ecosystem	control	done	1			passed		862
+reader-15a9	book_fixture	control	done	1			passed		854
+review-0824	browser_metrics	assess	done	1	M2-BOOT	browser_metrics		device	211,742
+review-0824	linux_board_references	assess	done	1	M1-SAVE	linux_board_references		device	211,774
+review-0824	node.file_receipt_details	assess	done	1	M1-SAVE	node.file_receipt_details		covered	211,681
+review-0824	node.files_receipt_disclosure	assess	done	1	M1-SAVE	node.files_receipt_disclosure		device	211,723
+review-0824	node.preview_preparation	assess	done	1	M2-BOOT	node.preview_preparation		device	211,765
+review-0824	node.web_startup	assess	done	1	M2-BOOT	node.web_startup		device	211,722
+review-0824	panel_cost	assess	done	1	M2-BOOT	panel_cost		device	211,726
+review-0824	ts.board-document	assess	done	1	M1-SAVE	ts.board-document		device	211,676
+review-0824	ts.board-files-selection	assess	done	1	M1-SAVE	ts.board-files-selection		device	211,687
+review-0824	ts.board-files-share-receiver	assess	done	1	M1-SAVE	ts.board-files-share-receiver		covered	211,786
+review-0824	ts.board-list	assess	done	1	M1-SAVE	ts.board-list		unclear	211,695
+review-0824	ts.board-list-compiled	assess	done	1	M1-SAVE	ts.board-list-compiled		device	211,684
+review-0824	ts.files-cache	assess	done	1	M1-SAVE	ts.files-cache		device	211,743
+review-0824	ts.files-picker-identity	assess	done	1	M1-SAVE	ts.files-picker-identity		covered	211,745
+review-0824	ts.files-remote-save	assess	done	1	M1-SAVE	ts.files-remote-save		covered	211,789
+review-0824	ts.mounted-files	assess	done	1	M1-SAVE	ts.mounted-files		control	211,737
+review-0824	uikit_anchors	assess	done	1	M1-REMOUNT	uikit_anchors		device	211,702
+review-0824	uikit_remount	assess	done	1	M1-REMOUNT	uikit_remount		covered	211,675
+review-0824	uikit_remount_trace	assess	done	1	M1-REMOUNT	uikit_remount_trace		unclear	211,688
+review-0824	web_article_pair_removal	assess	done	1	M1-SAVE	web_article_pair_removal		control	211,755
+review-0824	desktop_release	assess	done	1	M1-INSTALL	desktop_release		device	211,718
+review-0824	linux_desktop_packages	assess	done	1	M1-INSTALL	linux_desktop_packages		device	211,728
+review-0824	package_interactive	assess	done	1	M1-CI	package_interactive		covered	211,691
+review-0824	platform_verify	assess	done	2	M1-CI	platform_verify		covered	211,708
+review-0824	verify_and_collect_matrix	assess	done	1	M1-CI	verify_and_collect_matrix		covered	211,682
+review-0824	verify_core_targets	assess	done	1	M1-CI	verify_core_targets		covered	211,683
+review-0824	android_upgrade	assess	done	1	M1-RECOVERY	android_upgrade		device	211,697
+review-0824	foundation_access	assess	done	1	M1-RECOVERY	foundation_access		covered	211,772
+review-0824	ios_upgrade	assess	done	1	M1-RECOVERY	ios_upgrade		device	211,704
+review-0824	reader_control_expiry	assess	done	1	M1-RECOVERY	reader_control_expiry		device	211,746
+review-0824	ts.shell-connection-recovery	assess	done	1	M1-RECOVERY	ts.shell-connection-recovery		unclear	211,770
+review-0824	rune_dependencies	assess	done	1	M1-RUNE	rune_dependencies		device	211,678
+review-0824	surface_effects	assess	done	1	M1-RUNE	surface_effects		device	211,693
+review-0824	build_core_web	assess	done	1	M2-WORKER	build_core_web		device	211,711
+review-0824	dev_preview_assets	assess	done	1	M2-WORKER	dev_preview_assets		device	211,690
+review-0824	foundation_motion	assess	done	1	M1-SHELL	foundation_motion		device	211,720
+review-0824	foundation_pixels	assess	done	1	M1-SHELL	foundation_pixels		device	211,703
+review-0824	node.carousel_drag	assess	done	1	M1-SCROLL	node.carousel_drag		device	211,706
+review-0824	node.uik_data_table	assess	done	1	M1-SCROLL	node.uik_data_table		device	211,727
+review-0824	node.uik_data_table_edges	assess	done	1	M1-SCROLL	node.uik_data_table_edges		device	211,731
+review-0824	package_web	assess	done	1	M2-WORKER	package_web		covered	211,747
+review-0824	shell_apps	assess	done	1	M1-SHELL	shell_apps		device	211,735
+review-0824	ts.foundation-settings	assess	done	1	M1-SHELL	ts.foundation-settings		control	211,734
+review-0824	ts.foundation-settings-appearance	assess	done	1	M1-SHELL	ts.foundation-settings-appearance		covered	211,733
+review-0824	ts.foundation-shell	assess	done	1	M1-SHELL	ts.foundation-shell		control	211,785
+review-0824	uikit_viewport	assess	done	1	M1-SCROLL	uikit_viewport		device	211,692
+review-0824	build_media	assess	done	1	M4-VIDEO	build_media		device	211,782
+review-0824	image_gallery	assess	done	1	M1-SELECTION	image_gallery		control	211,705
+review-0824	linux_audio	assess	done	1	M4-VIDEO	linux_audio		covered	211,685
+review-0824	linux_debugger	assess	done	1	M1-DEBUG	linux_debugger		device	211,744
+review-0824	motion_host_baseline	assess	done	1	M1-PAINT	motion_host_baseline		covered	211,767
+review-0824	node.uik_chart	assess	done	1	M1-CANVAS	node.uik_chart		device	211,729
+review-0824	node.uik_codeblock_trace	assess	done	1	M1-CANVAS	node.uik_codeblock_trace		unclear	211,694
+review-0824	node.uik_resizable	assess	done	1	M1-PAINT	node.uik_resizable		unclear	211,763
+review-0824	node.uikit_motion	assess	done	1	M1-PAINT	node.uikit_motion		device	211,776
+review-0824	ts.foundation-image-tags	assess	done	1	M1-SELECTION	ts.foundation-image-tags		control	211,784
+review-0824	ts.foundation-images-search	assess	done	1	M1-SELECTION	ts.foundation-images-search		covered	211,753
+review-0824	ts.foundation-images-selection	assess	done	1	M1-SELECTION	ts.foundation-images-selection		covered	211,761
+review-0824	ts.foundation-media	assess	done	1	M4-VIDEO	ts.foundation-media		device	211,699
+review-0824	ts.foundation-tag-feedback	assess	done	1	M1-SELECTION	ts.foundation-tag-feedback		covered	211,679
+review-0824	ts.motion-watch-sdk	assess	done	1	M1-PAINT	ts.motion-watch-sdk		unclear	211,713
+review-0824	x11_supervisor	assess	done	1	M1-DEBUG	x11_supervisor		control	211,716
+review-0824	linux_desktop_wayland	assess	done	1	M1-DISPLAY	linux_desktop_wayland		covered	211,788
+review-0824	xvfb_renderer	assess	done	1	M1-DISPLAY	xvfb_renderer		device	211,762
+review-0824	android_build_preflight	assess	done	1	M1-CFG	android_build_preflight		device	211,712
+review-0824	ios_spidermonkey_build	assess	done	1	M1-CFG	ios_spidermonkey_build		device	211,724
+review-0824	mobile_spidermonkey	assess	done	1	M1-CFG	mobile_spidermonkey		device	211,754
+review-0824	prepare_android_ndk	assess	done	1	M1-CFG	prepare_android_ndk		device	211,759
+review-0824	verify_mozjs_prebuilt	assess	done	1	M1-CFG	verify_mozjs_prebuilt		device	211,749
+review-0824	node.project_dev	assess	done	1	M3-SDK	node.project_dev		control	211,780
+review-0824	node.sdk_build	assess	done	1	M3-SDK	node.sdk_build		covered	211,732
+review-0824	ts.app-sdk	assess	done	1	M3-SDK	ts.app-sdk		covered	211,736
+review-0824	ts.contract-and-parity	assess	done	1	M3-SDK	ts.contract-and-parity		covered	211,787
+review-0824	ts.sdk-r1-contract	assess	done	1	M3-SDK	ts.sdk-r1-contract		unclear	211,751
+review-0824	signed_notes	assess	done	1	M5-SIGN	signed_notes		control	211,748
+review-0824	signed_trial	assess	done	1	M5-SIGN	signed_trial		covered	211,778
+review-0824	ios_picker	assess	done	1	M3-PICKER	ios_picker		device	211,741
+review-0824	linux_picker	assess	done	1	M3-PICKER	linux_picker		device	211,674
+review-0824	ts.reader-body-selection	assess	done	1	M4-SOURCE	ts.reader-body-selection		covered	211,769
+review-0824	ts.reader-busy	assess	done	1	M4-SOURCE	ts.reader-busy		device	211,673
+review-0824	ts.reader-find-focus	assess	done	1	M4-SOURCE	ts.reader-find-focus		covered	211,725
+review-0824	ts.reader-find-state	assess	done	1	M4-SOURCE	ts.reader-find-state		control	211,698
+review-0824	ts.reader-online-subscriptions	assess	done	1	M4-SOURCE	ts.reader-online-subscriptions		covered	211,730
+review-0824	ts.reader-opml-history	assess	done	1	M4-SOURCE	ts.reader-opml-history		covered	211,701
+review-0824	ts.reader-progress	assess	done	1	M4-SOURCE	ts.reader-progress		control	211,717
+review-0824	ts.reader-read-save-source	assess	done	1	M4-SOURCE	ts.reader-read-save-source		covered	211,766
+review-0824	ts.reader-subscription-cache	assess	done	1	M4-SOURCE	ts.reader-subscription-cache		device	211,777
+review-0824	ts.reader-subscriptions	assess	done	1	M4-SOURCE	ts.reader-subscriptions		device	211,709
+review-0824	ts.reader-viewport	assess	done	1	M4-SOURCE	ts.reader-viewport		control	211,707
+review-0824	ts.command-keys	assess	done	1	M1-FIND	ts.command-keys		device	211,757
+review-0824	ts.menu-refresh	assess	done	1	M1-CONTEXT	ts.menu-refresh		covered	211,752
+review-0824	ts.select-refresh	assess	done	1	M1-CONTEXT	ts.select-refresh		covered	211,750
+review-0824	ts.workspace-find-keys	assess	done	1	M1-FIND	ts.workspace-find-keys		covered	211,760
+review-0824	agents_md	assess	done	1	M0-MAP	agents_md		control	211,714
+review-0824	catalog_history	assess	done	1	M0-MAP	catalog_history		unclear	211,783
+review-0824	docs_catalog	assess	done	1	M0-MAP	docs_catalog		covered	211,768
+review-0824	ecosystem	assess	done	1	M0-MAP	ecosystem		control	211,771
+review-0824	export_trace	assess	done	1	M3-TOOLS	export_trace		unclear	211,781
+review-0824	foundation_replay	assess	done	1	M3-TOOLS	foundation_replay		covered	211,719
+review-0824	node.preview_recording_capture	assess	done	1	M3-TOOLS	node.preview_recording_capture		covered	211,764
+review-0824	node_api_ledger	assess	done	1	M3-NODE	node_api_ledger		device	211,740
+review-0824	node_stage_a	assess	done	1	M3-NODE	node_stage_a		device	211,715
+review-0824	node_worklist	assess	done	1	M3-NODE	node_worklist		covered	211,680
+review-0824	ts.mounted-files/refute	refute	done	1	M1-SAVE	ts.mounted-files		reject	211,739
+review-0824	ts.foundation-shell/refute	refute	done	1	M1-SHELL	ts.foundation-shell		reject	211,689
+review-0824	ts.foundation-settings/refute	refute	done	1	M1-SHELL	ts.foundation-settings		reject	211,721
+review-0824	web_article_pair_removal/refute	refute	done	1	M1-SAVE	web_article_pair_removal		reject	211,700
+review-0824	image_gallery/refute	refute	done	1	M1-SELECTION	image_gallery		reject	211,773
+review-0824	node.project_dev/refute	refute	done	1	M3-SDK	node.project_dev		reject	211,710
+review-0824	signed_notes/refute	refute	done	1	M5-SIGN	signed_notes		reject	211,686
+review-0824	ts.reader-progress/refute	refute	done	1	M4-SOURCE	ts.reader-progress		valid	211,738
+review-0824	x11_supervisor/refute	refute	done	1	M1-DEBUG	x11_supervisor		reject	211,779
+review-0824	ts.foundation-image-tags/refute	refute	done	1	M1-SELECTION	ts.foundation-image-tags		reject	211,756
+review-0824	ts.reader-find-state/refute	refute	done	1	M4-SOURCE	ts.reader-find-state		reject	211,696
+review-0824	ts.reader-viewport/refute	refute	done	1	M4-SOURCE	ts.reader-viewport		reject	211,677
+routes-0836	m5-catalog	assign	done	1	M5-CATALOG			host	808
+routes-0836	m1-remount	assign	done	1	M1-REMOUNT			fixture	792
+routes-0836	m1-save	assign	done	1	M1-SAVE			host	840
+routes-0836	m2-boot	assign	done	1	M2-BOOT			external	847
+routes-0836	m5-repair	assign	done	1	M5-REPAIR			host	807
+routes-0836	m1-ci	assign	done	1	M1-CI			host	837
+routes-0836	m1-install	assign	done	1	M1-INSTALL			host	814
+routes-0836	m1-recovery	assign	done	1	M1-RECOVERY			host	791
+routes-0836	m1-rune	assign	done	1	M1-RUNE			host	812
+routes-0836	m1-shell	assign	done	1	M1-SHELL			implement	799
+routes-0836	m1-cjk	assign	done	1	M1-CJK			host	794
+routes-0836	m1-scroll	assign	done	1	M1-SCROLL			external	813
+routes-0836	m1-spaces	assign	done	1	M1-SPACES			host	830
+routes-0836	m1-ui-text	assign	done	1	M1-UI-TEXT			host	816
+routes-0836	m2-sessions	assign	done	1	M2-SESSIONS			implement	803
+routes-0836	m2-worker	assign	done	1	M2-WORKER			host	839
+routes-0836	m1-canvas	assign	done	1	M1-CANVAS			host	819
+routes-0836	m1-cpu-blur	assign	done	1	M1-CPU-BLUR			fixture	796
+routes-0836	m1-debug	assign	done	1	M1-DEBUG			implement	805
+routes-0836	m1-paint	assign	done	1	M1-PAINT			fixture	806
+routes-0836	m1-scope	assign	done	1	M1-SCOPE			implement	797
+routes-0836	m1-selection	assign	done	1	M1-SELECTION			fixture	842
+routes-0836	m2-maps	assign	done	1	M2-MAPS			host	846
+routes-0836	m4-video	assign	done	1	M4-VIDEO			host	850
+routes-0836	m1-display	assign	done	1	M1-DISPLAY			host	795
+routes-0836	m1-profile	assign	done	1	M1-PROFILE			host	820
+routes-0836	m1-secrets	assign	done	1	M1-SECRETS			host	844
+routes-0836	m1-cfg	assign	done	1	M1-CFG			external	810
+routes-0836	m2-sm	assign	done	1	M2-SM			external	801
+routes-0836	m3-sdk	assign	done	1	M3-SDK			host	833
+routes-0836	m5-sign	assign	done	1	M5-SIGN			external	802
+routes-0836	m3-picker	assign	done	1	M3-PICKER			host	834
+routes-0836	m4-source	assign	done	1	M4-SOURCE			fixture	798
+routes-0836	m5-discover	assign	done	1	M5-DISCOVER			host	827
+routes-0836	m1-context	assign	done	1	M1-CONTEXT			external	823
+routes-0836	m1-find	assign	done	1	M1-FIND			host	809
+routes-0836	m1-image-cache	assign	done	1	M1-IMAGE-CACHE			external	828
+routes-0836	m4-ux	assign	done	1	M4-UX			host	838
+routes-0836	m5-ownership	assign	done	1	M5-OWNERSHIP			host	790
+routes-0836	m0-map	assign	done	1	M0-MAP			implement	835
+routes-0836	m3-node	assign	done	1	M3-NODE			fixture	818
+routes-0836	m3-tools	assign	done	1	M3-TOOLS			decision	829
+routes-0836	m5-server	assign	done	1	M5-SERVER			decision	848
+routes-0836	m1-rune-motion-rfc	assign	done	1	M1-RUNE-MOTION-RFC			decision	831
+review-0824	agents_md/refute	refute	done	1	M0-MAP	agents_md		reject	211,775
+review-0824	ecosystem/refute	refute	done	1	M0-MAP	ecosystem		unclear	211,758
+routes-0836	m1-shell/challenge	challenge	done	1	M1-SHELL			proceed	836
+routes-0836	m1-scope/challenge	challenge	done	1	M1-SCOPE			hold	793
+routes-0836	m1-paint/challenge	challenge	done	1	M1-PAINT			hold	826
+routes-0836	m1-remount/challenge	challenge	done	1	M1-REMOUNT			hold	845
+routes-0836	m1-cpu-blur/challenge	challenge	done	1	M1-CPU-BLUR			proceed	824
+routes-0836	m1-rune/challenge	challenge	done	1	M1-RUNE			hold	832
+routes-0836	m4-source/challenge	challenge	done	1	M4-SOURCE			hold	821
+routes-0836	m2-sessions/challenge	challenge	done	1	M2-SESSIONS			proceed	849
+routes-0836	m3-tools/challenge	challenge	done	1	M3-TOOLS			hold	825
+routes-0836	m1-debug/challenge	challenge	done	1	M1-DEBUG			proceed	815
+routes-0836	m1-selection/challenge	challenge	done	1	M1-SELECTION			proceed	843
+routes-0836	m5-server/challenge	challenge	done	1	M5-SERVER			hold	811
+routes-0836	m0-map/challenge	challenge	done	1	M0-MAP			proceed	804
+routes-0836	m3-sdk/challenge	challenge	done	1	M3-SDK			hold	817
+routes-0836	m5-sign/challenge	challenge	done	1	M5-SIGN			hold	822
+routes-0836	m1-rune-motion-rfc/challenge	challenge	done	1	M1-RUNE-MOTION-RFC			hold	800
+routes-0836	m3-node/challenge	challenge	done	1	M3-NODE			hold	841
+field-2e47695a98-cdb22805dfa5	build	bundle	done	1					284,285
+field-2e47695a98-cdb22805dfa5	uikit_remount	measure	done	1	M1-REMOUNT	uikit_remount	passed		331
+field-2e47695a98-cdb22805dfa5	uikit_remount_trace	measure	done	1	M1-REMOUNT	uikit_remount_trace	passed		295
+field-2e47695a98-cdb22805dfa5	uikit_anchors	measure	done	1	M1-REMOUNT	uikit_anchors	passed		311
+field-2e47695a98-cdb22805dfa5	package_interactive	measure	done	1	M1-CI	package_interactive	passed		307
+field-2e47695a98-cdb22805dfa5	verify_and_collect_matrix	measure	done	1	M1-CI	verify_and_collect_matrix	passed		255
+field-2e47695a98-cdb22805dfa5	verify_core_targets	measure	done	1	M1-CI	verify_core_targets	passed		292
+field-2e47695a98-cdb22805dfa5	platform_verify	measure	done	1	M1-CI	platform_verify	passed		247
+field-2e47695a98-cdb22805dfa5	browser_metrics	measure	done	1	M2-BOOT	browser_metrics	passed		258
+field-2e47695a98-cdb22805dfa5	panel_cost	measure	done	1	M2-BOOT	panel_cost	passed		241
+field-2e47695a98-cdb22805dfa5	rune_dependencies	measure	done	1	M1-RUNE	rune_dependencies	passed		299
+field-2e47695a98-cdb22805dfa5	surface_effects	measure	done	1	M1-RUNE	surface_effects	passed		249
+field-2e47695a98-cdb22805dfa5	shell_apps	measure	done	1	M1-SHELL	shell_apps	passed		317
+field-2e47695a98-cdb22805dfa5	foundation_pixels	measure	done	1	M1-SHELL	foundation_pixels	passed		257
+field-2e47695a98-cdb22805dfa5	foundation_motion	measure	done	1	M1-SHELL	foundation_motion	passed		234
+field-2e47695a98-cdb22805dfa5	ts.foundation-shell	measure	done	1	M1-SHELL	ts.foundation-shell	passed		293
+field-2e47695a98-cdb22805dfa5	ts.foundation-settings	measure	done	1	M1-SHELL	ts.foundation-settings	passed		300
+field-2e47695a98-cdb22805dfa5	ts.foundation-settings-appearance	measure	done	1	M1-SHELL	ts.foundation-settings-appearance	passed		298
+field-2e47695a98-cdb22805dfa5	build_core_web	measure	done	1	M2-WORKER	build_core_web	passed		335
+field-2e47695a98-cdb22805dfa5	dev_preview_assets	measure	done	1	M2-WORKER	dev_preview_assets	passed		250
+field-2e47695a98-cdb22805dfa5	package_web	measure	done	1	M2-WORKER	package_web	passed		243
+field-2e47695a98-cdb22805dfa5	build_media	measure	done	1	M4-VIDEO	build_media	passed		342
+field-2e47695a98-cdb22805dfa5	linux_audio	measure	done	1	M4-VIDEO	linux_audio	skipped		339
+field-2e47695a98-cdb22805dfa5	ts.foundation-media	measure	done	1	M4-VIDEO	ts.foundation-media	passed		256
+field-2e47695a98-cdb22805dfa5	linux_debugger	measure	done	1	M1-DEBUG	linux_debugger	passed		320
+field-2e47695a98-cdb22805dfa5	x11_supervisor	measure	done	1	M1-DEBUG	x11_supervisor	skipped		313
+field-2e47695a98-cdb22805dfa5	motion_host_baseline	measure	done	1	M1-PAINT	motion_host_baseline	passed		328
+field-2e47695a98-cdb22805dfa5	ts.motion-watch-sdk	measure	done	1	M1-PAINT	ts.motion-watch-sdk	passed		263
+field-2e47695a98-cdb22805dfa5	uikit_viewport	measure	done	1	M1-SCROLL	uikit_viewport	passed		309
+field-2e47695a98-cdb22805dfa5	linux_board_references	measure	done	1	M1-SAVE	linux_board_references	passed		270
+field-2e47695a98-cdb22805dfa5	web_article_pair_removal	measure	done	1	M1-SAVE	web_article_pair_removal	passed		329
+field-2e47695a98-cdb22805dfa5	image_gallery	measure	done	1	M1-SELECTION	image_gallery	passed		318
+field-2e47695a98-cdb22805dfa5	ts.foundation-image-tags	measure	done	1	M1-SELECTION	ts.foundation-image-tags	passed		269
+field-2e47695a98-cdb22805dfa5	ts.foundation-images-search	measure	done	1	M1-SELECTION	ts.foundation-images-search	passed		305
+field-2e47695a98-cdb22805dfa5	ts.foundation-images-selection	measure	done	1	M1-SELECTION	ts.foundation-images-selection	passed		244
+field-2e47695a98-cdb22805dfa5	ts.foundation-tag-feedback	measure	done	1	M1-SELECTION	ts.foundation-tag-feedback	passed		303
+field-2e47695a98-cdb22805dfa5	xvfb_renderer	measure	done	1	M1-DISPLAY	xvfb_renderer	passed		273
+field-2e47695a98-cdb22805dfa5	linux_desktop_wayland	measure	done	1	M1-DISPLAY	linux_desktop_wayland	skipped		271
+field-2e47695a98-cdb22805dfa5	linux_desktop_packages	measure	done	1	M1-INSTALL	linux_desktop_packages	skipped		297
+field-2e47695a98-cdb22805dfa5	desktop_release	measure	done	1	M1-INSTALL	desktop_release	passed		265
+field-2e47695a98-cdb22805dfa5	android_build_preflight	measure	done	1	M1-CFG	android_build_preflight	passed		324
+field-2e47695a98-cdb22805dfa5	prepare_android_ndk	measure	done	1	M1-CFG	prepare_android_ndk	passed		325
+field-2e47695a98-cdb22805dfa5	ios_spidermonkey_build	measure	done	1	M1-CFG	ios_spidermonkey_build	passed		253
+field-2e47695a98-cdb22805dfa5	mobile_spidermonkey	measure	done	1	M1-CFG	mobile_spidermonkey	skipped		310
+field-2e47695a98-cdb22805dfa5	verify_mozjs_prebuilt	measure	done	1	M1-CFG	verify_mozjs_prebuilt	passed		319
+field-2e47695a98-cdb22805dfa5	android_upgrade	measure	done	1	M1-RECOVERY	android_upgrade	passed		301
+field-2e47695a98-cdb22805dfa5	ios_upgrade	measure	done	1	M1-RECOVERY	ios_upgrade	passed		245
+field-2e47695a98-cdb22805dfa5	foundation_access	measure	done	1	M1-RECOVERY	foundation_access	passed		239
+field-2e47695a98-cdb22805dfa5	reader_control_expiry	measure	done	1	M1-RECOVERY	reader_control_expiry	passed		337
+field-2e47695a98-cdb22805dfa5	ts.shell-connection-recovery	measure	done	1	M1-RECOVERY	ts.shell-connection-recovery	passed		252
+field-2e47695a98-cdb22805dfa5	ts.app-sdk	measure	done	1	M3-SDK	ts.app-sdk	passed		327
+field-2e47695a98-cdb22805dfa5	ts.sdk-r1-contract	measure	done	1	M3-SDK	ts.sdk-r1-contract	passed		315
+field-2e47695a98-cdb22805dfa5	ts.contract-and-parity	measure	done	1	M3-SDK	ts.contract-and-parity	passed		267
+field-2e47695a98-cdb22805dfa5	linux_picker	measure	done	1	M3-PICKER	linux_picker	passed		254
+field-2e47695a98-cdb22805dfa5	ios_picker	measure	done	1	M3-PICKER	ios_picker	passed		332
+field-2e47695a98-cdb22805dfa5	signed_notes	measure	done	1	M5-SIGN	signed_notes	passed		340
+field-2e47695a98-cdb22805dfa5	signed_trial	measure	done	1	M5-SIGN	signed_trial	passed		261
+field-2e47695a98-cdb22805dfa5	ts.workspace-find-keys	measure	done	1	M1-FIND	ts.workspace-find-keys	passed		279
+field-2e47695a98-cdb22805dfa5	ts.command-keys	measure	done	1	M1-FIND	ts.command-keys	passed		336
+field-2e47695a98-cdb22805dfa5	ts.menu-refresh	measure	done	1	M1-CONTEXT	ts.menu-refresh	passed		278
+field-2e47695a98-cdb22805dfa5	ts.select-refresh	measure	done	1	M1-CONTEXT	ts.select-refresh	passed		242
+field-2e47695a98-cdb22805dfa5	node_api_ledger	measure	done	1	M3-NODE	node_api_ledger	passed		302
+field-2e47695a98-cdb22805dfa5	node_stage_a	measure	done	1	M3-NODE	node_stage_a	passed		321
+field-2e47695a98-cdb22805dfa5	node_worklist	measure	done	1	M3-NODE	node_worklist	passed		338
+field-2e47695a98-cdb22805dfa5	agents_md	measure	done	1	M0-MAP	agents_md	passed		274
+field-2e47695a98-cdb22805dfa5	docs_catalog	measure	done	1	M0-MAP	docs_catalog	passed		341
+field-2e47695a98-cdb22805dfa5	catalog_history	measure	done	1	M0-MAP	catalog_history	passed		262
+field-2e47695a98-cdb22805dfa5	ecosystem	measure	done	1	M0-MAP	ecosystem	passed		251
+field-2e47695a98-cdb22805dfa5	ts.board-document	measure	done	1	M1-SAVE	ts.board-document	passed		291
+field-2e47695a98-cdb22805dfa5	ts.board-files-selection	measure	done	1	M1-SAVE	ts.board-files-selection	passed		281
+field-2e47695a98-cdb22805dfa5	ts.board-files-share-receiver	measure	done	1	M1-SAVE	ts.board-files-share-receiver	passed		312
+field-2e47695a98-cdb22805dfa5	ts.board-list-compiled	measure	done	1	M1-SAVE	ts.board-list-compiled	passed		280
+field-2e47695a98-cdb22805dfa5	ts.board-list	measure	done	1	M1-SAVE	ts.board-list	passed		246
+field-2e47695a98-cdb22805dfa5	ts.files-cache	measure	done	1	M1-SAVE	ts.files-cache	passed		326
+field-2e47695a98-cdb22805dfa5	ts.files-picker-identity	measure	done	1	M1-SAVE	ts.files-picker-identity	passed		308
+field-2e47695a98-cdb22805dfa5	ts.files-remote-save	measure	done	1	M1-SAVE	ts.files-remote-save	passed		259
+field-2e47695a98-cdb22805dfa5	ts.mounted-files	measure	done	1	M1-SAVE	ts.mounted-files	passed		304
+field-2e47695a98-cdb22805dfa5	ts.reader-body-selection	measure	done	1	M4-SOURCE	ts.reader-body-selection	passed		283
+field-2e47695a98-cdb22805dfa5	ts.reader-busy	measure	done	1	M4-SOURCE	ts.reader-busy	passed		260
+field-2e47695a98-cdb22805dfa5	ts.reader-find-focus	measure	done	1	M4-SOURCE	ts.reader-find-focus	passed		287
+field-2e47695a98-cdb22805dfa5	ts.reader-find-state	measure	done	1	M4-SOURCE	ts.reader-find-state	passed		268
+field-2e47695a98-cdb22805dfa5	ts.reader-online-subscriptions	measure	done	1	M4-SOURCE	ts.reader-online-subscriptions	passed		289
+field-2e47695a98-cdb22805dfa5	ts.reader-opml-history	measure	done	1	M4-SOURCE	ts.reader-opml-history	passed		275
+field-2e47695a98-cdb22805dfa5	ts.reader-progress	measure	done	1	M4-SOURCE	ts.reader-progress	passed		322
+field-2e47695a98-cdb22805dfa5	ts.reader-read-save-source	measure	done	1	M4-SOURCE	ts.reader-read-save-source	passed		266
+field-2e47695a98-cdb22805dfa5	ts.reader-subscription-cache	measure	done	1	M4-SOURCE	ts.reader-subscription-cache	passed		236
+field-2e47695a98-cdb22805dfa5	ts.reader-subscriptions	measure	done	1	M4-SOURCE	ts.reader-subscriptions	passed		314
+field-2e47695a98-cdb22805dfa5	ts.reader-viewport	measure	done	1	M4-SOURCE	ts.reader-viewport	passed		248
+field-2e47695a98-cdb22805dfa5	node.uikit_motion	measure	done	1	M1-PAINT	node.uikit_motion	passed		334
+field-2e47695a98-cdb22805dfa5	node.uik_resizable	measure	done	1	M1-PAINT	node.uik_resizable	passed		276
+field-2e47695a98-cdb22805dfa5	node.uik_chart	measure	done	1	M1-CANVAS	node.uik_chart	passed		286
+field-2e47695a98-cdb22805dfa5	node.uik_codeblock_trace	measure	done	1	M1-CANVAS	node.uik_codeblock_trace	passed		240
+field-2e47695a98-cdb22805dfa5	node.uik_data_table	measure	done	1	M1-SCROLL	node.uik_data_table	passed		288
+field-2e47695a98-cdb22805dfa5	node.uik_data_table_edges	measure	done	1	M1-SCROLL	node.uik_data_table_edges	passed		272
+field-2e47695a98-cdb22805dfa5	node.carousel_drag	measure	done	1	M1-SCROLL	node.carousel_drag	passed		333
+field-2e47695a98-cdb22805dfa5	node.preview_preparation	measure	done	1	M2-BOOT	node.preview_preparation	passed		264
+field-2e47695a98-cdb22805dfa5	node.web_startup	measure	done	1	M2-BOOT	node.web_startup	passed		290
+field-2e47695a98-cdb22805dfa5	node.file_receipt_details	measure	done	1	M1-SAVE	node.file_receipt_details	passed		323
+field-2e47695a98-cdb22805dfa5	node.files_receipt_disclosure	measure	done	1	M1-SAVE	node.files_receipt_disclosure	passed		235
+field-2e47695a98-cdb22805dfa5	node.sdk_build	measure	done	1	M3-SDK	node.sdk_build	passed		294
+field-2e47695a98-cdb22805dfa5	node.project_dev	measure	done	1	M3-SDK	node.project_dev	passed		296
+field-2e47695a98-cdb22805dfa5	summary	aggregate	done	1					330
+field-2e47695a98-cdb22805dfa5	linux_desktop_packages/linux	linux	done	1	M1-INSTALL	linux_desktop_packages	passed		237,238
+field-2e47695a98-cdb22805dfa5	x11_supervisor/linux	linux	done	1	M1-DEBUG	x11_supervisor	passed		282
+field-2e47695a98-cdb22805dfa5	linux_audio/linux	linux	done	1	M4-VIDEO	linux_audio	passed		277
+field-2e47695a98-cdb22805dfa5	linux_desktop_wayland/linux	linux	done	1	M1-DISPLAY	linux_desktop_wayland	passed		316
+field-2e47695a98-cdb22805dfa5	mobile_spidermonkey/linux	linux	done	1	M1-CFG	mobile_spidermonkey	passed		306
+assess-2e47695a98-cdb22805dfa5	browser_metrics	assess	done	1	M2-BOOT	browser_metrics		device	330,506
+assess-2e47695a98-cdb22805dfa5	linux_board_references	assess	done	1	M1-SAVE	linux_board_references		device	330,544
+assess-2e47695a98-cdb22805dfa5	node.file_receipt_details	assess	done	1	M1-SAVE	node.file_receipt_details		covered	330,542
+assess-2e47695a98-cdb22805dfa5	node.files_receipt_disclosure	assess	done	1	M1-SAVE	node.files_receipt_disclosure		device	330,495
+assess-2e47695a98-cdb22805dfa5	node.preview_preparation	assess	done	1	M2-BOOT	node.preview_preparation		covered	330,472
+assess-2e47695a98-cdb22805dfa5	node.web_startup	assess	done	1	M2-BOOT	node.web_startup		covered	330,469
+assess-2e47695a98-cdb22805dfa5	panel_cost	assess	done	1	M2-BOOT	panel_cost		device	330,476
+assess-2e47695a98-cdb22805dfa5	ts.board-document	assess	done	1	M1-SAVE	ts.board-document		device	330,527
+assess-2e47695a98-cdb22805dfa5	ts.board-files-selection	assess	done	1	M1-SAVE	ts.board-files-selection		device	330,505
+assess-2e47695a98-cdb22805dfa5	ts.board-files-share-receiver	assess	done	1	M1-SAVE	ts.board-files-share-receiver		covered	330,535
+assess-2e47695a98-cdb22805dfa5	ts.board-list	assess	done	1	M1-SAVE	ts.board-list		control	330,452
+assess-2e47695a98-cdb22805dfa5	ts.board-list-compiled	assess	done	1	M1-SAVE	ts.board-list-compiled		device	330,461
+assess-2e47695a98-cdb22805dfa5	ts.files-cache	assess	done	1	M1-SAVE	ts.files-cache		control	330,558
+assess-2e47695a98-cdb22805dfa5	ts.files-picker-identity	assess	done	1	M1-SAVE	ts.files-picker-identity		covered	330,491
+assess-2e47695a98-cdb22805dfa5	ts.files-remote-save	assess	done	1	M1-SAVE	ts.files-remote-save		covered	330,513
+assess-2e47695a98-cdb22805dfa5	ts.mounted-files	assess	done	1	M1-SAVE	ts.mounted-files		unclear	330,468
+assess-2e47695a98-cdb22805dfa5	uikit_anchors	assess	done	1	M1-REMOUNT	uikit_anchors		device	330,525
+assess-2e47695a98-cdb22805dfa5	uikit_remount	assess	done	2	M1-REMOUNT	uikit_remount		covered	330,549
+assess-2e47695a98-cdb22805dfa5	uikit_remount_trace	assess	done	1	M1-REMOUNT	uikit_remount_trace		device	330,454
+assess-2e47695a98-cdb22805dfa5	web_article_pair_removal	assess	done	1	M1-SAVE	web_article_pair_removal		device	330,551
+assess-2e47695a98-cdb22805dfa5	desktop_release	assess	done	1	M1-INSTALL	desktop_release		device	330,475
+assess-2e47695a98-cdb22805dfa5	linux_desktop_packages	assess	done	1	M1-INSTALL	linux_desktop_packages		covered	330,530
+assess-2e47695a98-cdb22805dfa5	package_interactive	assess	done	1	M1-CI	package_interactive		covered	330,557
+assess-2e47695a98-cdb22805dfa5	platform_verify	assess	done	1	M1-CI	platform_verify		covered	330,509
+assess-2e47695a98-cdb22805dfa5	verify_and_collect_matrix	assess	done	1	M1-CI	verify_and_collect_matrix		covered	330,528
+assess-2e47695a98-cdb22805dfa5	verify_core_targets	assess	done	1	M1-CI	verify_core_targets		covered	330,540
+assess-2e47695a98-cdb22805dfa5	android_upgrade	assess	done	1	M1-RECOVERY	android_upgrade		covered	330,524
+assess-2e47695a98-cdb22805dfa5	foundation_access	assess	done	1	M1-RECOVERY	foundation_access		covered	330,479
+assess-2e47695a98-cdb22805dfa5	ios_upgrade	assess	done	1	M1-RECOVERY	ios_upgrade		device	330,553
+assess-2e47695a98-cdb22805dfa5	reader_control_expiry	assess	done	1	M1-RECOVERY	reader_control_expiry		covered	330,563
+assess-2e47695a98-cdb22805dfa5	ts.shell-connection-recovery	assess	done	1	M1-RECOVERY	ts.shell-connection-recovery		unclear	330,504
+assess-2e47695a98-cdb22805dfa5	rune_dependencies	assess	done	1	M1-RUNE	rune_dependencies		device	330,482
+assess-2e47695a98-cdb22805dfa5	surface_effects	assess	done	1	M1-RUNE	surface_effects		covered	330,458
+assess-2e47695a98-cdb22805dfa5	build_core_web	assess	done	1	M2-WORKER	build_core_web		unclear	330,560
+assess-2e47695a98-cdb22805dfa5	dev_preview_assets	assess	done	1	M2-WORKER	dev_preview_assets		covered	330,555
+assess-2e47695a98-cdb22805dfa5	foundation_motion	assess	done	1	M1-SHELL	foundation_motion		device	330,550
+assess-2e47695a98-cdb22805dfa5	foundation_pixels	assess	done	1	M1-SHELL	foundation_pixels		device	330,459
+assess-2e47695a98-cdb22805dfa5	node.carousel_drag	assess	done	1	M1-SCROLL	node.carousel_drag		device	330,456
+assess-2e47695a98-cdb22805dfa5	node.uik_data_table	assess	done	1	M1-SCROLL	node.uik_data_table		covered	330,464
+assess-2e47695a98-cdb22805dfa5	node.uik_data_table_edges	assess	done	1	M1-SCROLL	node.uik_data_table_edges		device	330,474
+assess-2e47695a98-cdb22805dfa5	package_web	assess	done	1	M2-WORKER	package_web		covered	330,532
+assess-2e47695a98-cdb22805dfa5	shell_apps	assess	done	1	M1-SHELL	shell_apps		covered	330,519
+assess-2e47695a98-cdb22805dfa5	ts.foundation-settings	assess	done	1	M1-SHELL	ts.foundation-settings		covered	330,470
+assess-2e47695a98-cdb22805dfa5	ts.foundation-settings-appearance	assess	done	1	M1-SHELL	ts.foundation-settings-appearance		covered	330,457
+assess-2e47695a98-cdb22805dfa5	ts.foundation-shell	assess	done	1	M1-SHELL	ts.foundation-shell		device	330,492
+assess-2e47695a98-cdb22805dfa5	uikit_viewport	assess	done	2	M1-SCROLL	uikit_viewport		device	330,503
+assess-2e47695a98-cdb22805dfa5	build_media	assess	done	1	M4-VIDEO	build_media		covered	330,545
+assess-2e47695a98-cdb22805dfa5	image_gallery	assess	done	1	M1-SELECTION	image_gallery		unclear	330,500
+assess-2e47695a98-cdb22805dfa5	linux_audio	assess	done	1	M4-VIDEO	linux_audio		covered	330,523
+assess-2e47695a98-cdb22805dfa5	linux_debugger	assess	done	1	M1-DEBUG	linux_debugger		unclear	330,489
+assess-2e47695a98-cdb22805dfa5	motion_host_baseline	assess	done	1	M1-PAINT	motion_host_baseline		control	330,533
+assess-2e47695a98-cdb22805dfa5	node.uik_chart	assess	done	1	M1-CANVAS	node.uik_chart		covered	330,531
+assess-2e47695a98-cdb22805dfa5	node.uik_codeblock_trace	assess	done	1	M1-CANVAS	node.uik_codeblock_trace		unclear	330,543
+assess-2e47695a98-cdb22805dfa5	node.uik_resizable	assess	done	1	M1-PAINT	node.uik_resizable		control	330,501
+assess-2e47695a98-cdb22805dfa5	node.uikit_motion	assess	done	1	M1-PAINT	node.uikit_motion		covered	330,517
+assess-2e47695a98-cdb22805dfa5	ts.foundation-image-tags	assess	done	1	M1-SELECTION	ts.foundation-image-tags		covered	330,497
+assess-2e47695a98-cdb22805dfa5	ts.foundation-images-search	assess	done	1	M1-SELECTION	ts.foundation-images-search		control	330,494
+assess-2e47695a98-cdb22805dfa5	ts.foundation-images-selection	assess	done	1	M1-SELECTION	ts.foundation-images-selection		covered	330,526
+assess-2e47695a98-cdb22805dfa5	ts.foundation-media	assess	done	1	M4-VIDEO	ts.foundation-media		device	330,511
+assess-2e47695a98-cdb22805dfa5	ts.foundation-tag-feedback	assess	done	1	M1-SELECTION	ts.foundation-tag-feedback		covered	330,488
+assess-2e47695a98-cdb22805dfa5	ts.motion-watch-sdk	assess	done	1	M1-PAINT	ts.motion-watch-sdk		covered	330,514
+assess-2e47695a98-cdb22805dfa5	x11_supervisor	assess	done	1	M1-DEBUG	x11_supervisor		control	330,493
+assess-2e47695a98-cdb22805dfa5	linux_desktop_wayland	assess	done	1	M1-DISPLAY	linux_desktop_wayland		covered	330,561
+assess-2e47695a98-cdb22805dfa5	xvfb_renderer	assess	done	1	M1-DISPLAY	xvfb_renderer		device	330,460
+assess-2e47695a98-cdb22805dfa5	android_build_preflight	assess	done	1	M1-CFG	android_build_preflight		device	330,554
+assess-2e47695a98-cdb22805dfa5	ios_spidermonkey_build	assess	done	1	M1-CFG	ios_spidermonkey_build		device	330,462
+assess-2e47695a98-cdb22805dfa5	mobile_spidermonkey	assess	done	1	M1-CFG	mobile_spidermonkey		device	330,467
+assess-2e47695a98-cdb22805dfa5	prepare_android_ndk	assess	done	1	M1-CFG	prepare_android_ndk		device	330,538
+assess-2e47695a98-cdb22805dfa5	verify_mozjs_prebuilt	assess	done	1	M1-CFG	verify_mozjs_prebuilt		device	330,521
+assess-2e47695a98-cdb22805dfa5	node.project_dev	assess	done	1	M3-SDK	node.project_dev		control	330,477
+assess-2e47695a98-cdb22805dfa5	node.sdk_build	assess	done	1	M3-SDK	node.sdk_build		covered	330,520
+assess-2e47695a98-cdb22805dfa5	ts.app-sdk	assess	done	1	M3-SDK	ts.app-sdk		control	330,529
+assess-2e47695a98-cdb22805dfa5	ts.contract-and-parity	assess	done	1	M3-SDK	ts.contract-and-parity		covered	330,536
+assess-2e47695a98-cdb22805dfa5	ts.sdk-r1-contract	assess	done	1	M3-SDK	ts.sdk-r1-contract		control	330,502
+assess-2e47695a98-cdb22805dfa5	signed_notes	assess	done	1	M5-SIGN	signed_notes		covered	330,484
+assess-2e47695a98-cdb22805dfa5	signed_trial	assess	done	1	M5-SIGN	signed_trial		covered	330,556
+assess-2e47695a98-cdb22805dfa5	ios_picker	assess	done	1	M3-PICKER	ios_picker		device	330,486
+assess-2e47695a98-cdb22805dfa5	linux_picker	assess	done	1	M3-PICKER	linux_picker		device	330,537
+assess-2e47695a98-cdb22805dfa5	ts.reader-body-selection	assess	done	1	M4-SOURCE	ts.reader-body-selection		device	330,466
+assess-2e47695a98-cdb22805dfa5	ts.reader-busy	assess	done	1	M4-SOURCE	ts.reader-busy		device	330,507
+assess-2e47695a98-cdb22805dfa5	ts.reader-find-focus	assess	done	1	M4-SOURCE	ts.reader-find-focus		device	330,510
+assess-2e47695a98-cdb22805dfa5	ts.reader-find-state	assess	done	1	M4-SOURCE	ts.reader-find-state		unclear	330,516
+assess-2e47695a98-cdb22805dfa5	ts.reader-online-subscriptions	assess	done	1	M4-SOURCE	ts.reader-online-subscriptions		covered	330,515
+assess-2e47695a98-cdb22805dfa5	ts.reader-opml-history	assess	done	1	M4-SOURCE	ts.reader-opml-history		covered	330,499
+assess-2e47695a98-cdb22805dfa5	ts.reader-progress	assess	done	1	M4-SOURCE	ts.reader-progress		control	330,498
+assess-2e47695a98-cdb22805dfa5	ts.reader-read-save-source	assess	done	1	M4-SOURCE	ts.reader-read-save-source		device	330,496
+assess-2e47695a98-cdb22805dfa5	ts.reader-subscription-cache	assess	done	1	M4-SOURCE	ts.reader-subscription-cache		device	330,487
+assess-2e47695a98-cdb22805dfa5	ts.reader-subscriptions	assess	done	1	M4-SOURCE	ts.reader-subscriptions		covered	330,455
+assess-2e47695a98-cdb22805dfa5	ts.reader-viewport	assess	done	1	M4-SOURCE	ts.reader-viewport		device	330,463
+assess-2e47695a98-cdb22805dfa5	ts.command-keys	assess	done	1	M1-FIND	ts.command-keys		device	330,478
+assess-2e47695a98-cdb22805dfa5	ts.menu-refresh	assess	done	1	M1-CONTEXT	ts.menu-refresh		covered	330,512
+assess-2e47695a98-cdb22805dfa5	ts.select-refresh	assess	done	1	M1-CONTEXT	ts.select-refresh		covered	330,453
+assess-2e47695a98-cdb22805dfa5	ts.workspace-find-keys	assess	done	1	M1-FIND	ts.workspace-find-keys		covered	330,539
+assess-2e47695a98-cdb22805dfa5	agents_md	assess	done	1	M0-MAP	agents_md		control	330,552
+assess-2e47695a98-cdb22805dfa5	catalog_history	assess	done	1	M0-MAP	catalog_history		unclear	330,559
+assess-2e47695a98-cdb22805dfa5	docs_catalog	assess	done	1	M0-MAP	docs_catalog		covered	330,562
+assess-2e47695a98-cdb22805dfa5	ecosystem	assess	done	1	M0-MAP	ecosystem		control	330,541
+assess-2e47695a98-cdb22805dfa5	node_api_ledger	assess	done	1	M3-NODE	node_api_ledger		covered	330,465
+assess-2e47695a98-cdb22805dfa5	node_stage_a	assess	done	1	M3-NODE	node_stage_a		covered	330,518
+assess-2e47695a98-cdb22805dfa5	node_worklist	assess	done	1	M3-NODE	node_worklist		covered	330,508
+assess-2e47695a98-cdb22805dfa5	ts.files-cache/refute	refute	done	1	M1-SAVE	ts.files-cache		reject	330,534
+assess-2e47695a98-cdb22805dfa5	motion_host_baseline/refute	refute	done	1	M1-PAINT	motion_host_baseline		reject	330,480
+assess-2e47695a98-cdb22805dfa5	x11_supervisor/refute	refute	done	1	M1-DEBUG	x11_supervisor		reject	330,547
+assess-2e47695a98-cdb22805dfa5	node.uik_resizable/refute	refute	done	1	M1-PAINT	node.uik_resizable		reject	330,471
+assess-2e47695a98-cdb22805dfa5	ts.app-sdk/refute	refute	done	1	M3-SDK	ts.app-sdk		reject	330,522
+assess-2e47695a98-cdb22805dfa5	ts.board-list/refute	refute	done	1	M1-SAVE	ts.board-list		reject	330,481
+assess-2e47695a98-cdb22805dfa5	ts.foundation-images-search/refute	refute	done	1	M1-SELECTION	ts.foundation-images-search		reject	330,485
+assess-2e47695a98-cdb22805dfa5	ts.sdk-r1-contract/refute	refute	done	1	M3-SDK	ts.sdk-r1-contract		reject	330,548
+assess-2e47695a98-cdb22805dfa5	node.project_dev/refute	refute	done	1	M3-SDK	node.project_dev		reject	330,473
+assess-2e47695a98-cdb22805dfa5	ecosystem/refute	refute	done	1	M0-MAP	ecosystem		valid	330,483
+assess-2e47695a98-cdb22805dfa5	ts.reader-progress/refute	refute	done	1	M4-SOURCE	ts.reader-progress		reject	330,490
+tools-2e47	export_trace	control	done	1			passed		899
+tools-2e47	foundation_replay	control	done	1			passed		900
+tools-2e47	node.preview_recording_capture	control	done	1			passed		901
+assess-2e47695a98-cdb22805dfa5	agents_md/refute	refute	done	1	M0-MAP	agents_md		reject	330,546
+candidate-3e9b	uikit_remount	control	done	1			passed		41
+candidate-3e9b	uikit_remount_trace	control	done	1			passed		42
+candidate-3e9b	uikit_anchors	control	done	1			passed		40
+candidate-3e9b	package_interactive	control	done	1			passed		29
+candidate-3e9b	verify_and_collect_matrix	control	done	1			passed		44
+candidate-3e9b	verify_core_targets	control	done	1			passed		45
+candidate-3e9b	platform_verify	control	done	1			passed		32
+candidate-3e9b	browser_metrics	control	done	1			passed		5
+candidate-3e9b	panel_cost	control	done	1			passed		31
+candidate-3e9b	rune_dependencies	control	done	1			passed		35
+candidate-3e9b	surface_effects	control	done	1			passed		39
+candidate-3e9b	shell_apps	control	done	1			passed		36
+candidate-3e9b	foundation_pixels	control	done	1			passed		16
+candidate-3e9b	foundation_motion	control	done	1			passed		15
+candidate-3e9b	build_core_web	control	done	1			passed		6
+candidate-3e9b	dev_preview_assets	control	done	1			passed		10
+candidate-3e9b	package_web	control	done	1			passed		30
+candidate-3e9b	build_media	control	done	1			passed		7
+candidate-3e9b	linux_debugger	control	done	1			passed		23
+candidate-3e9b	motion_host_baseline	control	done	1			passed		25
+candidate-3e9b	uikit_viewport	control	done	1			passed		43
+candidate-3e9b	linux_board_references	control	done	1			passed		22
+candidate-3e9b	web_article_pair_removal	control	done	1			passed		47
+candidate-3e9b	image_gallery	control	done	1			passed		18
+candidate-3e9b	xvfb_renderer	control	done	1			passed		48
+candidate-3e9b	desktop_release	control	done	1			passed		9
+candidate-3e9b	android_build_preflight	control	done	1			passed		2
+candidate-3e9b	prepare_android_ndk	control	done	1			passed		33
+candidate-3e9b	ios_spidermonkey_build	control	done	1			passed		20
+candidate-3e9b	verify_mozjs_prebuilt	control	done	1			passed		46
+candidate-3e9b	android_upgrade	control	done	1			passed		3
+candidate-3e9b	ios_upgrade	control	done	1			passed		21
+candidate-3e9b	foundation_access	control	done	1			passed		14
+candidate-3e9b	reader_control_expiry	control	done	1			passed		34
+candidate-3e9b	linux_picker	control	done	1			passed		24
+candidate-3e9b	ios_picker	control	done	1			passed		19
+candidate-3e9b	signed_notes	control	done	1			passed		37
+candidate-3e9b	signed_trial	control	done	1			passed		38
+candidate-3e9b	node_api_ledger	control	done	1			passed		26
+candidate-3e9b	node_stage_a	control	done	1			passed		27
+candidate-3e9b	node_worklist	control	done	1			passed		28
+candidate-3e9b	export_trace	control	done	1			passed		13
+candidate-3e9b	foundation_replay	control	done	1			passed		17
+candidate-3e9b	agents_md	control	done	1			passed		1
+candidate-3e9b	docs_catalog	control	done	1			passed		11
+candidate-3e9b	catalog_history	control	done	1			passed		8
+candidate-3e9b	ecosystem	control	done	1			passed		12
+candidate-3e9b	book_fixture	control	done	1			passed		4
+field-af56d22f67-23e7182afe28	build	bundle	done	1					430,431
+field-af56d22f67-23e7182afe28	uikit_remount	measure	done	1	M1-REMOUNT	uikit_remount	passed		404
+field-af56d22f67-23e7182afe28	uikit_remount_trace	measure	done	1	M1-REMOUNT	uikit_remount_trace	passed		428
+field-af56d22f67-23e7182afe28	uikit_anchors	measure	done	1	M1-REMOUNT	uikit_anchors	passed		362
+field-af56d22f67-23e7182afe28	package_interactive	measure	done	1	M1-CI	package_interactive	passed		407
+field-af56d22f67-23e7182afe28	verify_and_collect_matrix	measure	done	1	M1-CI	verify_and_collect_matrix	passed		344
+field-af56d22f67-23e7182afe28	verify_core_targets	measure	done	1	M1-CI	verify_core_targets	passed		369
+field-af56d22f67-23e7182afe28	platform_verify	measure	done	1	M1-CI	platform_verify	passed		425
+field-af56d22f67-23e7182afe28	browser_metrics	measure	done	1	M2-BOOT	browser_metrics	passed		445
+field-af56d22f67-23e7182afe28	panel_cost	measure	done	1	M2-BOOT	panel_cost	passed		390
+field-af56d22f67-23e7182afe28	rune_dependencies	measure	done	1	M1-RUNE	rune_dependencies	passed		358
+field-af56d22f67-23e7182afe28	surface_effects	measure	done	1	M1-RUNE	surface_effects	passed		416
+field-af56d22f67-23e7182afe28	shell_apps	measure	done	1	M1-SHELL	shell_apps	passed		429
+field-af56d22f67-23e7182afe28	foundation_pixels	measure	done	1	M1-SHELL	foundation_pixels	passed		353
+field-af56d22f67-23e7182afe28	foundation_motion	measure	done	1	M1-SHELL	foundation_motion	passed		433
+field-af56d22f67-23e7182afe28	ts.foundation-shell	measure	done	1	M1-SHELL	ts.foundation-shell	passed		424
+field-af56d22f67-23e7182afe28	ts.foundation-settings	measure	done	1	M1-SHELL	ts.foundation-settings	passed		415
+field-af56d22f67-23e7182afe28	ts.foundation-settings-appearance	measure	done	1	M1-SHELL	ts.foundation-settings-appearance	passed		400
+field-af56d22f67-23e7182afe28	build_core_web	measure	done	1	M2-WORKER	build_core_web	passed		354
+field-af56d22f67-23e7182afe28	dev_preview_assets	measure	done	1	M2-WORKER	dev_preview_assets	passed		412
+field-af56d22f67-23e7182afe28	package_web	measure	done	1	M2-WORKER	package_web	passed		397
+field-af56d22f67-23e7182afe28	build_media	measure	done	1	M4-VIDEO	build_media	passed		375
+field-af56d22f67-23e7182afe28	linux_audio	measure	done	1	M4-VIDEO	linux_audio	skipped		435
+field-af56d22f67-23e7182afe28	ts.foundation-media	measure	done	1	M4-VIDEO	ts.foundation-media	passed		385
+field-af56d22f67-23e7182afe28	linux_debugger	measure	done	1	M1-DEBUG	linux_debugger	passed		373
+field-af56d22f67-23e7182afe28	x11_supervisor	measure	done	1	M1-DEBUG	x11_supervisor	skipped		378
+field-af56d22f67-23e7182afe28	motion_host_baseline	measure	done	1	M1-PAINT	motion_host_baseline	passed		367
+field-af56d22f67-23e7182afe28	ts.motion-watch-sdk	measure	done	1	M1-PAINT	ts.motion-watch-sdk	passed		356
+field-af56d22f67-23e7182afe28	uikit_viewport	measure	done	1	M1-SCROLL	uikit_viewport	passed		365
+field-af56d22f67-23e7182afe28	linux_board_references	measure	done	1	M1-SAVE	linux_board_references	passed		368
+field-af56d22f67-23e7182afe28	web_article_pair_removal	measure	done	1	M1-SAVE	web_article_pair_removal	passed		427
+field-af56d22f67-23e7182afe28	image_gallery	measure	done	1	M1-SELECTION	image_gallery	passed		350
+field-af56d22f67-23e7182afe28	ts.foundation-image-tags	measure	done	1	M1-SELECTION	ts.foundation-image-tags	passed		449
+field-af56d22f67-23e7182afe28	ts.foundation-images-search	measure	done	1	M1-SELECTION	ts.foundation-images-search	passed		351
+field-af56d22f67-23e7182afe28	ts.foundation-images-selection	measure	done	1	M1-SELECTION	ts.foundation-images-selection	passed		374
+field-af56d22f67-23e7182afe28	ts.foundation-tag-feedback	measure	done	1	M1-SELECTION	ts.foundation-tag-feedback	passed		360
+field-af56d22f67-23e7182afe28	xvfb_renderer	measure	done	1	M1-DISPLAY	xvfb_renderer	passed		434
+field-af56d22f67-23e7182afe28	linux_desktop_wayland	measure	done	1	M1-DISPLAY	linux_desktop_wayland	skipped		396
+field-af56d22f67-23e7182afe28	linux_desktop_packages	measure	done	1	M1-INSTALL	linux_desktop_packages	skipped		451
+field-af56d22f67-23e7182afe28	desktop_release	measure	done	1	M1-INSTALL	desktop_release	passed		447
+field-af56d22f67-23e7182afe28	android_build_preflight	measure	done	1	M1-CFG	android_build_preflight	passed		448
+field-af56d22f67-23e7182afe28	prepare_android_ndk	measure	done	1	M1-CFG	prepare_android_ndk	passed		439
+field-af56d22f67-23e7182afe28	ios_spidermonkey_build	measure	done	1	M1-CFG	ios_spidermonkey_build	passed		391
+field-af56d22f67-23e7182afe28	mobile_spidermonkey	measure	done	1	M1-CFG	mobile_spidermonkey	skipped		382
+field-af56d22f67-23e7182afe28	verify_mozjs_prebuilt	measure	done	1	M1-CFG	verify_mozjs_prebuilt	passed		395
+field-af56d22f67-23e7182afe28	android_upgrade	measure	done	1	M1-RECOVERY	android_upgrade	passed		410
+field-af56d22f67-23e7182afe28	ios_upgrade	measure	done	1	M1-RECOVERY	ios_upgrade	passed		440
+field-af56d22f67-23e7182afe28	foundation_access	measure	done	1	M1-RECOVERY	foundation_access	passed		372
+field-af56d22f67-23e7182afe28	reader_control_expiry	measure	done	1	M1-RECOVERY	reader_control_expiry	passed		392
+field-af56d22f67-23e7182afe28	ts.shell-connection-recovery	measure	done	1	M1-RECOVERY	ts.shell-connection-recovery	passed		436
+field-af56d22f67-23e7182afe28	ts.app-sdk	measure	done	1	M3-SDK	ts.app-sdk	passed		398
+field-af56d22f67-23e7182afe28	ts.sdk-r1-contract	measure	done	1	M3-SDK	ts.sdk-r1-contract	passed		345
+field-af56d22f67-23e7182afe28	ts.contract-and-parity	measure	done	1	M3-SDK	ts.contract-and-parity	passed		388
+field-af56d22f67-23e7182afe28	linux_picker	measure	done	1	M3-PICKER	linux_picker	passed		366
+field-af56d22f67-23e7182afe28	ios_picker	measure	done	1	M3-PICKER	ios_picker	passed		401
+field-af56d22f67-23e7182afe28	signed_notes	measure	done	1	M5-SIGN	signed_notes	passed		423
+field-af56d22f67-23e7182afe28	signed_trial	measure	done	1	M5-SIGN	signed_trial	passed		357
+field-af56d22f67-23e7182afe28	ts.workspace-find-keys	measure	done	1	M1-FIND	ts.workspace-find-keys	passed		420
+field-af56d22f67-23e7182afe28	ts.command-keys	measure	done	1	M1-FIND	ts.command-keys	passed		352
+field-af56d22f67-23e7182afe28	ts.menu-refresh	measure	done	1	M1-CONTEXT	ts.menu-refresh	passed		361
+field-af56d22f67-23e7182afe28	ts.select-refresh	measure	done	1	M1-CONTEXT	ts.select-refresh	passed		380
+field-af56d22f67-23e7182afe28	node_api_ledger	measure	done	1	M3-NODE	node_api_ledger	passed		370
+field-af56d22f67-23e7182afe28	node_stage_a	measure	done	1	M3-NODE	node_stage_a	passed		381
+field-af56d22f67-23e7182afe28	node_worklist	measure	done	1	M3-NODE	node_worklist	passed		443
+field-af56d22f67-23e7182afe28	agents_md	measure	done	1	M0-MAP	agents_md	passed		406
+field-af56d22f67-23e7182afe28	docs_catalog	measure	done	1	M0-MAP	docs_catalog	passed		403
+field-af56d22f67-23e7182afe28	catalog_history	measure	done	1	M0-MAP	catalog_history	passed		418
+field-af56d22f67-23e7182afe28	ecosystem	measure	done	1	M0-MAP	ecosystem	passed		450
+field-af56d22f67-23e7182afe28	ts.board-document	measure	done	1	M1-SAVE	ts.board-document	passed		363
+field-af56d22f67-23e7182afe28	ts.board-files-selection	measure	done	1	M1-SAVE	ts.board-files-selection	passed		417
+field-af56d22f67-23e7182afe28	ts.board-files-share-receiver	measure	done	1	M1-SAVE	ts.board-files-share-receiver	passed		421
+field-af56d22f67-23e7182afe28	ts.board-list-compiled	measure	done	1	M1-SAVE	ts.board-list-compiled	passed		377
+field-af56d22f67-23e7182afe28	ts.board-list	measure	done	1	M1-SAVE	ts.board-list	passed		441
+field-af56d22f67-23e7182afe28	ts.files-cache	measure	done	1	M1-SAVE	ts.files-cache	passed		371
+field-af56d22f67-23e7182afe28	ts.files-picker-identity	measure	done	1	M1-SAVE	ts.files-picker-identity	passed		386
+field-af56d22f67-23e7182afe28	ts.files-remote-save	measure	done	1	M1-SAVE	ts.files-remote-save	passed		413
+field-af56d22f67-23e7182afe28	ts.mounted-files	measure	done	1	M1-SAVE	ts.mounted-files	passed		364
+field-af56d22f67-23e7182afe28	ts.reader-body-selection	measure	done	1	M4-SOURCE	ts.reader-body-selection	passed		444
+field-af56d22f67-23e7182afe28	ts.reader-busy	measure	done	1	M4-SOURCE	ts.reader-busy	passed		432
+field-af56d22f67-23e7182afe28	ts.reader-find-focus	measure	done	1	M4-SOURCE	ts.reader-find-focus	passed		379
+field-af56d22f67-23e7182afe28	ts.reader-find-state	measure	done	1	M4-SOURCE	ts.reader-find-state	passed		383
+field-af56d22f67-23e7182afe28	ts.reader-online-subscriptions	measure	done	1	M4-SOURCE	ts.reader-online-subscriptions	passed		442
+field-af56d22f67-23e7182afe28	ts.reader-opml-history	measure	done	1	M4-SOURCE	ts.reader-opml-history	passed		409
+field-af56d22f67-23e7182afe28	ts.reader-progress	measure	done	1	M4-SOURCE	ts.reader-progress	passed		348
+field-af56d22f67-23e7182afe28	ts.reader-read-save-source	measure	done	1	M4-SOURCE	ts.reader-read-save-source	passed		347
+field-af56d22f67-23e7182afe28	ts.reader-subscription-cache	measure	done	1	M4-SOURCE	ts.reader-subscription-cache	passed		384
+field-af56d22f67-23e7182afe28	ts.reader-subscriptions	measure	done	1	M4-SOURCE	ts.reader-subscriptions	passed		438
+field-af56d22f67-23e7182afe28	ts.reader-viewport	measure	done	1	M4-SOURCE	ts.reader-viewport	passed		414
+field-af56d22f67-23e7182afe28	node.uikit_motion	measure	done	1	M1-PAINT	node.uikit_motion	passed		446
+field-af56d22f67-23e7182afe28	node.uik_resizable	measure	done	1	M1-PAINT	node.uik_resizable	passed		389
+field-af56d22f67-23e7182afe28	node.uik_chart	measure	done	1	M1-CANVAS	node.uik_chart	passed		422
+field-af56d22f67-23e7182afe28	node.uik_codeblock_trace	measure	done	1	M1-CANVAS	node.uik_codeblock_trace	passed		426
+field-af56d22f67-23e7182afe28	node.uik_data_table	measure	done	1	M1-SCROLL	node.uik_data_table	passed		405
+field-af56d22f67-23e7182afe28	node.uik_data_table_edges	measure	done	1	M1-SCROLL	node.uik_data_table_edges	passed		349
+field-af56d22f67-23e7182afe28	node.carousel_drag	measure	done	1	M1-SCROLL	node.carousel_drag	passed		359
+field-af56d22f67-23e7182afe28	node.preview_preparation	measure	done	1	M2-BOOT	node.preview_preparation	passed		408
+field-af56d22f67-23e7182afe28	node.web_startup	measure	done	1	M2-BOOT	node.web_startup	passed		376
+field-af56d22f67-23e7182afe28	node.file_receipt_details	measure	done	1	M1-SAVE	node.file_receipt_details	passed		402
+field-af56d22f67-23e7182afe28	node.files_receipt_disclosure	measure	done	1	M1-SAVE	node.files_receipt_disclosure	passed		343
+field-af56d22f67-23e7182afe28	node.sdk_build	measure	done	1	M3-SDK	node.sdk_build	passed		355
+field-af56d22f67-23e7182afe28	node.project_dev	measure	done	1	M3-SDK	node.project_dev	passed		437
+field-af56d22f67-23e7182afe28	summary	aggregate	done	1					411
+field-af56d22f67-23e7182afe28	linux_desktop_packages/linux	linux	done	1	M1-INSTALL	linux_desktop_packages	passed		393,394
+field-af56d22f67-23e7182afe28	x11_supervisor/linux	linux	done	1	M1-DEBUG	x11_supervisor	passed		399
+field-af56d22f67-23e7182afe28	linux_desktop_wayland/linux	linux	done	1	M1-DISPLAY	linux_desktop_wayland	passed		419
+field-af56d22f67-23e7182afe28	linux_audio/linux	linux	done	1	M4-VIDEO	linux_audio	passed		387
+field-af56d22f67-23e7182afe28	mobile_spidermonkey/linux	linux	done	1	M1-CFG	mobile_spidermonkey	passed		346
+extended-af56	ts.foundation-media	control	done	1			passed		115
+extended-af56	export_trace	control	done	1			passed		98
+extended-af56	foundation_replay	control	done	1			passed		99
+extended-af56	ts.uikit-drawer	control	done	1			passed		119
+extended-af56	ts.apps-focus	control	done	1			passed		112
+extended-af56	ts.redux-property-tests	control	done	1			passed		118
+extended-af56	ts.home-reset	control	done	1			passed		117
+extended-af56	ts.history-item-sender	control	done	1			passed		116
+extended-af56	book_fixture	control	done	1			passed		97
+extended-af56	ts.book-search	control	done	1			passed		113
+extended-af56	ts.books-export	control	done	1			passed		114
+extended-af56	ts.video-subtitle-selection	control	done	1			passed		120
+extended-af56	ts.web-books-import-formats	control	done	1			passed		121
+extended-af56	node.uikit_interaction	control	done	1			passed		106
+extended-af56	node.uik_expanded	control	done	1			passed		103
+extended-af56	node.uik_input_otp	control	done	1			passed		104
+extended-af56	node.uikit_parity	control	done	1			passed		107
+extended-af56	node.uikit_calendar	control	done	1			passed		105
+extended-af56	node.image_item_sender	control	done	1			passed		100
+extended-af56	node.media_receipt_privacy	control	done	1			passed		101
+extended-af56	node.web_home_widgets	control	done	1			passed		111
+extended-af56	node.web_board_offer	control	done	1			passed		108
+extended-af56	node.web_file_drop	control	done	1			passed		109
+extended-af56	node.web_file_drop_wiring	control	done	1			passed		110
+extended-af56	node.preview_recording_capture	control	done	1			passed		102
+assess-af56d22f67-23e7182afe28	browser_metrics	assess	done	1	M2-BOOT	browser_metrics		device	411,670
+assess-af56d22f67-23e7182afe28	linux_board_references	assess	done	1	M1-SAVE	linux_board_references		device	411,607
+assess-af56d22f67-23e7182afe28	node.file_receipt_details	assess	done	1	M1-SAVE	node.file_receipt_details		covered	411,642
+assess-af56d22f67-23e7182afe28	node.files_receipt_disclosure	assess	done	1	M1-SAVE	node.files_receipt_disclosure		device	411,586
+assess-af56d22f67-23e7182afe28	node.preview_preparation	assess	done	1	M2-BOOT	node.preview_preparation		covered	411,627
+assess-af56d22f67-23e7182afe28	node.web_startup	assess	done	1	M2-BOOT	node.web_startup		device	411,585
+assess-af56d22f67-23e7182afe28	panel_cost	assess	done	1	M2-BOOT	panel_cost		device	411,568
+assess-af56d22f67-23e7182afe28	ts.board-document	assess	done	1	M1-SAVE	ts.board-document		device	411,616
+assess-af56d22f67-23e7182afe28	ts.board-files-selection	assess	done	1	M1-SAVE	ts.board-files-selection		control	411,637
+assess-af56d22f67-23e7182afe28	ts.board-files-share-receiver	assess	done	1	M1-SAVE	ts.board-files-share-receiver		covered	411,661
+assess-af56d22f67-23e7182afe28	ts.board-list	assess	done	1	M1-SAVE	ts.board-list		unclear	411,650
+assess-af56d22f67-23e7182afe28	ts.board-list-compiled	assess	done	1	M1-SAVE	ts.board-list-compiled		device	411,669
+assess-af56d22f67-23e7182afe28	ts.files-cache	assess	done	1	M1-SAVE	ts.files-cache		unclear	411,591
+assess-af56d22f67-23e7182afe28	ts.files-picker-identity	assess	done	1	M1-SAVE	ts.files-picker-identity		covered	411,634
+assess-af56d22f67-23e7182afe28	ts.files-remote-save	assess	done	1	M1-SAVE	ts.files-remote-save		device	411,626
+assess-af56d22f67-23e7182afe28	ts.mounted-files	assess	done	1	M1-SAVE	ts.mounted-files		control	411,639
+assess-af56d22f67-23e7182afe28	uikit_anchors	assess	done	1	M1-REMOUNT	uikit_anchors		device	411,574
+assess-af56d22f67-23e7182afe28	uikit_remount	assess	done	1	M1-REMOUNT	uikit_remount		device	411,638
+assess-af56d22f67-23e7182afe28	uikit_remount_trace	assess	done	1	M1-REMOUNT	uikit_remount_trace		control	411,589
+assess-af56d22f67-23e7182afe28	web_article_pair_removal	assess	done	1	M1-SAVE	web_article_pair_removal		covered	411,644
+assess-af56d22f67-23e7182afe28	desktop_release	assess	done	1	M1-INSTALL	desktop_release		device	411,663
+assess-af56d22f67-23e7182afe28	linux_desktop_packages	assess	done	1	M1-INSTALL	linux_desktop_packages		device	411,619
+assess-af56d22f67-23e7182afe28	package_interactive	assess	done	1	M1-CI	package_interactive		covered	411,602
+assess-af56d22f67-23e7182afe28	platform_verify	assess	done	1	M1-CI	platform_verify		covered	411,606
+assess-af56d22f67-23e7182afe28	verify_and_collect_matrix	assess	done	1	M1-CI	verify_and_collect_matrix		covered	411,617
+assess-af56d22f67-23e7182afe28	verify_core_targets	assess	done	1	M1-CI	verify_core_targets		covered	411,597
+assess-af56d22f67-23e7182afe28	android_upgrade	assess	done	1	M1-RECOVERY	android_upgrade		device	411,622
+assess-af56d22f67-23e7182afe28	foundation_access	assess	done	1	M1-RECOVERY	foundation_access		device	411,620
+assess-af56d22f67-23e7182afe28	ios_upgrade	assess	done	1	M1-RECOVERY	ios_upgrade		device	411,631
+assess-af56d22f67-23e7182afe28	reader_control_expiry	assess	done	1	M1-RECOVERY	reader_control_expiry		covered	411,660
+assess-af56d22f67-23e7182afe28	ts.shell-connection-recovery	assess	done	1	M1-RECOVERY	ts.shell-connection-recovery		device	411,671
+assess-af56d22f67-23e7182afe28	rune_dependencies	assess	done	1	M1-RUNE	rune_dependencies		covered	411,566
+assess-af56d22f67-23e7182afe28	surface_effects	assess	done	1	M1-RUNE	surface_effects		covered	411,572
+assess-af56d22f67-23e7182afe28	build_core_web	assess	done	1	M2-WORKER	build_core_web		covered	411,580
+assess-af56d22f67-23e7182afe28	dev_preview_assets	assess	done	1	M2-WORKER	dev_preview_assets		covered	411,593
+assess-af56d22f67-23e7182afe28	foundation_motion	assess	done	1	M1-SHELL	foundation_motion		device	411,649
+assess-af56d22f67-23e7182afe28	foundation_pixels	assess	done	1	M1-SHELL	foundation_pixels		covered	411,588
+assess-af56d22f67-23e7182afe28	node.carousel_drag	assess	done	1	M1-SCROLL	node.carousel_drag		device	411,665
+assess-af56d22f67-23e7182afe28	node.uik_data_table	assess	done	1	M1-SCROLL	node.uik_data_table		unclear	411,640
+assess-af56d22f67-23e7182afe28	node.uik_data_table_edges	assess	done	1	M1-SCROLL	node.uik_data_table_edges		covered	411,599
+assess-af56d22f67-23e7182afe28	package_web	assess	done	1	M2-WORKER	package_web		covered	411,603
+assess-af56d22f67-23e7182afe28	shell_apps	assess	done	1	M1-SHELL	shell_apps		device	411,625
+assess-af56d22f67-23e7182afe28	ts.foundation-settings	assess	done	1	M1-SHELL	ts.foundation-settings		device	411,584
+assess-af56d22f67-23e7182afe28	ts.foundation-settings-appearance	assess	done	1	M1-SHELL	ts.foundation-settings-appearance		covered	411,608
+assess-af56d22f67-23e7182afe28	ts.foundation-shell	assess	done	1	M1-SHELL	ts.foundation-shell		control	411,605
+assess-af56d22f67-23e7182afe28	uikit_viewport	assess	done	1	M1-SCROLL	uikit_viewport		device	411,590
+assess-af56d22f67-23e7182afe28	build_media	assess	done	1	M4-VIDEO	build_media		device	411,615
+assess-af56d22f67-23e7182afe28	image_gallery	assess	done	1	M1-SELECTION	image_gallery		unclear	411,565
+assess-af56d22f67-23e7182afe28	linux_audio	assess	done	1	M4-VIDEO	linux_audio		covered	411,628
+assess-af56d22f67-23e7182afe28	linux_debugger	assess	done	1	M1-DEBUG	linux_debugger		unclear	411,575
+assess-af56d22f67-23e7182afe28	motion_host_baseline	assess	done	1	M1-PAINT	motion_host_baseline		covered	411,656
+assess-af56d22f67-23e7182afe28	node.uik_chart	assess	done	1	M1-CANVAS	node.uik_chart		device	411,604
+assess-af56d22f67-23e7182afe28	node.uik_codeblock_trace	assess	done	1	M1-CANVAS	node.uik_codeblock_trace		covered	411,636
+assess-af56d22f67-23e7182afe28	node.uik_resizable	assess	done	1	M1-PAINT	node.uik_resizable		device	411,611
+assess-af56d22f67-23e7182afe28	node.uikit_motion	assess	done	1	M1-PAINT	node.uikit_motion		device	411,601
+assess-af56d22f67-23e7182afe28	ts.foundation-image-tags	assess	done	1	M1-SELECTION	ts.foundation-image-tags		covered	411,579
+assess-af56d22f67-23e7182afe28	ts.foundation-images-search	assess	done	1	M1-SELECTION	ts.foundation-images-search		covered	411,610
+assess-af56d22f67-23e7182afe28	ts.foundation-images-selection	assess	done	1	M1-SELECTION	ts.foundation-images-selection		covered	411,662
+assess-af56d22f67-23e7182afe28	ts.foundation-media	assess	done	1	M4-VIDEO	ts.foundation-media		covered	411,667
+assess-af56d22f67-23e7182afe28	ts.foundation-tag-feedback	assess	done	1	M1-SELECTION	ts.foundation-tag-feedback		covered	411,655
+assess-af56d22f67-23e7182afe28	ts.motion-watch-sdk	assess	done	1	M1-PAINT	ts.motion-watch-sdk		unclear	411,659
+assess-af56d22f67-23e7182afe28	x11_supervisor	assess	done	1	M1-DEBUG	x11_supervisor		unclear	411,573
+assess-af56d22f67-23e7182afe28	linux_desktop_wayland	assess	done	1	M1-DISPLAY	linux_desktop_wayland		device	411,609
+assess-af56d22f67-23e7182afe28	xvfb_renderer	assess	done	1	M1-DISPLAY	xvfb_renderer		device	411,664
+assess-af56d22f67-23e7182afe28	android_build_preflight	assess	done	1	M1-CFG	android_build_preflight		device	411,635
+assess-af56d22f67-23e7182afe28	ios_spidermonkey_build	assess	done	1	M1-CFG	ios_spidermonkey_build		device	411,654
+assess-af56d22f67-23e7182afe28	mobile_spidermonkey	assess	done	1	M1-CFG	mobile_spidermonkey		covered	411,632
+assess-af56d22f67-23e7182afe28	prepare_android_ndk	assess	done	1	M1-CFG	prepare_android_ndk		device	411,578
+assess-af56d22f67-23e7182afe28	verify_mozjs_prebuilt	assess	done	1	M1-CFG	verify_mozjs_prebuilt		device	411,666
+assess-af56d22f67-23e7182afe28	node.project_dev	assess	done	1	M3-SDK	node.project_dev		control	411,621
+assess-af56d22f67-23e7182afe28	node.sdk_build	assess	done	1	M3-SDK	node.sdk_build		covered	411,598
+assess-af56d22f67-23e7182afe28	ts.app-sdk	assess	done	1	M3-SDK	ts.app-sdk		covered	411,623
+assess-af56d22f67-23e7182afe28	ts.contract-and-parity	assess	done	1	M3-SDK	ts.contract-and-parity		control	411,581
+assess-af56d22f67-23e7182afe28	ts.sdk-r1-contract	assess	done	1	M3-SDK	ts.sdk-r1-contract		unclear	411,648
+assess-af56d22f67-23e7182afe28	signed_notes	assess	done	1	M5-SIGN	signed_notes		covered	411,647
+assess-af56d22f67-23e7182afe28	signed_trial	assess	done	1	M5-SIGN	signed_trial		covered	411,595
+assess-af56d22f67-23e7182afe28	ios_picker	assess	done	1	M3-PICKER	ios_picker		device	411,653
+assess-af56d22f67-23e7182afe28	linux_picker	assess	done	1	M3-PICKER	linux_picker		device	411,618
+assess-af56d22f67-23e7182afe28	ts.reader-body-selection	assess	done	1	M4-SOURCE	ts.reader-body-selection		device	411,600
+assess-af56d22f67-23e7182afe28	ts.reader-busy	assess	done	1	M4-SOURCE	ts.reader-busy		covered	411,645
+assess-af56d22f67-23e7182afe28	ts.reader-find-focus	assess	done	1	M4-SOURCE	ts.reader-find-focus		device	411,658
+assess-af56d22f67-23e7182afe28	ts.reader-find-state	assess	done	1	M4-SOURCE	ts.reader-find-state		control	411,582
+assess-af56d22f67-23e7182afe28	ts.reader-online-subscriptions	assess	done	1	M4-SOURCE	ts.reader-online-subscriptions		covered	411,643
+assess-af56d22f67-23e7182afe28	ts.reader-opml-history	assess	done	1	M4-SOURCE	ts.reader-opml-history		covered	411,569
+assess-af56d22f67-23e7182afe28	ts.reader-progress	assess	done	1	M4-SOURCE	ts.reader-progress		device	411,564
+assess-af56d22f67-23e7182afe28	ts.reader-read-save-source	assess	done	1	M4-SOURCE	ts.reader-read-save-source		covered	411,587
+assess-af56d22f67-23e7182afe28	ts.reader-subscription-cache	assess	done	1	M4-SOURCE	ts.reader-subscription-cache		control	411,672
+assess-af56d22f67-23e7182afe28	ts.reader-subscriptions	assess	done	1	M4-SOURCE	ts.reader-subscriptions		device	411,657
+assess-af56d22f67-23e7182afe28	ts.reader-viewport	assess	done	1	M4-SOURCE	ts.reader-viewport		covered	411,630
+assess-af56d22f67-23e7182afe28	ts.command-keys	assess	done	1	M1-FIND	ts.command-keys		device	411,592
+assess-af56d22f67-23e7182afe28	ts.menu-refresh	assess	done	1	M1-CONTEXT	ts.menu-refresh		control	411,614
+assess-af56d22f67-23e7182afe28	ts.select-refresh	assess	done	1	M1-CONTEXT	ts.select-refresh		covered	411,668
+assess-af56d22f67-23e7182afe28	ts.workspace-find-keys	assess	done	1	M1-FIND	ts.workspace-find-keys		device	411,613
+assess-af56d22f67-23e7182afe28	agents_md	assess	done	1	M0-MAP	agents_md		covered	411,567
+assess-af56d22f67-23e7182afe28	catalog_history	assess	done	1	M0-MAP	catalog_history		covered	411,646
+assess-af56d22f67-23e7182afe28	docs_catalog	assess	done	1	M0-MAP	docs_catalog		covered	411,596
+assess-af56d22f67-23e7182afe28	ecosystem	assess	done	1	M0-MAP	ecosystem		unclear	411,651
+assess-af56d22f67-23e7182afe28	node_api_ledger	assess	done	1	M3-NODE	node_api_ledger		covered	411,641
+assess-af56d22f67-23e7182afe28	node_stage_a	assess	done	1	M3-NODE	node_stage_a		device	411,576
+assess-af56d22f67-23e7182afe28	node_worklist	assess	done	1	M3-NODE	node_worklist		covered	411,612
+tools-suite-af56	product	check	done	1			skipped		902
+assess-af56d22f67-23e7182afe28	uikit_remount_trace/refute	refute	done	1	M1-REMOUNT	uikit_remount_trace		valid	411,629
+assess-af56d22f67-23e7182afe28	ts.mounted-files/refute	refute	done	1	M1-SAVE	ts.mounted-files		reject	411,570
+assess-af56d22f67-23e7182afe28	ts.foundation-shell/refute	refute	done	1	M1-SHELL	ts.foundation-shell		reject	411,624
+assess-af56d22f67-23e7182afe28	node.project_dev/refute	refute	done	1	M3-SDK	node.project_dev		reject	411,571
+assess-af56d22f67-23e7182afe28	ts.board-files-selection/refute	refute	done	1	M1-SAVE	ts.board-files-selection		reject	411,577
+assess-af56d22f67-23e7182afe28	ts.reader-subscription-cache/refute	refute	done	1	M4-SOURCE	ts.reader-subscription-cache		valid	411,652
+assess-af56d22f67-23e7182afe28	ts.reader-find-state/refute	refute	done	1	M4-SOURCE	ts.reader-find-state		reject	411,583
+assess-af56d22f67-23e7182afe28	ts.contract-and-parity/refute	refute	done	1	M3-SDK	ts.contract-and-parity		valid	411,594
+assess-af56d22f67-23e7182afe28	ts.menu-refresh/refute	refute	done	1	M1-CONTEXT	ts.menu-refresh		reject	411,633

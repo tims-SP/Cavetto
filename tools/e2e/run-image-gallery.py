@@ -73,6 +73,17 @@ def measured_rows(state, pixels):
             "rgb_sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def measured_frame(state, frame, x, y):
+    """Keep the original row digest, but require every column of the solid-color images."""
+    require(0 <= x <= frame.width - 48 and 0 <= y <= frame.height - 192, "clipped gallery sample")
+    pixels = [frame.getpixel((x + 12, iy)) for iy in range(y, y + 192)]
+    sample = measured_rows(state, pixels)
+    if sample is None:
+        return None
+    expected = b"".join(bytes(color) * 48 for color in pixels)
+    return sample if frame.crop((x, y, x + 48, y + 192)).tobytes() == expected else None
+
+
 class Gallery:
     def __init__(self, project):
         self.project = project
@@ -133,9 +144,7 @@ class Gallery:
             with Image.open(actual) as frame:
                 frame = frame.convert("RGB")
                 require(frame.size == (960, 680), "unexpected window size or device scale")
-                pixels = [frame.getpixel((x + 12, iy)) for iy in range(y, y + height)]
-
-            sample = measured_rows(state, pixels)
+                sample = measured_frame(state, frame, x, y)
             if sample is None or self.stats()[0] != state:
                 return None
             return data, {**sample, "seq": data["drawn_frames"], "wheel": 0 if not samples else direction}
@@ -151,8 +160,11 @@ class Gallery:
             if direction > 0 and sample["shown"][-1] == ROWS - 1:
                 require(len(seen) == ROWS, "missed images on the way down")
                 actual.rename(self.output / "bottom.png")
+                # The bottom viewport is also the first frame of the return trip.
+                seen = set(sample["shown"])
                 direction = -1
             elif direction < 0 and sample["shown"][0] == 0:
+                require(len(seen) == ROWS, "missed images on the way up")
                 actual.rename(self.output / "back.png")
                 break
             last, previous_frame = sample["start"], sample["seq"]

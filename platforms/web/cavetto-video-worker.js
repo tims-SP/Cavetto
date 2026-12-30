@@ -3,14 +3,17 @@
 import { instantiateWasi, verifyVideoReactor } from "./cavetto-wasi.js";
 
 const MAX_FILE = 512 << 20;
-const MAX_FRAME_BYTES = 64 << 20;
+// The reactor caps RGBA output at 3840 × 2160 pixels. A whole picture
+// must fit an empty queue so a deferred packet can always make progress.
+const MAX_FRAME_BYTES = 32 << 20;
 const MAX_AUDIO_BYTES = 1 << 20;
 const INPUT_CHUNK = 1 << 20;
+let lifetime = new AbortController();
 let decoder, source, reader;
-let stream = 0, epoch = 0, closed = false;
+let stream = 0, epoch = 0, pendingKind = 0;
 
 function readAt(offset, dst, count) {
-  if (closed || typeof offset !== "bigint" || offset < 0n || count < 0) return -1;
+  if (!lifetime || typeof offset !== "bigint" || offset < 0n || count < 0) return -1;
   if (offset >= BigInt(source.size) || !count) return 0;
   const start = Number(offset);
   const length = Math.min(count, INPUT_CHUNK, source.size - start);
@@ -26,17 +29,19 @@ function readAt(offset, dst, count) {
 }
 
 function retire() {
-  if (closed) return;
-  closed = true;
+  if (!lifetime) return;
+  lifetime.abort();
+  lifetime = null;
   if (stream) {
     try { decoder.cv_close(stream); } catch { /* discard a trapped instance */ }
   }
-  stream = 0;
+  pendingKind = stream = 0;
   source = reader = decoder = null;
   self.close();
 }
 
 function seek(target) {
+  pendingKind = 0;
   if (!Number.isSafeInteger(target) || target < 0 || target > 86400e6 ||
       decoder.cv_seek(stream, BigInt(target)) !== 0) throw Error("seek");
 }
@@ -47,15 +52,17 @@ async function open(blob, target) {
   reader = new FileReaderSync();
   const response = await fetch("/pkg/cavetto_video.wasm", {
     mode:"same-origin", credentials:"same-origin", redirect:"error", cache:"no-cache",
+    signal:lifetime.signal,
   });
+  if (!lifetime) return;
   if (!response.ok) throw Error("engine");
   const module = await WebAssembly.compileStreaming(response);
-  if (closed) return;
+  if (!lifetime) return;
   verifyVideoReactor(module);
   const instance = await instantiateWasi(module, null, null, {
     cavetto_media:{read_at:readAt},
   });
-  if (closed) return;
+  if (!lifetime) return;
   decoder = instance.exports;
   decoder._initialize();
   stream = decoder.cv_open(BigInt(blob.size)) >>> 0;
@@ -75,10 +82,11 @@ function pull(credit) {
   const packets = [], transfers = [];
   let slots = credit?.frames ?? 1, budget = credit?.bytes ?? 1;
   if (!Number.isInteger(slots) || slots < 1 || slots > 8 ||
-      !Number.isInteger(budget) || budget < 1 || budget > (32 << 20)) throw Error("credit");
-  let done = false;
+      !Number.isInteger(budget) || budget < 1 || budget > MAX_FRAME_BYTES) throw Error("credit");
+  let done = false, nextBytes = 0;
   for (let i = 0; i < 32; i++) {
-    const kind = decoder.cv_next(stream);
+    const kind = pendingKind || decoder.cv_next(stream);
+    pendingKind = 0;
     if (kind === 3) continue;
     if (kind === 0) {
       done = true;
@@ -96,23 +104,34 @@ function pull(credit) {
       if (!width || !height || width > 8192 || height > 8192 ||
           len > MAX_FRAME_BYTES || width * height * 4 !== len) throw Error("video");
       Object.assign(frame, {width, height});
+      if (decoder.cv_video_end_us) {
+        const end = Number(decoder.cv_video_end_us(stream));
+        if (!Number.isSafeInteger(end) || end < pts) throw Error("video");
+        frame.end = end;
+      }
     } else if (len > MAX_AUDIO_BYTES || len % 8) {
       throw Error("audio");
     }
-    // The next cv_* call may reuse the returned pointer or grow memory.
+    // cv_data stays borrowed until next/seek/close. Leave the packet in
+    // the reactor until the page has room for the complete transfer.
+    if (credit && len > budget) {
+      pendingKind = kind;
+      nextBytes = len;
+      break;
+    }
     const bytes = new Uint8Array(decoder.memory.buffer, ptr, len).slice().buffer;
     packets.push({...frame, bytes});
     transfers.push(bytes);
     budget -= len;
     if (!slots || budget <= 0 || packets.length === 16) break;
   }
-  if (credit) postMessage({epoch, type:"batch", packets, done}, transfers);
+  if (credit) postMessage({epoch, type:"batch", packets, done, nextBytes}, transfers);
   else postMessage({epoch, ...(packets[0] ?? {type:done ? "eof" : "continue"})}, transfers);
 }
 
 self.onmessage = async ({data}) => {
   try {
-    if (closed) return;
+    if (!lifetime) return;
     if (data.type === "close") return retire();
     if (data.type === "open" && !epoch && data.epoch === 1) {
       epoch = 1;
@@ -128,7 +147,7 @@ self.onmessage = async ({data}) => {
     }
   } catch (error) {
     // Do not disclose decoder output or file contents in the inspector.
-    if (!closed) postMessage({epoch, type:"error", phase:stream ? "decode" :
+    if (lifetime) postMessage({epoch, type:"error", phase:stream ? "decode" :
       (error.message === "source" ? "source" : "engine")});
     retire();
   }

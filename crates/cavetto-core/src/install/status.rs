@@ -1,6 +1,6 @@
 //! Read the same durable selection used for launch. A removed application
 //! remains discoverable as a tombstone, so hosts never silently reinstall it.
-use super::{digest, validate_app, Health, InstallStore, Record};
+use super::{digest, private_dir, validate_app, Health, InstallStore, Record};
 use crate::Core;
 use serde::Serialize;
 use std::{fs, io, path::Path};
@@ -83,17 +83,23 @@ impl InstallReview {
 }
 
 impl InstallStore {
-    fn status_at(&self, dir: &Path) -> io::Result<Option<InstallStatus>> {
+    // Opening the store creates both entries before it can return a Core.
+    // A disconnected profile must not authorize a first installation.
+    pub(super) fn inventory_root(&self) -> io::Result<&Path> {
+        if !private_dir(&self.root)? || !self.root.join("store.lock").symlink_metadata()?.is_file()
+        {
+            return Err(invalid("installation store unavailable".into()));
+        }
+        Ok(&self.root)
+    }
+
+    fn record_at(&self, dir: &Path) -> io::Result<Option<Record>> {
         if let Some(reason) = self.blocked.get(dir) {
             return Err(invalid(reason.clone()));
         }
-        match fs::symlink_metadata(dir) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-            Ok(meta) if !meta.is_dir() => {
-                return Err(invalid("invalid installation directory".into()))
-            }
-            Ok(_) => {}
+        if !private_dir(dir)? {
+            self.inventory_root()?;
+            return Ok(None);
         }
         let data = self.data_root_for_install_dir(dir).map_err(invalid)?;
         let record = Record::read(dir, &data)
@@ -102,20 +108,47 @@ impl InstallStore {
         if self.dir(&record.app).map_err(invalid)? != dir {
             return Err(invalid("installation identity mismatch".into()));
         }
-        Ok(Some(record.into()))
+        Ok(Some(record))
     }
 }
 
 impl Core {
+    fn installation_path(&self, app: &str) -> io::Result<std::path::PathBuf> {
+        validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
+        Ok(self.store.inventory_root()?.join(digest(app.as_bytes())))
+    }
+
+    // Resolve only the identity. Artifact checks belong to activation, where
+    // a failed trial can still be rolled back. Record::read rejects an
+    // installation ID without an active release and vice versa.
+    pub(crate) fn enabled_installation(
+        &self,
+        app: &str,
+        omit_quarantined: bool,
+    ) -> io::Result<Option<String>> {
+        let path = self.installation_path(app)?;
+        // Only a directory already isolated by recover_one is ineligible for
+        // a startup preference. A new read failure must still be reported.
+        if omit_quarantined && self.store.blocked.contains_key(&path) {
+            return Ok(None);
+        }
+        Ok(self
+            .store
+            .record_at(&path)?
+            .filter(|record| !record.disabled)
+            .and_then(|record| record.installation))
+    }
+
     /// Inspect a single installation without activating it. Only a genuinely
     /// absent record returns `None`. An uninstall leaves a persistent tombstone.
     ///
     /// # Errors
     /// Invalid identifiers and unreadable or inconsistent records fail closed.
     pub fn install_status(&self, app: &str) -> io::Result<Option<InstallStatus>> {
-        validate_app(app).map_err(|s| io::Error::new(io::ErrorKind::InvalidInput, s))?;
-        self.store
-            .status_at(&self.store.root.join(digest(app.as_bytes())))
+        Ok(self
+            .store
+            .record_at(&self.installation_path(app)?)?
+            .map(InstallStatus::from))
     }
 
     /// Pin one selection while a trusted host displays a confirmation prompt.
@@ -163,11 +196,11 @@ impl Core {
         mut on_error: impl FnMut(io::Error) -> io::Result<()>,
     ) -> io::Result<Vec<InstallStatus>> {
         let mut list = Vec::new();
-        for entry in fs::read_dir(&self.store.root)? {
+        for entry in fs::read_dir(self.store.inventory_root()?)? {
             let entry = entry?;
             if entry.file_name() != "store.lock" {
-                match self.store.status_at(&entry.path()) {
-                    Ok(Some(status)) => list.push(status),
+                match self.store.record_at(&entry.path()) {
+                    Ok(Some(record)) => list.push(InstallStatus::from(record)),
                     Ok(None) => on_error(invalid(
                         "installation changed while reading inventory".into(),
                     ))?,
@@ -176,6 +209,9 @@ impl Core {
             }
         }
         list.sort_by(|a, b| a.id.cmp(&b.id));
+        // An open iterator can survive removal of the store or its lock.
+        // Never present a lost store as a list of broken individual apps.
+        self.store.inventory_root()?;
         Ok(list)
     }
 

@@ -1,9 +1,14 @@
 //! Bounded native filesystem/DNS jobs. The Node layer never receives a real
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
+mod codec_stream;
+#[cfg(target_os = "linux")]
+mod copy_file;
 mod links;
 pub(crate) mod sqlite;
 mod transcode;
+#[cfg(target_os = "linux")]
+mod wasi;
 mod web_codec;
 use super::node_crypto::CryptoLease;
 use super::node_files::FileTable;
@@ -31,6 +36,7 @@ pub const FS_CAPABILITY: &str = "storage.app.files";
 pub const DNS_CAPABILITY: &str = "network.dns.lookup";
 pub(super) use super::node_binary::{body, empty, ResultData, TaskResult, MAX_BINARY};
 const MAX_TASKS: usize = 8;
+const CHILD_OUTPUT_LIMIT: u64 = 262144;
 const MAX_CRYPTO_TASKS: usize = 4096;
 const MAX_CRYPTO_BYTES: usize = 32 * 1024 * 1024;
 const CRYPTO: &str = "compute.crypto";
@@ -57,10 +63,39 @@ pub(super) fn ioerr(e: std::io::Error) -> String {
         std::io::ErrorKind::IsADirectory => "EISDIR",
         std::io::ErrorKind::NotADirectory => "ENOTDIR",
         std::io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
+        std::io::ErrorKind::Interrupted => "EINTR",
+        std::io::ErrorKind::BrokenPipe => "EPIPE",
+        std::io::ErrorKind::NotSeekable => "ESPIPE",
+        std::io::ErrorKind::WouldBlock => "EAGAIN",
         _ => "EIO",
     };
     // Don't expose real host paths (including paths inside OS error messages).
     format!("{code}: filesystem operation failed")
+}
+
+// Keep transient removal failures distinct from an authorization denial.
+fn removal_error(error: std::io::Error) -> String {
+    #[cfg(target_os = "linux")]
+    match error.raw_os_error() {
+        Some(libc::EBUSY) => return "EBUSY: entry busy".into(),
+        Some(libc::EMFILE) => return "EMFILE: descriptor limit".into(),
+        Some(libc::ENFILE) => return "ENFILE: system file limit".into(),
+        Some(libc::EPERM) => return "EPERM: operation not permitted".into(),
+        _ => {}
+    }
+    ioerr(error)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_removal(meta: &cap_std::fs::Metadata, expected: &Value) -> Result<(), String> {
+    use cap_std::fs::MetadataExt;
+    if !expected.is_null()
+        && (expected[0].as_str() != Some(meta.dev().to_string().as_str())
+            || expected[1].as_str() != Some(meta.ino().to_string().as_str()))
+    {
+        return Err("EACCES: removal target changed".into());
+    }
+    Ok(())
 }
 
 pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
@@ -70,22 +105,95 @@ pub(super) fn virtual_path(s: &str) -> Result<PathBuf, String> {
     checked_components(Path::new(s.trim_start_matches('/')))
 }
 
+// Component iteration discards a trailing slash or dot. Neither may turn a
+// request for a directory into permission to open or truncate a regular file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathSuffix {
+    None,
+    Slash,
+    Dot,
+}
+
+impl PathSuffix {
+    fn from_bytes(path: &[u8]) -> Self {
+        if !cfg!(target_os = "linux") {
+            return Self::None;
+        }
+        let end = path.iter().rposition(|b| *b != b'/').map_or(0, |i| i + 1);
+        if path[..end].ends_with(b"/.") {
+            Self::Dot
+        } else if end < path.len() {
+            Self::Slash
+        } else {
+            Self::None
+        }
+    }
+
+    fn check_type(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
+        if self != Self::None && !meta.is_dir() {
+            return Err("ENOTDIR: directory required".into());
+        }
+        Ok(())
+    }
+
+    // Removal and rename operate on the entry itself. Never follow a final
+    // symlink to satisfy a slash, or treat "dir/." as permission to move dir.
+    fn check_entry(self, meta: &cap_std::fs::Metadata) -> Result<(), String> {
+        self.check_type(meta)?;
+        if self == Self::Dot {
+            return Err("EINVAL: cannot remove or rename a final dot".into());
+        }
+        Ok(())
+    }
+
+    // No link creation API can create a missing directory. Never drop a
+    // trailing slash and accidentally install a link at the parent name.
+    fn check_link_name(self, dir: &Dir, path: &Path) -> Result<(), String> {
+        if self == Self::None {
+            return Ok(());
+        }
+        let meta = dir.symlink_metadata(path).map_err(ioerr)?;
+        if self == Self::Dot && !meta.is_dir() {
+            return Err("ENOTDIR: directory required".into());
+        }
+        Err("EEXIST: link destination exists".into())
+    }
+
+    pub(super) fn regular_error(self, dir: &Dir, path: &Path, create: bool) -> String {
+        if create && self == Self::Slash {
+            return "EISDIR: cannot create a file with a trailing slash".into();
+        }
+        match dir.metadata(path) {
+            Ok(m) if m.is_dir() => "EISDIR: illegal operation on a directory".into(),
+            Ok(_) => "ENOTDIR: directory required".into(),
+            Err(e) => ioerr(e),
+        }
+    }
+}
+
 // A Node Buffer path on Unix need not be UTF-8. Decode it before checking
 // components, then use the same capability-relative filesystem as strings.
-pub(super) fn file_path(value: &Value) -> Result<PathBuf, String> {
+pub(super) fn file_path(value: &Value) -> Result<(PathBuf, PathSuffix), String> {
     if let Some(path) = value.as_str() {
-        return virtual_path(path);
+        if cfg!(target_os = "linux") && path.is_empty() {
+            return Err("ENOENT: empty file path".into());
+        }
+        return Ok((virtual_path(path)?, PathSuffix::from_bytes(path.as_bytes())));
     }
     #[cfg(unix)]
     if let Some(encoded) = value["unixBytes"].as_str() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         use std::os::unix::ffi::OsStrExt;
         let bytes = STANDARD.decode(encoded).map_err(|_| "EINVAL: file path")?;
+        if cfg!(target_os = "linux") && bytes.is_empty() {
+            return Err("ENOENT: empty file path".into());
+        }
         if bytes.iter().any(|b| matches!(*b, b'\\' | b':' | 0)) {
             return Err("EACCES: invalid virtual path".into());
         }
         let start = bytes.iter().position(|b| *b != b'/').unwrap_or(bytes.len());
-        return checked_components(Path::new(std::ffi::OsStr::from_bytes(&bytes[start..])));
+        let path = checked_components(Path::new(std::ffi::OsStr::from_bytes(&bytes[start..])))?;
+        return Ok((path, PathSuffix::from_bytes(&bytes)));
     }
     Err("EINVAL: file path".into())
 }
@@ -143,7 +251,7 @@ pub(super) fn open_regular(
     path: &Path,
     options: &mut OpenOptions,
 ) -> Result<cap_std::fs::File, String> {
-    open_regular_mode(dir, path, options, SyncMode::None)
+    open_regular_mode(dir, path, options, SyncMode::None, false, false)
 }
 
 pub(super) enum SyncMode {
@@ -151,28 +259,10 @@ pub(super) enum SyncMode {
     Data,
     All,
 }
-pub(super) fn open_regular_mode(
-    dir: &Dir,
-    path: &Path,
-    options: &mut OpenOptions,
-    synchronous: SyncMode,
-) -> Result<cap_std::fs::File, String> {
-    #[cfg(not(unix))]
-    if !matches!(synchronous, SyncMode::None) {
-        return Err("ENOTSUP: synchronous flags unavailable".into());
-    }
-    match dir.metadata(path) {
-        Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
-        Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
-        _ => {}
-    }
-    // A trusted external actor may race path changes; nonblocking open
-    // prevents a swapped Unix FIFO from indefinitely pinning a worker.
-    #[cfg(unix)]
-    {
-        use cap_std::fs::OpenOptionsExt;
-        let sync = match synchronous {
+#[cfg(unix)]
+impl SyncMode {
+    pub(super) fn open_flags(self, no_follow: bool) -> i32 {
+        let sync = match self {
             SyncMode::None => 0,
             #[cfg(any(target_os = "linux", target_os = "android"))]
             SyncMode::Data => libc::O_DSYNC,
@@ -180,7 +270,46 @@ pub(super) fn open_regular_mode(
             SyncMode::Data => libc::O_SYNC,
             SyncMode::All => libc::O_SYNC,
         };
-        options.custom_flags(libc::O_NONBLOCK | sync);
+        let lookup = if no_follow { libc::O_NOFOLLOW } else { 0 };
+        libc::O_NONBLOCK | sync | lookup
+    }
+}
+
+pub(super) fn open_regular_mode(
+    dir: &Dir,
+    path: &Path,
+    options: &mut OpenOptions,
+    synchronous: SyncMode,
+    no_follow: bool,
+    exclusive: bool,
+) -> Result<cap_std::fs::File, String> {
+    #[cfg(not(unix))]
+    if !matches!(synchronous, SyncMode::None) {
+        return Err("ENOTSUP: synchronous flags unavailable".into());
+    }
+    // Exclusive creation fails on the directory entry itself, even for a
+    // dangling link. Keep create_new atomic if a new entry races this check.
+    let exclusive_lookup = exclusive && cfg!(target_os = "linux");
+    let metadata = if no_follow || exclusive_lookup {
+        dir.symlink_metadata(path)
+    } else {
+        dir.metadata(path)
+    };
+    match metadata {
+        Ok(_) if exclusive_lookup => return Err("EEXIST: file already exists".into()),
+        Ok(m) if m.file_type().is_symlink() => return Err("ELOOP: final symbolic link".into()),
+        Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
+        Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
+        _ => {}
+    }
+    options.create_new(exclusive);
+    // A trusted external actor may race path changes; nonblocking open
+    // prevents a swapped Unix FIFO from indefinitely pinning a worker.
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(synchronous.open_flags(no_follow));
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
     let metadata = file.metadata().map_err(ioerr)?;
@@ -313,42 +442,47 @@ pub(super) fn metadata_json(m: cap_std::fs::Metadata) -> Value {
     }
     result
 }
-/// The custom dictionary API writes to a sink. Limit allocation and detect
-/// overflow using one extra byte, just like the reader path below.
-fn brotli_dictionary(mut data: &[u8], dictionary: &[u8], quality: u32, max: usize) -> TaskResult {
-    use brotli::enc::{interface, StandardAlloc};
-    use brotli::{InputReferenceMut, IoReaderWrapper, IoWriterWrapper};
-    let mut out = vec![0; (max + 1).min(data.len() * 2 + 1024)];
-    let capacity = out.len();
-    let mut sink = out.as_mut_slice();
-    let params = brotli::enc::BrotliEncoderParams {
-        quality: quality as i32,
-        lgwin: 20,
-        ..Default::default()
-    };
-    let result = brotli::BrotliCompressCustomIoCustomDict(
-        &mut IoReaderWrapper(&mut data),
-        &mut IoWriterWrapper(&mut sink),
-        &mut [0; 8192],
-        &mut [0; 8192],
-        &params,
-        StandardAlloc::default(),
-        &mut |_: &mut interface::PredictionModeContextMap<InputReferenceMut>,
-              _: &mut [interface::StaticCommand], _: interface::InputPair, _: &mut StandardAlloc| (),
-        dictionary,
-        std::io::Error::from(std::io::ErrorKind::UnexpectedEof),
-    );
-    let written = capacity - sink.len();
-    if written > max {
-        return Err("ERR_BUFFER_TOO_LARGE: bounded codec output".into());
+// Poll snapshots need only identity, change indicators and entry type. Keep
+// the Linux identity and timestamp exact when they cross the JSON boundary.
+fn watch_metadata(m: cap_std::fs::Metadata) -> Value {
+    #[cfg(target_os = "linux")]
+    {
+        use cap_std::fs::MetadataExt;
+        let modified = i128::from(m.mtime()) * 1_000_000_000 + i128::from(m.mtime_nsec());
+        json!({
+            "dev": m.dev().to_string(), "ino": m.ino().to_string(), "size": m.len().to_string(),
+            "mtimeNs": modified.to_string(), "mode": m.mode(), "file": m.is_file(),
+            "directory": m.is_dir(), "symlink": m.file_type().is_symlink()
+        })
     }
-    result.map_err(|_| "ERR_COMPRESSION_FAILED: Brotli dictionary")?;
-    out.truncate(written);
-    body(out)
+    #[cfg(not(target_os = "linux"))]
+    {
+        metadata_json(m)
+    }
 }
 
-/// Bounded native codec for common one-shot operations. Streaming stays on
-/// the shared JS implementation until a stateful native codec is justified.
+// A canonical path or watch entry can be used for a later lookup. Keep
+// Linux names distinct even when their lossy UTF-8 spellings are identical.
+fn virtual_name(name: &std::ffi::OsStr) -> Value {
+    #[cfg(target_os = "linux")]
+    let key = match name.to_str() {
+        Some(text) => Value::String(text.to_owned()),
+        None => {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            use std::os::unix::ffi::OsStrExt;
+            json!({"unixBytes": STANDARD.encode(name.as_bytes())})
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
+    let key = Value::String(name.to_string_lossy().replace('\\', "/"));
+    key
+}
+
+fn watch_entry(name: &std::ffi::OsStr, metadata: Value) -> Value {
+    Value::Array(vec![virtual_name(name), metadata])
+}
+
+/// Bounded native codec for common one-shot operations.
 fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
     use flate2::{
         read::{
@@ -356,13 +490,13 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         },
         Compression,
     };
+    if let Some(method @ ("brotliCompress" | "brotliDecompress" | "zstdCompress" | "zstdDecompress")) =
+        op.strip_prefix("zlib.")
+    {
+        return codec_stream::one_shot(method, args, &input);
+    }
     let level = args[0].as_i64().unwrap_or(-1);
-    let highest = match op {
-        "zlib.zstdCompress" => 22,
-        "zlib.brotliCompress" => 11,
-        _ => 9,
-    };
-    if !(-1..=highest).contains(&level) {
+    if !(-1..=9).contains(&level) {
         return Err("ERR_OUT_OF_RANGE: compression level".into());
     }
     let max = args[1]
@@ -375,40 +509,11 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         Compression::new(level as u32)
     };
     let gzip = input.starts_with(&[0x1f, 0x8b]);
-    let dict_len = args[2].as_u64().unwrap_or(0);
-    if dict_len > input.len() as u64 || (dict_len != 0 && !matches!(op, "zlib.brotliCompress" | "zlib.brotliDecompress")) {
+    if args[2].as_u64().unwrap_or(0) != 0 {
         return Err("EINVAL: invalid dictionary".into());
     }
-    let (dictionary, data) = input.split_at(dict_len as usize);
-    if let Some(method) = op.strip_prefix("zlib.web.") {
-        return web_codec::decode(method, data, max);
-    }
+    let data = input.as_slice();
     let reader: Box<dyn Read> = match op {
-        "zlib.brotliCompress" => {
-            let quality = if level < 0 { 4 } else { level as u32 };
-            if !dictionary.is_empty() {
-                return brotli_dictionary(data, dictionary, quality, max);
-            }
-            Box::new(brotli::CompressorReader::new(data, 8192, quality, 20))
-        }
-        "zlib.brotliDecompress" => Box::new(brotli::Decompressor::new_with_custom_dict(
-            data, 8192, dictionary.to_vec().into(),
-        )),
-        "zlib.zstdCompress" => {
-            let mut encoder = zstd::stream::read::Encoder::new(data, if level < 0 { 3 } else { level as i32 })
-                .map_err(|_| "Z_DATA_ERROR: zstd encoder")?;
-            encoder.set_pledged_src_size(Some(data.len() as u64)).map_err(|_| "Z_DATA_ERROR: zstd size")?;
-            encoder.window_log(23).map_err(|_| "Z_DATA_ERROR: zstd window")?;
-            Box::new(encoder)
-        }
-        "zlib.zstdDecompress" => {
-            let mut decoder =
-                zstd::stream::read::Decoder::new(data).map_err(|_| "Z_DATA_ERROR: zstd decoder")?;
-            decoder
-                .window_log_max(23)
-                .map_err(|_| "Z_DATA_ERROR: zstd window")?;
-            Box::new(decoder)
-        }
         "zlib.gzip" => Box::new(GzEncoder::new(data, compression)),
         "zlib.gunzip" => Box::new(MultiGzDecoder::new(data)),
         "zlib.deflate" => Box::new(ZlibEncoder::new(data, compression)),
@@ -434,6 +539,7 @@ struct Authority {
     stderr: Option<std::sync::Mutex<Arc<std::fs::File>>>,
     root: Option<Dir>,
     files: FileTable,
+    codecs: codec_stream::Streams,
     metrics: Arc<Metrics>,
     permissions: Arc<DynamicPermissionEngine>,
     ctx: ExecutionContext,
@@ -478,10 +584,17 @@ impl Authority {
             let mut out = guard.as_ref();
             match op {
                 "fs.fd.write" if args[1].is_null() => {
-                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > 262144 {
+                    if out.metadata().map_err(ioerr)?.len() + input_len as u64 > CHILD_OUTPUT_LIMIT {
                         return Err("EFBIG: child output limit".into());
                     }
                     empty(json!(out.write(&input).map_err(ioerr)?))
+                }
+                #[cfg(target_os = "linux")]
+                "fs.fd.outputReady" => {
+                    if out.metadata().map_err(ioerr)?.len() >= CHILD_OUTPUT_LIMIT {
+                        return Err("EFBIG: child output limit".into());
+                    }
+                    wasi::output_ready(out)
                 }
                 "fs.fd.sync" => {
                     out.sync_all().map_err(ioerr)?;
@@ -493,11 +606,13 @@ impl Authority {
             // Write only to the operator-supplied pipe or terminal, never a guest path.
             let guard = self.stderr.as_ref().ok_or("EBADF: stderr unavailable")?
                 .lock().map_err(|_| "EIO: stderr lock")?;
-            if op != "fs.fd.write" || !args[1].is_null() {
-                return Err("EBADF: unsupported stderr operation".into());
-            }
             let mut err = guard.as_ref();
-            empty(json!(err.write(&input).map_err(ioerr)?))
+            match op {
+                #[cfg(target_os = "linux")]
+                "fs.fd.outputReady" => wasi::output_ready(err),
+                "fs.fd.write" if args[1].is_null() => empty(json!(err.write(&input).map_err(ioerr)?)),
+                _ => Err("EBADF: unsupported stderr operation".into()),
+            }
         } else if op.starts_with("fs.fd.") {
             self.files.run(self.root.as_ref(), op, args, input)
         } else if op == "crypto.execute" {
@@ -506,6 +621,8 @@ impl Authority {
             super::node_histogram::run(op, args, &input)
         } else if op == "buffer.transcode" {
             transcode::convert(args, &input)
+        } else if let Some(method) = op.strip_prefix("zlib.stream.") {
+            self.codecs.run(method, args, input)
         } else if op.starts_with("zlib.") {
             codec(op, args, input)
         } else if op == "dns.lookupService" {
@@ -566,8 +683,49 @@ impl Authority {
                 .root
                 .as_ref()
                 .ok_or("EACCES: app storage unavailable")?;
-            let p = file_path(&args[0])?;
+            #[cfg(target_os = "linux")]
+            let bound = op
+                .strip_prefix("fs.wasi.")
+                .map(|name| wasi::bind(dir, name, args))
+                .transpose()?;
+            #[cfg(target_os = "linux")]
+            let (dir, target_dir, op, args) = match &bound {
+                Some(b) => (&b.dir, b.destination.as_ref().unwrap_or(&b.dir), b.op, &b.request),
+                None => (dir, dir, op, args),
+            };
+            #[cfg(not(target_os = "linux"))]
+            let target_dir = dir;
+            if cfg!(target_os = "linux")
+                && op == "fs.rm"
+                && args[2].as_bool() == Some(true)
+                && args[0].as_str() == Some("")
+            {
+                return empty(Value::Null);
+            }
+            let (p, suffix) = file_path(&args[0])?;
             match op {
+                "fs.read" | "fs.write" | "fs.truncate" if suffix != PathSuffix::None => {
+                    Err(suffix.regular_error(dir, &p, op == "fs.write"))
+                }
+                #[cfg(target_os = "linux")]
+                "fs.wasi.open" => {
+                    wasi::open(&self.files, dir, &p, suffix != PathSuffix::None, args)
+                }
+                #[cfg(target_os = "linux")]
+                "fs.wasi.advise" => FileTable::advise(&dir.open(".").map_err(ioerr)?, args),
+                #[cfg(target_os = "linux")]
+                "fs.wasi.subdirTimes" => {
+                    let entry = dir.open(".").map_err(ioerr)?;
+                    let request = wasi::times(args, &entry.metadata().map_err(ioerr)?)?;
+                    edit_metadata(&entry, "fs.fd.utimes", &request)
+                }
+                #[cfg(target_os = "linux")]
+                "fs.wasi.sync" => {
+                    // Reopen "." on the verified directory. A capability
+                    // handle may itself be O_PATH and unsuitable for fsync.
+                    dir.open(".").map_err(ioerr)?.sync_all().map_err(ioerr)?;
+                    empty(Value::Null)
+                }
                 "fs.read" => {
                     let mut options = OpenOptions::new();
                     options.read(true);
@@ -581,8 +739,8 @@ impl Authority {
                         use cap_std::fs::OpenOptionsExt;
                         options.mode(creation_mode(&args[2], 0o666)?);
                     }
-                    let append = args[1].as_str() == Some("a") || args[1].as_str() == Some("ax");
-                    match args[1].as_str().unwrap_or("w") {
+                    let flag = args[1].as_str().ok_or("EINVAL: file open flags")?;
+                    match flag {
                         "a" | "ax" => {
                             options.append(true);
                         }
@@ -591,11 +749,9 @@ impl Authority {
                         }
                         _ => return Err("ENOTSUP: file open flags".into()),
                     }
-                    if matches!(args[1].as_str(), Some("wx" | "ax")) {
-                        options.create_new(true);
-                    }
-                    // Append budget is bounded by the resulting file length, not just each write.
-                    if append
+                    let exclusive = matches!(flag, "wx" | "ax");
+                    // An exclusive append can only succeed on a new, empty file.
+                    if flag == "a"
                         && dir
                             .metadata(&p)
                             .map(|m| m.len())
@@ -605,36 +761,67 @@ impl Authority {
                     {
                         return Err("EFBIG: append budget".into());
                     }
-                    open_regular(dir, &p, &mut options)?
+                    open_regular_mode(dir, &p, &mut options, SyncMode::None, false, exclusive)?
                         .write_all(&input)
                         .map_err(ioerr)?;
                     empty(Value::Null)
                 }
                 "fs.stat" | "fs.lstat" => {
-                    let m = if op == "fs.lstat" {
+                    let m = if op == "fs.lstat" && suffix == PathSuffix::None {
                         dir.symlink_metadata(&p)
                     } else {
                         dir.metadata(&p)
                     }
                     .map_err(ioerr)?;
+                    suffix.check_type(&m)?;
                     empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
-                "fs.link" => links::hard_link(dir, &p, args),
-                "fs.symlink" => links::symlink(dir, &p, args),
+                "fs.link" | "fs.readlink" | "fs.copyLink" if suffix != PathSuffix::None => {
+                    if !dir.metadata(&p).map_err(ioerr)?.is_dir() {
+                        return Err("ENOTDIR: directory required".into());
+                    }
+                    if op == "fs.link" {
+                        Err("EPERM: directory hard link".into())
+                    } else {
+                        Err("EINVAL: expected a symbolic link".into())
+                    }
+                }
+                "fs.link" => links::hard_link(dir, &p, target_dir, args),
+                "fs.symlink" => {
+                    suffix.check_link_name(dir, &p)?;
+                    links::symlink(dir, &p, args)
+                }
                 "fs.readlink" => links::readlink(dir, &p),
                 #[cfg(target_os = "linux")]
-                "fs.chown" | "fs.lchown" => links::chown(dir, &p, op == "fs.chown", args),
+                "fs.copyReplace" => {
+                    if suffix != PathSuffix::None {
+                        return Err(suffix.regular_error(dir, &p, false));
+                    }
+                    let count = copy_file::replace(dir, &p, args, || self.allowed(scope))?;
+                    self.metrics.file_read_bytes.fetch_add(count, Ordering::Relaxed);
+                    self.metrics.file_written_bytes.fetch_add(count, Ordering::Relaxed);
+                    empty(Value::Null)
+                }
+                #[cfg(target_os = "linux")]
+                "fs.copyLink" => links::copy_link(dir, &p, args, || self.allowed(scope)),
+                #[cfg(target_os = "linux")]
+                "fs.chown" | "fs.lchown" => links::chown(dir, &p, suffix, op == "fs.chown", args),
                 "fs.realpath" => {
+                    if suffix != PathSuffix::None {
+                        suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
+                    }
                     // cap-std returns a path relative to the directory capability.
                     let canonical = dir.canonicalize(&p).map_err(ioerr)?;
-                    let components: Vec<_> = canonical
-                        .components()
-                        .filter_map(|c| match c {
-                            Component::Normal(part) => Some(part.to_string_lossy()),
-                            _ => None,
-                        })
-                        .collect();
-                    empty(json!(format!("/{}", components.join("/"))))
+                    let mut result = std::ffi::OsString::from("/");
+                    for component in canonical.components() {
+                        if let Component::Normal(part) = component {
+                            if result.len() > 1 {
+                                result.push("/");
+                            }
+                            result.push(part);
+                        }
+                    }
+                    empty(virtual_name(&result))
                 }
                 "fs.truncate" => {
                     let length = args[1].as_u64().ok_or("EINVAL: invalid file length")?;
@@ -653,18 +840,23 @@ impl Authority {
                     let force = args[2].as_bool() == Some(true);
                     // Never traverse a symbolic link supplied as the target.
                     let removal = match dir.symlink_metadata(&p) {
-                        Ok(m) if m.is_dir() && args[1].as_bool() == Some(true) => {
-                            dir.remove_dir_all(&p)
+                        Ok(m) => {
+                            suffix.check_entry(&m)?;
+                            #[cfg(target_os = "linux")]
+                            verify_removal(&m, &args[3])?;
+                            if !m.is_dir() {
+                                dir.remove_file(&p)
+                            } else if args[1].as_bool() == Some(true) {
+                                dir.remove_dir_all(&p)
+                            } else {
+                                return Err("ERR_FS_EISDIR: directory requires recursive".into());
+                            }
                         }
-                        Ok(m) if m.is_dir() => {
-                            return Err("ERR_FS_EISDIR: directory requires recursive".into())
-                        }
-                        Ok(_) => dir.remove_file(&p),
                         Err(error) => Err(error),
                     };
                     if let Err(error) = removal {
                         if !force || error.kind() != std::io::ErrorKind::NotFound {
-                            return Err(ioerr(error));
+                            return Err(removal_error(error));
                         }
                     }
                     empty(Value::Null)
@@ -673,7 +865,8 @@ impl Authority {
                 "fs.statfs" => {
                     use cap_std::fs::OpenOptionsExt;
                     let mut options = OpenOptions::new();
-                    options.read(true).custom_flags(libc::O_NONBLOCK);
+                    let flags = if suffix != PathSuffix::None { libc::O_DIRECTORY } else { 0 };
+                    options.read(true).custom_flags(libc::O_NONBLOCK | flags);
                     let entry = dir.open_with(&p, &options).map_err(ioerr)?;
                     let stats = rustix::fs::fstatfs(&entry).map_err(|err| ioerr(err.into()))?;
                     // Keep counters exact until the caller selects bigint or number.
@@ -689,6 +882,11 @@ impl Authority {
                     use cap_std::fs::OpenOptionsExt;
                     use cap_std::fs::MetadataExt;
                     let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                    suffix.check_type(&meta)?;
+                    #[cfg(target_os = "linux")]
+                    let times = bound.as_ref().map(|_| wasi::times(args, &meta)).transpose()?;
+                    #[cfg(target_os = "linux")]
+                    let args = times.as_ref().unwrap_or(args);
                     #[cfg(target_os = "linux")]
                     if op == "fs.lutimes" && meta.file_type().is_symlink() {
                         return links::lutimes(dir, &p, args, &meta);
@@ -715,8 +913,27 @@ impl Authority {
                         builder.mode(creation_mode(&args[2], 0o777)?);
                     }
                     if args[1].as_bool() != Some(true) {
+                        if suffix == PathSuffix::Dot {
+                            suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
+                            return Err("EEXIST: directory exists".into());
+                        }
                         dir.create_dir_with(&p, &builder).map_err(ioerr)?;
-                        empty(Value::Null)
+                        // Only disposable temporary directories request an identity.
+                        // Keep it exact for the existing no-follow rm check.
+                        #[cfg(target_os = "linux")]
+                        let created = if args[3].as_bool() == Some(true) {
+                            use cap_std::fs::MetadataExt;
+                            let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                            if !meta.is_dir() {
+                                return Err("EACCES: temporary directory changed".into());
+                            }
+                            json!([meta.dev().to_string(), meta.ino().to_string()])
+                        } else {
+                            Value::Null
+                        };
+                        #[cfg(not(target_os = "linux"))]
+                        let created = Value::Null;
+                        empty(created)
                     } else {
                         let mut first = Value::Null;
                         let mut current = PathBuf::new();
@@ -738,7 +955,7 @@ impl Authority {
                                 Ok(()) => {}
                                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                                     if !dir.metadata(&current).map_err(ioerr)?.is_dir() {
-                                        return Err(if current == p {
+                                        return Err(if current == p && suffix != PathSuffix::Dot {
                                             "EEXIST: path exists"
                                         } else {
                                             "ENOTDIR: non-directory parent"
@@ -760,7 +977,7 @@ impl Authority {
                         let root = dir.metadata(&p).map_err(ioerr)?;
                         if !root.is_dir() {
                             let name = p.file_name().ok_or("EINVAL: watch path")?;
-                            entries.push(json!([name.to_string_lossy(), metadata_json(root)]));
+                            entries.push(watch_entry(name, watch_metadata(root)));
                             parents.clear();
                         }
                     }
@@ -792,6 +1009,13 @@ impl Authority {
                                 }
                                 Err(e) => return Err(ioerr(e)),
                             };
+                            let name = e.file_name();
+                            // An in-flight cp replacement is private to the
+                            // producer, even to a concurrent watch or glob.
+                            #[cfg(target_os = "linux")]
+                            if copy_file::is_stage_name(&name) {
+                                continue;
+                            }
                             let t = match e.file_type() {
                                 Ok(t) => t,
                                 Err(e)
@@ -802,7 +1026,6 @@ impl Authority {
                                 }
                                 Err(e) => return Err(ioerr(e)),
                             };
-                            let name = e.file_name();
                             bytes += name.len() + prefix.len();
                             if entries.len() >= 16384 || bytes > MAX_BINARY {
                                 return Err("EFBIG: directory entry budget".into());
@@ -820,18 +1043,15 @@ impl Authority {
                                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                                     Err(e) => return Err(ioerr(e)),
                                 };
-                                let mut value = metadata_json(meta);
+                                let mut value = watch_metadata(meta);
                                 if args[1].as_bool() == Some(true) && t.is_symlink() {
                                     let target = match dir.metadata(p.join(&relative)) {
-                                        Ok(target) => metadata_json(target),
+                                        Ok(target) => watch_metadata(target),
                                         Err(_) => Value::Null,
                                     };
                                     value["target"] = target;
                                 }
-                                entries.push(json!([
-                                    relative.to_string_lossy().replace('\\', "/"),
-                                    value
-                                ]));
+                                entries.push(watch_entry(relative.as_os_str(), value));
                             } else {
                                 #[cfg(unix)]
                                 let socket = cap_std::fs::FileTypeExt::is_socket(&t);
@@ -860,6 +1080,10 @@ impl Authority {
                     if p == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
+                    if suffix != PathSuffix::None {
+                        suffix.check_entry(&dir.symlink_metadata(&p).map_err(ioerr)?)?;
+                        return Err("EISDIR: cannot unlink a directory".into());
+                    }
                     dir.remove_file(&p).map_err(ioerr)?;
                     empty(Value::Null)
                 }
@@ -869,22 +1093,36 @@ impl Authority {
                     }
                     // Recursive rmdir accepts directory targets only. Keep
                     // files and symlinks out of the generic rm path.
-                    if args[1].as_bool() == Some(true) {
-                        if !dir.symlink_metadata(&p).map_err(ioerr)?.is_dir() {
+                    let recursive = args[1].as_bool() == Some(true);
+                    if recursive || suffix != PathSuffix::None {
+                        let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                        suffix.check_entry(&meta)?;
+                        #[cfg(target_os = "linux")]
+                        verify_removal(&meta, &args[3])?;
+                        if !meta.is_dir() {
                             return Err("ENOTDIR: not a directory".into());
                         }
-                        dir.remove_dir_all(&p).map_err(ioerr)?;
+                    }
+                    if recursive {
+                        dir.remove_dir_all(&p).map_err(removal_error)?;
                     } else {
-                        dir.remove_dir(&p).map_err(ioerr)?;
+                        dir.remove_dir(&p).map_err(removal_error)?;
                     }
                     empty(Value::Null)
                 }
                 "fs.rename" => {
-                    let to = file_path(&args[1])?;
+                    let (to, target_suffix) = file_path(&args[1])?;
                     if p == Path::new(".") || to == Path::new(".") {
                         return Err("EACCES: protected root".into());
                     }
-                    dir.rename(&p, dir, &to).map_err(ioerr)?;
+                    if suffix != PathSuffix::None || target_suffix != PathSuffix::None {
+                        let source = dir.symlink_metadata(&p).map_err(ioerr)?;
+                        suffix.check_entry(&source)?;
+                        // A trailing slash on a new name permits moving an
+                        // existing directory, never a file or a link.
+                        target_suffix.check_entry(&source)?;
+                    }
+                    dir.rename(&p, target_dir, &to).map_err(ioerr)?;
                     empty(Value::Null)
                 }
                 "fs.access" => {
@@ -892,6 +1130,9 @@ impl Authority {
                     let mode = args[1].as_u64().unwrap_or(0);
                     if mode > 7 {
                         return Err("EINVAL: access mode".into());
+                    }
+                    if suffix != PathSuffix::None {
+                        suffix.check_type(&dir.metadata(&p).map_err(ioerr)?)?;
                     }
                     let check = if mode == 0 {
                         AccessType::Exists
@@ -1020,6 +1261,7 @@ impl NodeTasks {
                 stdout: stdout.map(std::sync::Mutex::new),
                 stderr: stderr.map(std::sync::Mutex::new),
                 root,
+                codecs: codec_stream::Streams::default(),
                 files: FileTable::new(
                     permissions.clone(),
                     ctx.generation_id.clone(),
@@ -1316,5 +1558,6 @@ impl Drop for NodeTasks {
         self.authority.closed.store(true, Ordering::Release);
         self.crypto_workers.close();
         self.authority.files.shutdown();
+        self.authority.codecs.shutdown();
     }
 }
