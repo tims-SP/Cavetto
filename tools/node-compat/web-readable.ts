@@ -73,8 +73,14 @@ export function toReadable(
     detach();
     if (isBytes) {
       const req = (ctrl as ReadableByteStreamController).byobRequest;
-      ctrl.close();
-      req?.respond(0);
+      try {
+        ctrl.close();
+        req?.respond(0);
+      } catch (error) {
+        // EOF can split a multi-byte BYOB element. Keep the failure on
+        // the Web reader, outside the Node stream's end event dispatch.
+        ctrl.error(error);
+      }
     } else {
       ctrl.close();
     }
