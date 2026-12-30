@@ -1272,6 +1272,66 @@ fn reload_stages_the_selected_shell_and_keeps_the_live_workspace_on_rejection() 
     Ok(())
 }
 
+#[test]
+fn saved_split_layout_belongs_to_the_installation_that_created_it() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let sources = |optional: bool| {
+        let mut bundles: Vec<_> = APPS.into_iter().map(provider).collect();
+        bundles[SHELL] = test_skin_bundle("shell", true);
+        let mut sources = Sources {
+            default_feed: true,
+            bundles,
+            skins: BTreeMap::new(),
+            articles: storage::parse_feed(include_str!("../../../apps/foundation/welcome.xml"))
+                .unwrap(),
+        };
+        if optional {
+            sources = sources.with_skin("shell-deck", test_skin_bundle("shell-deck", true));
+        }
+        sources
+    };
+    let mut runtime = Runtime::new(dir.path().into(), Duration::from_secs(30))?;
+    let split = json!({"action":"switch_skin","skin":"deck"});
+    let mut deck = Workspace::start(&mut runtime, sources(true), root.clone())?;
+    send(&mut deck, &mut runtime, SHELL, split.clone())?;
+    assert_eq!(deck.apps[&SHELL].subject.app(), "shell-deck");
+    let live = deck.shell();
+    assert!(deck
+        .reload_with(&mut runtime, sources(false), |_, _| Ok(()))
+        .is_err());
+    assert_eq!(deck.shell(), live);
+    assert_eq!(deck.skin(), Skin::deck());
+    send(&mut deck, &mut runtime, SHELL, json!({"action":"files"}))?;
+    assert_eq!(deck.active, FILES);
+    deck.close(&mut runtime);
+
+    // With no running window, the missing optional package falls back
+    // to columns. The standard shell can independently offer split view.
+    let mut standard = Workspace::start(&mut runtime, sources(false), root.clone())?;
+    assert_eq!(standard.skin(), Skin::columns());
+    send(&mut standard, &mut runtime, SHELL, split)?;
+    assert_eq!(standard.skin(), Skin::deck());
+    assert_eq!(standard.apps[&SHELL].subject.app(), "shell");
+    let old = standard.apps[&SHELL].subject.installation().to_owned();
+    standard.close(&mut runtime);
+    let restored = Workspace::start(&mut runtime, sources(true), root.clone())?;
+    assert_eq!(restored.skin(), Skin::deck());
+    assert_eq!(restored.apps[&SHELL].subject.app(), "shell");
+    assert_eq!(restored.apps[&SHELL].subject.installation(), old);
+    restored.close(&mut runtime);
+    {
+        let mut core = Core::open(&root)?;
+        core.uninstall("shell", cavetto_core::install::DataPolicy::Retain)?;
+        install_bundled(&mut core, "shell")?;
+    }
+    let reset = Workspace::start(&mut runtime, sources(true), root)?;
+    assert_ne!(reset.apps[&SHELL].subject.installation(), old);
+    assert_eq!(reset.skin(), Skin::columns());
+    reset.close(&mut runtime);
+    Ok(())
+}
+
 fn check_deck_first_state_failure(state: &str) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("library");
