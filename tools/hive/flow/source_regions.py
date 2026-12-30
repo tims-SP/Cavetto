@@ -9,13 +9,15 @@ from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATIO
 
 # Each exact line starts a region. A later occurrence of the same name gives
 # that owner another disjoint interval, e.g. its Solid handlers and their UI.
-# Unnamed Rust test modules are never editable.
+# A tuple of signatures marks a rename. Exactly one must exist in the pinned
+# file. Unnamed Rust test modules are never editable.
 REGIONS = {
     'paint.renderer': (RUNE + 'renderer.rs', (
         ('tree', None),
         (None, '#[cfg(test)]\nmod message_scroll_tests;'),
         ('tree', 'mod rounded_clip;'),
-        ('style', 'fn apply_layout(mut el: El, l: &LayoutProps) -> El {'),
+        ('style', ('fn apply_layout(mut el: El, l: &LayoutProps) -> El {',
+                   'fn place(mut el: El, l: &LayoutProps) -> El {')),
         ('tree', 'fn pointer(view: &RuneView, node: &SceneNode, mut el: El, kind: NodeCategory) -> El {'),
         (None, '#[cfg(all(test, not(target_family = "wasm")))]\n#[test]\nfn numeric_labels_reach_role_queries() {'),
     )),
@@ -136,8 +138,11 @@ def intervals(key, data):
         if mark is None:
             starts.append((name, 0))
             continue
-        block = mark.split('\n')
-        hits = [i for i, line in enumerate(text) if line == block[0] and text[i:i + len(block)] == block]
+        hits = []
+        for signature in mark if isinstance(mark, tuple) else (mark,):
+            block = signature.split('\n')
+            hits.extend(i for i, line in enumerate(text)
+                        if line == block[0] and text[i:i + len(block)] == block)
         if len(hits) != 1 or hits[0] <= starts[-1][1]:
             raise Halt('missing, ambiguous or reordered implementation boundary in ' + key)
         starts.append((name, hits[0]))

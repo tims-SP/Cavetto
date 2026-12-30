@@ -138,6 +138,18 @@ class RegisteredSources(TestCase):
         a, b, d = old.encode(), large.encode(), head.encode()
         self.assertEqual(requests, [(a, d, b), (a, d), (b, d)])
 
+    def test_renderer_layout_split_keeps_one_unambiguous_style_owner(self):
+        key = 'paint.renderer'
+        path, marks = dev.regions.REGIONS[key]
+        before, after = dict(marks)['style']
+        source = (dev.N / path).read_text()
+        for signature in (before, after):
+            data = source.replace(before, signature).replace(after, signature).encode()
+            parts = dev.regions.intervals(key, data)
+            self.assertTrue(parts[key + '.style'][0][2].startswith(signature))
+        with self.assertRaisesRegex(Halt, 'ambiguous'):
+            dev.regions.intervals(key, data.replace(after.encode(), (before + '\n' + after).encode()))
+
     def test_registered_files_keep_one_owner_and_never_exceed_their_source_budget(self):
         owners = {}
         keys = set()
