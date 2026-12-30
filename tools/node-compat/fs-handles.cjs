@@ -2,7 +2,7 @@
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
 const {finishRequest}=require('./request-completion.ts');
-const {rawBytes}=require('./buffer-read.ts');
+const {isByteArray,rawBytes}=require('./buffer-read.ts');
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
@@ -437,15 +437,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const readFileSync=fs.readFileSync,writeFileSync=fs.writeFileSync,appendFileSync=fs.appendFileSync;
  const readFile=promises.readFile,writeFile=promises.writeFile,appendFile=promises.appendFile;
  const emptyPathError=()=>Object.assign(Error("ENOENT: no such file or directory, open ''"),{errno:-2,code:'ENOENT',syscall:'open',path:''});
- const isEmpty = p => p === '' || (Buffer.isBuffer(p) && p.length === 0);
+ const isEmpty = p => p === '' || (isByteArray(p) && rawBytes(p).length === 0);
  const isFd = p => Number.isInteger(p) && p >= -2147483648 && p <= 2147483647;
  function readPath(p, allowFd) {
   if (allowFd && isFd(p)) return p;
-  if ((typeof p === 'string' && p.includes('\0')) || (p instanceof Uint8Array && Uint8Array.prototype.includes.call(p, 0))) {
-   const display = require('./util-format.ts').inspectValue(p).replace(/\\\\|\\u0000/g, part => part === '\\u0000' ? '\\x00' : part);
-   throw fail("The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received " + display, 'ERR_INVALID_ARG_VALUE');
-  }
-  if (p instanceof Uint8Array && !Buffer.isBuffer(p)) p = view(p);
   if (isEmpty(p)) return p;
   return name(p);
  }

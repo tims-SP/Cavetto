@@ -5,27 +5,38 @@ const {Dir,directoryOptions,readdirOptions,dirOptions,orderedEntries,assertEncod
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
 const {received}=require('./argument-errors.ts');
-function rawPath(p,label='path'){
-  if(p instanceof URL)p=require('./url-helpers.ts').fileURLToPath(p);
-  if(Buffer.isBuffer(p))p=p.toString();
-  if(typeof p!=='string')throw Object.assign(TypeError('The "' + label + '" argument must be of type string or an instance of Buffer or URL. Received ' + received(p)),{code:'ERR_INVALID_ARG_TYPE'});
-  if(p.includes('\0'))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
-  return p;
+const {isByteArray,rawBytes}=require('./buffer-read.ts');
+// Bind the actual Uint8Array range before inspecting its contents. A path
+// may be a subview, alias reusable memory, or shadow toString and length.
+function pathInput(value,label){
+  let path=value;
+  if(isByteArray(path))path=Buffer.from(rawBytes(path));
+  else if(path instanceof URL)path=require('./url-helpers.ts').fileURLToPath(path);
+  else if(typeof path!=='string')throw Object.assign(TypeError('The "' + label + '" argument must be of type string or an instance of Buffer or URL. Received ' + received(value)),{code:'ERR_INVALID_ARG_TYPE'});
+  if(typeof path==='string'?path.includes('\0'):path.includes(0)){
+    const display=require('./util-format.ts').inspectValue(value).replace(/\\\\|\\u0000/g,part=>part==='\\u0000'?'\\x00':part);
+    throw Object.assign(TypeError("The argument '"+label+"' must be a string, Uint8Array, or URL without null bytes. Received "+display),{code:'ERR_INVALID_ARG_VALUE'});
+  }
+  return path;
 }
+function rawPath(p,label='path'){return pathInput(p,label).toString()}
 // Retain original Unix bytes when UTF-8 cannot round-trip the name. The
 // marker stays private so ordinary path arguments still get type checked.
 const binaryPaths=new WeakSet();
 function name(p,label='path',directory){
   if(binaryPaths.has(p))return p;
-  if(Buffer.isBuffer(p)&&process.platform!=='win32'&&!Buffer.from(p.toString()).equals(p)){
-    if(p.includes(0))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
+  return providerName(pathInput(p,label),directory);
+}
+function providerName(p,directory){
+  const text=typeof p==='string'?p:p.toString();
+  if(typeof p!=='string'&&process.platform!=='win32'&&!Buffer.from(text).equals(p)){
     const base=directory??process.cwd();
     const path=base==='/'||p[0]===47?p:Buffer.concat([Buffer.from(base+'/'),p]);
     const record=Object.freeze({unixBytes:path.toString('base64')});
     binaryPaths.add(record);
     return record;
   }
-  p=rawPath(p,label);
+  p=text;
   // Empty Linux names must reach the provider unchanged. Prefixing cwd
   // would turn rm('') or rename('') into a request for the directory.
   if(p===''&&process.platform==='linux')return p;
@@ -98,8 +109,8 @@ function absoluteName(base){
 // used by delayed lookups, even when the original cwd was '/'.
 function boundPath(path,label='path',directory){
  const parent=binaryPaths.has(path)?Buffer.from(path.unixBytes,'base64'):
-   Buffer.isBuffer(path)?Buffer.from(path):rawPath(path,label);
- const base=name(parent,label,directory);
+   pathInput(path,label);
+ const base=providerName(parent,directory);
  return {parent,base,lookup:absoluteName(base)};
 }
 function listing(root, entries, options, stack=false) {
@@ -163,7 +174,7 @@ function copyPaths(src,dest){
  const input=boundPath(src,'src',cwd);
  const output=boundPath(dest,'dest',cwd);
  return {inputPath:input.lookup,outputPath:output.lookup,
-   file:rawPath(input.parent,'src'),target:rawPath(output.parent,'dest')};
+   file:input.parent.toString(),target:output.parent.toString()};
 }
 function copyArgs(src,dest,mode){
  const {inputPath,outputPath,file,target}=copyPaths(src,dest);
@@ -235,13 +246,12 @@ async function copyAsync(src,dest,options,source,preserve,replace){
 let warnedTemplate=false;
 function tempPrefix(prefix,o){
  assertEncoding(o);
- if(prefix instanceof Uint8Array&&!Buffer.isBuffer(prefix))prefix=Buffer.from(prefix);
- const text=rawPath(prefix,'prefix');
- if(!warnedTemplate&&text.endsWith('X')){
+ prefix=pathInput(prefix,'prefix');
+ if(!warnedTemplate&&prefix.toString().endsWith('X')){
   warnedTemplate=true;
   process.emitWarning('mkdtemp() templates ending with X are not portable. For details see: https://nodejs.org/api/fs.html');
  }
- return Buffer.isBuffer(prefix)?prefix:text;
+ return prefix;
 }
 function temporary(prefix) {
  const chars='abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -254,7 +264,6 @@ function temporary(prefix) {
 function* temporaryCandidates(prefix,options){
  const enc=encoding(options);
  prefix=tempPrefix(prefix,enc);
- if(Buffer.isBuffer(prefix))prefix=Buffer.from(prefix);
  const directory=process.cwd(),mode=creationMode(0o700,0o777);
  for(let i=0;i<16;i++){
   const raw=temporary(prefix);
