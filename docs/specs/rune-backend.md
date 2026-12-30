@@ -72,7 +72,12 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 `scroll` 和上述元素的 `overflow="scroll"` 形式支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。动态矩形在外层视口的局部坐标中判断命中，滚动元素的边界和圆角在内层单独检查。未指定高度时，滚动内容、内边距和间距共同决定视口固有高度，再应用外框的尺寸约束。图片省略宽高时的 40 × 40 尺寸和间隔元素的默认伸展均由外框保留。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。
 
-[`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持固定尺寸、按父级分配和由内容撑开的布局。固定像素尺寸可直接使用。Rune 通过 `memo::layout_size` 读取带键外框的尺寸，在同一次提交内重测相对尺寸。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](../../crates/cavetto-rune-host-renderer/src/renderer.rs::project)不投影编辑器。
+[`OverlayScope`](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs) 解析出 `OverlaySpec` 时，裁剪目标是根图层中的真实滚动面板。原位置的零尺寸占位元素和面板外的背景不参与裁剪。命中检查从面板处停止向逻辑父级追溯。未配置弹层属性的同名容器仍按原位行列排版，继承父级裁剪。
+
+- [面板外框](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::PanelClip)接受根图层的尺寸、定位和可用空间约束。任一轴依赖内容时，仅在遮罩生效期间使用[透明测量子树](../../crates/cavetto-rune-host-renderer/src/renderer.rs::measure_panel)，沿用原有排版、换行和间距。测量不挂接编辑、事件、媒体、虚拟行或嵌套弹层。抽屉拖动时，裁剪窗口与面板一同移动。
+- 锚定菜单的外框和真实菜单按同一触发器定位。菜单保留滚动、焦点、键盘导航及无障碍触发器关系。指定的锚点无法解析，或菜单另设 `transform2d` 或 `Transform2D` 轨道时，不接受菜单本身的 `ClipRect`。Rune 会分别按窗口坐标重新定位两层，不能保证独立变换后的边界一致。
+
+[`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)支持固定尺寸、按父级分配和由内容撑开的布局。固定像素尺寸可直接使用。Rune 通过 `memo::layout_size` 读取带键外框的尺寸，在同一次提交内重测相对尺寸。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](motion.md)的只读绘制代理不复制编辑器。原场景的编辑器独占输入和焦点，仍可独立裁剪。
 
 - 同一轴的[最小和最大尺寸](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::fixed_limit)若是相等、有限且非负的像素值，例如 `minWidth` 和 `maxWidth` 均为 160 或 `minHeight` 和 `maxHeight` 均为 48，则这一轴即使省略尺寸、指定 `auto`、`full` 或百分比，也可由上下限确定。内边距总和仍是尺寸下限。另一轴须单独确定。若非像素尺寸还受 `aspectRatio` 影响，则读取实际布局。
 - 未被等值像素上下限固定的 `full` 和百分比尺寸，以及相对的最小或最大尺寸，可在父级有对应基准时直接取分配结果。滚动内容不提供纵向基准。任一轴缺少基准或依赖内容时，使用下述固有尺寸测量。
@@ -82,7 +87,9 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 依赖固有尺寸的输入框在没有遮罩时直接参与父级排版。激活遮罩后，[测量元素](../../crates/cavetto-rune-host-renderer/src/input/fields.rs::measure_field)在正常流中按原编辑模型的只读快照排版，计入正在组合的文本、占位符和多行换行。它保持透明，标记为 `inert`，没有节点键、编辑绑定或事件回调，不能获得焦点或进入无障碍树。实际输入框始终是同一路径上的第一个子树，裁剪窗口在布局完成后按局部矩形定位并反向抵消内容位移。取消遮罩会移除测量元素。[编辑器裁剪用例](../../crates/cavetto-rune-host-renderer/src/input/behavior/clipped_fields.rs)覆盖内容变化、单次输入回调和组合文本跨裁剪状态保留。
 
-子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。可点击容器、按钮、切换控件、画布、独立图片、媒体表面和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
+子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形。遮罩生效时，采样矩形与目标边界及已有的静态裁剪区域取交集，宽或高非正时裁剪区域为空。撤销后恢复原来的溢出策略。画布保留原始绘制坐标。可点击容器、按钮、切换控件、画布、独立图片、媒体表面和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
+
+片段（`fragment`）、注释、空裸文本、未知节点和已并入父文本的匿名片段不作为独立裁剪目标。虚拟列表超过 1,000,000 行时只显示诊断文本，列表及其行不接受裁剪。脱离当前根、超出渲染深度或位于不渲染子节点的叶元素之下的目标同样不接受轨道。
 
 ## 帧和测量
 
