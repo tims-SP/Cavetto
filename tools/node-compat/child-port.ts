@@ -289,6 +289,7 @@ host.__cavettoThreadTake = () => {
     // cleanup turn below, without taking slots from the next user callback.
     discardTransfer({kind:"bindings",tickets:retiring.splice(0,outboxLimit),data:null});
   }
+  if (!exiting && !count) links.drainReleases();
   count = 0;
   size = 0;
   if (!exiting) descendants?.poll();

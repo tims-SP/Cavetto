@@ -54,8 +54,14 @@ function finishClose(port: MessagePort) {
     if (discarded) for (const entry of discarded) discardPorts(entry,port);
     port.dispatchEvent(new Event("close"));
   };
-  if (typeof setImmediate === "function") setImmediate(finish);
-  else process.nextTick(finish);
+  if (typeof setImmediate === "function") {
+    try { setImmediate(finish); return; }
+    catch (error) {
+      if ((error as {code?:string})?.code !== "ENOBUFS") throw error;
+    }
+  }
+  // Even when every timer slot is occupied, release the queue asynchronously.
+  process.nextTick(finish);
 }
 
 function finishIfDrained(port: MessagePort) {

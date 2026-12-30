@@ -238,13 +238,18 @@ export class PortLinks {
 
   deliver(packet:unknown) {
     if (!Array.isArray(packet) || !Number.isSafeInteger(packet[0])) invalid();
-    if (this.#attempts === retryLimit) this.#flushReleases();
     if (packet.length === 3) return this.#offer(packet);
     // Look up the destination before binding any newly received ports.
     // A closed destination still owes the sender a release for the offer.
     const port = this.#links.get(packet[0]);
     const entry = this.#entry(packet[0],packet);
     enqueuePort(port,entry,this.#available() <= 0);
+  }
+
+  // A saturated link may have no free slots to offer more ports. Once
+  // timers stop, ordinary incoming traffic can still return those slots.
+  drainReleases() {
+    if (this.#attempts === retryLimit) this.#flushReleases();
   }
 
   // A listener can fill the outbox before we discover that it saw only
@@ -271,6 +276,11 @@ export class PortLinks {
         // An async init hook may have disconnected this generation.
         if (this.#closed || !this.#releases.size) cancel(timer);
         else this.#retry = timer;
+      } catch (failure) {
+        // Timer admission has its own budget. Wait for the next ordinary
+        // turn instead of masking a listener failure with a cleanup error.
+        if ((failure as {code?:string})?.code !== "ENOBUFS") throw failure;
+        this.#attempts = retryLimit;
       } finally { this.#scheduling = false; }
       return;
     }

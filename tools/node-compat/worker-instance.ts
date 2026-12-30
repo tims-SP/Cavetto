@@ -128,6 +128,7 @@ export class Worker extends EventEmitter {
     startWorker(this.#id, filename, input, ids, buffers, variables===null, transfer);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
+      if (kind === "port" || kind === "message" || kind === "messageerror") this.#ports.drainReleases();
       if (kind === "port") {
         const offer = this.#ports.deliver(value);
         if (offer) this.#publishPorts(offer);
@@ -136,6 +137,7 @@ export class Worker extends EventEmitter {
       if (kind === "service") {
         const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure|DescendantRequest;
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
+        this.#ports.drainReleases();
         if (frame.kind === "ports") {
           return this.#publishPorts(this.#ports.accept(frame));
         }
