@@ -4,18 +4,32 @@
 const stream = require("stream");
 const promises = require("stream/promises");
 const {pipeline: submit, finished} = promises;
-const {pipeline: callbackPipeline, Readable} = stream;
+const {pipeline: callbackPipeline, Readable, Stream} = stream;
+const {abortError, invalidStreamArgument} = require("./web-readable.ts");
 const web = require("web-streams-polyfill");
 const writableOf = Object.getOwnPropertyDescriptor(web.TransformStream.prototype, "writable").get;
+const writerLocked = Object.getOwnPropertyDescriptor(web.WritableStream.prototype, "locked").get;
+
+function validateSignal(signal) {
+  if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
+    invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
+  }
+}
 
 // The provider acquires Web writers outside its asynchronous pump's error
 // handler. Detect unavailable targets before starting any source or reader.
 function checkTargets(stages, count = stages.length) {
+  if (count < 2) return;
+  let previous = Object.getOwnPropertyDescriptor(stages, 0)?.value;
   let claimed;
   for (let i = 1; i < count; ++i) {
     // Only inspect stable entries. The provider must be the sole caller of
     // user getters on an array or a custom readable/writable pair.
     const stage = Object.getOwnPropertyDescriptor(stages, i)?.value;
+    if (previous instanceof Stream && (stage?.closed || stage?.destroyed)) {
+      throw Object.assign(new Error("Cannot pipe to a closed or destroyed stream"), {code: "ERR_STREAM_UNABLE_TO_PIPE"});
+    }
+    previous = stage;
     if (!stage || typeof stage !== "object") continue;
     if (stage instanceof web.ReadableStream) {
       throw Object.assign(new TypeError("A Web destination must be writable"), {code: "ERR_INVALID_ARG_TYPE"});
@@ -24,7 +38,7 @@ function checkTargets(stages, count = stages.length) {
       stage instanceof web.TransformStream ? writableOf.call(stage) :
       Object.getOwnPropertyDescriptor(stage, "writable")?.value;
     if (!(sink instanceof web.WritableStream)) continue;
-    if (sink.locked || claimed?.has(sink)) {
+    if (writerLocked.call(sink) || claimed?.has(sink)) {
       throw Object.assign(new TypeError("Invalid state: WritableStream is locked"), {code: "ERR_INVALID_STATE"});
     }
     (claimed ??= new Set()).add(sink);
@@ -81,6 +95,7 @@ function pipeline(...args) {
     const tail = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
     const options = tail ? {signal: tail.signal, end: tail.end} : undefined;
     const stages = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+    if (stages.length > 1 && options) validateSignal(options.signal);
     checkTargets(stages);
     const last = stages.length - 1;
     if (last <= 0 || typeof stages[last] !== "function") {
@@ -121,7 +136,6 @@ function installWebMethods() {
   expose("pipeline", callback, pipeline);
   const {webCompletion} = require("./web-streams.ts");
   const {addAbortListener} = require("./event-abort-listener.ts");
-  const {abortError,invalidStreamArgument} = require("./web-readable.ts");
   const callbackFinished = stream.finished;
   const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
@@ -144,9 +158,7 @@ function installWebMethods() {
       cleanup();
       Reflect.apply(notify, target, args);
     }
-    if (signal !== undefined && (!signal || typeof signal !== "object" || !("aborted" in signal))) {
-      invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
-    }
+    validateSignal(signal);
     // A pre-aborted wait needs no reader or writer and must not leave a
     // subscription behind when this stream has no completion notification.
     const abort = () => settle(abortError(signal.reason));
