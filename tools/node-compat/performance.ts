@@ -441,11 +441,15 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     // Listeners can make room by clearing entries or raising the limit.
     // Observers already received every entry, including discarded ones.
     try {
-      if (this.#resourceCount >= this.#capacity) this.dispatchEvent({type:"resourcetimingbufferfull"});
-      for (const entry of this.#waiting) {
-        if (this.#resourceCount >= this.#capacity) break;
-        timeline.push(entry);
-        this.#resourceCount++;
+      let next = 0;
+      while (next < this.#waiting.length) {
+        const remaining = this.#waiting.length - next;
+        this.dispatchEvent({type:"resourcetimingbufferfull"});
+        while (next < this.#waiting.length && this.#resourceCount < this.#capacity) {
+          timeline.push(this.#waiting[next++]!);
+          this.#resourceCount++;
+        }
+        if (this.#waiting.length - next >= remaining) break;
       }
     } finally {
       this.#waiting.length = 0;
