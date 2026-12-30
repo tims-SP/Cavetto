@@ -7,7 +7,8 @@ import type {NetReply} from "./thread-net-protocol.ts";
 import type {StdioFrame} from "./worker-stdio.ts";
 import {encodeMessage} from "./thread-message.ts";
 
-type Backlog={items:string[];size:number};
+const schedule = globalThis.setTimeout, cancel = globalThis.clearTimeout;
+type Backlog={items:string[];size:number;wake:ReturnType<typeof setTimeout>|undefined};
 type Response=Reply|NetReply|FileReply|StdioFrame;
 export type DescendantRequest={kind:"descendant";id:number;action:"start"|"stop"}
   | {kind:"descendant";id:number;action:"request";request:Request};
@@ -24,9 +25,11 @@ function routable(frame:Response):frame is Reply {
 export class ThreadReplies {
   readonly #routes = new Map<number,number>();
   readonly #backlog = new Map<number,Backlog>();
+  readonly #deferred = new Set<number>();
   constructor(
     private readonly direct:ReadonlyMap<number,unknown>,
     private readonly rpc:(op:string,id:number,text:string)=>unknown,
+    private readonly iterations?:Set<()=>void>,
   ) {}
 
   // Only the direct child which announced a route can use or retire it.
@@ -52,7 +55,11 @@ export class ThreadReplies {
   }
 
   forget(id:number) {
+    const wake=this.#backlog.get(id)?.wake;
     this.#backlog.delete(id);
+    this.#deferred.delete(id);
+    if(!this.#deferred.size) this.iterations?.delete(this.resume);
+    if(wake!==undefined) cancel(wake);
     const detached:number[]=[];
     for (const [child,owner] of this.#routes) if (id === owner) {
       this.#routes.delete(child);
@@ -72,12 +79,51 @@ export class ThreadReplies {
       throw error;
     }
   }
+  // A saturated timer provider cannot grant even the existing one-shot
+  // retry. Only while blocked, reuse ordinary application or child turns.
+  // Snapshot the IDs so a second refusal cannot spin in this same turn.
+  readonly resume=()=>{
+    if(!this.#deferred.size) return;
+    try {
+      for(const to of [...this.#deferred]) {
+        this.#deferred.delete(to);
+        const queue=this.#backlog.get(to);
+        if(queue) this.#flush(to,queue);
+      }
+    } finally {
+      if(!this.#deferred.size) this.iterations?.delete(this.resume);
+    }
+  };
+  #arm(to:number,queue:Backlog) {
+    try {
+      const wake=schedule(()=>{
+        queue.wake=undefined;
+        this.#flush(to,queue);
+      },1);
+      // A synchronous async_hooks init listener can disconnect the child.
+      if(queue===this.#backlog.get(to)) queue.wake=wake;
+      else cancel(wake);
+    } catch (error) {
+      if (queue!==this.#backlog.get(to)) throw error;
+      if ((error as NodeJS.ErrnoException)?.code!=="ENOBUFS") {
+        this.#backlog.delete(to);
+        throw error;
+      }
+      this.#deferred.add(to);
+      this.iterations?.add(this.resume);
+    }
+  }
   #flush(to:number,queue:Backlog) {
     if (queue!==this.#backlog.get(to)) return;
     while(queue.items.length) {
       const text=queue.items[0]!;
-      const sent=this.#post(to,text);
-      if (sent===undefined) { setTimeout(()=>this.#flush(to,queue),1);return; }
+      let sent:boolean|undefined;
+      try { sent=this.#post(to,text); }
+      catch (error) {
+        this.#backlog.delete(to);
+        throw error;
+      }
+      if (sent===undefined) return this.#arm(to,queue);
       if (!sent) break;
       queue.size-=text.length;
       queue.items.shift();
@@ -106,10 +152,11 @@ export class ThreadReplies {
     if (!queue) {
       const sent=this.#post(target,text);
       if (sent!==undefined) return sent;
-      queue={items:[],size:0};
+      // Publish the oldest frame before timer initialization can reenter.
+      queue={items:[text],size:text.length,wake:undefined};
       this.#backlog.set(target,queue);
-      const pending=queue;
-      setTimeout(()=>this.#flush(target,pending),1);
+      this.#arm(target,queue);
+      return queue===this.#backlog.get(target);
     }
     if (queue.items.length>=256 || queue.size+text.length>1048576) {
       throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});

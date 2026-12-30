@@ -4,7 +4,7 @@ import {connect,deliver,type Request,type Reply} from "./thread-services.ts";
 import {activeBroadcasts,trackBroadcasts} from "./broadcast.ts";
 import {portsBusy,trackPorts} from "./message-port.ts";
 import {LockHub} from "./web-locks.ts";
-import {rpc,workerEvents} from "./bridge.cjs";
+import {iterations,rpc,workerEvents} from "./bridge.cjs";
 import {ThreadReplies,type DescendantRequest} from "./thread-replies.ts";
 
 import {FileHub} from "./thread-file-host.ts";
@@ -15,7 +15,7 @@ import type {NetRequest,NetReply} from "./thread-net-protocol.ts";
 
 const subscriptions=new Map<number,Map<number,string>>();
 const pending=new Map<string,{from:number;to:number;id:number}>();
-const replies=new ThreadReplies(workerEvents,rpc);
+const replies=new ThreadReplies(workerEvents,rpc,iterations);
 export function reply(to:number,frame:Reply|NetReply|FileReply|StdioFrame):boolean {
   if (to===0) { if(frame.kind==="net" || frame.kind==="stdio" || frame.kind==="file")return false; deliver(frame);return true; }
   return replies.reply(to,frame);

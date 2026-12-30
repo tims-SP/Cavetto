@@ -44,6 +44,7 @@ let pending:Frame[]=[];
 // Materialize one bounded host batch before any listeners run, as in the
 // application pump. A callback receives a separate microtask checkpoint.
 export function poll() {
+  replies.resume();
   if (pending.length || !workerEvents.size) return;
   const batch:Frame[]|null=rpc("worker_poll");
   if (batch?.length) {
