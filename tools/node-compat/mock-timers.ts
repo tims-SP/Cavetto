@@ -68,7 +68,7 @@ function restore(undo:Restore[]):void {
 
 function install(clock:MockClock, apis:Set<Api>, undo:Restore[]):void {
   // Web Preview can run in-memory tests without registering native timers.
-  const timers:typeof import("./timers.cjs") | undefined =
+  const timers:typeof import("node:timers") | undefined =
     __CAVETTO_WEB__ ? undefined : require("./timers.cjs");
   for (const api of apis) {
     if (api === "Date") {
