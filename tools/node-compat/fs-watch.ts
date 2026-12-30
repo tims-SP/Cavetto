@@ -557,11 +557,13 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     #schedule() {
       if (this.#closed) return;
       const timer = setTimeout(() => {
-        void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
-          if (this.#closed) return;
-          if (error.code === "ENOENT") this.#update(undefined);
-          else this.#fail(error);
-        });
+        try {
+          void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
+            if (this.#closed) return;
+            if (error.code === "ENOENT" || error.code === "ENOTDIR") this.#update(undefined);
+            else this.#fail(error);
+          });
+        } catch (error) { this.#fail(error); }
       },this.#interval);
       if (this.#closed) {
         clearTimeout(timer);
@@ -580,25 +582,32 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       const prev = this.#previous;
       this.#previous = next;
       const modified = next && prev && "mtimeNs" in next && "mtimeNs" in prev
-        ? next.mtimeNs !== prev.mtimeNs : next?.mtimeMs !== prev?.mtimeMs;
-      if (next?.dev !== prev?.dev || next?.ino !== prev?.ino || next?.size !== prev?.size || modified ||
-          next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
-        this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
-      try { this.#schedule(); }
-      catch (error) { this.#fail(error); }
+        ? next.mtimeNs !== prev.mtimeNs || next.ctimeNs !== prev.ctimeNs
+        : next?.mtimeMs !== prev?.mtimeMs || next?.ctimeMs !== prev?.ctimeMs;
+      try {
+        if (next?.dev !== prev?.dev || next?.ino !== prev?.ino || next?.size !== prev?.size || modified ||
+            next?.uid !== prev?.uid || next?.gid !== prev?.gid ||
+            next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
+          this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
+      } finally {
+        try { this.#schedule(); }
+        catch (error) { this.#fail(error); }
+      }
     }
-    [adjustRefs](operation: "add" | "clean" | "cleanAll") {
+    [adjustRefs](operation: "add" | "clean", remaining = 0) {
       if (operation === "add") {
         this.#refCount++;
         this.#maxRefCount++;
-      } else if (operation === "clean") {
-        if (this.#maxRefCount > 0) this.#maxRefCount--;
-        this.unref();
-      } else {
-        this.#maxRefCount = 0;
-        this.#refCount = 0;
-        this.#referenced = false;
-        this.#timer?.unref();
+      } else if (remaining < this.#maxRefCount) {
+        // Nested unwatchFile calls may already have accounted for some
+        // removals. Only consume references still exceeding the new count.
+        const removed = this.#maxRefCount - remaining;
+        this.#maxRefCount = remaining;
+        this.#refCount = Math.max(0,this.#refCount - removed);
+        if (!this.#refCount) {
+          this.#referenced = false;
+          this.#timer?.unref();
+        }
       }
     }
     ref() {
@@ -657,21 +666,24 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       initialize(watcher,listener);
       return watcher;
     }
+    // A newListener hook can throw before the listener is registered.
+    watcher.on("change",listener);
     watcher[adjustRefs]("add");
-    return watcher.on("change",listener);
+    return watcher;
   }
   function unwatchFile(file: WatchPath, listener?: StatListener) {
     const watcher = files.get(absoluteKey(file));
     if (!watcher) return;
-    if (typeof listener === "function") {
-      const count = watcher.listenerCount("change");
-      watcher.removeListener("change",listener);
-      if (watcher.listenerCount("change") < count) watcher[adjustRefs]("clean");
-    } else {
-      watcher.removeAllListeners("change");
-      watcher[adjustRefs]("cleanAll");
+    try {
+      if (typeof listener === "function") watcher.removeListener("change",listener);
+      else watcher.removeAllListeners("change");
+    } finally {
+      // removeListener hooks run after deletion, including a partial
+      // removeAllListeners. Never strand an empty watcher in the map.
+      const after = watcher.listenerCount("change");
+      watcher[adjustRefs]("clean",after);
+      if (!after) watcher.stop();
     }
-    if (!watcher.listenerCount("change")) watcher.stop();
   }
   return {watchFile,unwatchFile};
 }
