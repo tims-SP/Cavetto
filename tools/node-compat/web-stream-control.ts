@@ -10,6 +10,7 @@ export class WebControl {
   #stop: ((error: Error) => void) | undefined;
   #listeners: Set<() => void> | undefined;
   #done = false;
+  #terminal: {reason: unknown} | undefined;
 
   // Node's byte-readable hook deliberately does nothing on abort.
   constructor(stop?: (error: Error) => void) { this.#stop = stop; }
@@ -48,6 +49,16 @@ export class WebControl {
       throw error;
     }
     dispose();
+  }
+
+  // Removing abort listeners alone does not prove how the stream ended.
+  // Keep a result only when a public operation confirms EOF or failure.
+  get terminal() { return this.#terminal; }
+
+  settle(reason?: unknown) {
+    if (this.#terminal) return;
+    this.#terminal = {reason};
+    this.complete();
   }
 
   complete() {

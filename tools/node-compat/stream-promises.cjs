@@ -195,8 +195,9 @@ function installWebMethods() {
       queueMicrotask(() => {
         if (!done) return;
         const next = webCompletion(target);
-        if (next) follow(next);
-        else finish(unavailable());
+        if (next) return follow(next);
+        const terminal = webControl(target)?.terminal;
+        finish(terminal ? terminal.reason : unavailable());
       });
     }
     if (signal) {

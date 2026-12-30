@@ -2,7 +2,7 @@
 import * as streams from "web-streams-polyfill";
 import {WebControl} from "./web-stream-control.ts";
 
-type State = {control: WebControl; supplied: boolean; pending: boolean; failed: boolean};
+type State = {control: WebControl; supplied: boolean; pending: boolean; failed?: {reason: unknown}};
 const controllers = new WeakMap<object, State>();
 
 // Observe only the public controller operations. A readable close can
@@ -10,14 +10,21 @@ const controllers = new WeakMap<object, State>();
 // operation. In those cases the reader/writer still owns the completion.
 function observe(proto: object, key: "enqueue" | "close" | "error") {
   const descriptor = Object.getOwnPropertyDescriptor(proto, key)!;
+  const desiredSize = key === "error" ? Object.getOwnPropertyDescriptor(proto, "desiredSize")?.get : undefined;
   const method = {
     forward(this: object, ...args: unknown[]) {
-      const result = Reflect.apply(descriptor.value, this, args);
       const state = controllers.get(this);
+      const readable = state && desiredSize && desiredSize.call(this) !== null;
+      const result = Reflect.apply(descriptor.value, this, args);
       if (state) {
         if (key === "enqueue") state.supplied = true;
-        else if (key === "error" && state.pending) state.failed = true;
-        else if (key === "error" || !state.supplied) state.control.complete();
+        else if (key === "close") {
+          if (!state.supplied) state.control.settle();
+        } else if (state.pending) state.failed ??= {reason: args[0]};
+        // A readable controller's error() is a no-op after close or an
+        // earlier error. Only the transition to null identifies its cause.
+        else if (readable && desiredSize!.call(this) === null) state.control.settle(args[0]);
+        else state.control.complete();
       }
       return result;
     },
@@ -66,10 +73,10 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
               const controller = values[0] as object;
               const bytes = !writable && controller instanceof streams.ReadableByteStreamController;
               const control = new WebControl(bytes ? undefined : error => fail.call(controller, error));
-              state = {control, supplied: false, pending: false, failed: false};
+              state = {control, supplied: false, pending: false};
               controllers.set(controller, state);
             }
-            if (key === "cancel") state.control.complete();
+            if (key === "cancel") state.control.settle();
             if (writable) state.pending = true;
             const result = callback === undefined ? undefined : Reflect.apply(callback, source, values);
             // Do not probe a thenable or change the promise returned to
@@ -84,7 +91,8 @@ function expose<T extends typeof streams.ReadableStream | typeof streams.Writabl
       // An error raised by a synchronous start() waits for the provider's
       // start reaction, which is already queued once construction returns.
       const current = state!;
-      if (current.failed && !current.pending) queueMicrotask(() => current.control.complete());
+      const failure = current.failed;
+      if (failure && !current.pending) queueMicrotask(() => current.control.settle(failure.reason));
       return current.control.bind(result);
     },
   });

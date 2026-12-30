@@ -72,8 +72,8 @@ function trackIterator(stream: object, iterator: object) {
         const result: Promise<IteratorResult<unknown>> = Reflect.apply(next, this, arguments);
         const control = iterators.get(this);
         if (control) void result.then(({done}) => {
-          if (done) control.complete();
-        }, () => control.complete());
+          if (done) control.settle();
+        }, error => control.settle(error));
         return result;
       },
       return(this: object, _value: unknown) {
@@ -164,7 +164,10 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
           const result = Reflect.apply(original, this, args);
           if (asynchronous) {
             const control = webControl(this as object);
-            if (control) void (result as Promise<void>).then(() => control.complete(), () => {
+            if (control) void (result as Promise<void>).then(() => {
+              if (key === "abort") control.complete();
+              else control.settle();
+            }, () => {
               // cancel closes a readable before invoking the source. A
               // rejected close on an already-closing writer proves nothing.
               if (key === "cancel") control.complete();
@@ -241,8 +244,8 @@ function startPipe(source: object, writable: unknown, options: streams.StreamPip
   const input = webControl(source);
   const sink = preventClose ? undefined : webControl(writable);
   if (input || sink) void result.then(() => {
-    input?.complete();
-    sink?.complete();
+    input?.settle();
+    sink?.settle();
   }, () => {});
   return result;
 }
@@ -326,7 +329,7 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
       if (reason === "close") output?.close();
       else output?.error(error);
       // Closing with queued chunks leaves the branch readable until EOF.
-      if (reason !== "close" || !supplied) controls[index]!.complete();
+      if (output && (reason !== "close" || !supplied)) controls[index]!.settle(error);
     }
     if (reason !== "cloneError") return settle();
     // A failed copy leaves no consumer for the source. Report the original
@@ -378,6 +381,7 @@ export function ReadableStreamTee<T>(stream: streams.ReadableStream<T>, cloneFor
       cancel(reason) {
         reasons[index] = reason;
         cancellations++;
+        control.settle();
         retire();
         return canceled;
       },
