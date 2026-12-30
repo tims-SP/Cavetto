@@ -318,8 +318,17 @@ export function setMaxListeners(count = EventEmitter.defaultMaxListeners, ...tar
 
 import {AsyncResource} from "./async-hooks.cjs";
 
+class EventEmitterReferencingAsyncResource extends AsyncResource {
+  readonly #eventEmitter: EventEmitterAsyncResource;
+  constructor(emitter: EventEmitterAsyncResource, type: string, options?: {triggerAsyncId?:number; requireManualDestroy?:boolean}) {
+    super(type, options);
+    this.#eventEmitter = emitter;
+  }
+  get eventEmitter(): EventEmitterAsyncResource { return this.#eventEmitter; }
+}
+
 export class EventEmitterAsyncResource extends EventEmitter {
-  readonly #asyncResource: InstanceType<typeof AsyncResource>;
+  readonly #asyncResource: EventEmitterReferencingAsyncResource;
   static #resourceOf(value:EventEmitterAsyncResource) {
     if (!value || typeof value !== "object" || !(#asyncResource in value)) {
       const error = new TypeError("Cannot read private member #asyncResource from an object whose class did not declare it");
@@ -331,15 +340,14 @@ export class EventEmitterAsyncResource extends EventEmitter {
     return value.#asyncResource;
   }
   get asyncResource() { return EventEmitterAsyncResource.#resourceOf(this); }
-  constructor(options: string | {name?:string; captureRejections?:boolean; triggerAsyncId?:number; requireManualDestroy?:boolean} = {}) {
-    const settings = typeof options === "string" ? {name:options} : options;
-    super(settings);
-    const name = settings.name ?? (new.target === EventEmitterAsyncResource ? undefined : new.target.name);
-    if (typeof name !== "string") {
+  constructor(options: string | {name?:string; captureRejections?:boolean; triggerAsyncId?:number; requireManualDestroy?:boolean} | undefined = undefined) {
+    const settings = typeof options === "string" ? undefined : options;
+    if (typeof options !== "string" && new.target === EventEmitterAsyncResource && typeof settings?.name !== "string") {
       throw Object.assign(new TypeError("options.name must be a string"), {code:"ERR_INVALID_ARG_TYPE"});
     }
-    this.#asyncResource = new AsyncResource(name,settings);
-    Object.defineProperty(this.asyncResource,"eventEmitter",{value:this});
+    const name = typeof options === "string" ? options : settings?.name || new.target.name;
+    super(settings);
+    this.#asyncResource = new EventEmitterReferencingAsyncResource(this, name, settings);
   }
   override emit(name: string | symbol, ...args: unknown[]): boolean {
     return EventEmitterAsyncResource.#resourceOf(this).runInAsyncScope(super.emit,this,name,...args);
