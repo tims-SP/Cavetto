@@ -203,8 +203,10 @@ fn element(
     }
     let (mut layout, mut visual, overlay, recipe) =
         view.scene.parse_node_layout(node, &mut Vec::new());
-    // A presentation proxy never owns an editor binding or layout key.
-    if (mode == RenderMode::Projection && node.is_text_field())
+    // source_tree rejects stateful proxies. Even a direct projection must
+    // never build a bound editor or a list whose rows render in Scene mode.
+    if (mode == RenderMode::Projection
+        && (node.is_text_field() || category == NodeCategory::VirtualList))
         || (measuring && category == NodeCategory::OverlayScope && overlay.is_some())
     {
         return None;
@@ -487,7 +489,7 @@ fn element(
         } else {
             el.scroll(ScrollSpec::default())
         };
-        if view.scene.has_listener(id, "scroll") {
+        if observing && view.scene.has_listener(id, "scroll") {
             el = el.on_scroll_offset_state(move |s: &mut RuneView, pos, tx| {
                 tx.live_only();
                 s.emit(id, "scroll", |e| e.scroll_offset = Some(pos.offset));
