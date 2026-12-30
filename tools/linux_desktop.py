@@ -343,11 +343,13 @@ def stage(root, binary, *, strip=False, cargo_digest=None):
     if strip and cargo_digest is not None and original != cargo_digest:
         raise ValueError("Cargo executable changed before staging")
     copy(binary, root / "cavetto", 0o755)
+    stripped_digest = None
     if strip:
         if digest_file(root / "cavetto") != original:
             raise ValueError("Cargo executable changed while staging")
         # Keep the original Cargo artifact for debugging.
         run("strip", "--strip-unneeded", root / "cavetto")
+        stripped_digest = digest_file(root / "cavetto")
     copy(LINUX / "install.py", root / "install", 0o755)
     copy(ICON, root / "cavetto.svg")
     copy(LINUX / "cavetto.desktop.in", root / "cavetto.desktop.in")
@@ -356,6 +358,7 @@ def stage(root, binary, *, strip=False, cargo_digest=None):
         append_notices(root / "README.txt")
     (root / installer.SUMS).write_text(sums(root, installer.PAYLOAD), encoding="ascii")
     installer.verify(root)
+    return stripped_digest
 
 
 def write_archive(root, archive, epoch):
@@ -581,10 +584,12 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets, cargo_d
         work = Path(directory)
         name = f"Cavetto-{version}-linux-{arch}"
         root = work / name
-        stage(root, binary, strip=True, cargo_digest=cargo_digest)
+        stripped_digest = stage(root, binary, strip=True, cargo_digest=cargo_digest)
         if verify_inputs(verified_bundle) != assets:
             raise ValueError("Foundation assets changed during the desktop build")
         verified = desktop_assets.package_files(root)
+        if verified[Path("cavetto")] != stripped_digest:
+            raise ValueError("Desktop binary changed after stripping")
         if verify_embedded(root / "cavetto", assets) != verified[Path("cavetto")]:
             raise ValueError("Desktop binary changed during verification")
         archive = work / (name + ".tar.gz")
@@ -597,6 +602,8 @@ def _assemble(out, deb, verified_bundle, arch, binary, *, media, assets, cargo_d
             files[filename] = write_deb(root, work / filename, arch, version, revision, epoch, verified)
         if media_sources() != media:
             raise ValueError("Media sources changed during desktop packaging")
+        if verify_inputs(verified_bundle) != assets:
+            raise ValueError("Foundation assets changed during desktop packaging")
         allowed = r"Cavetto-[0-9.]+-linux-\w+\.tar\.gz|cavetto_[0-9.]+\+local[0-9a-f.]+_\w+\.deb"
         desktop_assets.publish_packages(out, work, files, allowed=allowed)
         for name in (*files, installer.SUMS):

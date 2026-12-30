@@ -937,6 +937,10 @@ class LinuxDesktopPackageTests(unittest.TestCase):
                 for name, token in self.fixture_notices().items():
                     output.write(f"\n===== BEGIN {name} =====\n".encode() + token + f"\n===== END {name} =====\n".encode())
             (root / desktop.installer.SUMS).write_text(desktop.sums(root, desktop.installer.PAYLOAD))
+            stripped = desktop.digest_file(root / "cavetto")
+            if fault == "after strip":
+                (root / "cavetto").write_bytes(b"replacement")
+            return stripped
 
         def pack(root, destination, epoch):
             if fault == "portable":
@@ -997,7 +1001,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
               patch.object(desktop, "run", command), patch.object(desktop, "copy", copying),
               patch.object(desktop, "write_archive", pack), patch.object(desktop, "check_archive", inspect),
               patch.object(desktop.desktop_assets, "output_lock", publishing)):
-            for n, fault in enumerate(("none", "portable", "during copy", "after check",
+            for n, fault in enumerate(("none", "after strip", "portable", "during copy", "after check",
                                        "between cavetto", "between README.txt", "between cavetto.desktop.in",
                                        "staged bin/cavetto", "staged *.svg", "staged *.desktop",
                                        "staged README", "staged copyright", "staged FFmpeg.LICENSE.txt",
@@ -1076,6 +1080,7 @@ class LinuxDesktopPackageTests(unittest.TestCase):
             def stage(root, *args, **kwargs):
                 root.mkdir()
                 (root / "cavetto").write_bytes(data)
+                return desktop.digest_file(root / "cavetto")
 
             def deb_fixture(_, path, *args):
                 path.write_bytes(b"deb")
