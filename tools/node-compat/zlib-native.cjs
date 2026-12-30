@@ -213,7 +213,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.#stream.write(chunk,flag,!final&&flag===2).then(value=>{
         if(this.#pending!==callback)return;
         this.#remaining-=length;
-        this.bytesWritten+=length;
+        this.bytesWritten=this.#stream.bytesWritten;
         if(final||flag===2)this.#ended=true;
         if(final)this.#stream.close();
         this.#publish(buffer(value),0);

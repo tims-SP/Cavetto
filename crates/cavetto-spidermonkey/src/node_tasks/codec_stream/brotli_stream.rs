@@ -199,6 +199,7 @@ impl Encoder {
             ) {
                 return Err(ENCODE);
             }
+            budget.consumed += offset - before;
             budget.append(result, &block[..written])?;
             let done = if op == Op::BROTLI_OPERATION_FINISH {
                 self.0.is_finished()
@@ -228,6 +229,7 @@ fn decode(
     loop {
         let mut written = 0;
         let mut space = block.len();
+        let before = offset;
         let status = BrotliDecompressStream(
             &mut available,
             &mut offset,
@@ -238,6 +240,7 @@ fn decode(
             total,
             decoder,
         );
+        budget.consumed += offset - before;
         budget.append(result, &block[..written])?;
         match status {
             BrotliResult::ResultSuccess => {

@@ -112,13 +112,18 @@ impl Streams {
         })();
         let mut table = self.0.lock().map_err(|_| CANCELLED)?;
         let slot = table.slots.get_mut(&id).ok_or(CANCELLED)?;
+        let consumed = slot.original.as_ref().map(|_| stream.budget.consumed);
         if result.is_ok() && (flush != Flush::Finish || keep_member) {
             slot.finished = flush == Flush::Finish;
             slot.stream = Some(stream);
         } else {
             table.slots.remove(&id);
         }
-        body(result?)
+        let mut response = body(result?)?;
+        if let Some(consumed) = consumed {
+            response.value = json!(consumed);
+        }
+        Ok(response)
     }
 }
 
@@ -148,7 +153,10 @@ struct Stream {
 }
 
 struct Budget {
+    // Charge all submitted input to the limit. The engine's input position
+    // is separate because accepted trailing junk is not consumed.
     input: usize,
+    consumed: usize,
     output: usize,
     reject_trailing: bool,
     cancelled: Arc<AtomicBool>,
@@ -291,6 +299,7 @@ impl Stream {
             .filter(|n| (1..=MAX_BINARY as u64).contains(n))
             .ok_or(INVALID)?;
         let budget = Budget {
+            consumed: 0,
             input: MAX_BINARY
                 .checked_sub(dictionary.len())
                 .ok_or("EFBIG: codec input budget")?,
@@ -423,6 +432,7 @@ fn zstd_encode(
             if status.bytes_read == 0 && status.bytes_written == 0 {
                 return Err(ENCODE);
             }
+            budget.consumed += status.bytes_read;
             budget.append(result, &block[..status.bytes_written])?;
             part = &part[status.bytes_read..];
         }
@@ -507,6 +517,9 @@ fn zstd_decode(
                 if header.bytes_read != 4 || header.bytes_written != 0 {
                     return Err(DECODE);
                 }
+                // A prefix may span writes. Count it only once the decoder
+                // accepts it as a new frame, never while sniffing junk.
+                budget.consumed += header.bytes_read;
                 if part.is_empty() {
                     break;
                 }
@@ -514,6 +527,7 @@ fn zstd_decode(
             let status = decoder
                 .run_on_buffers(part, &mut block)
                 .map_err(|_| DECODE)?;
+            budget.consumed += status.bytes_read;
             budget.append(result, &block[..status.bytes_written])?;
             frames.complete = status.remaining == 0;
             part = &part[status.bytes_read..];

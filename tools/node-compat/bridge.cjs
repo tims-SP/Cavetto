@@ -5,8 +5,15 @@ delete globalThis.__cavettoNodeControl;delete globalThis.__cavettoNodeWrite;dele
 function result(r){if(r.error){const e=new Error(r.error);e.code=/^([A-Z0-9_]+):/.exec(r.error)?.[1]||'EIO';throw e;}return r.ok}
 const rpc=(op,...args)=>result(control(JSON.stringify([op,args])));
 const tasks=new Map();
-function decodeTask(id,r){const v=result(r);if(v.bytes===null)return v.value;const data=read(id,v.bytes,true);if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});return data;}
-function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()));}
+function decodeTask(id,r,op){
+ const v=result(r);
+ if(v.bytes===null)return v.value;
+ const data=read(id,v.bytes,true);
+ if(data===null)throw Object.assign(Error('EACCES: task data unavailable'),{code:'EACCES'});
+ if(op==='zlib.stream.write'&&typeof v.value==='number')return {bytes:data,consumed:v.value};
+ return data;
+}
+function taskSync(op,args,input){const id=next++;return decodeTask(id,task(JSON.stringify({id,op,args,async:false}),input||new Uint8Array()),op);}
 const fileQueue=new (require("./file-queue.ts").FileQueue)();
 function taskAsync(op,args,input,beforeStart){
  const id=next++;
@@ -91,7 +98,7 @@ function* dispatchBatch(standalone){
    try{workerEvents.get(id)?.(value[0],value[1])}finally{value[1]=undefined}
    continue;
  }
- if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
+ if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value,t.op))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){
    // Freeze the cutoff once per poll. Nested timers belong to the next turn.
    if(!timerPhase){timerPhase=true;yield* flushDue();}

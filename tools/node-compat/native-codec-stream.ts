@@ -11,6 +11,8 @@ function closeSlot(id: number) {
 const collected = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(closeSlot) : null;
 const cancelled = () => Object.assign(new Error("Codec stream closed"), {code: "ECANCELED"});
 
+type WriteResult = Uint8Array | {bytes: Uint8Array; consumed: number};
+
 interface Options {
   method: string;
   resettable?: boolean;
@@ -29,6 +31,7 @@ export class NativeCodecStream {
   #id: number | undefined;
   #closed = false;
   #restart = false;
+  #consumed = 0;
   #dictionary: Uint8Array | undefined;
   readonly #args: unknown[];
 
@@ -37,6 +40,8 @@ export class NativeCodecStream {
     this.#args = [method, level, maxOutputLength, pledgedSrcSize, rejectGarbageAfterEnd, options.settings, options.resettable];
     this.#dictionary = dictionary;
   }
+
+  get bytesWritten() { return this.#consumed; }
 
   // The next write performs the reset on its worker. Repeated resets before
   // any input are a no-op and never allocate another native slot.
@@ -56,10 +61,12 @@ export class NativeCodecStream {
       }
       const restart = this.#restart;
       this.#restart = false;
-      const bytes: Uint8Array = await taskAsync("zlib.stream.write", [this.#id, flag, restart, keepMember], chunk);
+      const result: WriteResult = await taskAsync("zlib.stream.write", [this.#id, flag, restart, keepMember], chunk);
       if (this.#closed) throw cancelled();
       if (flag === 2 && !keepMember) this.#release(true);
-      return bytes;
+      if (result instanceof Uint8Array) return result;
+      this.#consumed = result.consumed;
+      return result.bytes;
     } catch (error) {
       this.close();
       throw error;
