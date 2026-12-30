@@ -7,22 +7,31 @@ function invalid(name: string, expected: string, value: unknown): never {
   throw Object.assign(new TypeError(`The "${name}" ${where} must be of type ${expected}. Received ${received(value)}`),
     {code:"ERR_INVALID_ARG_TYPE"});
 }
-function micros(name: string, value: unknown) {
-  if (typeof value !== "number") invalid(name,"number",value);
-  if (!(value >= 0 && value <= Number.MAX_SAFE_INTEGER)) {
-    throw Object.assign(new RangeError(`The property '${name}' is invalid. Received ${value}`),{code:"ERR_INVALID_ARG_VALUE"});
-  }
-  return value;
+function validMicros(value: unknown) {
+  return typeof value === "number" && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
+}
+function invalidMicros(name: string, value: unknown): never {
+  throw Object.assign(new RangeError(`The property '${name}' is invalid. Received ${value}`),{code:"ERR_INVALID_ARG_VALUE"});
 }
 function cpu(thread: boolean, prevValue?: {user: number; system: number}) {
-  let user = 0, system = 0;
   if (prevValue) {
-    if (typeof prevValue !== "object" || Array.isArray(prevValue)) invalid("prevValue","object",prevValue);
-    user = micros("prevValue.user",prevValue.user);
-    system = micros("prevValue.system",prevValue.system);
+    if (!validMicros(prevValue.user)) {
+      if (typeof prevValue !== "object" || Array.isArray(prevValue)) invalid("prevValue","object",prevValue);
+      const user = prevValue.user;
+      if (typeof user !== "number") invalid("prevValue.user","number",user);
+      invalidMicros("prevValue.user",prevValue.user);
+    }
+    if (!validMicros(prevValue.system)) {
+      const system = prevValue.system;
+      if (typeof system !== "number") invalid("prevValue.system","number",system);
+      invalidMicros("prevValue.system",prevValue.system);
+    }
   }
   const usage = rpc("resource_usage",thread);
-  return {user:usage.userCPUTime-user,system:usage.systemCPUTime-system};
+  if (prevValue) {
+    return {user:usage.userCPUTime-prevValue.user,system:usage.systemCPUTime-prevValue.system};
+  }
+  return {user:usage.userCPUTime,system:usage.systemCPUTime};
 }
 function rss() {return rpc("process_rss");}
 
