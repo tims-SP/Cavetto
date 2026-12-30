@@ -1,7 +1,8 @@
 //! Preview 1 directory descriptors identify an existing app-relative directory.
 //! Reopen from the app capability on every operation, checking both the
 //! preopen and the selected child before resolving the guest's relative path.
-use super::{ioerr, virtual_path};
+use super::super::node_files::WasiOpen;
+use super::{empty, ioerr, virtual_path, FileTable, TaskResult};
 use cap_std::fs::{Dir, MetadataExt};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -71,6 +72,10 @@ pub(super) fn bind(
                 json!([path, true]),
             )
         }
+        "open" => (
+            "fs.wasi.open",
+            json!([path, args[0], args[5], args[6], args[7], args[8]]),
+        ),
         "readlink" => ("fs.readlink", json!([path])),
         "mkdir" => ("fs.mkdir", json!([path, false, 0o700])),
         "rmdir" => ("fs.rmdir", json!([path, false])),
@@ -79,4 +84,93 @@ pub(super) fn bind(
         _ => return Err("ENOTSUP: WASI directory operation".into()),
     };
     Ok((dir, op, request))
+}
+
+/// The preview1 adapter checks guest rights and owns guest descriptors.
+/// Only regular files consume persistent native slots. Directory identities
+/// are revalidated by bind(), including before opening a grandchild.
+pub(super) fn open(files: &FileTable, dir: &Dir, path: &Path, args: &Value) -> TaskResult {
+    let follow = args[2].as_bool().ok_or("EINVAL: WASI lookup flags")?;
+    let flags = args[3]
+        .as_u64()
+        .filter(|n| *n <= 15)
+        .ok_or("EINVAL: WASI open flags")?;
+    let rights = args[4]
+        .as_u64()
+        .filter(|n| *n <= u32::MAX as u64)
+        .ok_or("EINVAL: WASI rights")?;
+    let fdflags = args[5]
+        .as_u64()
+        .filter(|n| *n <= 31)
+        .ok_or("EINVAL: WASI descriptor flags")?;
+    let create = flags & 1 != 0;
+    let directory = flags & 2 != 0 || args[0].as_str().is_some_and(|p| p.ends_with('/'));
+    let exclusive = create && flags & 4 != 0;
+    let truncate = flags & 8 != 0;
+    let append = fdflags & 1 != 0;
+    let metadata = if follow {
+        dir.metadata(path)
+    } else {
+        dir.symlink_metadata(path)
+    };
+    match metadata {
+        Ok(_) if exclusive => return Err("EEXIST: WASI path exists".into()),
+        Ok(m) if m.file_type().is_symlink() => return Err("ELOOP: final symbolic link".into()),
+        Ok(m) if m.is_dir() => {
+            if create || truncate || append {
+                return Err("EISDIR: WASI directory".into());
+            }
+            let mut child = PathBuf::from("/");
+            for part in absolute(&args[1])?
+                .components()
+                .chain(dir.canonicalize(path).map_err(ioerr)?.components())
+            {
+                if let std::path::Component::Normal(name) = part {
+                    child.push(name);
+                }
+            }
+            let path = child.to_str().ok_or("EINVAL: WASI directory encoding")?;
+            return empty(json!({"directory": {
+                "path":path, "dev":m.dev().to_string(), "ino":m.ino().to_string()
+            }}));
+        }
+        Ok(_) if directory => return Err("ENOTDIR: WASI directory required".into()),
+        Err(e) if !create || directory || e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(ioerr(e))
+        }
+        _ => {}
+    }
+
+    // Translate to the same virtual flags accepted by fs.fd.open. Never
+    // forward guest integers as host O_* bits.
+    let read = rights & (2 | 16384) != 0;
+    let write = rights & (1 | 64 | 256 | 4194304) != 0;
+    let mut bits: u64 = match (read, write) {
+        (true, true) => 2,
+        (false, true) => 1,
+        _ => 0,
+    };
+    if create {
+        bits |= 64;
+    }
+    if exclusive {
+        bits |= 128;
+    }
+    if truncate {
+        bits |= 512;
+    }
+    if append {
+        bits |= 1024;
+    }
+    if fdflags & 24 != 0 {
+        bits |= 1052672;
+    } else if fdflags & 2 != 0 {
+        bits |= 4096;
+    }
+    let mode = WasiOpen {
+        no_follow: !follow,
+        nonblock: fdflags & 4 != 0,
+    };
+    let result = files.open(dir, &args[0], &json!(bits), &json!(0o600), Some(mode))?;
+    empty(json!({"file": result.value}))
 }

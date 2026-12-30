@@ -25,6 +25,12 @@ const MAX_DESCRIPTORS: usize = 128;
 const MAX_OFFSET: u64 = 1024 * 1024 * 1024; // Experimental logical write/resize limit, not an app quota.
 static NEXT_DESCRIPTOR: AtomicU64 = AtomicU64::new(3);
 
+pub(super) struct WasiOpen {
+    pub(super) no_follow: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) nonblock: bool,
+}
+
 struct TrackedFile {
     file: File,
     append: bool,
@@ -254,7 +260,14 @@ impl FileTable {
             closed: AtomicBool::new(false),
         }
     }
-    fn open(&self, root: &Dir, p: &Value, flag: &Value, mode: &Value) -> TaskResult {
+    pub(super) fn open(
+        &self,
+        root: &Dir,
+        p: &Value,
+        flag: &Value,
+        mode: &Value,
+        wasi: Option<WasiOpen>,
+    ) -> TaskResult {
         let path = file_path(p)?;
         if self.closed.load(Ordering::Acquire) {
             return Err("EACCES: generation closed".into());
@@ -329,7 +342,10 @@ impl FileTable {
             // A read-only directory descriptor shares the generation and
             // permission lifetime of a regular fd. Resolve it under the same
             // directory capability, without exposing an ambient OS fd.
-            let file = if flag.as_u64() == Some(0) && root.metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let file = if wasi.is_none()
+                && flag.as_u64() == Some(0)
+                && root.metadata(&path).is_ok_and(|m| m.is_dir())
+            {
                 // cap-std directory capabilities may use O_PATH on Linux.
                 // fsync needs a readable directory fd, still scoped to root.
                 #[cfg(target_os = "linux")]
@@ -341,7 +357,8 @@ impl FileTable {
                 #[cfg(not(target_os = "linux"))]
                 File::from_std(root.open_dir(&path).map_err(ioerr)?.into_std_file())
             } else {
-                open_regular_mode(root, &path, &mut options, synchronous)?
+                let no_follow = wasi.as_ref().is_some_and(|o| o.no_follow);
+                open_regular_mode(root, &path, &mut options, synchronous, no_follow)?
             };
             let mut guard = slot.file.lock().map_err(|_| "EIO: file lock")?;
             if slot.cancelled.load(Ordering::Acquire) {
@@ -353,7 +370,7 @@ impl FileTable {
                 file,
                 append,
                 #[cfg(target_os = "linux")]
-                wasi_nonblock: false,
+                wasi_nonblock: wasi.as_ref().is_some_and(|o| o.nonblock),
                 metrics: self.metrics.clone(),
             });
             Ok(())
@@ -402,6 +419,7 @@ impl FileTable {
                 &args[0],
                 &args[1],
                 &args[2],
+                None,
             );
         }
         let id = args[0].as_u64().ok_or("EBADF: invalid file descriptor")?;

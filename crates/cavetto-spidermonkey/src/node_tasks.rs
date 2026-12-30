@@ -145,7 +145,7 @@ pub(super) fn open_regular(
     path: &Path,
     options: &mut OpenOptions,
 ) -> Result<cap_std::fs::File, String> {
-    open_regular_mode(dir, path, options, SyncMode::None)
+    open_regular_mode(dir, path, options, SyncMode::None, false)
 }
 
 pub(super) enum SyncMode {
@@ -158,12 +158,15 @@ pub(super) fn open_regular_mode(
     path: &Path,
     options: &mut OpenOptions,
     synchronous: SyncMode,
+    no_follow: bool,
 ) -> Result<cap_std::fs::File, String> {
     #[cfg(not(unix))]
     if !matches!(synchronous, SyncMode::None) {
         return Err("ENOTSUP: synchronous flags unavailable".into());
     }
-    match dir.metadata(path) {
+    let metadata = if no_follow { dir.symlink_metadata(path) } else { dir.metadata(path) };
+    match metadata {
+        Ok(m) if m.file_type().is_symlink() => return Err("ELOOP: final symbolic link".into()),
         Ok(m) if m.is_dir() => return Err("EISDIR: illegal operation on a directory".into()),
         Ok(m) if !m.is_file() => return Err("ENOTSUP: not a regular file".into()),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(ioerr(e)),
@@ -182,7 +185,8 @@ pub(super) fn open_regular_mode(
             SyncMode::Data => libc::O_SYNC,
             SyncMode::All => libc::O_SYNC,
         };
-        options.custom_flags(libc::O_NONBLOCK | sync);
+        let lookup = if no_follow { libc::O_NOFOLLOW } else { 0 };
+        options.custom_flags(libc::O_NONBLOCK | sync | lookup);
     }
     let file = dir.open_with(path, options).map_err(ioerr)?;
     let metadata = file.metadata().map_err(ioerr)?;
@@ -580,6 +584,8 @@ impl Authority {
             };
             let p = file_path(&args[0])?;
             match op {
+                #[cfg(target_os = "linux")]
+                "fs.wasi.open" => wasi::open(&self.files, dir, &p, args),
                 "fs.read" => {
                     let mut options = OpenOptions::new();
                     options.read(true);
