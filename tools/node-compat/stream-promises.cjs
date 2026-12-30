@@ -5,13 +5,12 @@ const stream = require("stream");
 const promises = require("stream/promises");
 const {pipeline: submit, finished} = promises;
 const {pipeline: callbackPipeline, Readable} = stream;
-const web = __CAVETTO_CHILD__ ? null : require("web-streams-polyfill");
-const writableOf = web && Object.getOwnPropertyDescriptor(web.TransformStream.prototype, "writable").get;
+const web = require("web-streams-polyfill");
+const writableOf = Object.getOwnPropertyDescriptor(web.TransformStream.prototype, "writable").get;
 
 // The provider acquires Web writers outside its asynchronous pump's error
 // handler. Detect unavailable targets before starting any source or reader.
 function checkTargets(stages, count = stages.length) {
-  if (!web) return;
   let claimed;
   for (let i = 1; i < count; ++i) {
     // Only inspect stable entries. The provider must be the sole caller of
@@ -103,7 +102,7 @@ function pipeline(...args) {
   });
 }
 
-if (!__CAVETTO_CHILD__) {
+function installWebMethods() {
   const callback = function pipeline(...args) {
     if (typeof args[args.length - 1] === "function") {
       if (args.length === 2 && Array.isArray(args[0])) checkTargets(args[0]);
@@ -121,8 +120,7 @@ if (!__CAVETTO_CHILD__) {
   expose("pipeline", callback, pipeline);
   const {webCompletion} = require("./stream-from-web.ts");
   const {addAbortListener} = require("./event-abort-listener.ts");
-  const {abortError} = require("./events.ts");
-  const {invalidStreamArgument} = require("./web-readable.ts");
+  const {abortError,invalidStreamArgument} = require("./web-readable.ts");
   const callbackFinished = stream.finished;
   const unobserved = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
@@ -147,7 +145,7 @@ if (!__CAVETTO_CHILD__) {
     }
     if (signal !== undefined) {
       if (!signal || typeof signal.aborted !== "boolean") invalidStreamArgument("options.signal", signal, "an instance of AbortSignal");
-      const abort = () => settle(abortError(signal));
+      const abort = () => settle(abortError(signal.reason));
       if (signal.aborted) {
         process.nextTick(abort);
         return cleanup;
@@ -174,8 +172,7 @@ if (!__CAVETTO_CHILD__) {
       observe(target, options, (...args) => args.length ? reject(args[0]) : resolve(), completion);
     });
   });
-} else {
-  promises.pipeline = pipeline;
 }
+installWebMethods();
 Object.defineProperty(stream, "promises", {value: promises});
 module.exports = promises;
