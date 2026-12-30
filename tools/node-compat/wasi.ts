@@ -26,7 +26,9 @@ const errno: Record<string,number> = {
 // JS can call these imports directly. Like Node's WASI binding, check arity
 // and integer types before coercion can select another descriptor or pointer.
 type Signature = readonly [arity:number,wide?:number,secondWide?:number];
-const descriptorSignatures: Record<string,Signature> = {
+const importSignatures: Record<string,Signature> = {
+  args_get:[2], args_sizes_get:[2], environ_get:[2], environ_sizes_get:[2],
+  clock_res_get:[2], clock_time_get:[3,1], random_get:[2], proc_exit:[1], proc_raise:[1],
   fd_advise:[4,1,2], fd_allocate:[3,1,2], fd_close:[1], fd_datasync:[1],
   fd_fdstat_get:[2], fd_fdstat_set_flags:[2], fd_fdstat_set_rights:[3,1,2],
   fd_filestat_get:[2], fd_filestat_set_size:[2,1], fd_filestat_set_times:[4,1,2],
@@ -56,18 +58,29 @@ function object(name: string, value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid(name,"object");
 }
 function strings(values: string[]) {
-  const data = values.map(value=>encoder.encode(String(value) + "\0"));
+  // uvwasi copies C strings at construction, stopping at the first NUL.
+  const data = values.map(value=>encoder.encode(String(value).split("\0",1)[0] + "\0"));
   const total = data.reduce((n, value)=>n+value.length,0);
   return {
     sizes(view: DataView, count: number, size: number) {
+      if (count + 4 > view.byteLength || size + 4 > view.byteLength) return OVERFLOW;
       view.setUint32(count,data.length,true);
       view.setUint32(size,total,true);
       return 0;
     },
     get(view: DataView, ptr: number, dest: number) {
+      if (ptr >= view.byteLength || ptr + data.length * 4 > view.byteLength ||
+          dest >= view.byteLength || dest + total > view.byteLength) return OVERFLOW;
+      // Commit the data before pointers, including when the two guest
+      // buffers overlap. No writes may occur until both ranges fit.
+      const bytes = new Uint8Array(view.buffer,dest,total);
+      let offset = 0;
+      for (const value of data) {
+        bytes.set(value,offset);
+        offset += value.length;
+      }
       for (const value of data) {
         view.setUint32(ptr,dest,true);
-        new Uint8Array(view.buffer,dest,value.length).set(value);
         ptr += 4;
         dest += value.length;
       }
@@ -293,6 +306,7 @@ export class WASI {
       },
       poll_oneoff: (v,input,output,count,result)=>pollOneoff(v,input,output,count,result,files,rights),
       random_get(view,ptr,len) {
+        if (ptr >= view.byteLength || ptr + len > view.byteLength) return OVERFLOW;
         const dest = new Uint8Array(view.buffer,ptr,len);
         for (let i=0;i<len;i+=65536) {
           const chunk = new Uint8Array(Math.min(len-i,65536));
@@ -371,7 +385,7 @@ export class WASI {
       "proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
     for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
-      const signature = descriptorSignatures[name];
+      const signature = importSignatures[name];
       this.wasiImport[name] = (...args) => {
         if (signature && !validArguments(signature,args)) return INVAL;
         if (!this.#memory) {
