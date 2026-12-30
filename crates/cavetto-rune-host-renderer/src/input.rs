@@ -233,6 +233,13 @@ fn category(node: &SceneNode) -> NodeCategory {
     NodeCategory::from_node(&node.kind, &node.name)
 }
 
+// Only a parsed overlay spec moves this element out of the invoking
+// component. A bare overlay tag is still a keyed row or column in place.
+pub(super) fn is_portal(scene: &Scene, node: &SceneNode) -> bool {
+    category(node) == NodeCategory::OverlayScope
+        && scene.parse_node_layout(node, &mut Vec::new()).2.is_some()
+}
+
 pub(crate) fn focusable(node: &SceneNode) -> bool {
     if slider::track(node) {
         return slider::enabled(node) && parse_focus_props(&node.attrs).focusable != Some(false);
@@ -344,7 +351,7 @@ fn accessible(node: &SceneNode, mut el: El) -> El {
 fn in_modal(scene: &Scene, node: &SceneNode) -> bool {
     let mut cursor = node.parent;
     while let Some(parent) = cursor.and_then(|id| scene.node(id)) {
-        if category(parent) == NodeCategory::OverlayScope {
+        if is_portal(scene, parent) {
             let kind = parent
                 .attrs
                 .get("overlayScope")
@@ -425,14 +432,13 @@ pub(crate) fn scroll_viewport(scene: &Scene, target: u64) -> Option<u64> {
     while scene.same_surface(target, node.id) {
         if matches!(
             category(node),
-            NodeCategory::Scroll
-                | NodeCategory::VirtualList
-                | NodeCategory::Textarea
-                | NodeCategory::OverlayScope
-        ) || parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new())
-            .0
-            .overflow
-            == Some(OverflowProp::Scroll)
+            NodeCategory::Scroll | NodeCategory::VirtualList | NodeCategory::Textarea
+        ) || is_portal(scene, node)
+            || (node.attrs.contains_key("overflow")
+                && parse_layout_and_visual(node.id, None, &node.attrs, &mut Vec::new())
+                    .0
+                    .overflow
+                    == Some(OverflowProp::Scroll))
         {
             return Some(node.id);
         }
@@ -569,10 +575,8 @@ fn context_enabled(scene: &Scene, node: &SceneNode) -> bool {
         };
         if !scene.same_surface(id, child)
             || focusable(n)
-            || matches!(
-                category(n),
-                NodeCategory::Input | NodeCategory::Textarea | NodeCategory::OverlayScope
-            )
+            || matches!(category(n), NodeCategory::Input | NodeCategory::Textarea)
+            || is_portal(scene, n)
             || flag(n, "selectable")
         {
             return false;

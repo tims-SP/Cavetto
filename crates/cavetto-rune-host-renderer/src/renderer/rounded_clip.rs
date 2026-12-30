@@ -58,8 +58,7 @@ pub(crate) fn clip_placement(
         }
         return measured_editor(scene, node, layout);
     }
-    if kind == NodeCategory::OverlayScope {
-        let spec = overlay?;
+    if let (NodeCategory::OverlayScope, Some(spec)) = (kind, overlay) {
         if PanelClip::anchored_menu(spec) {
             // Rune resolves both layers against the trigger in window space.
             // A separate transform on the menu would be reset by the inner
@@ -107,6 +106,7 @@ pub(crate) fn clip_placement(
         || !matches!(
             kind,
             NodeCategory::Container
+                | NodeCategory::OverlayScope // Without a spec this is an ordinary in-flow box.
                 | NodeCategory::Row
                 | NodeCategory::Column
                 | NodeCategory::Button
@@ -240,12 +240,12 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> Opt
             main = Some(1); // Rows::child wraps each item in its own column.
             continue;
         }
-        let (mut outer, _, _, _) = scene.parse_node_layout(parent, &mut Vec::new());
+        let (mut outer, _, overlay, _) = scene.parse_node_layout(parent, &mut Vec::new());
         if scene.root_id() == Some(parent.id) {
             outer.width.get_or_insert(LengthValue::Full);
             outer.height.get_or_insert(LengthValue::Full);
         }
-        axes = if kind == NodeCategory::OverlayScope {
+        axes = if kind == NodeCategory::OverlayScope && overlay.is_some() {
             // The panel moves to the overlay target and acquires scroll constraints.
             [false; 2]
         } else {
@@ -461,7 +461,7 @@ fn clip_masks(
 ) -> impl Iterator<Item = (ClipSpace, [f32; 4], Option<[f32; 4]>)> + '_ {
     std::iter::successors(view.scene.node(id), |node| {
         // A portal leaves the invoking component's clip stack.
-        if NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope {
+        if input::is_portal(&view.scene, node) {
             None
         } else {
             node.parent.and_then(|id| view.scene.node(id))
@@ -524,7 +524,7 @@ fn owns_pick(view: &RuneView, id: u64, hit: &rune::Picked) -> bool {
         };
         if !view.scene.same_surface(id, child)
             || input::focusable(node)
-            || NodeCategory::from_node(&node.kind, &node.name) == NodeCategory::OverlayScope
+            || input::is_portal(&view.scene, node)
             || ["click", "change", "drag"]
                 .iter()
                 .any(|e| view.scene.has_listener(child, e))
