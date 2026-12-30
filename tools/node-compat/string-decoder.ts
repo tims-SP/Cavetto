@@ -54,9 +54,7 @@ class Decoder {
   get lastChar() { return this.#lastChar.subarray(0); }
   get lastNeed() { return this.#total - this.#held; }
   get lastTotal() { return this.#total; }
-  write(input: ArrayBufferView | string): string {
-    if (typeof input === "string") return input;
-    if (!ArrayBuffer.isView(input)) throw invalidInput(input);
+  write(input: ArrayBufferView): string {
     if (!input.byteLength) return "";
     let data = Buffer.from(input.buffer,input.byteOffset,input.byteLength);
     let prefix = "";
@@ -87,17 +85,15 @@ class Decoder {
   }
   #flush() {
     const result = this.#lastChar.toString(this.encoding,0,this.#held);
-    this.#held = this.#total = 0;
-    this.#sync();
+    this.reset();
     return result;
   }
-  end(input?: ArrayBufferView | string) {
-    return (input === undefined ? "" : this.write(input)) + this.#flush();
+  finish(result: string) {
+    return this.#held ? result + this.#flush() : result;
   }
-  text(input: Uint8Array, offset: number) {
+  reset() {
     this.#held = this.#total = 0;
     this.#sync();
-    return this.write(input.subarray(offset));
   }
 }
 const ENCODINGS: Record<string, number> = {ascii:0, utf8:1, base64:2, utf16le:3, latin1:4, hex:5, base64url:7};
@@ -121,12 +117,19 @@ for (const key of ["lastChar","lastNeed","lastTotal"] as const) {
     return state[key];
   }});
 }
+type DecoderReceiver = {write(input: ArrayBufferView | string): string};
 Object.assign(StringDecoder.prototype,{
   write(this:object, input:ArrayBufferView | string) {
     if (typeof input === "string") return input;
     if (!ArrayBuffer.isView(input)) throw invalidInput(input);
     return stateOf(this).write(input);
   },
-  end(this:object, input?:ArrayBufferView | string) {return stateOf(this).end(input);},
-  text(this:object, input:Uint8Array, offset:number) {return stateOf(this).text(input,offset);}
+  end(this: DecoderReceiver, input?: ArrayBufferView | string) {
+    const result = input === undefined ? "" : this.write(input);
+    return stateOf(this).finish(result);
+  },
+  text(this: DecoderReceiver, input: Uint8Array | string, offset: number) {
+    stateOf(this).reset();
+    return this.write(input.slice(offset));
+  }
 });
