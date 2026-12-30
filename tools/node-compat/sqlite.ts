@@ -544,8 +544,19 @@ export class DatabaseSync {
   }
   createSession(options: {table?: string, db?: string} = {}) {
     const id = this.#handle();
-    checkOptions(options, {table:"string", db:"string"});
-    const session = this.#call("sqlite.session", [id, options.db, options.table]);
+    check(options, "options", "object");
+    let table: typeof options.table;
+    if (Object.hasOwn(options, "table")) {
+      table = options.table;
+      check(table, "options.table", "string");
+    }
+    let db: typeof options.db;
+    if (Object.hasOwn(options, "db")) {
+      db = options.db;
+      check(db, "options.db", "string");
+    }
+    if (this.#id !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
+    const session = this.#call("sqlite.session", [id, db, table]);
     return new Session(construct, op => {
       if (this.#id !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
       return this.#call("sqlite." + op, [id, session]);
