@@ -371,6 +371,23 @@ async function histogramTiming() {
 }
 
 async function timeline() {
+  const batches: string[][] = [];
+  const marks = new PerformanceObserver(list => batches.push(list.getEntries().map(entry => entry.name)));
+  marks.observe({entryTypes: ["mark", "mark"]});
+  performance.mark("discarded");
+  marks.observe({entryTypes: []});
+  assert.deepEqual(marks.takeRecords(), []);
+  await setImmediate();
+  assert.deepEqual(batches, []);
+  marks.observe({type: "mark"});
+  assert.throws(() => marks.observe({entryTypes: ["measure"]}), {name: "InvalidModificationError"});
+  performance.mark("drained");
+  assert.deepEqual(marks.takeRecords().map(entry => entry.name), ["drained"]);
+  await setImmediate();
+  assert.deepEqual(batches, [[]]);
+  marks.disconnect();
+  performance.clearMarks("discarded");
+  performance.clearMarks("drained");
   const observed = new Promise<number>((resolve, reject) => {
     const observer = new PerformanceObserver(list => {
       observer.disconnect();

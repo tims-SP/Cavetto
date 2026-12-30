@@ -3,6 +3,7 @@ import {EventTarget} from "event-target-shim";
 export {createHistogram,importHistogram,createSlidingWindowHistogram,monitorEventLoopDelay} from "./histogram.ts";
 import {isRecordable} from "./histogram.ts";
 import {inspect} from "node:util";
+import {received} from "./argument-errors.ts";
 import {rpc} from "./bridge.cjs";
 import {recordPerformance} from "./trace-events.ts";
 
@@ -151,6 +152,7 @@ export class PerformanceObserverEntryList {
 
 const timeline: PerformanceEntry[] = [];
 const observers = new Set<PerformanceObserver>();
+const pendingObservers = new Set<PerformanceObserver>();
 const publish = Symbol("publish");
 type ObserverCallback = (list: PerformanceObserverEntryList, observer: PerformanceObserver) => void;
 
@@ -158,8 +160,9 @@ export class PerformanceObserver {
   static readonly supportedEntryTypes = Object.freeze(["mark", "measure", "function", "resource"]);
   readonly #callback: ObserverCallback;
   readonly #types = new Set<string>();
-  #pending: PerformanceEntry[] = [];
-  #scheduled = false;
+  readonly #pending: PerformanceEntry[] = [];
+  #mode: "single" | "multiple" | undefined;
+  static #scheduled = false;
 
   constructor(callback: ObserverCallback) {
     if (typeof callback !== "function") {
@@ -168,33 +171,73 @@ export class PerformanceObserver {
     this.#callback = callback;
   }
 
-  observe(options: {entryTypes?: string[]; type?: string; buffered?: boolean}) {
-    if ((options.type === undefined) === (options.entryTypes === undefined)) {
-      throw Object.assign(new TypeError("Specify either entryTypes or type"), {code: "ERR_INVALID_ARG_VALUE"});
+  observe(options: {entryTypes?: string[]; type?: string; buffered?: boolean} = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options)) {
+      throw Object.assign(new TypeError('The "options" argument must be of type object. Received ' + received(options)),
+        {code: "ERR_INVALID_ARG_TYPE"});
     }
-    if (options.entryTypes) this.#types.clear();
-    for (const kind of options.entryTypes ?? [options.type]) {
-      if (kind && PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
+    const {type, entryTypes, buffered} = {...options};
+    if (type === undefined && entryTypes === undefined) {
+      throw Object.assign(new TypeError('The "options.entryTypes" and "options.type" arguments must be specified'),
+        {code: "ERR_MISSING_ARGS"});
     }
-    if (this.#types.size) observers.add(this);
-    if (options.buffered && options.type) {
-      for (const entry of timeline) if (entry.entryType === options.type) this[publish](entry);
+    if (type != null && entryTypes != null) {
+      const message = "The property 'options.entryTypes' options.entryTypes can not set with options.type together. Received ";
+      throw Object.assign(new TypeError(message + inspect(entryTypes)), {code: "ERR_INVALID_ARG_VALUE"});
     }
+    if (this.#mode === "single" && entryTypes !== undefined) {
+      throw new DOMException("PerformanceObserver can not change to multiple observations", "InvalidModificationError");
+    }
+    if (this.#mode === "multiple" && type !== undefined) {
+      throw new DOMException("PerformanceObserver can not change to single observation", "InvalidModificationError");
+    }
+    if (type === undefined) {
+      this.#mode = "multiple";
+      if (!Array.isArray(entryTypes)) {
+        throw Object.assign(new TypeError('The "options.entryTypes" property must be string[]. Received ' + received(entryTypes)),
+          {code: "ERR_INVALID_ARG_TYPE"});
+      }
+      this.#types.clear();
+      for (const kind of entryTypes) {
+        if (PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
+      }
+      if (!this.#types.size) return this.disconnect();
+    } else {
+      this.#mode = "single";
+      if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
+      this.#types.add(type);
+      if (buffered) {
+        for (const entry of timeline) if (entry.entryType === type) this.#pending.push(entry);
+        this.#schedule();
+      }
+    }
+    observers.add(this);
   }
 
   [publish](entry: PerformanceEntry) {
     if (!this.#types.has(entry.entryType)) return;
     this.#pending.push(entry);
-    if (this.#scheduled) return;
-    this.#scheduled = true;
+    this.#schedule();
+  }
+
+  #schedule() {
+    pendingObservers.add(this);
+    if (PerformanceObserver.#scheduled) return;
+    PerformanceObserver.#scheduled = true;
     setImmediate(() => {
-      this.#scheduled = false;
-      if (this.#pending.length) this.#callback(new PerformanceObserverEntryList(this.takeRecords()), this);
+      PerformanceObserver.#scheduled = false;
+      const batch = [...pendingObservers];
+      pendingObservers.clear();
+      for (const observer of batch) {
+        observer.#callback(new PerformanceObserverEntryList(observer.takeRecords()), observer);
+      }
     });
   }
   takeRecords() { return this.#pending.splice(0); }
   disconnect() {
     observers.delete(this);
+    pendingObservers.delete(this);
+    this.#mode = undefined;
     this.#types.clear();
     this.#pending.length = 0;
   }
