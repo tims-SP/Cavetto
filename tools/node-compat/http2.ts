@@ -222,7 +222,8 @@ class ClientSession extends EventEmitter {
     else this.destroy(reason && !this.closed ? new Error(reason) : undefined);
   }
   request(input: Input = {}, options: {endStream?: boolean;waitForTrailers?:boolean;signal?:AbortSignal} = {}) {
-    if (this.closed || this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
+    if (this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
+    if (this.closed) throw Object.assign(new Error("New streams cannot be created after receiving a GOAWAY"),{code:"ERR_HTTP2_GOAWAY_SESSION"});
     if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
     const {signal}=options;
     if(signal && (typeof signal!=="object" || typeof signal.addEventListener!=="function" ||
@@ -294,6 +295,7 @@ class ClientSession extends EventEmitter {
     }
   }
   close(callback?: () => void) {
+    if (this.closed || this.destroyed) return;
     if (callback) this.once("close", callback);
     this.closed = true;
     this.#finish();
@@ -388,8 +390,8 @@ function acceptDuplex(instance:Server & {_h2Settings:string},socket:Transport) {
   const session=sessionFor(instance,id,transport.view as import("node:net").Socket,false);
   const owner=Object.assign(session,{
     close(callback?:()=>void) {
+      if(session.closed || session.destroyed) return;
       if(callback) session.once("close",callback);
-      if(session.closed) return;
       session.closed=true;
       rpc("h2_control",id,"stop");
     },

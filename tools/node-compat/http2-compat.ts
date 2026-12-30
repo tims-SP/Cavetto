@@ -93,8 +93,8 @@ class ServerSession extends Stream {
   get alpnProtocol() { return this.encrypted ? "h2" : "h2c"; }
   constructor(readonly socket:Socket,readonly connection:number,readonly supplied=false) { super(); }
   close(callback?:()=>void) {
+    if(this.closed || this.destroyed) return;
     if(callback) this.once("close",callback);
-    if(this.closed) return;
     this.closed=true;
     rpc("http_end_connection",this.connection);
   }
@@ -480,7 +480,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   // The public remoteSettings snapshot is mutable. Consult the negotiated
   // value for both the stream API and response.createPushResponse().
   const session = stream.session;
-  const pushAllowed = () => !stream.destroyed && !stream.closed &&
+  const pushAllowed = () => !stream.destroyed && !stream.closed && !stream.closedByUser &&
     !session.closed && !session.destroyed && session[peerPush];
   Object.defineProperty(stream,"pushAllowed",{get:pushAllowed});
   stream.pushStream=(fields,callback)=>{
