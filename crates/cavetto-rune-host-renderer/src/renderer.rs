@@ -598,7 +598,7 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
     let gpu = view.painter.get().is_gpu();
     let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && unskewed;
     if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
-        transform(el, t, sx, sy)
+        transform(view, el, t, sx, sy)
     } else {
         cpu_transform(view, el, t, exact_cpu)
     }
@@ -620,10 +620,6 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
     } else {
         1.
     };
-    if !exact {
-        view.adapted_transforms
-            .set(view.adapted_transforms.get() + 1);
-    }
     let radians = angle.to_radians();
     let (mut x, mut y) = (t.translate_x, t.translate_y);
     let (ox, oy) = (t.origin_x, t.origin_y);
@@ -635,13 +631,29 @@ fn cpu_transform(view: &RuneView, el: El, t: Transform2DSpec, exact: bool) -> El
     } else {
         el.origin(ox, oy)
     };
+    // Dropping skew can make an otherwise invertible sample collapse.
+    let linear = TransformMatrix2d {
+        rotation_scale: [[scale, 0.], [0., scale]],
+        translation: [0., 0.],
+    };
+    if ![x, y, ox, oy, scale, radians]
+        .into_iter()
+        .all(f32::is_finite)
+        || linear.inverse_apply([0., 0.]).is_none()
+    {
+        return collapsed_subtree(view, el);
+    }
+    if !exact {
+        view.adapted_transforms
+            .set(view.adapted_transforms.get() + 1);
+    }
     el.offset(x, y).scale(scale).rotate(radians)
 }
 
 // CSS order T * R * skew * scale. Rune applies this exact transform to
 // descendants and pointer hit testing. Fold a pixel pivot into translation
 // so it never depends on the preceding frame's layout or device scale.
-fn transform(el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
+fn transform(view: &RuneView, el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
     let (sin, cos) = t.rotate_deg.to_radians().sin_cos();
     let (a, b) = ((cos - sin * sy) * t.scale_x, (sin + cos * sy) * t.scale_x);
     let (c, d) = ((cos * sx - sin) * t.scale_y, (sin * sx + cos) * t.scale_y);
@@ -654,6 +666,16 @@ fn transform(el: El, t: Transform2DSpec, sx: f32, sy: f32) -> El {
     } else {
         el.origin(ox, oy)
     };
+    // Rotation and pixel-origin compensation can overflow after sampling.
+    let linear = TransformMatrix2d {
+        rotation_scale: [[a, c], [b, d]],
+        translation: [0., 0.],
+    };
+    if ![a, b, c, d, x, y, ox, oy].into_iter().all(f32::is_finite)
+        || linear.inverse_apply([0., 0.]).is_none()
+    {
+        return collapsed_subtree(view, el);
+    }
     el.transform_matrix([a, b, c, d, x, y])
 }
 

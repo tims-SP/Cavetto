@@ -86,6 +86,36 @@ fn singular_parent_cannot_restore_a_clickable_subtree_during_renderer_handover()
         (Cpu, json!({"translateX":64,"scaleX":0}), false),
         (Cpu, json!({"translateX":64,"scaleX":1e-8}), false),
         (Cpu, json!({"translateX":64,"skewXDeg":45}), true),
+        (
+            Cpu,
+            json!({"translateX":64,"scale":1e-4,"skewXDeg":80,"skewYDeg":-80}),
+            false,
+        ),
+        (
+            Cpu,
+            json!({"translateX":64,"scale":1,"skewXDeg":80,"skewYDeg":-80}),
+            true,
+        ),
+        (
+            Cpu,
+            json!({"translateX":64,"scale":2,"origin":{"x":0,"y":2e38,"unit":"px"}}),
+            false,
+        ),
+        (
+            Cpu,
+            json!({"translateX":64,"scale":1,"origin":{"x":0,"y":2e38,"unit":"px"}}),
+            true,
+        ),
+        (
+            Gpu,
+            json!({"translateX":64,"scale":2,"origin":{"x":0,"y":2e38,"unit":"px"}}),
+            false,
+        ),
+        (
+            Gpu,
+            json!({"translateX":64,"scale":1,"origin":{"x":0,"y":2e38,"unit":"px"}}),
+            true,
+        ),
     ] {
         rt.set_renderer_kind(kind);
         shared
