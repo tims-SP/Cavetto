@@ -627,7 +627,7 @@ class Server extends TcpServer{
  }
  setTicketKeys(keys){
   const copy=copyTicketKeys(keys);
-  if(this._id!==null && typeof this.address()!=="string"){
+  if(this._listening && this._id!==null && typeof this._address!=="string"){
    if(!b.rpc("tls_ticket_keys",this._id,copy.toString("base64")))throw Object.assign(Error('Session ticket keys update rejected'),{code:'ERR_TLS_INVALID_STATE'});
   }
   this.#ticketKeys=copy;
