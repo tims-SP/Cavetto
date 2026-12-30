@@ -79,10 +79,14 @@ function arrayText(items:unknown[],length:number,options:InspectOptions,open:str
 }
 function inspectCell(value:unknown, readOptions: () => InspectOptions) {
   const typed=types.isTypedArray(value);
-  const keys=!typed && value && typeof value==="object" ? Object.keys(value) : [];
-  const depth=!Array.isArray(value) && keys.length>2 ? -1 : 0;
-  const overrides=readOptions();
-  const options={depth,breakLength:Infinity,maxArrayLength:3,...overrides};
+  const length:number=typed && typedLength ? typedLength.call(value) : 0;
+  // Every index is enumerable. Only a short view with extra properties can
+  // need a key count to choose the default depth passed to inspect hooks.
+  const plain=typed && classify?.(value)===15;
+  const countKeys=!typed || (length<=2 && classify && !plain);
+  const keys=countKeys && value && typeof value==="object" ? Object.keys(value) : [];
+  const depth=!Array.isArray(value) && (length>2 || keys.length>2) ? -1 : 0;
+  const options={depth,breakLength:Infinity,maxArrayLength:3,...readOptions()};
   if(!typed && !Array.isArray(value)) return display(value,options);
   const limit=options.maxArrayLength===null ? Infinity : Math.max(0,options.maxArrayLength ?? 3);
   if(typed) {
@@ -93,22 +97,19 @@ function inspectCell(value:unknown, readOptions: () => InspectOptions) {
     if(!typedLength || !typedTag ||
         (options.customInspect!==false && (Symbol.for("nodejs.util.inspect.custom") in value || "inspect" in value)) ||
         (!buffer && (!proto || Object.getPrototypeOf(proto)!==typedPrototype))) return display(value,options);
-    const length:number=typedLength.call(value);
-    // A plain view has one enumerable key per element. Node reduces depth for
-    // more than two keys but returns an empty visible view before that check.
-    const brief=!buffer && (length>0 || options.showHidden) &&
-      (Object.hasOwn(overrides,"depth") ? (options.depth ?? 0)<0 : length>2);
-    if(!brief && (options.showHidden || (options.depth ?? 0)<0)) return display(value,options);
+    // Node returns an empty visible view before checking depth.
+    const brief=(options.depth ?? 0)<0 && (length>0 || options.showHidden);
+    if(!brief && options.showHidden) return display(value,options);
     // node_builtin_class returns 15 only for direct typed arrays without
     // named or symbol properties. A summary never needs the list of indices.
     if(classify) {
-      if(classify(value)!==15) return display(value,options);
+      if(!plain) return display(value,options);
     } else if(brief) {
       if(Object.hasOwn(value,"constructor") || Object.hasOwn(value,Symbol.toStringTag)) return display(value,options);
     } else if(Reflect.ownKeys(value).length!==length) return display(value,options);
     const tag=typedTag.call(value);
     if(brief) {
-      const label="["+tag+"]";
+      const label=buffer ? "[Buffer ["+tag+"]]" : "["+tag+"]";
       const style=options.colors && inspectValue.styles.special;
       const color=typeof style==="string" && inspectValue.colors[style];
       return color ? "\x1b["+color[0]+"m"+label+"\x1b["+color[1]+"m" : label;
