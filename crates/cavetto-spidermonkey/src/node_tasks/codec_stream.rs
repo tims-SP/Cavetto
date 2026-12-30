@@ -169,14 +169,14 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
         .ok_or(INVALID)?;
     let finish = Flush::parse(&args[5])?;
     let (dictionary, data) = input.split_at(length as usize);
-    let mut options = json!([method, args[0], args[1], args[3], args[4]]);
+    let mut options = json!([method, args[0], args[1], args[3], args[4], args[6]]);
     if method == "zstdCompress" && options[3].is_null() {
         options[3] = json!(data.len());
     }
     let mut stream = Stream::new(&options, dictionary.to_vec())?;
     // The synchronous convenience call processes its input with finishFlush.
     // The callback form has a writable phase before the final empty write.
-    if let Some(value) = args.get(6) {
+    if let Some(value) = args.get(7) {
         let flush = Flush::parse(value)?;
         let mut output = stream.write(data, flush)?;
         if flush != Flush::Finish {
@@ -187,6 +187,61 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
     body(stream.write(data, finish)?)
 }
 
+struct ZstdSettings {
+    window: u32,
+    params: Vec<raw::CParameter>,
+}
+
+impl ZstdSettings {
+    fn parse(value: &Value, encode: bool) -> Result<Self, &'static str> {
+        use raw::CParameter as Param;
+        use zstd::zstd_safe::Strategy::*;
+        let mut settings = Self {
+            window: 23,
+            params: Vec::new(),
+        };
+        if value.is_null() {
+            return Ok(settings);
+        }
+        for (key, number) in value.as_object().ok_or(INVALID)? {
+            let n = number
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or(INVALID)?;
+            let param = match (encode, key.as_str(), n) {
+                (true, "101", 0) | (false, "100", 0) => continue,
+                (true, "101", 10..=23) | (false, "100", 10..=23) => {
+                    settings.window = n;
+                    continue;
+                }
+                (true, "105" | "107", 0) => continue,
+                (true, "105", 3..=7) => Param::MinMatch(n),
+                (true, "106", 0..=131072) => Param::TargetLength(n),
+                (true, "107", 1..=9) => {
+                    let strategies = [
+                        ZSTD_fast,
+                        ZSTD_dfast,
+                        ZSTD_greedy,
+                        ZSTD_lazy,
+                        ZSTD_lazy2,
+                        ZSTD_btlazy2,
+                        ZSTD_btopt,
+                        ZSTD_btultra,
+                        ZSTD_btultra2,
+                    ];
+                    Param::Strategy(strategies[n as usize - 1])
+                }
+                (true, "200", 0..=1) => Param::ContentSizeFlag(n != 0),
+                (true, "201", 0..=1) => Param::ChecksumFlag(n != 0),
+                (true, "202", 0..=1) => Param::DictIdFlag(n != 0),
+                _ => return Err(INVALID),
+            };
+            settings.params.push(param);
+        }
+        Ok(settings)
+    }
+}
+
 enum Codec {
     Web(Box<super::web_codec::Codec>),
     Brotli(Brotli),
@@ -194,6 +249,7 @@ enum Codec {
         level: Option<i32>,
         dictionary: Vec<u8>,
         pledged: Option<u64>,
+        settings: ZstdSettings,
     },
     ZstdEncoder {
         encoder: raw::Encoder<'static>,
@@ -244,12 +300,14 @@ impl Stream {
                     level: Some(if level == -1 { 3 } else { level as i32 }),
                     dictionary,
                     pledged,
+                    settings: ZstdSettings::parse(&args[5], true)?,
                 }
             }
             Some("zstdDecompress") if level == -1 => Codec::ZstdPending {
                 level: None,
                 dictionary,
                 pledged: None,
+                settings: ZstdSettings::parse(&args[5], false)?,
             },
             _ => return Err(INVALID),
         };
@@ -270,6 +328,7 @@ impl Stream {
             level,
             dictionary,
             pledged,
+            settings,
         } = &self.codec
         {
             // Loading and validating large dictionaries must happen in the
@@ -278,8 +337,13 @@ impl Stream {
                 let mut encoder =
                     raw::Encoder::with_dictionary(level, dictionary).map_err(|_| ENCODE)?;
                 encoder
-                    .set_parameter(raw::CParameter::WindowLog(23))
+                    .set_parameter(raw::CParameter::WindowLog(settings.window))
                     .map_err(|_| ENCODE)?;
+                for &param in &settings.params {
+                    encoder
+                        .set_parameter(param)
+                        .map_err(|_| "ERR_ZLIB_INITIALIZATION_FAILED: zstd parameter")?;
+                }
                 encoder.set_pledged_src_size(*pledged).map_err(|_| ENCODE)?;
                 Codec::ZstdEncoder {
                     encoder,
@@ -288,7 +352,7 @@ impl Stream {
             } else {
                 let mut decoder = raw::Decoder::with_dictionary(dictionary).map_err(|_| DECODE)?;
                 decoder
-                    .set_parameter(raw::DParameter::WindowLogMax(23))
+                    .set_parameter(raw::DParameter::WindowLogMax(settings.window))
                     .map_err(|_| DECODE)?;
                 Codec::ZstdDecoder {
                     decoder,

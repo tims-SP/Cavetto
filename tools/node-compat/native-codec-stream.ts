@@ -18,6 +18,7 @@ interface Options {
   dictionary?: Uint8Array;
   pledgedSrcSize?: number;
   rejectGarbageAfterEnd?: boolean;
+  settings?: Record<string, number>;
 }
 
 // Both Node Transform and Web TransformStream serialize writes. The owner of
@@ -31,7 +32,7 @@ export class NativeCodecStream {
 
   constructor(options: Options) {
     const {method, level = -1, maxOutputLength, dictionary, pledgedSrcSize, rejectGarbageAfterEnd} = options;
-    this.#args = [method, level, maxOutputLength, pledgedSrcSize, rejectGarbageAfterEnd];
+    this.#args = [method, level, maxOutputLength, pledgedSrcSize, rejectGarbageAfterEnd, options.settings];
     this.#dictionary = dictionary;
   }
 
