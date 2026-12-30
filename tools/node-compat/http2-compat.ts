@@ -68,6 +68,7 @@ function field(name:string, value:Value) {
   return name.trim().toLowerCase();
 }
 
+const peerPush = Symbol("peerPush");
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   readonly type=0;
@@ -81,6 +82,7 @@ class ServerSession extends Stream {
   setLocalWindowSize(size:number) { this.#control.setWindow(size); }
   get localSettings() { return this.#control.local; }
   get remoteSettings() { return this.#control.remote; }
+  get [peerPush]() { return this.#control.pushEnabled; }
   get pendingSettingsAck() { return this.#control.pending; }
   cancelControl() { this.#control.cancel(); }
   hostControl(update: SessionUpdate) { this.#control.receive(update); }
@@ -475,15 +477,19 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   stream.session=sessionFor(this,meta.connection,input.socket);
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
-  Object.defineProperty(stream,"pushAllowed",{get:()=>!stream.destroyed && !stream.closed &&
-    !stream.session.closed && !stream.session.destroyed && !!stream.session.remoteSettings.enablePush});
+  // The public remoteSettings snapshot is mutable. Consult the negotiated
+  // value for both the stream API and response.createPushResponse().
+  const session = stream.session;
+  const pushAllowed = () => !stream.destroyed && !stream.closed &&
+    !session.closed && !session.destroyed && session[peerPush];
+  Object.defineProperty(stream,"pushAllowed",{get:pushAllowed});
   stream.pushStream=(fields,callback)=>{
-    if (!stream.pushAllowed) throw error("ERR_HTTP2_PUSH_DISABLED","HTTP/2 client has disabled push streams");
+    if (!pushAllowed()) throw error("ERR_HTTP2_PUSH_DISABLED","HTTP/2 client has disabled push streams");
     if (meta.pushed) throw error("ERR_HTTP2_NESTED_PUSH","A push stream cannot initiate another push stream");
     stream.pushResponse(fields,(err,res)=>callback(err,res?.stream));
   };
   stream.pushResponse=(fields,cb)=>{
-    if(meta.pushed || (fields[":authority"] && fields[":authority"]!==headers[":authority"]) ||
+    if(!pushAllowed() || meta.pushed || (fields[":authority"] && fields[":authority"]!==headers[":authority"]) ||
         (fields[":scheme"] && fields[":scheme"]!==headers[":scheme"])) {
       process.nextTick(cb,error("ERR_HTTP2_PUSH_DISABLED","Invalid push target"));
       return;

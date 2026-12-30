@@ -137,6 +137,7 @@ export class SessionControl {
     this.pings = new SessionPings(owner, () => send("ping", true));
   }
 
+  get pushEnabled() { return this.#remote.enablePush; }
   get pending() {
     return !this.owner.destroyed && (this.#initial || !!this.#active || this.#queued.length > 0);
   }
