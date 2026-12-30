@@ -351,6 +351,7 @@ export class Socket extends EventEmitter {
     }
     let data: Buffer;
     if (Array.isArray(message)) {
+      if (connectedSlice) argument("buffer","Buffer, TypedArray, DataView, or string",message);
       const views = message.map(bytes);
       if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
       data = Buffer.concat(views);
