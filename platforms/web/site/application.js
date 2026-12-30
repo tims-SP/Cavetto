@@ -492,14 +492,21 @@ export async function launch(warn, fail, page, retain) {
     };
     let sequence = 0;
     window.__cavettoWebHostOnEvents = (json, input) => {
-      if (!running || signal.aborted) {
-        input.free();
-        return;
-      }
-      const gesture = fileGesture(JSON.parse(json));
       const id = ++sequence;
       const request = {input, stale:false};
       pending.set(id, request);
+      if (!running || signal.aborted) {
+        releaseInput(id);
+        return;
+      }
+      let gesture;
+      try { gesture = fileGesture(JSON.parse(json)); }
+      catch {
+        releaseInput(id);
+        if (cleanupFailures.length) return stop();
+        warn("Could not prepare this input. Check the current view and try again.");
+        return;
+      }
       send({
         type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
         resolveInput() {

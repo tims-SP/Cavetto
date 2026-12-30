@@ -14,7 +14,7 @@ use rune::{col, Cx, El};
 use rune::{AppHandle, AppSpec};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{mpsc::Sender, Arc};
 use wasm_bindgen::prelude::*;
 
@@ -122,10 +122,28 @@ pub(super) struct Page {
     surfaces: RefCell<WebSurfaces>,
     app: AppHandle<RuneView>,
     last_draw: Rc<RefCell<Draw>>,
+    // Only resolved LocalInput handles keep this generation alive, up to
+    // their Worker acknowledgements or cancellation. No separate counter.
+    editing: RefCell<Weak<u64>>,
     pub(super) motion: Arc<Mutex<MotionDomain>>,
 }
 
 impl Page {
+    fn current_edit(&self, generation: u64) -> Option<Rc<u64>> {
+        self.editing
+            .borrow()
+            .upgrade()
+            .filter(|active| **active == generation)
+    }
+
+    fn admit_edit(&self, generation: u64) -> Rc<u64> {
+        self.current_edit(generation).unwrap_or_else(|| {
+            let active = Rc::new(generation);
+            self.editing.replace(Rc::downgrade(&active));
+            active
+        })
+    }
+
     pub(super) fn refresh(&self, force: bool) {
         self.app.update_if(move |state, tx| {
             tx.instant();
@@ -156,6 +174,7 @@ pub struct LocalInput {
     generation: u64,
     origin: Scene,
     chain: Vec<HostEvent>,
+    editing: Option<Rc<u64>>,
 }
 
 #[wasm_bindgen]
@@ -169,7 +188,16 @@ impl LocalInput {
             return Err(JsValue::from_str("Stale input revision or binding"));
         }
         drop(host);
-        serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))
+        let events =
+            serde_json::to_string(&self.chain).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        if self.editing.is_none()
+            && self.chain.first().is_some_and(|event| {
+                event.event_type == "input" && event.input_epoch.is_some() && event.text.is_some()
+            })
+        {
+            self.editing = Some(runtime.admit_edit(self.generation));
+        }
+        Ok(events)
     }
 }
 
@@ -195,6 +223,7 @@ impl BrowserInput {
                 generation,
                 origin: origin.clone(),
                 chain,
+                editing: None,
             },
         );
         Ok(())
@@ -379,6 +408,7 @@ pub fn cavetto_web_start(width: f32, height: f32, generation: u64) -> Result<(),
     PAGE.replace(Some(Rc::new(Page {
         app: app.handle(),
         last_draw,
+        editing: RefCell::default(),
         shared,
         motion,
         surfaces: RefCell::default(),
@@ -511,24 +541,35 @@ pub fn cavetto_web_snapshot(include_tree: Option<bool>) -> Result<String, JsValu
     let host = runtime.shared.0.lock();
     let scene = &host.scene;
     let current = current_draw(&host);
+    // Rune can repaint the edited field on the old revision before the app
+    // answers. Its controls cannot yet supply a fresh hit. Once the app
+    // publishes, current_draw still requires the new revision to be painted.
+    let editing = runtime.current_edit(host.generation).is_some();
+    let actionable = current && !editing;
     let empty = Default::default();
-    let bounds = if current {
+    let bounds = if actionable {
         &host.painted_bounds
     } else {
         &empty
     };
     let focus = host.painted_focused.filter(|_| current);
     let draw = runtime.last_draw.borrow();
-    let viewports = if current {
+    let viewports = if actionable {
         draw.viewports.as_slice()
     } else {
         &[]
+    };
+    let collapsed = if actionable {
+        host.collapsed_layout()
+            .collect::<std::collections::BTreeMap<_, _>>()
+    } else {
+        Default::default()
     };
     let mut report = json!({
         "ok":true, "sceneRevision":scene.revision(), "nodeCount":scene.node_count(),
         "operations":scene.operations(), "frameSeq":host.frame_seq, "focusedNode":focus,
         "generation":host.generation, "boundsByNode":bounds, "motion":motion,
-        "collapsedBounds":host.collapsed_layout().collect::<std::collections::BTreeMap<_, _>>(),
+        "collapsedBounds":collapsed, "editPending":editing,
         "scrollViewports":viewports, "mediaSlots":crate::media_slots(&host),
     });
     if include_tree.unwrap_or(true) {

@@ -720,13 +720,21 @@ function previewHostOnEvents(eventsJson, localInput) {
   }
   // Only this branch originates at Rune's DOM input sink. CLI dispatch and
   // replay never get a one-shot picker claim, even just after a real click.
-  const gesture = localInput && fileGesture(evsList);
+  let gesture;
+  try { gesture = localInput && fileGesture(evsList); }
+  catch {
+    localInput?.free();
+    recordHostError({source:"host-input", message:"Could not prepare local input", timestampMs:Date.now()});
+    return;
+  }
   const p = Promise.resolve()
     .then(async () => {
       if (runtimeWorker && workerReady && evsList.length > 0) {
         // The trusted in-page coordinator resolves this handle only when
         // preceding keys have finished. The VM receives plain events.
+        const owner = runtimeWorker;
         const resolveInput = localInput && (() => {
+          if (!workerReady || runtimeWorker !== owner) throw new Error("Preview Worker retired");
           evsList = JSON.parse(localInput.resolve());
           return evsList;
         });
@@ -1522,7 +1530,7 @@ function callWorker(type, payload = {}, timeoutMs = 10000) {
       workerWaiters.delete(id);
       reject(new Error(`Timed out waiting for Runtime Worker '${type}'`));
     }, timeoutMs);
-    workerWaiters.set(id, { resolve, reject, timer });
+    workerWaiters.set(id, { resolve, reject, timer, owner:runtimeWorker });
     try {
       runtimeWorker.postMessage({ type, id, ...payload, expiresAt:performance.now() + timeoutMs });
     } catch (error) {
@@ -1585,10 +1593,19 @@ function bootWorker(bundleUrl, candidate, deadline, signal) {
     frame:() => ({snapshot:frameSnapshot(), canvas:inputCanvas()?.getBoundingClientRect()}),
   });
 
+  const owner = runtimeWorker;
   return new Promise((resolveReady, rejectReady) => {
     let settledReady = false;
     signal.addEventListener("abort", () => {
-      workerReady = false;
+      if (runtimeWorker === owner) workerReady = false;
+      // No more replies from this preview. Let each delivery release its
+      // LocalInput in finally, without waiting for the command timeout.
+      for (const [id, waiter] of workerWaiters) {
+        if (waiter.owner !== owner) continue;
+        workerWaiters.delete(id);
+        clearTimeout(waiter.timer);
+        waiter.reject(signal.reason);
+      }
       rejectReady(signal.reason);
     }, {once:true});
     runtimeWorker.onerror = (err) => {
