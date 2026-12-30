@@ -288,9 +288,16 @@ export class BuiltinAccess {
     this.leases.add(lease);return lease;
   }
   valid(lease, document = this.doc) {
-    return !this.closed && !this.paused && this.leases.has(lease) && this.epochs[lease.capability] === lease.epoch &&
+    if (this.closed || this.paused || !this.leases.has(lease)) return false;
+    // A release grant can survive a remount. A delegation observed against
+    // another VM must not revive if the original object becomes visible again.
+    if (!this.matchesBinding(lease.capability,lease.binding)) {
+      this.leases.delete(lease);
+      return false;
+    }
+    return this.epochs[lease.capability] === lease.epoch &&
       !this.changing.has(lease.capability) && !this.denied.has(lease.capability) && !this.uncertain.has(lease.capability) && same(document.rules[lease.capability],lease.rule) &&
-      this.matchesBinding(lease.capability,lease.binding) && same(lease.rule.grant,lease.binding.pair);
+      same(lease.rule.grant,lease.binding.pair);
   }
   async check(lease) {
     if (!this.valid(lease)) throw Error("Built-in delegation expired");
@@ -410,7 +417,10 @@ export class BoardEditing {
   payload() {
     const source=this.selection();
     if (!source || !this.ready || this.paused || !this.rule.binding ||
-        this.rule.binding !== this.binding()) return;
+        this.rule.binding !== this.binding()) {
+      this.retire();
+      return;
+    }
     if (!this.valid(this.offer)) {
       this.offer={...source,generation:this.rule.generation,grant:crypto.randomUUID(),last:0};
     }

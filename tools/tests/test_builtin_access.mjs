@@ -152,8 +152,33 @@ test("an old review cannot retarget a new release or VM during an awaited write"
 });
 test("same code in a new VM invalidates in-flight handles without auto-binding a new code grant",async()=>{
  const h=harness();await h.model.initialize();await h.allow("books_collect");const token=await h.model.capture("books_collect");
+ const prior=h.context.actors.books;
  h.context.actors.books={};await assert.rejects(h.model.check(token));assert.equal(h.model.allowed("books_collect"),true);
+ h.context.actors.books=prior;
+ assert.equal(h.model.valid(token),false);
+ assert.equal(h.model.valid(await h.model.capture("books_collect")),true);
  h.context.identities.books=builtinIdentity("books",bundle("books","c"));assert.equal(h.model.allowed("books_collect"),false);
+});
+test("a missing Board selection retires the edit session even if the same row returns",async()=>{
+ const binding="a".repeat(64)+"/"+"b".repeat(64);
+ const source={id:"1".repeat(64),entry:{text:"Story"},vm:{},feedRevision:1,board:{version:2,entries:[]}};
+ let selected=source;
+ const rule={version:1,generation:1,binding};
+ const model=new BoardEditing({
+  read:async()=>rule,
+  [BOARD_EDIT_SNAPSHOT]:async()=>({[BOARD_EDIT_ACCESS]:rule,"board.json":source.board}),
+ },()=>binding,()=>selected);
+ await model.refresh();
+ const {id,grant}=model.payload();
+ await model.open({id,grant});
+ const {document}=model.payload();
+ selected=undefined;
+ assert.equal(model.payload(),undefined);
+ selected=source;
+ assert.equal(model.claimSave({id,grant,session:document.session,request:1}),undefined);
+ const fresh=model.payload();
+ assert.notEqual(fresh.grant,grant);
+ assert.equal(fresh.document,undefined);
 });
 test("corrupt future or misbound policies never fall back to default grants",async()=>{
  const h=harness();await h.model.initialize();const value=structuredClone(h.data.value);
