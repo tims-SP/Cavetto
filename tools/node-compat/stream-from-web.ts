@@ -3,14 +3,10 @@ import {Buffer} from "node:buffer";
 import {Duplex, Readable, Writable} from "node:stream";
 import type {DuplexOptions, ReadableOptions, WritableOptions} from "node:stream";
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {invalidStreamArgument, invalidStreamProperty} from "./web-readable.ts";
+import {destroyer, invalidStreamArgument, invalidStreamProperty} from "./web-readable.ts";
 import {trackWebLock} from "./web-streams.ts";
 
 type Complete = (error?: Error | null) => void;
-
-function asError(reason: unknown): Error {
-  return reason instanceof Error ? reason : new Error(String(reason));
-}
 
 function checkObject(value: unknown, name: string): void {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalidStreamArgument(name, value);
@@ -43,8 +39,13 @@ function readPort(stream: ReadableStream<unknown>) {
       // Node requests another chunk only after push() and only while the
       // read side needs more data. An in-flight read can be cancelled.
       void reader.read().then(({done, value}) => {
-        if (!this.destroyed) this.push(done ? null : value);
-      }).catch(error => { this.destroy(asError(error)); });
+        if (this.destroyed) return;
+        try {
+          this.push(done ? null : value);
+        } catch (error) {
+          destroyer(this, error);
+        }
+      }, reason => destroyer(this, reason));
     },
     observe(node: Readable, onFailure?: () => void) {
       const completion = reader.closed;
@@ -52,7 +53,7 @@ function readPort(stream: ReadableStream<unknown>) {
       void completion.then(() => { closed = true; }, error => {
         closed = true;
         onFailure?.();
-        node.destroy(asError(error));
+        destroyer(node, error);
       });
     },
     cancel(error: Error | null, work: Promise<void>[]) {
@@ -104,8 +105,10 @@ function writePort(stream: WritableStream<unknown>) {
   const writer = stream.getWriter();
   let closed = false;
   function complete(node: Writable, work: Promise<void>, done: Complete) {
-    void work.then(() => done(), error => done(asError(error))).catch(error => {
-      process.nextTick(() => node.destroy(asError(error)));
+    // Web rejection reasons need not be Error objects. Preserve the value
+    // for the Node write callback as well as the closed observer.
+    void work.then(() => done(), done).catch(error => {
+      process.nextTick(() => destroyer(node, error));
     });
   }
   return {
@@ -116,7 +119,7 @@ function writePort(stream: WritableStream<unknown>) {
       const writes = chunks.map(({chunk}) => writer.write(chunk));
       const batch = Promise.allSettled(writes).then(results => {
         for (const result of results) {
-          if (result.status === "rejected") throw asError(result.reason);
+          if (result.status === "rejected") throw result.reason;
         }
       });
       complete(this, batch, done);
@@ -136,7 +139,7 @@ function writePort(stream: WritableStream<unknown>) {
       }, error => {
         closed = true;
         onFailure?.();
-        node.destroy(asError(error));
+        destroyer(node, error);
       });
     },
     shutdown(error: Error | null, work: Promise<void>[], abort: boolean) {
