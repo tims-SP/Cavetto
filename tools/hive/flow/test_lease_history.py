@@ -55,12 +55,13 @@ class LeaseHistoryTest(unittest.TestCase):
         data['ordinary']=[
             dict(state='done',slot='private-slot',admission_history=[sample,dict(sample,at=4980)]),
             dict(state='blocked',admission=dict(sample,at=1399,first_at=1399)),
-            dict(state='ready'),dict(state='waiting'),dict(state='running',until_time=5000),
+            dict(state='ready',admission=sample),dict(state='waiting',admission=dict(sample,at=5001)),
+            dict(state='running',until_time=5000),
             dict(state='running'),dict(state='running',until_time=5001),dict(state='private-kind')]
         view=public(data)
         self.assertEqual(view['ordinary_summary'],dict(total=8,waiting=2,done=1,blocked=1,
-            running=1,expired=1,unconfirmed=1,other=1,last_claim=4980,claimed_hour=1))
-        self.assertNotIn('private-',json.dumps(view))
+            running=1,expired=1,unconfirmed=1,other=1,last_claim=4980,claimed_hour=2))
+        self.assertNotIn('private-',page(data))
         del data['ordinary']
         self.assertIsNone(public(data)['ordinary_summary'])
 

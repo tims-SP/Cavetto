@@ -1,8 +1,29 @@
 """Real Chromium, offline file or isolated HTML fixture, and a compact viewport."""
 from playwright.sync_api import sync_playwright
 from graph import I
-import json,os
-def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None):
+import argparse,json,os
+
+
+def check_ordinary(page,pool):
+    if pool is None:
+        assert not page.locator('#ordinary').is_visible()
+        return
+    assert page.locator('#ordinary').is_visible()
+    assert pool['total']==sum(pool[k] for k in ('done','waiting','running','blocked','expired','unconfirmed','other'))
+    for key in ('total','done','waiting','running','blocked'):
+        text='—' if key=='running' and pool['unconfirmed'] and not pool[key] else str(pool[key])
+        assert page.locator('#ordinary'+key.title()).inner_text()==text
+    notes=page.locator('#ordinaryMeta').inner_text()
+    assert '收回仅表示交件' in notes
+    if pool['last_claim'] is None:
+        assert '无可核对的领取时间记录' in notes
+    else:
+        assert f"近一小时有领取记录 {pool['claimed_hour']} 项" in notes
+    for key,title in (('expired','租约过期'),('unconfirmed','租约期限未核实'),('other','其他状态')):
+        if pool[key]:assert f"{title} {pool[key]}" in notes
+
+
+def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None,ordinary=False):
     with sync_playwright() as pw:
         browser=pw.chromium.launch(executable_path=os.environ.get('CAVETTO_CHROME','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'))
         for width,height in [(1360,910),(390,844)]:
@@ -13,8 +34,9 @@ def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None):
             page.set_default_timeout(5000)
             if html is None:page.goto(path.resolve().as_uri())
             else:page.set_content(html)
-            assert page.locator('.entry').count()>0,errors
             snapshot=json.loads(page.locator('#payload').text_content())
+            assert 'ordinary' not in snapshot
+            check_ordinary(page,snapshot.get('ordinary_summary'))
             assert page.locator('#slots .on').count()==snapshot['active']
             roles=snapshot.get('active_by_role')
             if roles:
@@ -25,6 +47,18 @@ def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None):
             pending=sum(n['state'] not in ('done','stale') for g in snapshot['groups'] for n in g['nodes'])
             assert int(page.locator('#live').inner_text())==pending
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            if ordinary:
+                # Explicit opt-in. An empty named fixture must still fail the default check.
+                pool=snapshot['ordinary_summary']
+                assert not snapshot['groups'] and pool['total']>0
+                assert not page.locator('.entry').count()
+                assert '本库暂无具名批次' in page.locator('#list').inner_text()
+                assert '普通任务' in page.locator('#detail').inner_text()
+                assert not errors and not network,(errors,network)
+                page.screenshot(path=folder/f'flow-ordinary-{width}.png')
+                page.close()
+                continue
+            assert page.locator('.entry').count()>0,errors
             page.screenshot(path=folder/f'flow-board-{width}.png')
             page.locator('#inbox').click()
             page.locator('#filter').select_option('platform')
@@ -65,4 +99,7 @@ def smoke(path=I.parent/'flow-board.html',folder=I/'logs',*,html=None):
             print(width,height,'passed',n,'ready','no external requests')
             page.close()
         browser.close()
-if __name__=='__main__':smoke()
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--ordinary',action='store_true',help='Require an ordinary queue with no named batches')
+    smoke(ordinary=parser.parse_args().ordinary)
