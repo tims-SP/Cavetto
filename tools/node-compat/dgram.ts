@@ -27,7 +27,7 @@ function numericAddress(address:string) {
   if (typeof address !== "string") argument("address","string",address);
   if (!isIP(address)) throw Object.assign(new TypeError("Expected a numeric IP address"),{code:"ERR_INVALID_ARG_VALUE"});
 }
-function portNumber(port:number, minimum:number) {
+function portNumber(port:unknown, minimum:number) {
   if ((typeof port !== "string" && typeof port !== "number") || !String(port).trim() ||
       !Number.isInteger(+port) || +port < minimum || +port > 65535)
     throw Object.assign(new RangeError("Invalid socket port"),{code:"ERR_SOCKET_BAD_PORT"});
@@ -182,8 +182,9 @@ export class Socket extends EventEmitter {
   }
   connect(port: number, address: string | Callback = this.#loopback(), callback?: Callback) {
     port = portNumber(port,1);
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     if (typeof address === "function") { callback = address; address = this.#loopback(); }
+    if (typeof address !== "string") argument("address","string",address);
+    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "socket already connected");
     this.#active();
     if (callback && typeof callback !== "function") argument("listener","function",callback);
     if (this.#blocked(address,callback)) return;
@@ -210,10 +211,11 @@ export class Socket extends EventEmitter {
   }
   connectSync(port:number, address:string=this.#loopback()) {
     this.#active();
-    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
-    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
     const n = portNumber(port,1);
+    if (this.#connected) throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED","socket already connected");
+    if (address == null || address === "") address = this.#loopback();
     numericAddress(address);
+    if (this.#binding) throw fail("ERR_SOCKET_ALREADY_BOUND","asynchronous bind in progress");
     const family = this.type === "udp4" ? "IPv4" : "IPv6";
     const ip = new SocketAddress({family,address}).address;
     if (this.#sendBlockList?.check(ip,family)) throw fail("ERR_IP_BLOCKED","IP address is blocked: "+ip);
@@ -338,42 +340,39 @@ export class Socket extends EventEmitter {
     return total;
   }
 
-  send(message: Message | Message[], ...args: (number | string | Callback)[]) {
+  send(message: Message | Message[], ...args: (number | string | Callback | undefined)[]) {
+    const connected = this.#connected;
+    const sliced = connected ? typeof args[1] === "number" :
+      !!args[3] || (!!args[2] && typeof args[2] !== "function");
+    if (sliced) {
+      if (Array.isArray(message)) argument("buffer","Buffer, TypedArray, DataView, or string",message);
+      const data = bytes(message);
+      const offset = (args[0] as number) >>> 0;
+      const length = (args[1] as number) >>> 0;
+      const invalid = offset > data.byteLength ? "offset" :
+        length > data.byteLength - offset ? "length" : undefined;
+      if (invalid !== undefined) throw Object.assign(
+        new RangeError('"'+invalid+'" is outside of buffer bounds'),
+        {code:"ERR_BUFFER_OUT_OF_BOUNDS"});
+      message = data.subarray(offset, offset + length);
+    }
+    if (connected && ((args[2] && !(sliced && typeof args[2] === "function")) || args[3]))
+      throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
+    const views = Array.isArray(message) ? message.map(bytes) : [bytes(message)];
+    const port = connected ? this.#destination!.port : portNumber(args[sliced ? 2 : 0],1);
+    let address = connected ? this.#destination!.address : args[sliced ? 3 : 1];
+    let candidate = connected ? args[sliced ? 2 : 0] : args[sliced ? 4 : 2];
+    if (connected && sliced && typeof candidate !== "function") candidate = args[4];
+    if (typeof address === "function") { candidate = address; address = undefined; }
+    const callback = typeof candidate === "function" ? candidate : undefined;
+    if (address != null && typeof address !== "string") argument("address","string",address);
+    address = address || this.#loopback();
     this.#active();
-    const connectedSlice = this.#connected && typeof args[1] === "number";
-    let callback: Callback | undefined;
-    if (this.#connected) {
-      const candidate = connectedSlice ? args[2] : args[0];
-      if (typeof candidate === "function") callback = candidate;
-      else if (connectedSlice && typeof args[4] === "function") callback = args[4];
-    } else if (typeof args.at(-1) === "function") {
-      callback = args.pop() as Callback;
-    }
-    let data: Buffer;
-    if (Array.isArray(message)) {
-      if (connectedSlice) argument("buffer","Buffer, TypedArray, DataView, or string",message);
-      const views = message.map(bytes);
-      if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-      data = Buffer.concat(views);
-    } else data = bytes(message);
-    if (this.#connected ? connectedSlice : args.length >= 3) {
-      const offset = Number(args.shift()), length = Number(args.shift());
-      if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length < 0 ||
-          offset + length > data.length) throw fail("ERR_OUT_OF_RANGE", "invalid datagram range");
-      data = data.subarray(offset, offset + length);
-    }
-    if (data.length > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-    if (this.#connected) {
-      const port = connectedSlice ? args[0] : args[2];
-      const address = connectedSlice ? args[1] : args[3];
-      if ((port && !(connectedSlice && typeof port === "function")) || address)
-        throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
-    }
-    const address = this.#connected ? this.#destination!.address : String(args[1] ?? this.#loopback());
+    if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
+    const data = Array.isArray(message) ? Buffer.concat(views) : views[0]!;
     if (this.#blocked(address,callback)) return;
-    this.#checkPeer(this.#connected ? this.#destination!.port : Number(args[0]),address);
+    this.#checkPeer(port,address);
     const token = nextId();
-    const port = this.#connected ? this.#destination!.port : Number(args[0]);
     const accepted = this.#localOnly ? write(this.#id, token, data, port) : write(this.#id, token, data);
     if (!accepted) throw fail(this.#localOnly ? "EACCES" : "ENOBUFS", "datagram destination denied or queue full");
     this.#pending.set(token, {size: data.length, ...(callback && {callback: bind(callback)})});
@@ -396,10 +395,15 @@ export class Socket extends EventEmitter {
     if (this.#closed) return;
     this.#closed = true;
     this.#connected = false;
-    const error = fail(reason.startsWith("EACCES") ? "EACCES" : "EIO", reason || "socket closed");
-    for (const item of this.#pending.values()) item.callback?.(error);
+    this.#destination = undefined;
+    const wrapped = this.#connectCallback;
+    this.#connectCallback = undefined;
+    const pending = Array.from(this.#pending.values());
     this.#pending.clear();
-    queueMicrotask(() => this.emit("close"));
+    process.nextTick(() => this.emit("close"));
+    if (wrapped) this.removeListener("connect",wrapped);
+    const error = fail(reason.startsWith("EACCES") ? "EACCES" : "EIO", reason || "socket closed");
+    for (const item of pending) item.callback?.(error);
     if (reason) this.emit("error", error);
   }
   close(callback?: () => void) {
