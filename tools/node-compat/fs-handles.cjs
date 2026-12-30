@@ -8,7 +8,8 @@ const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=req
 const {assertEncoding,assertFileSignal,fileOptions}=require('./fs-directory.ts');
 const {readArgs,readOptions,destination}=require('./fs-read-args.cjs');
 const {activeFileStream,fileWebStream,stopFileStream}=require('./fs-web-stream.ts');
-const {MAX,fail,rangeError,pos,view,toBytes,writeArgs,readvBuf,scatter,streamDestroyed,checkStreamWrite}=require('./fs-write-args.cjs');
+const {MAX,fail,rangeError,pos,view,toBytes,writeArgs,readvBuf,scatter}=require('./fs-write-args.cjs');
+const {writeStreamChunks}=require('./fs-stream-write.ts');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
@@ -630,11 +631,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    owner.mode=o.mode??0o666;
    owner.start=o.start;
    if(existing!=null){
-     if(existing instanceof FileHandle){
-       owner.fd=attachStream(owner,existing);
-       return Promise.resolve(existing);
-     }
-     owner.fd=existing;
+     owner.fd=existing instanceof FileHandle?attachStream(owner,existing):existing;
      return Promise.resolve();
    }
    owner.path=typeof p==='object'&&p?.protocol==='file:'?name(p):p;
@@ -710,8 +707,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
  const streamIO=new WeakMap();
  async function readChunk(stream,size){
-   const handle=await stream.opening;
+   await stream.opening;
    if(stream.destroyed)return;
+   const handle=attached.get(stream);
    // An omitted start limits this stream without seeking the descriptor.
    const count=Math.min(Math.max(size,1),65536,stream.end-(stream.pos??stream.bytesRead)+1);
    if(count<=0)return;
@@ -782,58 +780,21 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  }
  Object.setPrototypeOf(WriteStream.prototype,Writable.prototype);
  async function writeChunks(owner,input,vector){
-   // Keep a private view over each chunk. Short writes must advance over
-   // the same bytes used for the request size, even with a Buffer subclass.
-   const chunks=[];
-   let position=owner.pos,total=0;
-   for(const item of input){
-     const bytes=view(vector?item.chunk:item);
-     if(bytes.length)chunks.push(bytes);
-     total+=bytes.length;
-   }
-   // pos reserves the submitted range. A partial write only consumes
-   // bytes within that range, regardless of changes to the public pos.
-   if(position!==undefined)owner.pos=position+total;
-   const handle=await owner.opening;
-   const io=owner.io;
-   const useVector=handle?vector:(vector&&io.writev)||!io.write;
-   const method=useVector?'writev':'write';
-   let index=0,retries=0;
-   while(index<chunks.length){
-     if(owner.destroyed)throw streamDestroyed(method);
-     const chunk=chunks[index],size=Math.min(MAX,chunk.length);
-     let requested=size;
-     let written;
-     try{
-       if(useVector){
-         const batch=[];
-         let left=MAX;
-         for(let i=index;i<chunks.length;i++){
-           const piece=chunks[i].subarray(0,left);
-           batch.push(piece);
-           left-=piece.length;
-           if(left<=0)break;
-         }
-         requested=MAX-left;
-         written=handle?(await handle.writev(batch,position)).bytesWritten:
-           await invoke(io,'writev',owner.fd,batch,position);
-       }else written=handle?(await handle.write(chunk,0,size,position)).bytesWritten:
-         await invoke(io,'write',owner.fd,chunk,0,size,position);
-     }catch(error){
-       if(error?.code!=='EAGAIN')throw error;
-       written=0;
+   const views=vector?input.map(item=>item.chunk):input;
+   return writeStreamChunks(owner,views,MAX,async()=>{
+     await owner.opening;
+     const handle=attached.get(owner);
+     const io=owner.io;
+     const useVector=handle?vector:(vector&&io.writev)||!io.write;
+     if(useVector){
+       return {method:'writev',write:async(batch,position)=>handle?
+         (await handle.writev(batch,position)).bytesWritten:
+         invoke(io,'writev',owner.fd,batch,position)};
      }
-     // Retain the same bytes and position until a write makes progress.
-     retries=checkStreamWrite(method,owner.destroyed,written,requested,retries);
-     if(!written)continue;
-     owner.bytesWritten+=written;
-     if(position!==undefined){
-       position+=written;
-       owner.position=position;
-     }
-     while(index<chunks.length&&written>=chunks[index].length)written-=chunks[index++].length;
-     if(written&&index<chunks.length)chunks[index]=chunks[index].subarray(written);
-   }
+     return {method:'write',write:async(chunk,position)=>handle?
+       (await handle.write(chunk,0,chunk.length,position)).bytesWritten:
+       invoke(io,'write',owner.fd,chunk,0,chunk.length,position)};
+   });
  }
  function beginWrite(owner,chunks,vector,cb){
    const pending=writeChunks(owner,chunks,vector);
