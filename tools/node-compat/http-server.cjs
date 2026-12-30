@@ -218,10 +218,10 @@ module.exports=function install(http){
   writeContinue(callback){
    if(this._nativeContinue){
     if(this.headersSent)throw fail('ERR_HTTP_HEADERS_SENT','Final response already sent');
-    // The first body credit prompts Hyper to send 100. Sending a
-    // separate informational response here would write it twice.
+    // Body credit requests Hyper's automatic 100 without confirming a write.
     this.req.read(0);
     if(callback)process.nextTick(callback);
+    return;
    }else this.writeInformation(100,null,callback);
    this._sent100=true;
   }
@@ -260,7 +260,7 @@ module.exports=function install(http){
       (this.hasHeader('transfer-encoding')&&!/\bchunked\b/i.test(this.getHeader('transfer-encoding'))))){
      throw fail('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
    }
-   if(this._expect_continue&&!this._sent100){
+   if(this._expect_continue&&(this._nativeContinue?(!this._nativeBodyReceived&&!this.req.complete):!this._sent100)){
     this.shouldKeepAlive=false;
     this.setHeader('Connection','close');
    }

@@ -106,11 +106,12 @@ function* dispatchBatch(standalone){
    continue
  }
  if(kind==='http_data'){
-  const req=responses.get(id)?.req;
+  const res=responses.get(id),req=res?.req;
   if(!req||req.destroyed)continue;
   if(!value){req.complete=true;req.push(null);continue}
   const data=read(id,value);
   if(!data){req.destroy();continue}
+  if(res._nativeContinue&&data.byteLength>0)res._nativeBodyReceived=true;
   req.push(Buffer.from(data.buffer,data.byteOffset,data.byteLength));continue
  }
  if(kind==='http_write'){const res=responses.get(id),cb=res?._pending.get(value);if(cb){res._pending.delete(value);cb()}continue}
