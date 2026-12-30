@@ -113,6 +113,10 @@ const methods = {
       if (actual !== fulfilled) return;
       message = error;
       error = undefined;
+    } else if (error != null && typeof error !== "object" && typeof error !== "function") {
+      throw Object.assign(new TypeError(
+        `The "error" argument must be of type function or an instance of Error, RegExp, or Object. Received ${received(error)}`
+      ), {code:"ERR_INVALID_ARG_TYPE"});
     }
     if (actual === fulfilled) {
       const name = error && typeof error !== "string" && "name" in error && error.name ? " (" + error.name + ")" : "";
@@ -123,6 +127,7 @@ const methods = {
         stackStartFn: methods.rejects,
       });
     }
+    if (error == null) return;
     assertExpected(actual, error, message);
   },
 
