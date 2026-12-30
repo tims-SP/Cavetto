@@ -181,6 +181,7 @@ impl Stream {
         if domain.layout_snapshots.is_empty() || self.stale_publication(scene) {
             return;
         }
+        let before = domain.layout_snapshots.len();
         for (&id, previous) in old.nodes() {
             let current = scene.nodes().get(&id);
             if current.is_some_and(|node| Arc::ptr_eq(previous, node)) {
@@ -190,6 +191,9 @@ impl Stream {
             if current.is_none_or(|node| scene.motion_element_id(id, node) != key) {
                 domain.layout_snapshots.remove(&key);
             }
+        }
+        if domain.layout_snapshots.len() < before && old.same_producer(scene) {
+            super::shared_proxy::reject_replacements(scene, domain);
         }
     }
 

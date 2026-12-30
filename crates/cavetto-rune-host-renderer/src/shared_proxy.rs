@@ -197,12 +197,8 @@ fn root_ids(scene: &Scene) -> BTreeMap<String, Option<u64>> {
     ids
 }
 
-pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
-    layers.clear();
-    let mut ids = None;
-    let mut covered = BTreeSet::new();
-    let mut rejected = Vec::new();
-    for session in domain.sessions.values().filter(|session| {
+fn live_sessions(domain: &MotionDomain) -> impl Iterator<Item = &TransitionSession> {
+    domain.sessions.values().filter(|session| {
         matches!(
             session.status,
             SessionStatus::PendingCapture
@@ -213,16 +209,47 @@ pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<
             .proxy
             .as_ref()
             .is_some_and(|p| p.kind == ProxyKind::LiveProxy)
-    }) {
-        // Scene handoff retires the old numeric owner's layout before the
-        // replacement can be drawn. A matching public name and sharedId
-        // alone must not transfer a capture to a different live endpoint.
-        let retired = session
-            .source_snapshot
-            .iter()
-            .chain(&session.target_snapshot)
-            .any(|snap| !domain.layout_snapshots.contains_key(&snap.element_id));
-        if retired {
+    })
+}
+
+fn retired_endpoints<'a>(
+    session: &'a TransitionSession,
+    domain: &'a MotionDomain,
+) -> impl Iterator<Item = &'a str> {
+    session
+        .source_snapshot
+        .iter()
+        .chain(&session.target_snapshot)
+        .map(|snap| snap.element_id.as_str())
+        .filter(move |name| !domain.layout_snapshots.contains_key(*name))
+}
+
+// An ordinary detach is handled by EvictElement. If the same publication
+// gives the name to another node, report the conflict before that command
+// ends the old session and before any new transition can start.
+pub(super) fn reject_replacements(scene: &Scene, domain: &mut MotionDomain) {
+    let mut ids = None;
+    let rejected: Vec<_> = live_sessions(domain)
+        .filter(|session| {
+            retired_endpoints(session, domain).any(|name| {
+                ids.get_or_insert_with(|| root_ids(scene))
+                    .contains_key(name)
+            })
+        })
+        .map(|session| session.session_id.clone())
+        .collect();
+    for session in rejected {
+        domain.reject_proxy(&session, "live proxy endpoint replaced");
+    }
+}
+
+pub(super) fn sample(scene: &Scene, domain: &mut MotionDomain, layers: &mut Vec<Layer>) {
+    layers.clear();
+    let mut ids = None;
+    let mut covered = BTreeSet::new();
+    let mut rejected = Vec::new();
+    for session in live_sessions(domain) {
+        if retired_endpoints(session, domain).next().is_some() {
             rejected.push((session.session_id.clone(), "live proxy endpoint retired"));
             continue;
         }
