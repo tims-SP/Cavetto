@@ -132,6 +132,11 @@ export function rawBytes(value: Uint8Array): Uint8Array {
   return new Uint8Array(buffer, byteOffset, byteLength);
 }
 
+export function compareSourceBytes(value: Uint8Array): Uint8Array {
+  if (ArrayBuffer.isView(value) && typedArrayTag.call(value) === undefined) return bytesOf(value);
+  return rawBytes(value);
+}
+
 function bytesOf(value: unknown): Uint8Array {
   if (isByteArray(value)) return rawBytes(value);
   if (ArrayBuffer.isView(value)) {

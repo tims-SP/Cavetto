@@ -1,5 +1,5 @@
 // Spec: docs/specs/node-compat.md
-import {isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
+import {compareSourceBytes, isByteArray, outOfRange, rawBytes} from "./buffer-read.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
@@ -39,7 +39,7 @@ function compareBytes(
   sourceStart: number = 0,
   sourceEnd: number = Infinity
 ): number {
-  const a = rawBytes(source);
+  const a = compareSourceBytes(source);
   const b = rawBytes(target);
   const aEnd = Math.min(sourceEnd, a.length);
   const bEnd = Math.min(targetEnd, b.length);
