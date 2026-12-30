@@ -34,6 +34,8 @@
 
 - **结构和分组**按显式角色映射 `banner`、`region`、`form`、`group`、`toolbar`、`menubar` 和 `tree`。树中的 `treeitem` 使用现有按钮及其选择、展开状态。静态表格由 `table`、`row`、`columnheader` 和 `cell` 表达。普通布局行不自动变成表格行，静态表格也不启用交互网格的焦点导航。
 
+- **表格行列**按[显式角色和属性](../../crates/cavetto-scene-mutation/src/contract.rs::parse_table_attribute)描述整张表。`table` 和 `grid` 可用 `aria-rowcount`、`aria-colcount` 声明行列总数，允许为 0。`row`、`cell`、`gridcell` 和 `columnheader` 可用 `aria-rowindex`、`aria-colindex` 声明从 1 开始的逻辑位置。四项均为非负 JSON 整数，最大为 4294967295。角色不符、类型错误或越界时，宿主诊断并忽略该项。只有显式设置 `role="rowgroup"` 的 `virtual_list` 映射为行组。宿主不从已挂载的行推算总数。表头占第一行时，首条数据的行号为 2，滚动后仍按整表顺序编号。行列属性不改变网格导航或按钮事件。
+
 - **只读进度条**在 `panel` 等容器上声明 `role="progressbar"`，并通过 `name` 或 `label` 提供非空白的可读名称。[可选的 `value`](../../crates/cavetto-scene-mutation/src/contract.rs::parse_progress_value) 是 0 至 100 的有限 JSON 数字，允许小数。缺值表示进度未知。越界或类型错误会产生诊断，宿主不报告具体进度。进度条不接收滑块的步进或赋值动作。
 
 - **上下文操作**。带直接 contextmenu 监听器的可用 button 使用 [Rune 的次键手势](../../crates/cavetto-rune-host-renderer/src/input.rs::context_action)。完成后沿当前根的正常派发链发送 contextmenu，point 是窗口逻辑坐标。键盘请求可使用焦点元素的边缘坐标。菜单应使用同根 anchorRef 定位并恢复焦点。事件不授予系统权限。编辑器、独立选区、内嵌可聚焦控件或跨应用的子树保留平台原有路径。见[交互规范](../design-system/INTERACTION_MODEL.md)。
