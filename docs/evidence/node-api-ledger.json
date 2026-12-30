@@ -1288,7 +1288,8 @@
         "网络连接限宿主授权端点。应用提供的 Duplex 最多同时绑定 32 个会话。客户端每流请求及响应正文各限 256 KiB。服务端推送限同源 GET 或 HEAD。CONNECT 由应用处理，不自动连接其他端点。会话控制和管道文件响应仍不完整。",
         "接收时并行解析最多 64 KiB 的 HPACK 块，字段列表上限 32 KiB，每连接保留 128 组待取元数据。超出限制或解析不同步时，可能丢失原始顺序及敏感标记。发送时仅在单帧 16 KiB 内且不改变动态表语义时调整顺序。",
         "托管客户端按 network.http 范围检查预连接来源和每条流，拒绝自定义传输和 CONNECT。授权审计使用 HTTP 客户端共用的宿主会话存储",
-        "应用直连会话支持受限的 SETTINGS 更新、连接窗口调整和由 h2 选择载荷的 PING。自定义 PING 载荷、若干动态字段和组合更新仍不支持。"
+        "应用直连会话支持受限的 SETTINGS 更新、连接窗口调整和由 h2 选择载荷的 PING。自定义 PING 载荷、若干动态字段和组合更新仍不支持。",
+        "直连会话须先收到对端的 ENABLE_CONNECT_PROTOCOL 设置才能发送带 :protocol 的扩展 CONNECT，响应半关闭后仍可结束上传。空闲超时通知不延长原生请求的 15 秒时限。客户端可显式重置已打开的请求流，收到的推送流只支持本地关闭。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1318,7 +1319,8 @@
         "crates/cavetto-capability-gateway/src/network.rs",
         "tools/node-compat/http2-ping.ts",
         "crates/cavetto-spidermonkey/src/node_hpack/settings.rs",
-        "crates/cavetto-spidermonkey/src/node_hpack/ping.rs"
+        "crates/cavetto-spidermonkey/src/node_hpack/ping.rs",
+        "tools/node-compat/http2-timeout.ts"
       ],
       "evidence": [
         "tools/node-compat/http2-diagnostics-interop.mts",
@@ -1623,8 +1625,8 @@
       "restrictions": [
         "只打开内存数据库。禁止 ATTACH 和原生扩展。每代最多 64 个连接，主库页合计至多 64 MiB，每库 8 MiB，单次查询结果上限 4096 行和 1 MiB。",
         "备份将主库快照写入应用文件区，不支持附加数据库或增量文件锁。活跃写事务中不能备份，反序列化要求没有打开的会话或事务。",
-        "每个库最多 64 个会话。冲突决策通过回滚后重放应用，回调中修改目标库可能影响结果。变更集和镜像各限 8 MiB。",
-        "回调内仅允许同库的其他语句，授权回调内禁止重入。同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。"
+        "每库最多 64 个会话。过滤和冲突回调随同一次变更集应用执行，共用 200 毫秒时限。启用过滤时至多处理 4096 个表段，冲突回调至多 4096 次。变更集和镜像各限 8 MiB。",
+        "授权回调和变更集回调中禁止重入。自定义 SQL 函数中仅允许同库的其他语句，同库 SQL 嵌套最多 8 层。导入的数据库保持非可信模式。迭代器在第一次 next 时读取全部有界结果。文件数据库锁超时用例尚未通过。"
       ],
       "source_refs": [
         "tools/node-compat/sqlite.ts",
@@ -2946,7 +2948,8 @@
         "SHARE_ENV 限同一应用实例。Linux 工作线程仅支持同步启动经宿主授权的应用入口，不支持任意命令、异步子进程或 IPC。",
         "工作线程标准流共用服务帧，每路待发送数据上限为 1 MiB。",
         "线程 CPU 统计只在 Linux 原生端验证，采样在子线程处理请求时发生。",
-        "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。"
+        "只支持线程栈，原生分配下限为 2 MiB，未实现 V8 堆和代码区选项。",
+        "Linux 普通 Worker 在 parentPort 暂无消息监听时另存至多 16 条消息，按接收顺序交付。超限报告 messageerror，丢弃的移交票据交回宿主。内部加载器不启用此队列。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
