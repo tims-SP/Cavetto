@@ -30,6 +30,33 @@ function writeArgs(data,offset,length,position){
  return {buffer:data,bytes:bytes.subarray(offset,offset+length),position:pos(position)};
 }
 
+function readvBuf(buffers){
+ const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));
+ if(!Array.isArray(buffers))throw error();
+ const length=buffers.length;
+ const views=new Array(length);
+ let total=0;
+ for(let i=0;i<length;i++){
+  if(!(i in buffers))throw error();
+  const b=buffers[i];
+  if(!ArrayBuffer.isView(b))throw error();
+  views[i]=view(b);
+  total+=views[i].length;
+ }
+ if(total>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
+ return {views,length:total};
+}
+function scatter(data,views){
+ let n=0;
+ for(const b of views){
+  if(n>=data.length)break;
+  const k=Math.min(b.length,data.length-n);
+  b.set(data.subarray(n,n+k));
+  n+=k;
+ }
+ return n;
+}
+
 const encoding=o=>typeof o==='string'?o:o?.encoding;
 function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):Buffer.from(d.buffer||d,d.byteOffset||0,d.byteLength);}
 async function gatherBytes(data,o,abort){
@@ -50,4 +77,4 @@ async function gatherBytes(data,o,abort){
  abort(signal);return Buffer.concat(chunks,length);
 }
 
-module.exports={MAX,fail,rangeError,pos,view,writeArgs,encoding,toBytes,gatherBytes};
+module.exports={MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter,encoding,toBytes,gatherBytes};

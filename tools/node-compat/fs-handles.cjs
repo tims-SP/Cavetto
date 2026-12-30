@@ -8,7 +8,7 @@ const {taskSync,taskAsync}=require('./bridge.cjs');
 const {ownership,permissions,descriptor,timestamp,creationMode,lengthOption}=require('./fs-metadata.ts');
 const {assertEncoding}=require('./fs-directory.ts');
 const {validateOffsetLengthRead}=require('./fs-range.cjs');
-const {MAX,fail,rangeError,pos,view,writeArgs}=require('./fs-write-args.cjs');
+const {MAX,fail,rangeError,pos,view,writeArgs,readvBuf,scatter}=require('./fs-write-args.cjs');
 const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 function readPosition(value){
@@ -101,32 +101,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  async function readA(fd,r){const data=await call('read',fd,[r.length,r.position]);r.bytes.set(data,r.offset);return {bytesRead:data.length,buffer:r.buffer}}
  function writeS(fd,r){return sync('write',fd,[r.position],r.bytes)}
  async function writeA(fd,r){return {bytesWritten:await call('write',fd,[r.position],r.bytes),buffer:r.buffer}}
- function readvBuf(buffers){
-  const error=()=>fail('The "buffers" argument must be an ArrayBufferView[]. Received '+require('./argument-errors.ts').received(buffers));
-  if(!Array.isArray(buffers))throw error();
-  const length=buffers.length;
-  const views=new Array(length);
-  let total=0;
-  for(let i=0;i<length;i++){
-   if(!(i in buffers))throw error();
-   const b=buffers[i];
-   if(!ArrayBuffer.isView(b))throw error();
-   views[i]=view(b);
-   total+=views[i].length;
-  }
-  if(total>MAX)throw fail('vector byte budget','ERR_OUT_OF_RANGE');
-  return {views,length:total};
- }
- function scatter(data,views){
-  let n=0;
-  for(const b of views){
-   if(n>=data.length)break;
-   const k=Math.min(b.length,data.length-n);
-   b.set(data.subarray(n,n+k));
-   n+=k;
-  }
-  return n;
- }
  function readvS(fd,buffers,position){
   const {views,length}=readvBuf(buffers);
   return scatter(sync('read',fd,[length,pos(typeof position==='number'?position:null)]),views);

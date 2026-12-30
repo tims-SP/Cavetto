@@ -2,7 +2,7 @@
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, Readable, Writable } from "node:stream";
-import { MAX, fail, gatherBytes, toBytes, writeArgs } from "./fs-write-args.cjs";
+import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
 export function setupFiles(send:typeof transmit) { transmit=send; }
@@ -154,6 +154,29 @@ class FileHandle extends EventEmitter {
       return {bytesWritten,buffer:data};
     });
   }
+  // Each vector operation maps to one authorized descriptor operation.
+  // Validate the entire input before issuing it, then report the actual
+  // short count. A retry could race another operation on the same cursor.
+  writev<T extends readonly NodeJS.ArrayBufferView[]>(buffers:T, position?:number|null) {
+    return this.#run(async ticket => {
+      const {views,length}=readvBuf(buffers);
+      if (!views.length) return {bytesWritten:0,buffers};
+      const offset=pos(typeof position==="number" ? position : null);
+      const bytes=Buffer.concat(views,Math.min(length,fileChunk));
+      const bytesWritten=await writeChunk(ticket,bytes,offset);
+      return {bytesWritten,buffers};
+    });
+  }
+
+  readv<T extends readonly NodeJS.ArrayBufferView[]>(buffers:T, position?:number|null) {
+    return this.#run(async ticket => {
+      const {views,length}=readvBuf(buffers);
+      const offset=pos(typeof position==="number" ? position : null);
+      const chunk=await readChunk(ticket,length,offset);
+      return {bytesRead:scatter(chunk,views),buffers};
+    });
+  }
+
   sync() { return this.#run(async ticket => { await send(ticket,{op:"sync"}); }); }
   datasync() { return this.#run(async ticket => { await send(ticket,{op:"datasync"}); }); }
 
