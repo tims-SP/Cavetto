@@ -52,9 +52,11 @@ globalThis.URL = url.URL;
 globalThis.URLSearchParams = url.URLSearchParams;
 const crypto = require("./crypto.cjs");
 globals.installCrypto(crypto);
-const epoch = Date.now();
-const perf = __CAVETTO_WEB__ ? {performance: {now: () => Date.now() - epoch}} : require("./performance.ts");
-globalThis.performance = perf.performance;
+const perf = __CAVETTO_WEB__ ? require("./web-performance.ts") : require("./performance.ts");
+for (const key of ["performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
+  "PerformanceObserver", "PerformanceObserverEntryList", "PerformanceResourceTiming"]) {
+  globalThis[key] = perf[key];
+}
 globalThis.console = require("./console.ts").createConsole(globalThis.console);
 const optional = require("./optional.cjs");
 const path = require("path");

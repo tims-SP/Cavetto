@@ -1,12 +1,16 @@
 // Spec: docs/specs/node-compat.md
 import {EventTarget} from "event-target-shim";
-export {createHistogram,importHistogram,createSlidingWindowHistogram,monitorEventLoopDelay} from "./histogram.ts";
-import {isRecordable} from "./histogram.ts";
 import {inspect} from "node:util";
 import {received} from "./argument-errors.ts";
-import {rpc} from "./bridge.cjs";
 import {recordPerformance} from "./trace-events.ts";
 
+declare const __CAVETTO_WEB__: boolean;
+const native: typeof import("./bridge.cjs") | undefined = __CAVETTO_WEB__ ? undefined : require("./bridge.cjs");
+const histograms: typeof import("./histogram.ts") | undefined = __CAVETTO_WEB__ ? undefined : require("./histogram.ts");
+export const createHistogram = histograms?.createHistogram;
+export const importHistogram = histograms?.importHistogram;
+export const createSlidingWindowHistogram = histograms?.createSlidingWindowHistogram;
+export const monitorEventLoopDelay = histograms?.monitorEventLoopDelay;
 export const constants = Object.freeze(require("./linux-constants.json").performance as Record<string,number>);
 
 type Kind = "mark" | "measure" | "function" | "resource";
@@ -18,7 +22,22 @@ function illegal(): never {
 type MarkOptions = {detail?: unknown; startTime?: number};
 type MeasureOptions = {start?: number | string; end?: number | string; duration?: number; detail?: unknown};
 
-function now(): number { return rpc("now"); }
+// Web Preview runs in a WASI realm. Its wall clock has millisecond
+// granularity and can move backwards, unlike the native elapsed clock.
+const clock = Date.now;
+const epoch = clock();
+let elapsed = 0;
+function now(): number {
+  if (native) return native.rpc("now");
+  elapsed = Math.max(elapsed, clock() - epoch);
+  return elapsed;
+}
+
+function schedule(callback: () => void): void {
+  if (__CAVETTO_WEB__) queueMicrotask(callback);
+  else setImmediate(callback);
+}
+
 function duration(value: number) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     throw Object.assign(new RangeError("Invalid performance timestamp"), {code: "ERR_OUT_OF_RANGE"});
@@ -225,7 +244,7 @@ export class PerformanceObserver {
     pendingObservers.add(this);
     if (PerformanceObserver.#scheduled) return;
     PerformanceObserver.#scheduled = true;
-    setImmediate(() => {
+    schedule(() => {
       PerformanceObserver.#scheduled = false;
       const batch = [...pendingObservers];
       pendingObservers.clear();
@@ -280,7 +299,7 @@ export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options:
     throw Object.assign(new TypeError('The "options" argument must be of type object'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   const {histogram} = options;
-  if (histogram !== undefined && (!isRecordable(histogram) || typeof histogram.record !== "function")) {
+  if (histogram !== undefined && (!histograms || !histograms.isRecordable(histogram) || typeof histogram.record !== "function")) {
     throw Object.assign(new TypeError('The "options.histogram" property must be an instance of RecordableHistogram'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   const wrapped = function(this: unknown, ...args: T) {
@@ -306,7 +325,10 @@ export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options:
 
 type Utilization = {idle: number; active: number};
 type LoopTiming = Utilization & {loopStart:number; bootstrapComplete:number};
-function loopTiming(): LoopTiming { return rpc("loop_timing"); }
+function loopTiming(): LoopTiming {
+  if (!native) throw Object.assign(new Error("No native event loop"), {code: "ENOTSUP"});
+  return native.rpc("loop_timing");
+}
 
 export function eventLoopUtilization(first?: Utilization, second?: Utilization) {
   const end = first && second ? first : loopTiming();
@@ -333,7 +355,7 @@ class NodeTiming {
   }
 }
 
-const timeOrigin = Date.now() - now();
+const timeOrigin = native ? clock() - now() : epoch;
 export class Performance extends EventTarget("resourcetimingbufferfull") {
   declare readonly nodeTiming: NodeTiming;
   declare readonly eventLoopUtilization: typeof eventLoopUtilization;
@@ -380,7 +402,7 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
       this.#waiting.push(entry);
       if (!this.#pending) {
         this.#pending = true;
-        setImmediate(()=>this.#flushResources());
+        schedule(() => this.#flushResources());
       }
     }
     return entry;
@@ -420,13 +442,21 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     const begin = from ?? (length === undefined ? 0 : finish - length);
     return record(new PerformanceMeasure(createEntry,name, begin, finish, options.detail));
   }
-  toJSON() { return {timeOrigin: this.timeOrigin,nodeTiming:this.nodeTiming.toJSON(),eventLoopUtilization:eventLoopUtilization()}; }
+  toJSON() {
+    const {timeOrigin} = this;
+    if (!native) return {timeOrigin};
+    return {timeOrigin, nodeTiming: this.nodeTiming.toJSON(), eventLoopUtilization: eventLoopUtilization()};
+  }
 }
 
 Object.defineProperties(Performance.prototype,{
   timeOrigin:{enumerable:true},
-  nodeTiming:{value:new NodeTiming(),configurable:true,writable:true},
-  eventLoopUtilization:{value:eventLoopUtilization,configurable:true,writable:true},
   timerify:{value:timerify,configurable:true,writable:true},
 });
+if (native) {
+  Object.defineProperties(Performance.prototype, {
+    nodeTiming: {value: new NodeTiming(), configurable: true, writable: true},
+    eventLoopUtilization: {value: eventLoopUtilization, configurable: true, writable: true},
+  });
+}
 export const performance = new Performance(createEntry);
