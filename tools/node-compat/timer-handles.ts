@@ -183,8 +183,10 @@ export function createTimers(rpc: Control, allocate: () => number) {
     }
 
     close() {
+      const reset = !this.#immediate && !this.#closed && (!!this.#resource || firing.has(this.#id));
       this.#closed = true;
       this.#cancel();
+      if (reset) this.#duration = -1;
       return this;
     }
 
