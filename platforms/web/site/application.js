@@ -546,6 +546,8 @@ export async function launch(warn, fail, page, retain) {
     let ready = 0;
     let running = false;
     const pending = new Map();
+    const startupLimit = 32;
+    let held = 0;
     const lifetime = new AbortController();
     const signal = AbortSignal.any([page, lifetime.signal]);
     const generation = 1;
@@ -559,6 +561,7 @@ export async function launch(warn, fail, page, retain) {
       if (!request) return;
       // The binding consumes its handle even if the underlying drop traps.
       pending.delete(id);
+      if (request.held) held--;
       try { request.input.free(); }
       catch (error) { cleanupFailures.push(error); }
       return request;
@@ -577,7 +580,7 @@ export async function launch(warn, fail, page, retain) {
       clearTimeout(timeout);
       // Rune can deliver an input during host startup, before a workspace
       // exists. A failed release still owns the writer lock until pagehide.
-      if (runtime || cleanupFailures.length) retain(closeWorkspace());
+      if (runtime || pending.size || cleanupFailures.length) retain(closeWorkspace());
       if (!running) reject(new Error("The workspace could not start"));
       else if (!page.aborted) fail("Cavetto stopped. Reopen the workspace to recover your saved changes.");
     }
@@ -587,6 +590,8 @@ export async function launch(warn, fail, page, retain) {
     }
     function checkFrame() {
       if (!signal.aborted && !running && ready > 0 && painted >= ready) {
+        submitRanges();
+        if (signal.aborted) return;
         running = true;
         clearTimeout(timeout);
         resolve();
@@ -607,12 +612,65 @@ export async function launch(warn, fail, page, retain) {
         checkFrame();
       });
     };
+    function rangeOnly(events) {
+      return Array.isArray(events) && events.length > 0 && events.every(event => event?.event_type === "rangechange");
+    }
+    // Rune can report several views of one list before its first visible
+    // frame. Its latest request is the only one with a live retry callback.
+    function holdRange(request, events) {
+      if (!rangeOnly(events)) return false;
+      const target = events[0].target_node_id;
+      if (Number.isSafeInteger(target)) {
+        request.target = target;
+        for (const [prior, other] of pending) {
+          if (other.held && other.target === target) releaseInput(prior);
+        }
+      }
+      if (signal.aborted || cleanupFailures.length || pending.size > startupLimit) return false;
+      request.held = true;
+      held++;
+      return true;
+    }
+    function submitRanges() {
+      if (!held) return;
+      // init or the current cmd_result still occupies one coordinator slot.
+      for (const [id, request] of pending) {
+        if (signal.aborted || pending.size - held >= startupLimit - 1) break;
+        if (!request.held) continue;
+        request.held = false;
+        held--;
+        dispatchInput(id, request);
+      }
+    }
+    function dispatchInput(id, request, gesture = undefined) {
+      send({
+        type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
+        resolveInput() {
+          signal.throwIfAborted();
+          // Only a rejection at the local Scene boundary proves that the
+          // application never received this input. Never replay an old hit.
+          try {
+            const events = JSON.parse(request.input.resolve());
+            if (request.startupRange && !rangeOnly(events)) throw new Error("Invalid startup list range");
+            return events;
+          } catch (error) {
+            request.stale = error === "Stale input revision or binding";
+            throw error;
+          }
+        },
+      });
+    }
     let sequence = 0;
     window.__cavettoWebHostOnEvents = (json, input) => {
       const id = ++sequence;
-      const request = {input, stale:false};
+      const request = {input, stale:false, startupRange:!running};
       pending.set(id, request);
       if (!running || signal.aborted) {
+        // Never retain a gesture, edit, mixed chain or synthetic event.
+        if (!signal.aborted && typeof input?.resolve === "function") {
+          try { if (holdRange(request, JSON.parse(json))) return; }
+          catch { /* A malformed observation cannot be queued. */ }
+        }
         releaseInput(id);
         if (cleanupFailures.length) return stop();
         return;
@@ -625,20 +683,7 @@ export async function launch(warn, fail, page, retain) {
         warn("Could not prepare this input. Check the current view and try again.");
         return;
       }
-      send({
-        type:"dispatch_events", id, gesture, expiresAt:performance.now() + 10000,
-        resolveInput() {
-          signal.throwIfAborted();
-          // Only a rejection at the local Scene boundary proves that the
-          // application never received this input. Never replay an old hit.
-          try {
-            return JSON.parse(input.resolve());
-          } catch (error) {
-            request.stale = error === "Stale input revision or binding";
-            throw error;
-          }
-        },
-      });
+      dispatchInput(id, request, gesture);
     };
     const confirmBoardShare = boardShareConfirmation(signal);
     const confirmBoardItemShare = offer => new Promise((resolve, reject) => {
@@ -703,7 +748,10 @@ export async function launch(warn, fail, page, retain) {
       } else if (data.type === "cmd_result") {
         const request = releaseInput(data.id);
         if (cleanupFailures.length) return stop();
-        if (!data.ok && !data.providerStopped) {
+        if (running) submitRanges();
+        // Stale list observations ask Rune for a fresh measurement. There
+        // is no user action to repeat.
+        if (!data.ok && !data.providerStopped && !(request?.startupRange && request.stale)) {
           warn(request?.stale
             ? "This action was not applied. Wait for the screen to finish updating, then check your input and try again."
             : "The action could not finish. Check the current view before trying again.");
