@@ -259,7 +259,8 @@ class ClientSession extends EventEmitter {
     if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(method)) {
       stream.endStream=true;
       stream.end();
-    } else if(String(headers.expect).toLowerCase()==="100-continue") {
+    } else if(protocol!==undefined || String(headers.expect).toLowerCase()==="100-continue") {
+      // Extended CONNECT can wait for a 2xx before providing its body.
       this.submit(stream,undefined);
     }
     return stream;

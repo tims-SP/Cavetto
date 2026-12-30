@@ -118,7 +118,7 @@ async fn fetch(
     let (mut response, mut output) = ready.send_request(head, end)?;
     let stream_id = output.stream_id().as_u32();
     marks.send(stream_id, &order, &headers, true);
-    let mut promises = response.push_promises();
+    let promises = response.push_promises();
     let receive = async {
         // Poll the informational queue first even when the final HEADERS
         // were received in the same TCP segment.
@@ -138,25 +138,56 @@ async fn fetch(
     let response = if end {
         receive.await?
     } else {
-        let send = async {
-            if let Some(body) = deferred {
-                let message = body.await?;
-                upload(&mut output, &message).await
-            } else {
-                upload(&mut output, &request).await
+        let early = {
+            let send = async {
+                if let Some(body) = deferred {
+                    let message = body.await?;
+                    upload(&mut output, &message).await
+                } else {
+                    upload(&mut output, &request).await
+                }
+            };
+            tokio::pin!(send);
+            tokio::select! {
+                biased;
+                result = &mut receive => {
+                    let head = result?;
+                    if extended.is_some() && head.status().is_success() {
+                        // The success headers open extended CONNECT. Publish
+                        // them now so a client can wait for the response
+                        // before ending its bounded request body.
+                        let read = finish(head, promises, &marks, &emitter, socket, &request_id);
+                        tokio::pin!(read);
+                        return tokio::select! {
+                            biased;
+                            reply = &mut read => reply,
+                            sent = &mut send => { sent?; read.await }
+                        };
+                    }
+                    Some(head)
+                }
+                result = &mut send => { result?; None }
             }
         };
-        tokio::select! {
-            // A final response takes precedence over sending more request
-            // bytes if both halves become ready on the same reactor turn.
-            biased;
-            result=&mut receive=>{
-                let _=output.send_data(Bytes::new(),true);
-                result?
-            }
-            result=send=>{ result?; receive.await? },
+        if let Some(head) = early {
+            // An ordinary final response or rejection ends the upload.
+            let _ = output.send_data(Bytes::new(), true);
+            head
+        } else {
+            receive.await?
         }
     };
+    finish(response, promises, &marks, &emitter, socket, &request_id).await
+}
+
+async fn finish(
+    response: hyper::Response<h2::RecvStream>,
+    mut promises: client::PushPromises,
+    marks: &Marks,
+    emitter: &Emitter,
+    socket: u64,
+    request_id: &Value,
+) -> Result<Value> {
     let pushed = async {
         let mut count = 0;
         while let Some(promise) = promises.push_promise().await {
@@ -179,7 +210,7 @@ async fn fetch(
                 None,
             ));
             let value = match result.await {
-                Ok(response) => deliver(response, &marks, &emitter, socket, &key)
+                Ok(response) => deliver(response, marks, emitter, socket, &key)
                     .await
                     .unwrap_or_else(stream_error),
                 Err(e) => stream_error(e.into()),
@@ -189,7 +220,7 @@ async fn fetch(
         Ok::<_, anyhow::Error>(())
     };
     let (value, ()) = tokio::try_join!(
-        deliver(response, &marks, &emitter, socket, &request_id),
+        deliver(response, marks, emitter, socket, request_id),
         pushed
     )?;
     Ok(value)
