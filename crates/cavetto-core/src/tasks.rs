@@ -1,5 +1,5 @@
 //! Spec: docs/product/features/FTR-ECO-003-article-save.md (CON-PROVIDER-TASK, FTR-ECO-003)
-//! File Manager's local save operation. Each invocation means create a new file
+//! File Manager save operations. Each invocation means create a new file
 //! with no overwrite. Repeat saves to a name that still exists report Conflict.
 //! Only the accepted snapshot and terminal receipt are journaled. A reconnect
 //! reads the latest snapshot. Intermediate progress is transient and coalesced.
@@ -20,6 +20,11 @@ use uuid::Uuid;
 
 pub mod admission;
 mod destination;
+mod external;
+
+pub use external::{
+    ExternalCancellation, ExternalCreate, ExternalReceipt, ExternalSave, ExternalSaveProvider,
+};
 
 use admission::{
     current_authority, AdmissionStore, ReconnectChecks, RecoveryBinding, VerifyApproval,
@@ -102,6 +107,7 @@ pub enum Status {
     Running,
     CancellationRequested,
     Succeeded(SaveReceipt),
+    ExternalSucceeded(ExternalReceipt),
     Failed(SaveError),
     Cancelled,
 }
@@ -119,7 +125,10 @@ impl Snapshot {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self.status,
-            Status::Succeeded(_) | Status::Failed(_) | Status::Cancelled
+            Status::Succeeded(_)
+                | Status::ExternalSucceeded(_)
+                | Status::Failed(_)
+                | Status::Cancelled
         )
     }
 
@@ -154,6 +163,16 @@ impl Owner {
     }
 }
 
+enum Admission {
+    Local,
+    External,
+    Signed([u8; 16], Option<RecoveryBinding>),
+}
+
+fn is_local(external: &bool) -> bool {
+    !*external
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     caller: Owner,
@@ -164,6 +183,9 @@ struct Record {
     admission_authority: Option<[u8; 16]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     recovery_binding: Option<RecoveryBinding>,
+    // Keep existing journal encodings and committed digests byte-for-byte.
+    #[serde(default, skip_serializing_if = "is_local")]
+    external: bool,
 }
 
 #[cfg(unix)]
@@ -637,20 +659,34 @@ impl Tasks {
         }
         // A receipt is historical evidence, never authority to reopen a path.
         // Keep contradictory evidence intact on disk for independent inspection.
-        if let Status::Succeeded(receipt) = &snapshot.status {
-            if snapshot.completed != snapshot.total
-                || receipt.bytes != snapshot.total
-                || !valid_name(&receipt.name)
-                || receipt.sha256.len() != 64
-                || !receipt
-                    .sha256
+        if record.external
+            && (record.admission_authority.is_some() || record.recovery_binding.is_some())
+        {
+            return Err(io::Error::other("invalid external admission"));
+        }
+        let valid_receipt = |bytes: u64, sha256: &str| {
+            snapshot.completed == snapshot.total
+                && bytes == snapshot.total
+                && sha256.len() == 64
+                && sha256
                     .bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            {
-                record
-                    .snapshot
-                    .finish(Status::Failed(SaveError::UnknownOutcome));
+        };
+        let invalid = match &snapshot.status {
+            Status::Succeeded(receipt) => {
+                record.external
+                    || !valid_name(&receipt.name)
+                    || !valid_receipt(receipt.bytes, &receipt.sha256)
             }
+            Status::ExternalSucceeded(receipt) => {
+                !record.external || !valid_receipt(receipt.bytes, &receipt.sha256)
+            }
+            _ => false,
+        };
+        if invalid {
+            record
+                .snapshot
+                .finish(Status::Failed(SaveError::UnknownOutcome));
         } else if !record.snapshot.is_terminal() {
             record
                 .snapshot
@@ -708,7 +744,13 @@ impl Tasks {
         verify: &VerifyAuthority<'_>,
     ) -> Result<(), String> {
         let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify)?;
-        self.record_acceptance(id, caller, provider, total, Some(authority), None)?;
+        self.record_acceptance(
+            id,
+            caller,
+            provider,
+            total,
+            Admission::Signed(authority, None),
+        )?;
         Ok(())
     }
 
@@ -730,7 +772,13 @@ impl Tasks {
     ) -> Result<(), String> {
         let binding = RecoveryBinding::capture(caller, provider, verify_approval)?;
         let authority = AdmissionStore(&self.root).consume(id, caller, provider, verify_live)?;
-        self.record_acceptance(id, caller, provider, total, Some(authority), Some(binding))?;
+        self.record_acceptance(
+            id,
+            caller,
+            provider,
+            total,
+            Admission::Signed(authority, Some(binding)),
+        )?;
         Ok(())
     }
 
@@ -957,8 +1005,18 @@ impl Tasks {
         provider: &Subject,
         len: usize,
     ) -> Result<(TaskId, Arc<Job>), String> {
+        self.admit_direct(caller, provider, len, Admission::Local)
+    }
+
+    fn admit_direct(
+        &mut self,
+        caller: &Subject,
+        provider: &Subject,
+        len: usize,
+        target: Admission,
+    ) -> Result<(TaskId, Arc<Job>), String> {
         let id = TaskId(Uuid::new_v4().to_string());
-        let job = self.record_acceptance(&id, caller, provider, len, None, None)?;
+        let job = self.record_acceptance(&id, caller, provider, len, target)?;
         // A worker slot has been reserved. Mark the operation running before
         // making it possible to request cancellation.
         job.advance(0);
@@ -971,9 +1029,13 @@ impl Tasks {
         caller: &Subject,
         provider: &Subject,
         len: usize,
-        admission_authority: Option<[u8; 16]>,
-        recovery_binding: Option<RecoveryBinding>,
+        admission: Admission,
     ) -> Result<Arc<Job>, String> {
+        let external = matches!(admission, Admission::External);
+        let (admission_authority, recovery_binding) = match admission {
+            Admission::Signed(authority, binding) => (Some(authority), binding),
+            _ => (None, None),
+        };
         if !caller.is_live() || !provider.is_live() || len > MAX_BYTES {
             return Err("retired participant or payload too large".into());
         }
@@ -991,18 +1053,8 @@ impl Tasks {
         // evicted terminal result, but reopening its id requires resync.
         if self.jobs.len() >= MAX_TASKS {
             let oldest = self
-                .jobs
-                .iter()
-                .filter_map(|(id, job)| {
-                    let record = job.record.lock().unwrap();
-                    record
-                        .snapshot
-                        .is_terminal()
-                        .then_some((record.created, id.clone()))
-                })
-                .min_by_key(|(created, _)| *created)
-                .ok_or("save history full")?
-                .1;
+                .retirement_candidate(external)
+                .ok_or("save history full")?;
             fs::remove_file(self.root.join(format!("{}.json", oldest.0)))
                 .map_err(|e| e.to_string())?;
             self.jobs.remove(&oldest);
@@ -1022,11 +1074,80 @@ impl Tasks {
             },
             admission_authority,
             recovery_binding,
+            external,
         };
         record.persist(&self.root).map_err(|e| e.to_string())?;
         let job = Job::new(record);
         self.jobs.insert(id.clone(), job.clone());
         Ok(job)
+    }
+
+    fn retirement_candidate(&self, external: bool) -> Option<TaskId> {
+        // An external save must not erase the last non-cancelled local
+        // publication for any provider installation. Missing local journals
+        // rely on this evidence. The combined retention limit stays fixed.
+        let mut history = self
+            .jobs
+            .values()
+            .filter_map(|job| {
+                let record = job.record.lock().unwrap();
+                let snapshot = &record.snapshot;
+                if !snapshot.is_terminal() {
+                    return None;
+                }
+                let preserve = (external
+                    && !record.external
+                    && record.admission_authority.is_none()
+                    && snapshot.status != Status::Cancelled)
+                    .then(|| {
+                        (
+                            record.provider.app.clone(),
+                            record.provider.installation.clone(),
+                        )
+                    });
+                Some((record.created, snapshot.id.clone(), preserve))
+            })
+            .collect::<Vec<_>>();
+        history.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
+        let mut protected = std::collections::HashSet::new();
+        let mut oldest = None;
+        for (_, id, provider) in history {
+            if !provider.is_some_and(|key| protected.insert(key)) {
+                oldest = Some(id);
+            }
+        }
+        oldest
+    }
+
+    /// Local recovery must not infer a missing file from an external task.
+    ///
+    /// # Errors
+    /// A retired participant cannot inspect the provider's save history.
+    pub fn has_local_save_history(&self, provider: &Subject) -> Result<bool, String> {
+        if !provider.is_live() {
+            return Err("retired observer".into());
+        }
+        Ok(self.jobs.values().any(|job| {
+            let record = job.record.lock().unwrap();
+            !record.external
+                && record.admission_authority.is_none()
+                && record
+                    .provider
+                    .matches(provider, record.snapshot.is_terminal())
+                && record.snapshot.status != Status::Cancelled
+        }))
+    }
+
+    /// Require an ordinary local save before reconciling a provider's file journal.
+    ///
+    /// # Errors
+    /// Rejects external tasks and all ordinary snapshot access errors.
+    pub fn local_save_snapshot(&self, who: &Subject, id: &TaskId) -> Result<Snapshot, String> {
+        let record = self.lookup(who, id)?.record.lock().unwrap();
+        if record.external {
+            return Err("not a local save".into());
+        }
+        Ok(record.snapshot.clone())
     }
 
     pub fn save(
@@ -1130,15 +1251,26 @@ impl Tasks {
         mut journal: Option<Box<dyn SaveJournal>>,
     ) {
         let content = content.into_boxed_slice();
-        let root = self.root.clone();
         let name = name.to_owned();
+        self.spawn_save_worker(id, job, move |task| {
+            task.run(&dir, &name, &content, journal.as_deref_mut())
+                .unwrap_or_else(Status::Failed)
+        });
+    }
+
+    fn spawn_save_worker(
+        &mut self,
+        id: &TaskId,
+        job: Arc<Job>,
+        mut run: impl FnMut(&Job) -> Status + Send + 'static,
+    ) {
+        let root = self.root.clone();
         let task = job.clone();
         match thread::Builder::new()
             .name("file-save".into())
             .spawn(move || {
-                let status = task
-                    .run(&dir, &name, &content, journal.as_deref_mut())
-                    .unwrap_or_else(Status::Failed);
+                // Keep the provider and its writer lease through journal commit.
+                let status = run(&task);
                 task.complete(&root, status);
             }) {
             Ok(worker) => {

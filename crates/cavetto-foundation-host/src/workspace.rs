@@ -270,7 +270,7 @@ pub(super) fn initial_app(runtime: &Runtime, shell: Target, home: Target) -> Res
 // or diagnostic text. File receipts remain exclusively in the Files provider.
 fn task_summary(snapshot: &Snapshot) -> Value {
     let phase = match &snapshot.status {
-        Status::Succeeded(_) => "saved",
+        Status::Succeeded(_) | Status::ExternalSucceeded(_) => "saved",
         Status::Cancelled => "cancelled",
         Status::Failed(SaveError::Conflict) => "conflict",
         Status::Failed(SaveError::UnknownOutcome) => "unknown",

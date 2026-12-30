@@ -776,7 +776,7 @@ fn task_phase_name(snap: &cavetto_core::tasks::Snapshot) -> &'static str {
             }
         }
         Status::CancellationRequested => "cancelling",
-        Status::Succeeded(_) | Status::Failed(_) | Status::Cancelled => "finished",
+        Status::Succeeded(_) | Status::ExternalSucceeded(_) | Status::Failed(_) | Status::Cancelled => "finished",
     }
 }
 

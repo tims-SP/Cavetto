@@ -166,7 +166,7 @@ impl LastSave {
         let row = if let Some(verified) = rebound {
             verified
         } else {
-            match core.tasks().snapshot(provider, &binding.task) {
+            match core.tasks().local_save_snapshot(provider, &binding.task) {
                 Ok(snapshot) => {
                     core.tasks().snapshot(&caller, &binding.task).ok()?;
                     snapshot
@@ -491,14 +491,9 @@ pub(super) fn reconcile_startup_receipt(
         Err(_) => Some(Receipt::Unknown),
         Ok(None) => {
             // Only the provider journal knows which library folder was
-            // confirmed. Task history contains basenames, never a destination.
+            // confirmed. External activity has no local file journal.
             let tasks = core.tasks();
-            let history = tasks.history(provider)?;
-            if !tasks.recovery_issues().is_empty()
-                || history
-                    .iter()
-                    .any(|entry| !matches!(entry.status, Status::Cancelled))
-            {
+            if !tasks.recovery_issues().is_empty() || tasks.has_local_save_history(provider)? {
                 Some(Receipt::Unknown)
             } else {
                 None
