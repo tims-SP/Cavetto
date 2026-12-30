@@ -92,10 +92,7 @@ function streamInteger(name,value,min,max,option=true){
   if(!Number.isInteger(value))throw coded(RangeError(name+' must be an integer'),'ERR_OUT_OF_RANGE');
   return value;
 }
-function closeSlot(id){
-  try{taskSync('zlib.stream.close',[id])}catch{} // The authority may have already shut down.
-}
-const collected=typeof FinalizationRegistry==='function'?new FinalizationRegistry(closeSlot):null;
+const {NativeCodecStream}=require('./native-codec-stream.ts');
 
 for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zstdDecompress']) {
   const op='zlib.'+method;
@@ -109,7 +106,7 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
     submit(op,codecOptions(method,options??{}),data,callback);
   };
   class Codec extends Transform{
-    #config; #id; #pending; #resume; #ended=false;
+    #stream; #max; #pending; #resume; #ended=false;
     #flushFlag; #finishFlag; #chunkSize; #remaining;
     constructor(options){
       const {flush=0,finishFlush=2,chunkSize=16384,highWaterMark,readableHighWaterMark,
@@ -118,8 +115,11 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.#flushFlag=streamInteger('flush',flush,0,2);
       this.#finishFlag=streamInteger('finishFlush',finishFlush,0,2);
       this.#chunkSize=streamInteger('chunkSize',chunkSize,64,Infinity);
-      this.#config=codecOptions(method,codec);
-      this.#remaining=limit-this.#config.args[2];
+      const {args,dict}=codecOptions(method,codec);
+      this.#max=args[1];
+      this.#remaining=limit-args[2];
+      this.#stream=new NativeCodecStream({method,level:args[0],maxOutputLength:this.#max,
+        dictionary:dict,pledgedSrcSize:args[3],rejectGarbageAfterEnd:args[4]});
       this.bytesWritten=0;
       if(signal!==undefined)addAbortSignal(signal,this);
     }
@@ -148,29 +148,20 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       if(this.#ended)return callback(coded(Error('write after finish'),'ERR_STREAM_WRITE_AFTER_END'));
       const length=chunk.byteLength;
       if(length>this.#remaining)return callback(coded(RangeError('codec input budget'),'EFBIG'));
-      const {args,dict}=this.#config;
-      if(this.#id===undefined){
-        try{
-          this.#id=taskSync('zlib.stream.open',[method,args[0],args[1],args[3],args[4]],dict);
-          collected?.register(this,this.#id,this);
-          this.#config.dict=undefined;
-        }catch(error){this.#release();return callback(codecError(error,args[1]))}
-      }
       this.#pending=callback;
-      taskAsync('zlib.stream.write',[this.#id,flag],chunk).then(value=>{
+      this.#stream.write(chunk,flag).then(value=>{
         if(this.#pending!==callback)return;
         this.#remaining-=length;
         this.bytesWritten+=length;
         if(final||flag===2){
           this.#ended=true;
-          this.#release(flag===2);
+          this.#stream.close();
         }
         this.#publish(buffer(value),0);
       },error=>{
         if(this.#pending!==callback)return;
         this.#pending=undefined;
-        this.#release();
-        callback(codecError(error,args[1]));
+        callback(codecError(error,this.#max));
       });
     }
     #publish(data,offset){
@@ -194,14 +185,8 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.#resume=undefined;
       resume();
     }
-    #release(finished=false){
-      if(this.#id===undefined)return;
-      collected?.unregister(this);
-      if(!finished)closeSlot(this.#id);
-      this.#id=undefined;
-    }
     _destroy(error,callback){
-      this.#release();
+      this.#stream.close();
       this.#resume=undefined;
       const pending=this.#pending;
       this.#pending=undefined;
