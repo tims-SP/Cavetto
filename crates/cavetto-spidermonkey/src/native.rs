@@ -21,7 +21,8 @@ use super::{
 };
 #[cfg(feature = "node-compat")]
 use cavetto_capability_gateway::{
-    network::HttpScope, CapabilityDescriptor, CapabilitySupport, GrantScope, CAP_NET_HTTP,
+    network::{HttpEvidence, HttpScope},
+    CapabilityDescriptor, CapabilitySupport, GrantScope, CAP_NET_HTTP,
 };
 use cavetto_core::{
     execution::{Execution, SourceGeneration},
@@ -343,6 +344,8 @@ struct NodeAppHost {
 pub struct Runtime {
     #[cfg(feature = "node-compat")]
     node_apps: Option<NodeAppHost>,
+    #[cfg(feature = "node-compat")]
+    node_http_evidence: Option<HttpEvidence>,
     // Workers must join before releasing their JSEngineHandle clones.
     instances: BTreeMap<u64, Instance>,
     engine: JSEngineHandle,
@@ -391,6 +394,8 @@ impl Runtime {
             reactor: None,
             #[cfg(feature = "node-compat")]
             node_apps: None,
+            #[cfg(feature = "node-compat")]
+            node_http_evidence: None,
         })
     }
 
@@ -564,6 +569,13 @@ impl Runtime {
     pub fn activate(&mut self, bundle: Bundle, declarations: &[&str]) -> Result<Target, String> {
         let storage = AppStorage::Standalone(self.app_sandbox_dir(&bundle));
         self.activate_with_storage(bundle, declarations, storage)
+    }
+
+    /// Bind the host session for future managed Node generations. Existing
+    /// generations keep their evidence destination and immutable HTTP scopes.
+    #[cfg(feature = "node-compat")]
+    pub fn set_node_http_evidence(&mut self, evidence: HttpEvidence) {
+        self.node_http_evidence = Some(evidence);
     }
 
     /// Install the trusted configuration factory and the owner's nonblocking wake
@@ -1018,7 +1030,11 @@ impl Runtime {
                 } else {
                     Vec::new()
                 };
-                gateway.grant_http_scopes(generation.subject().generation(), allowed)?;
+                let generation_id = generation.subject().generation();
+                if let Some(evidence) = &self.node_http_evidence {
+                    gateway.bind_http_evidence(generation_id, evidence.clone())?;
+                }
+                gateway.grant_http_scopes(generation_id, allowed)?;
             }
             let permissions = gateway.permissions().clone();
             let context = gateway.execution_context().clone();
