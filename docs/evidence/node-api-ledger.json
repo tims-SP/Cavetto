@@ -1064,7 +1064,8 @@
         "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
         "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
-        "文件监听、目录迭代与按路径延迟读取使用创建时固定的虚拟路径。读写队列先登记执行位再复核中止状态，已交给宿主的任务仍可能完成。openAsBlob 在读取前后检查原文件身份、长度和纳秒修改时间。"
+        "文件监听、目录迭代与按路径延迟读取使用创建时固定的虚拟路径。读写队列先登记执行位再复核中止状态，已交给宿主的任务仍可能完成。openAsBlob 在读取前后检查原文件身份、长度和纳秒修改时间。",
+        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1096,7 +1097,9 @@
         "tools/node-compat/fs-read-args.cjs",
         "tools/node-compat/fs-web-stream.ts",
         "tools/node-compat/fs-dirents.cjs",
-        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs",
+        "tools/node-compat/fs-stream-write.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1168,7 +1171,8 @@
         "Linux 的 glob 保留绝对及相对模式，区分 ** 的条目排除与子目录剪枝。cp 在虚拟根内跟随链接时按分支校验设备号、inode 与目标祖先。覆盖普通文件时先在同目录的私有暂存文件中准备数据、权限与可选时间，再复核身份并重命名。重命名不能防止外部写入者在最后一次核对后竞改目标。copyFile 沿用原路径。",
         "Linux 打开文件支持 O_DIRECTORY、O_NOFOLLOW 和 O_NONBLOCK。目录只读，特殊文件仍不可打开。显式 O_RDONLY 对应数值零，不能按省略标志处理。路径末尾的目录要求保留到宿主解析。",
         "Linux 目录快照按原始字节排序。Dirent 的父路径保留调用方的路径表示，查询未知类型时使用捕获的虚拟绝对路径。rm、rmdir 仅在递归模式对可重试错误按选项重试。可释放临时目录绑定创建时路径。",
-        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。"
+        "FileHandle 可按偏移读取、逐行读取或创建一次性 Web 字节流。内建写入流遇零进展或 EAGAIN 最多连续重试 5 次。销毁时先等待在途读写结束，再刷新和关闭。",
+        "Linux 下 copyFile 和递归复制在入口固定虚拟路径。遍历与符号链接在虚拟根内保留原始字节，筛选回调后复核父目录身份。文件句柄关闭时，读流停止，写流排空并按选项刷盘。"
       ],
       "source_refs": [
         "crates/cavetto-spidermonkey/src/node_files.rs",
@@ -1196,7 +1200,9 @@
         "tools/node-compat/fs-web-stream.ts",
         "tools/node-compat/fs-dirents.cjs",
         "tools/node-compat/file-queue.ts",
-        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs"
+        "crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs",
+        "tools/node-compat/fs-stream-write.ts",
+        "crates/cavetto-spidermonkey/src/node_tasks/links/copy.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
@@ -1944,11 +1950,12 @@
       "target_phase": "R11.8",
       "reference_export_count": 15,
       "platform_limits": [
-        "Web Preview 提供单调时钟、标记、测量、资源计时、观察者和 timerify。未提供原生事件循环统计和直方图。"
+        "Web Preview 提供单调时钟、标记、测量、资源计时、观察者、timerify 和本地直方图。未提供原生事件循环统计。"
       ],
       "restrictions": [
-        "支持手动记录资源计时。Linux 的全局 fetch 复用 HTTP 解析器计时，重定向链合并成一条记录。没有收到响应头时不登记，无法观测的体积留空。利用率按当前应用等待宿主输入的时间计算。同一 Linux 实例内的结构化克隆可以共享直方图的测量数据，支持嵌套引用。不传递事件循环监视器的定时器，未覆盖跨 Worker 共享。",
-        "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察"
+        "支持手动记录资源计时。Linux 的全局 fetch 复用 HTTP 解析器计时，重定向链合并成一条记录。没有收到响应头时不登记，无法观测的体积留空。利用率按当前应用等待宿主输入的时间计算。同一实例内的结构化克隆可以共享直方图的测量数据，支持嵌套引用。不传递事件循环监视器的定时器，未覆盖跨 Worker 共享。",
+        "排除 V8 特有 GC 类型、标记与统计，保留通用计时和性能观察",
+        "Web 和普通 Worker 可创建直方图和滑动窗口，使用 timerify 记录耗时。同域克隆共享测量。导入、导出、置信区间、密度估计和事件循环延迟监测仍依赖 Linux 主域。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -1973,7 +1980,8 @@
         "tools/node-compat/clone-policy.ts",
         "tools/node-compat/clone-projection.ts",
         "tools/node-compat/performance-install.cjs",
-        "tools/node-compat/thread-timers.ts"
+        "tools/node-compat/thread-timers.ts",
+        "tools/node-compat/child-port.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -1999,7 +2007,7 @@
       "target_phase": "R11.5",
       "reference_export_count": 67,
       "platform_limits": [
-        "Web Preview 使用应用内的 process，nextTick 通过微任务派发。hrtime、hrtime.bigint 和 uptime 使用 Worker 单调时钟。未提供宿主进程指标。"
+        "Web Preview 的 nextTick 在各次 Promise 作业排空前后处理。hrtime、hrtime.bigint 和 uptime 使用 Worker 单调时钟。未提供宿主进程指标。"
       ],
       "restrictions": [
         "环境由宿主提供，版本表示兼容目标。共享宿主不提供进程级控制",
@@ -2062,7 +2070,11 @@
         "tools/node-compat/module-json.ts",
         "tools/node-compat/process-clock.ts",
         "tools/node-compat/process-warning.ts",
-        "tools/node-compat/pure-process.cjs"
+        "tools/node-compat/pure-process.cjs",
+        "tools/node-compat/local-timers.ts",
+        "tools/node-compat/thread-timers.ts",
+        "tools/node-compat/web-timers.ts",
+        "crates/cavetto-spidermonkey/src/spidermonkey/web_timers.rs"
       ],
       "evidence": [
         "tools/node-compat/rejection-interop.mts",
@@ -2436,7 +2448,8 @@
         "基于 web-streams-polyfill 与 @exodus/bytes。非 UTF 编码只验证了部分标签与输入。",
         "Linux 和 Web Preview 支持 gzip、deflate、deflate-raw 和 Brotli 增量处理，每条流累计输入、输出各限 8 MiB。Web 的前三种格式复用 pako，Brotli 走共享 Rust 实现并与 node:zlib 的 Brotli、Zstd 共用两个槽位。CompressionStream 没有新增 Zstd 格式。",
         "ReadableStreamTee 可以为第二分支结构化克隆普通流的数据，字节流沿用默认分流。克隆失败会向分支报告错误并取消源流。",
-        "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。"
+        "取消时使用已捕获的 Web 流控制器。正常完成或失败会释放对应监听。未捕获的控制器和任意 TransformStream 的单端取消仍有限制。",
+        "pipeTo 和 pipeThrough 依据实际关闭选项清理目标监听。普通 tee 分支可独立绑定取消信号，字节流仍由现有的 BYOB 实现处理。"
       ],
       "source_refs": [
         "tools/node-compat/bootstrap.cjs",
@@ -2457,7 +2470,8 @@
         "tools/node-compat/web-readable.ts",
         "tools/node-compat/web-stream-install.cjs",
         "tools/node-compat/web-stream-control.ts",
-        "tools/node-compat/web-stream-constructors.ts"
+        "tools/node-compat/web-stream-constructors.ts",
+        "tools/node-compat/stream-from-web.ts"
       ],
       "evidence": [
         "docs/specs/node-compat.md",
@@ -3075,7 +3089,8 @@
         "crates/cavetto-spidermonkey/src/node_tasks.rs",
         "crates/cavetto-spidermonkey/src/node_files.rs",
         "crates/cavetto-spidermonkey/src/spidermonkey.rs",
-        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs"
+        "crates/cavetto-spidermonkey/src/spidermonkey/worker.rs",
+        "crates/cavetto-spidermonkey/src/node_tasks/links.rs"
       ],
       "evidence": [
         "tools/node-compat/official-extra.mts",
@@ -3117,7 +3132,9 @@
         "Linux 普通 Worker 复用 readline、事件等待与迭代、监听查询及上限设置。可对已移交的 FileHandle 逐行读取、使用 Web 字节流和有界写流，无法凭此按路径打开其他文件。加载器保持独立能力集。",
         "回复队列按链路保序。重试计时器满额时借用后续普通调度轮处理已接收的帧，静默链路可能延迟。释放票据受原发送上限约束。",
         "普通 Worker 复用 Buffer、参数解析与格式化、URL 和局部性能时间线。Blob URL 注册表按实例隔离。HTTP、HTTP/2 与 TLS 仅提供 Web 已列出的本地辅助函数，不能新建宿主连接。内部加载器不扩大导入范围。",
-        "已移交的 FileHandle 可查询 stat，包括 bigint 选项。readFile 支持调用方提供的字节视图或缓冲区工厂。文件票据、每帧限制和在途上限不变。"
+        "已移交的 FileHandle 支持 stat 的 bigint 选项、truncate、utimes、chmod 和 chown。权限由 Linux 宿主裁定。readFile 支持视图和缓冲区工厂，检查剩余额度时保留下一次读取的游标。",
+        "文件票据在原有的每链 256 帧和 1 MiB 队列内预留读写及关闭回执。消息端口通知拥堵时借后续调度轮重试。普通 Worker 的 nextTick 在 Promise 作业前后处理，内部加载器沿用原来的握手协议。",
+        "普通 Worker 消息可传 RegExp 及装箱的字符串、数字、布尔值和大整数，保留重复引用。符号对象与跨线程直方图不在支持范围。"
       ],
       "source_refs": [
         "tools/node-compat/worker-files.ts",
@@ -3180,7 +3197,9 @@
         "tools/node-compat/util-install.cjs",
         "tools/node-compat/local-builtin.cjs",
         "tools/node-compat/fs-stats.cjs",
-        "tools/node-compat/fs-read-args.cjs"
+        "tools/node-compat/fs-read-args.cjs",
+        "tools/node-compat/fs-stream-write.ts",
+        "tools/node-compat/fs-metadata.ts"
       ],
       "evidence": [
         "tools/node-compat/worker-file-fixture.cjs",
