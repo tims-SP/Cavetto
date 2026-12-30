@@ -2712,7 +2712,8 @@
         "tools/node-compat/linux-constants.json",
         "tools/node-compat/native-codec-stream.ts",
         "crates/cavetto-spidermonkey/src/node_tasks/codec_stream.rs",
-        "crates/cavetto-spidermonkey/src/node_tasks/codec_stream/brotli_stream.rs"
+        "crates/cavetto-spidermonkey/src/node_codec.rs",
+        "crates/cavetto-spidermonkey/src/node_codec/brotli_stream.rs"
       ],
       "evidence": [
         "tools/node-compat/README.md",
