@@ -197,8 +197,9 @@ export class TracingChannel {
   traceSync(fn: Callback, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     return this.#call(() => {
-      context.result = Reflect.apply(fn, receiver, args);
-      return context.result;
+      const result = Reflect.apply(fn, receiver, args);
+      context.result = result;
+      return result;
     }, context);
   }
 
