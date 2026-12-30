@@ -38,7 +38,7 @@ export class Dir<T extends DirentLike> {
   readonly #makeEntry:(path:string,name:string|Uint8Array,type:number)=>T;
   #entries: T[] | undefined=[];
   #cursor = 0;
-  #pending = 0;
+  #operations: (() => void)[] | undefined;
 
   constructor(path:string,entries:Entry[],options:{bufferSize?:number;recursive?:boolean},
     makeEntry:(path:string,name:string|Uint8Array,type:number)=>T) {
@@ -68,20 +68,54 @@ export class Dir<T extends DirentLike> {
 
   #checkSync() {
     if (!this.#entries) throw closed();
-    if (this.#pending) throw Object.assign(Error("Cannot perform synchronous operation while an asynchronous operation is pending"),
+    if (this.#operations) throw Object.assign(Error("Cannot perform synchronous operation while an asynchronous operation is pending"),
       {code:"ERR_DIR_CONCURRENT_OPERATION"});
   }
 
-  #enqueue<R>(operation:()=>R, callback?:Callback<R>) {
-    if (callback !== undefined && typeof callback !== "function") throw invalidType("callback","function",callback);
-    this.#pending++;
-    const result = Promise.resolve().then(() => {
-      this.#pending--;
-      if (!this.#entries) throw closed();
-      return operation();
-    });
-    if (callback === undefined) return result;
-    result.then(value=>callback(null,value),error=>callback(error));
+  #read(callback:Callback<T|null>, promise:boolean) {
+    if (this.#operations) {
+      this.#operations.push(() => this.#read(callback,promise));
+      return;
+    }
+    // Reads queued after a close must settle their own callback or Promise.
+    if (!this.#entries) return process.nextTick(callback,closed());
+    let entry:T|null;
+    try {
+      if (this.#prepare()) {
+        entry=this.#take();
+      } else {
+        // Only a root refill locks the directory. Keep that lock through the
+        // completion callback, then replay deferred operations in call order.
+        const deferred:(() => void)[]=[];
+        this.#operations=deferred;
+        process.nextTick(() => {
+          process.nextTick(() => {
+            this.#operations=undefined;
+            for (const operation of deferred) operation();
+          });
+          let next:T|null;
+          try { next=this.#refill(); }
+          catch (error) { callback(error); return; }
+          callback(null,next);
+        });
+        return;
+      }
+    } catch (error) {
+      callback(error);
+      return;
+    }
+    if (promise) callback(null,entry);
+    else process.nextTick(callback,null,entry);
+  }
+
+  #close(callback:Callback<void>) {
+    if (this.#operations) {
+      this.#operations.push(() => this.#close(callback));
+      return;
+    }
+    if (!this.#entries) return process.nextTick(callback,closed());
+    this.#release();
+    process.nextTick(callback,null);
   }
 
   processReadResult(path:string,result:readonly (string|Uint8Array|number)[]) {
@@ -117,7 +151,7 @@ export class Dir<T extends DirentLike> {
     this.processReadResult(batch.path,result);
     return true;
   }
-  #next() {
+  #prepare() {
     const entries=this.#entries;
     if(!entries) throw closed();
     if(this.#cursor===entries.length) entries.length=this.#cursor=0;
@@ -126,9 +160,14 @@ export class Dir<T extends DirentLike> {
       if(this.#fill(child)) this.#queue.push(child);
       if(this.#cursor<entries.length) break;
     }
-    if(this.#cursor===entries.length&&this.#root.cursor<this.#root.items.length) this.#fill(this.#root);
-    if(this.#cursor===entries.length) return null;
-    const entry=entries[this.#cursor++]!;
+    return this.#cursor<entries.length;
+  }
+  #refill() {
+    return this.#fill(this.#root) ? this.#take() : null;
+  }
+  #take() {
+    if (!this.#entries) throw closed();
+    const entry=this.#entries[this.#cursor++]!;
     if(this.#recursive&&entry.isDirectory()) this.readSyncRecursive(entry);
     return entry;
   }
@@ -137,18 +176,31 @@ export class Dir<T extends DirentLike> {
     this.#root.items.length=this.#queue.length=0;
     this.#children.clear();
   }
-  readSync() {this.#checkSync(); return this.#next();}
-  read(callback?:Callback<T|null>) {
-    if (callback !== undefined && !this.#entries) throw closed();
-    return this.#enqueue(()=>this.#next(),callback);
+  readSync() {
+    this.#checkSync();
+    return this.#prepare() ? this.#take() : this.#refill();
+  }
+  read(callback?:Callback<T|null>): Promise<T|null>|void {
+    if (arguments.length && !this.#entries) throw closed();
+    if (callback === undefined) {
+      return new Promise<T|null>((resolve,reject) => {
+        if (!this.#entries) return reject(closed());
+        this.#read((error,value) => error != null ? reject(error) : resolve(value!),true);
+      });
+    }
+    if (typeof callback !== "function") throw invalidType("callback","function",callback);
+    this.#read(callback,false);
   }
   closeSync() {this.#checkSync(); this.#release();}
-  close(callback?:Callback<void>) {
-    if (callback !== undefined && typeof callback !== "function") throw invalidType("callback","function",callback);
-    if (!this.#entries || this.#pending) return this.#enqueue(()=>{this.#release();},callback);
-    this.#release();
-    if (callback === undefined) return Promise.resolve();
-    Promise.resolve().then(()=>callback(null));
+  close(callback?:Callback<void>): Promise<void>|void {
+    if (callback === undefined) {
+      return new Promise<void>((resolve,reject) => {
+        if (!this.#entries) return reject(closed());
+        this.#close(error => error != null ? reject(error) : resolve());
+      });
+    }
+    if (typeof callback !== "function") throw invalidType("callback","function",callback);
+    this.#close(callback);
   }
   [Symbol.dispose]() {if (this.#entries) this.closeSync();}
   async [Symbol.asyncDispose]() {if (this.#entries) await this.close();}
