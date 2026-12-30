@@ -117,7 +117,7 @@ class Output {
   dir(value:unknown,options?:InspectOptions) {
     this.#print(this._stdout,[display(value,{customInspect:false,...this.#inspect(this._stdout),...options})]);
   }
-  dirxml(...args:unknown[]) {this.log(...args);}
+  declare dirxml: Output["log"];
   clear(){
     if(this._stdout.isTTY && process.env.TERM!=="dumb") this._stdout.write("\x1b[1;1H\x1b[0J");
   }
@@ -176,8 +176,9 @@ class Output {
   groupEnd() {this.#depth=Math.max(0,this.#depth-1);}
 }
 
-Object.defineProperty(Output.prototype,"groupCollapsed",{
-  value:Output.prototype.group,writable:true,enumerable:true,configurable:true
+Object.defineProperties(Output.prototype,{
+  dirxml: {value:Output.prototype.log,writable:true,enumerable:true,configurable:true},
+  groupCollapsed: {value:Output.prototype.group,writable:true,enumerable:true,configurable:true},
 });
 
 export const Console=new Proxy(Output,{
