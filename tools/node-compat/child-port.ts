@@ -356,7 +356,7 @@ host.__cavettoThreadTake = () => {
     while (waiting.length) drop(waiting.shift()!);
   }
   drainTickets();
-  if (!exiting && !count) links.drainReleases();
+  if (!exiting && count<outboxLimit) links.drainReleases();
   count = 0;
   size = 0;
   if (!exiting) descendants?.poll();

@@ -48,6 +48,7 @@ export class PortLinks {
     private readonly service:(text:string)=>boolean,
     private readonly post:(packet:Envelope,buffers:ArrayBuffer[])=>boolean,
     private readonly receive:(id:number)=>unknown,
+    private readonly trackRetry?:(drain:()=>void,blocked:boolean)=>void,
   ) {}
 
   #connection(id:number) {
@@ -259,11 +260,11 @@ export class PortLinks {
     enqueuePort(port,entry,this.#available() <= 0);
   }
 
-  // A saturated link may have no free slots to offer more ports. Once
-  // timers stop, ordinary incoming traffic can still return those slots.
-  drainReleases() {
+  // Once the timer budget runs out, borrow ordinary owner turns. A
+  // saturated link need not produce another message of its own.
+  readonly drainReleases = () => {
     if (this.#attempts === retryLimit) this.#flushReleases();
-  }
+  };
 
   #hasReleases() {
     for (const endpoint of this.#links.values()) if (!endpoint) return true;
@@ -307,13 +308,18 @@ export class PortLinks {
         if ((failure as {code?:string})?.code !== "ENOBUFS") throw failure;
         this.#attempts = retryLimit;
       }
-    } finally { this.#scheduling=false; }
+    } finally {
+      this.#scheduling=false;
+      this.trackRetry?.(this.drainReleases,
+        !this.#closed && !this.#retry && this.#attempts===retryLimit && this.#hasReleases());
+    }
   }
 
   #cancelRetry() {
     const timer = this.#retry;
     this.#retry = undefined;
     this.#attempts = 0;
+    this.trackRetry?.(this.drainReleases,false);
     if (timer) cancel(timer);
   }
 

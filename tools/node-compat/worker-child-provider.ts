@@ -40,6 +40,14 @@ export function disconnect(id:number) {
   if (started.delete(id)) upstream({kind:"descendant",id,action:"stop"});
 }
 
+// Retain the retry only on its direct child entry. Exit already drops
+// the entry, and there is no new timer or event-loop reference.
+const portRetry=Symbol("Worker port retry");
+export function trackPortRetry(id:number, drain:()=>void, blocked:boolean) {
+  const child=workerEvents.get(id);
+  if (child) child[portRetry]=blocked ? drain : undefined;
+}
+
 type Frame=["worker",number,[string,unknown]];
 let pending:Frame[]=[];
 
@@ -47,6 +55,7 @@ let pending:Frame[]=[];
 // application pump. A callback receives a separate microtask checkpoint.
 export function poll() {
   replies.resume();
+  for (const child of workerEvents.values()) child[portRetry]?.();
   if (pending.length || !workerEvents.size) return;
   const batch:Frame[]|null=rpc("worker_poll");
   if (batch?.length) {

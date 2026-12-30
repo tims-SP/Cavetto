@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {
   environment, postBindings, prepareBindings, restore, service, disconnect, reply,
-  postWorkerMessage, receiveWorkerPort, rpc, startWorker, workerEvents,
+  postWorkerMessage, receiveWorkerPort, rpc, startWorker, trackPortRetry, workerEvents,
 } from "./worker-provider.ts";
 import {channel} from "./diagnostics.ts";
 import {EventEmitter} from "node:events";
@@ -70,7 +70,8 @@ export class Worker extends EventEmitter {
     text => !this.#loader && !this.#stopping && this.#id !== -1 && Boolean(rpc("worker_service",this.#id,text)),
     (packet,buffers) => !this.#loader && !this.#stopping && this.#id !== -1 &&
       Boolean(postWorkerMessage(this.#id,packet,buffers,parentRoute(packet))),
-    id => !this.#loader && !this.#stopping && this.#id !== -1 ? receiveWorkerPort(this.#id,id) : undefined);
+    id => !this.#loader && !this.#stopping && this.#id !== -1 ? receiveWorkerPort(this.#id,id) : undefined,
+    (drain,blocked) => trackPortRetry(this.#id,drain,blocked));
   readonly #name: string;
   readonly #stdin: StdioWriter | null;
   readonly #stdout: StdioReader;
@@ -128,7 +129,6 @@ export class Worker extends EventEmitter {
     startWorker(this.#id, filename, input, ids, buffers, variables===null, transfer);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
-      if (kind === "port" || kind === "message" || kind === "messageerror") this.#ports.drainReleases();
       if (kind === "port") {
         const offer = this.#ports.deliver(value);
         if (offer) this.#publishTransfer(offer);
@@ -137,7 +137,6 @@ export class Worker extends EventEmitter {
       if (kind === "service") {
         const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure|DescendantRequest;
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
-        this.#ports.drainReleases();
         if (frame.kind === "ports") {
           return this.#publishTransfer(this.#ports.accept(frame));
         }
