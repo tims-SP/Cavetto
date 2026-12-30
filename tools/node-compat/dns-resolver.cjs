@@ -3,7 +3,7 @@
 // No system nameservers or new network grants are inferred from setServers.
 const packet = require('dns-packet');
 const {createSocket} = require('./dgram.ts');
-const {isIP} = require('./net-address.ts');
+const {isIP,SocketAddress} = require('./net-address.ts');
 const {received} = require('./argument-errors.ts');
 const {randomBytes} = require('./crypto.cjs');
 const {AsyncResource} = require('./async-context.cjs');
@@ -34,6 +34,18 @@ const invalid = (name, expected, value) => Object.assign(new TypeError(
   {code:'ERR_INVALID_ARG_TYPE'});
 const queryError = (code, syscall, hostname) => Object.assign(
   new Error(syscall+' '+code+' '+hostname), {code,errno:code,syscall,hostname});
+function checkText(value,key) {
+  if (typeof value !== 'string') throw invalid(key,'of type string',value);
+  if (value.includes('\0')) throw Object.assign(new TypeError(
+    "The argument '"+key+"' must be a string without null bytes. Received "+require('util').inspect(value)),
+    {code:'ERR_INVALID_ARG_VALUE'});
+}
+function canonical(address,family) {
+  if (isIP(address)!==family) {
+    throw Object.assign(new TypeError('Invalid IP address: '+address),{code:'ERR_INVALID_IP_ADDRESS'});
+  }
+  return new SocketAddress({address,family:'ipv'+family}).address;
+}
 function endpoint(input, index) {
   if (typeof input !== 'string') throw invalid('servers['+index+']','of type string',input);
   const match = /^\[([^\]]+)\](?::(\d+))?$|^([^:]+):(\d+)$/.exec(input);
@@ -43,7 +55,7 @@ function endpoint(input, index) {
   if (!family || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw Object.assign(new TypeError('Invalid IP address: '+input), {code:'ERR_INVALID_IP_ADDRESS'});
   }
-  return {address,port,family};
+  return {address:canonical(address,family),port,family};
 }
 function records(answer, type, options) {
   const out = [];
@@ -103,6 +115,7 @@ function resolverOption(options, name, fallback, min, max) {
 }
 class BaseResolver {
   #servers = [];
+  #local = {};
   #pending = new Set();
   #timeout;
   #tries;
@@ -112,6 +125,11 @@ class BaseResolver {
     const max = resolverOption(options, 'maxTimeout', 0, 0, 4294967295);
     const delay = timeout === -1 ? 1000 : timeout;
     this.#timeout = max ? Math.min(max, delay) : delay;
+  }
+  setLocalAddress(ipv4,ipv6) {
+    checkText(ipv4,'ipv4');
+    if (ipv6!==undefined) checkText(ipv6,'ipv6');
+    this.#local = {4:canonical(ipv4,4),6:ipv6===undefined ? undefined : canonical(ipv6,6)};
   }
   setServers(list) {
     if (!Array.isArray(list)) throw invalid('servers','an instance of Array',list);
@@ -124,10 +142,7 @@ class BaseResolver {
   }
   cancel() { for (const cancel of [...this.#pending]) cancel(); }
   _query(hostname, type, options, reverse=false) {
-    if (typeof hostname !== 'string') throw invalid('hostname','of type string',hostname);
-    if (hostname.includes('\0')) throw Object.assign(new TypeError(
-      "The argument 'name' must be a string without null bytes. Received "+require('util').inspect(hostname)),
-      {code:'ERR_INVALID_ARG_VALUE'});
+    checkText(hostname,'name');
     const syscall = reverse ? 'getHostByAddr' : 'query' + type[0] + type.slice(1).toLowerCase();
     const fail=code=>queryError(code,syscall,hostname);
     let name=hostname.replace(/\.$/,'');
@@ -139,6 +154,8 @@ class BaseResolver {
       return Promise.reject(fail('EBADNAME'));
     }
     if (!this.#servers.length) return Promise.reject(fail('ENOTFOUND'));
+    // Keep retries on the source policy selected for the original query.
+    const local=this.#local;
     const handle = {cancel:undefined};
     const promise = new Promise((resolve,reject)=>{
       let done=false, socket, timer, attempt=0;
@@ -179,6 +196,9 @@ class BaseResolver {
             const result=records(msg,type,options);
             finish(result.length?null:fail('ENODATA'),type==='SOA'?result[0]:result);
           });
+          // The DNS server selects the UDP family, independently of rrtype.
+          // Both explicit and implicit binds go through the same host gate.
+          if (local[family]!==undefined) current.bind(0,local[family]);
           current.send(body,port,address);
           timer=setTimeout(()=>{
             if(current!==socket)return;
