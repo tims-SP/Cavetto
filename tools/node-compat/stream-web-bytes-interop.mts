@@ -97,6 +97,16 @@ async function run(){
   const reasonReader=Readable.toWeb(reasonStream,{type:"bytes"}).getReader({mode:"byob"});
   await reasonReader.cancel(reasonErr);
   state.cancelIdentity={same:reasonStream.errored===reasonErr};
+  {
+    const failure=new Error("deferred destroy");
+    const source=new Readable({read(){},destroy(error,done){setImmediate(()=>done(error));}});
+    const closed=new Promise(resolve=>source.once("close",resolve));
+    const reader=Readable.toWeb(source).getReader();
+    source.destroy(failure);
+    await reader.cancel();
+    await closed;
+    state.cancelDuringDestroy=[source.errored===failure,source.emit("error",new Error("late"))];
+  }
 
   const plainStream=new Readable({read(){}});
   plainStream.push(Buffer.from([7,8,9]));

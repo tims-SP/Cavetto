@@ -5,6 +5,10 @@ import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
+// Node keeps one passive listener after readable completion. destroy() can set
+// destroyed before it dispatches an error, including while the reader cancels.
+function ignoreLateError() {}
+
 export function abortError(cause?: Error) {
   return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
 }
@@ -45,6 +49,7 @@ export function toReadable(
   let closed = false;
 
   const detach = () => {
+    if (!stream.listeners("error").includes(ignoreLateError)) stream.on("error", ignoreLateError);
     stream.off("data", onData);
     stream.off("end", onEnd);
     stream.off("error", onError);
@@ -107,12 +112,7 @@ export function toReadable(
     canceled = true;
     detach();
     stream.pause();
-    if (!stream.destroyed) {
-      const ignore = () => {};
-      stream.once("error", ignore);
-      stream.once("close", () => stream.off("error", ignore));
-      stream.destroy((reason ?? abortError()) as Error);
-    }
+    if (!stream.destroyed) stream.destroy((reason ?? abortError()) as Error);
   };
 
   const highWaterMark = stream.readableHighWaterMark;
