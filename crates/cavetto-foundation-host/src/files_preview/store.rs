@@ -1,7 +1,7 @@
 //! Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md.
 //! Host-private indexes. When both are required, hold the policy first and
 //! the receiver second. Never block the desktop waiting for another writer.
-use crate::storage;
+use crate::storage::{self, PrivateSnapshot};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -29,14 +29,8 @@ pub(super) struct Index {
     directory: File,
     path: PathBuf,
     limit: u64,
-    previous: Option<Vec<u8>>,
+    previous: Option<PrivateSnapshot>,
     writable: bool,
-}
-
-fn same_file(a: &File, b: &File) -> io::Result<bool> {
-    let a = a.metadata()?;
-    let b = b.metadata()?;
-    Ok(a.dev() == b.dev() && a.ino() == b.ino() && a.nlink() == 1 && b.nlink() == 1)
 }
 
 impl Index {
@@ -64,7 +58,7 @@ impl Index {
             writable,
         };
         index.check_directory()?;
-        index.previous = storage::read_index(&index.path, limit)?;
+        index.previous = PrivateSnapshot::read(&index.path, limit)?;
         index.check_directory()?;
         Ok(index)
     }
@@ -80,26 +74,32 @@ impl Index {
 
     pub(super) fn current(&self) -> bool {
         self.check_directory().is_ok()
-            && storage::read_index(&self.path, self.limit).is_ok_and(|raw| raw == self.previous)
+            && match &self.previous {
+                Some(original) => original.check().is_ok(),
+                None => self
+                    .path
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
+            }
     }
 
     pub(super) fn bytes(&self) -> Option<&[u8]> {
-        self.previous.as_deref()
+        self.previous.as_ref().map(PrivateSnapshot::bytes)
     }
 
-    pub(super) fn commit(&self, data: &[u8], authorized: impl Fn() -> bool) -> io::Result<()> {
+    pub(super) fn commit(&self, data: Vec<u8>, authorized: impl Fn() -> bool) -> io::Result<()> {
         if !self.writable || data.len() as u64 > self.limit || !authorized() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let written = storage::write_private_checked_file(&self.path, data, || {
+        let written = storage::write_private_checked_file(&self.path, &data, || {
             if !self.current() || !authorized() {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             Ok(())
         })?;
         self.check_directory()?;
-        let live = storage::open_regular(&self.path, self.limit, true)?;
-        if !same_file(&written, &live)? || !authorized() {
+        PrivateSnapshot::published(&self.path, written, data)?;
+        if !authorized() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(())
@@ -147,6 +147,6 @@ impl Policy {
             generation: self.generation + 1,
             blocked: !self.blocked,
         };
-        index.commit(&serde_json::to_vec(&next)?, authorized)
+        index.commit(serde_json::to_vec(&next)?, authorized)
     }
 }

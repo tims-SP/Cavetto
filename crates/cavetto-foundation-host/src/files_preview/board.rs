@@ -74,6 +74,6 @@ pub(super) fn append(
         return Err(DENIED.into());
     }
     let data = serde_json::to_vec(&expected).map_err(|_| DENIED)?;
-    index.commit(&data, authorized).map_err(|_| DENIED)?;
+    index.commit(data, authorized).map_err(|_| DENIED)?;
     Ok(json!({"status":"received","ordinal":ordinal}))
 }
