@@ -476,25 +476,27 @@ struct Frames {
 impl Frames {
     fn accept(&mut self, part: &mut &[u8], budget: &Budget) -> Result<bool, &'static str> {
         while self.used < 4 && !part.is_empty() {
-            self.prefix[self.used] = part[0];
+            let byte = part[0];
+            let valid = match self.used {
+                0 => matches!(byte, 0x28 | 0x50..=0x5f),
+                n if self.prefix[0] == 0x28 => byte == [0x28, 0xb5, 0x2f, 0xfd][n],
+                n => byte == [0x50, 0x2a, 0x4d, 0x18][n],
+            };
+            if !valid {
+                budget.trailing()?;
+                self.ignored = true;
+                return Ok(false);
+            }
+            self.prefix[self.used] = byte;
             *part = &part[1..];
             self.used += 1;
         }
         if self.used < 4 {
             return Ok(false);
         }
-        match self.prefix {
-            [0x28, 0xb5, 0x2f, 0xfd] | [0x50..=0x5f, 0x2a, 0x4d, 0x18] => {
-                self.used = 0;
-                self.complete = false;
-                Ok(true)
-            }
-            _ => {
-                budget.trailing()?;
-                self.ignored = true;
-                Ok(false)
-            }
-        }
+        self.used = 0;
+        self.complete = false;
+        Ok(true)
     }
 }
 
