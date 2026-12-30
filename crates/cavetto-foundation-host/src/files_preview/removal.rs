@@ -134,7 +134,10 @@ impl Workspace {
                 });
                 self.home_files.removals.view = Some(view);
             }
-            Removal::Cancel { .. } => {}
+            Removal::Cancel { .. } => {
+                view.pending = None;
+                self.home_files.removals.view = Some(view);
+            }
             Removal::Confirm { .. } => {
                 // Even an unconfirmed publication may have shifted ordinals.
                 self.home_files.receipt = None;
