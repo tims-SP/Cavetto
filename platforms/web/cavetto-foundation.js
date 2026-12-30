@@ -1603,7 +1603,7 @@ export async function openLibrary(installation, authority) {
               const blob = current.result;
               if (!live()) return;
               if (blob === undefined) { outcome = "missing"; return; }
-              if (!(blob instanceof Blob) || blob.size !== size || (publication && publication !== blob.name)) {
+              if (!(blob instanceof Blob) || blob.size !== size || (publication ?? "") !== (blob.name ?? "")) {
                 outcome = "changed";
                 return;
               }
