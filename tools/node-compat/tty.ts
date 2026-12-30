@@ -2,7 +2,7 @@
 // Cavetto uses virtual descriptors. Only native stdio may enable real fd2.
 import * as cursor from "./cursor.ts";
 import {Writable} from "node:stream";
-import {terminalWrite} from "./tty-output.ts";
+import {forcedColorDepth, terminalWrite} from "./tty-output.ts";
 export function isatty(fd: unknown): boolean {
   return fd === 2 && terminalWrite !== undefined;
 }
@@ -20,15 +20,12 @@ const ciDepths = [
   ["GITEA_ACTIONS", 24], ["GITHUB_ACTIONS", 24], ["GITLAB_CI", 8], ["TRAVIS", 8],
 ] as const;
 function colorDepth(env:Env) {
+  const forced = forcedColorDepth(env.FORCE_COLOR);
+  if (forced !== undefined) return forced;
+  if ((env.NODE_DISABLE_COLORS !== undefined && env.NODE_DISABLE_COLORS !== "") ||
+      (env.NO_COLOR !== undefined && env.NO_COLOR !== "")) return 1;
   const term = env.TERM ?? "";
-  const forced = env.FORCE_COLOR;
-  if (forced !== undefined) {
-    if (forced === "" || forced === "true" || forced === "1") return 4;
-    if (forced === "2") return 8;
-    if (forced === "3") return 24;
-    return 1;
-  }
-  if (env.NO_COLOR || env.NODE_DISABLE_COLORS || term === "dumb") return 1;
+  if (term === "dumb") return 1;
   if (env.TMUX) return 24;
   if (Object.hasOwn(env, "TF_BUILD") && Object.hasOwn(env, "AGENT_NAME")) return 4;
   if (Object.hasOwn(env, "CI")) {

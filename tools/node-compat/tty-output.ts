@@ -5,3 +5,18 @@ export let terminalWrite: ((bytes: Uint8Array) => void) | undefined;
 export function attachTerminal(write: (bytes: Uint8Array) => void) {
   terminalWrite = write;
 }
+
+export function forcedColorDepth(value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (value === "" || value === "true" || value === "1") return 4;
+  if (value === "2") return 8;
+  if (value === "3") return 24;
+  return 1;
+}
+
+export function shouldColorize(stream: {isTTY?: unknown; getColorDepth?: () => unknown}): boolean {
+  const forced = forcedColorDepth(process.env.FORCE_COLOR);
+  if (forced !== undefined) return forced > 2;
+  if (!stream.isTTY) return false;
+  return typeof stream.getColorDepth !== "function" || Number(stream.getColorDepth()) > 2;
+}

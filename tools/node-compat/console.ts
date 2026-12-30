@@ -2,6 +2,7 @@
 import {type InspectOptions} from "node:util";
 import {formatWithOptions, format, display, optionError} from "./util-format";
 import {tableText} from "./console-table";
+import {shouldColorize} from "./tty-output.ts";
 
 type Sink = {
   write(text: string, callback?:(err?:Error|null)=>void): unknown;
@@ -69,8 +70,10 @@ class Output {
   }
   #inspect(sink:Sink):InspectOptions {
     const {inspectOptions,colorMode}=this.#options;
-    const options=inspectOptions instanceof Map?inspectOptions.get(sink):inspectOptions;
-    return {colors:typeof colorMode==="boolean"?colorMode:!!sink.isTTY,...options};
+    const colors=typeof colorMode==="boolean"?colorMode:shouldColorize(sink);
+    const options={...(inspectOptions instanceof Map?inspectOptions.get(sink):inspectOptions)};
+    if(options.colors===undefined) options.colors=colors;
+    return options;
   }
   #onerrorFor(sink:Sink) {
     let handler=this.#onerror.get(sink);
@@ -84,7 +87,8 @@ class Output {
   }
   #print(sink:Sink,args:unknown[]){
     const prefix=" ".repeat(this.#indent*this.#depth);
-    const text=prefix+formatWithOptions(this.#inspect(sink),...args).replaceAll("\n","\n"+prefix)+"\n";
+    const message=args.length===1 && typeof args[0]==="string"?args[0]:formatWithOptions(this.#inspect(sink),...args);
+    const text=prefix+message.replaceAll("\n","\n"+prefix)+"\n";
     if(this.#options.ignoreErrors===false) return void sink.write(text);
     try {
       sink.write(text,this.#onerrorFor(sink));

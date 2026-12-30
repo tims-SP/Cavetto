@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {inspect} from "node:util";
-import {WriteStream} from "./tty.ts";
+import {shouldColorize} from "./tty-output.ts";
 import {received} from "./argument-errors.ts";
 
 function invalidType(argument: string, value: unknown): never {
@@ -103,12 +103,6 @@ type StreamCheck = (stream: unknown) => boolean;
 const {isNodeStream, isReadableStream, isWritableStream}: {
   isNodeStream: StreamCheck; isReadableStream: StreamCheck; isWritableStream: StreamCheck;
 } = require("readable-stream/lib/internal/streams/utils.js");
-
-function shouldColorize(stream: {isTTY?: unknown; getColorDepth?: () => unknown}): boolean {
-  if (process.env.FORCE_COLOR !== undefined) return WriteStream.prototype.getColorDepth(process.env) > 2;
-  if (!stream.isTTY) return false;
-  return typeof stream.getColorDepth === "function" ? Number(stream.getColorDepth()) > 2 : true;
-}
 
 export function styleText(format: string | string[], text: string, options?: StyleOptions) {
   if (typeof text !== "string") invalidType("text", text);
