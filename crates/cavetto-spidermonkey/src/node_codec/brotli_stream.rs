@@ -34,13 +34,13 @@ enum State {
     },
 }
 
-pub(super) struct Brotli {
+pub(crate) struct Brotli {
     state: State,
     total_out: usize,
 }
 
 impl Brotli {
-    pub(super) fn new(
+    pub(crate) fn new(
         quality: Option<u32>,
         dictionary: Arc<Vec<u8>>,
         settings: &serde_json::Value,
@@ -76,15 +76,15 @@ impl Brotli {
         })
     }
 
-    pub(super) fn write(
+    pub(crate) fn write(
         &mut self,
         input: &[u8],
         flush: Flush,
         budget: &mut Budget,
         result: &mut Vec<u8>,
     ) -> Result<(), &'static str> {
-        // Setting a dictionary builds a hash table. Do this in the first
-        // background write, never in the synchronous slot reservation.
+        // Setting a dictionary builds a hash table. Defer it to the first
+        // write so reserving a slot never initializes a codec.
         if let State::Pending {
             quality,
             dictionary,

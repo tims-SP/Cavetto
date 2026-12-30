@@ -1,9 +1,10 @@
 //! Stateful codecs belong to one Node task authority. Only the current write
 //! owns the codec itself. Closing a busy slot cancels its remaining work without
 //! waiting on CPU-bound compression from the JS thread.
-mod brotli_stream;
-use self::brotli_stream::Brotli;
 use super::{body, empty, TaskResult, MAX_BINARY, MAX_TASKS};
+use crate::node_codec::{
+    Brotli, Budget, Flush, BLOCK, CANCELLED, DECODE, ENCODE, INVALID, TRAILING, TRUNCATED,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -14,14 +15,7 @@ use std::{
 };
 use zstd::stream::raw::{self, Operation};
 
-const BLOCK: usize = 16 * 1024;
-const CANCELLED: &str = "ECANCELED: closed codec stream";
-const INVALID: &str = "EINVAL: invalid codec stream";
-const DECODE: &str = "Z_DATA_ERROR: invalid or incomplete compressed data";
-const TRUNCATED: &str = "Z_BUF_ERROR: unexpected end of file";
-const TRAILING: &str = "ERR_TRAILING_JUNK_AFTER_STREAM_END: trailing compressed data";
 const PLEDGE: &str = "ERR_ZSTD_SRC_SIZE: source size does not match pledgedSrcSize";
-const ENCODE: &str = "ERR_COMPRESSION_FAILED: compression stream";
 
 #[derive(Default)]
 pub(super) struct Streams(Mutex<Table>);
@@ -88,7 +82,7 @@ impl Streams {
         if op != "write" {
             return Err(INVALID.into());
         }
-        let flush = Flush::parse(&args[1])?;
+        let flush = Flush::try_from(&args[1])?;
         let slot = table.slots.get_mut(&id).ok_or(CANCELLED)?;
         let restart = if args[2] == true {
             Some(slot.original.clone().ok_or(INVALID)?)
@@ -133,67 +127,9 @@ impl Streams {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Flush {
-    Process,
-    Flush,
-    Finish,
-    Metadata,
-}
-
-impl Flush {
-    fn parse(value: &Value) -> Result<Self, &'static str> {
-        match value.as_u64() {
-            Some(0) => Ok(Self::Process),
-            Some(1) => Ok(Self::Flush),
-            Some(2) => Ok(Self::Finish),
-            Some(3) => Ok(Self::Metadata),
-            _ => Err(INVALID),
-        }
-    }
-}
-
 struct Stream {
     codec: Codec,
     budget: Budget,
-}
-
-struct Budget {
-    // Charge all submitted input to the limit. The engine's input position
-    // is separate because accepted trailing junk is not consumed.
-    input: usize,
-    consumed: usize,
-    output: usize,
-    reject_trailing: bool,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Budget {
-    fn trailing(&self) -> Result<(), &'static str> {
-        if self.reject_trailing {
-            Err(TRAILING)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn check(&self) -> Result<(), &'static str> {
-        if self.cancelled.load(Ordering::Acquire) {
-            Err(CANCELLED)
-        } else {
-            Ok(())
-        }
-    }
-
-    fn append(&mut self, result: &mut Vec<u8>, bytes: &[u8]) -> Result<(), &'static str> {
-        self.check()?;
-        self.output = self
-            .output
-            .checked_sub(bytes.len())
-            .ok_or("ERR_BUFFER_TOO_LARGE: bounded codec output")?;
-        result.extend_from_slice(bytes);
-        Ok(())
-    }
 }
 
 /// Single-shot jobs use the same bounded framing and dictionary handling
@@ -203,7 +139,7 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
         .as_u64()
         .filter(|n| *n <= input.len() as u64)
         .ok_or(INVALID)?;
-    let finish = Flush::parse(&args[5])?;
+    let finish = Flush::try_from(&args[5])?;
     let (dictionary, data) = input.split_at(length as usize);
     let mut options = json!([method, args[0], args[1], args[3], args[4], args[6]]);
     if method == "zstdCompress" && options[3].is_null() {
@@ -213,7 +149,7 @@ pub(super) fn one_shot(method: &str, args: &Value, input: &[u8]) -> TaskResult {
     // The synchronous convenience call processes its input with finishFlush.
     // The callback form has a writable phase before the final empty write.
     if let Some(value) = args.get(7) {
-        let flush = Flush::parse(value)?;
+        let flush = Flush::try_from(value)?;
         let mut output = stream.write(data, flush)?;
         if flush != Flush::Finish {
             output.extend(stream.write(&[], finish)?);
@@ -304,15 +240,11 @@ impl Stream {
             .as_u64()
             .filter(|n| (1..=MAX_BINARY as u64).contains(n))
             .ok_or(INVALID)?;
-        let budget = Budget {
-            consumed: 0,
-            input: MAX_BINARY
-                .checked_sub(dictionary.len())
-                .ok_or("EFBIG: codec input budget")?,
-            output: max as usize,
-            reject_trailing: args[4].as_bool().unwrap_or(false),
-            cancelled: Arc::default(),
-        };
+        let budget = Budget::new(
+            dictionary.len(),
+            max as usize,
+            args[4].as_bool().unwrap_or(false),
+        )?;
         let codec = match args[0].as_str() {
             Some(method) if method.starts_with("web.") && level == -1 && dictionary.is_empty() => {
                 let encoder = super::web_codec::Codec::new(
@@ -358,11 +290,7 @@ impl Stream {
         if flush == Flush::Metadata && !matches!(self.codec, Codec::Brotli(_)) {
             return Err(INVALID);
         }
-        self.budget.input = self
-            .budget
-            .input
-            .checked_sub(input.len())
-            .ok_or("EFBIG: codec input budget")?;
+        self.budget.charge(input.len())?;
         if let Codec::ZstdPending {
             level,
             dictionary,
