@@ -3,6 +3,10 @@
 import {Buffer} from "node:buffer";
 import {taskSync} from "./bridge.cjs";
 import {clockNow, pollOneoff} from "./wasi-poll.ts";
+import {
+  directoryEntries, directoryRights, directoryStat, fileRights, pathNames, pathOperations, writeStat,
+  type Directory, type Rights,
+} from "./wasi-path.ts";
 
 type Options = {
   version: "preview1" | "unstable";
@@ -13,6 +17,12 @@ type Import = (...args: (number|bigint)[]) => number;
 type Instance = {exports: {memory: WebAssembly.Memory; _start?: () => void; _initialize?: () => void}};
 const BADF = 8, NOTCAPABLE = 76, INVAL = 28, IO = 29, NOSYS = 52, OVERFLOW = 61;
 const encoder = new TextEncoder();
+const errno: Record<string,number> = {
+  EACCES:2, EAGAIN:6, EBADF:BADF, EBUSY:10, EEXIST:20, EFBIG:22, EILSEQ:25, EINVAL:INVAL,
+  EISDIR:31, ELOOP:32, EMFILE:33, ENAMETOOLONG:37, ENFILE:41, ENOBUFS:42, ENOENT:44,
+  ENOSPC:51, ENOSYS:NOSYS, ENOTDIR:54, ENOTEMPTY:55, ENOTSUP:NOSYS, EOVERFLOW:OVERFLOW,
+  EPERM:63, EROFS:69, EXDEV:75, ENOTCAPABLE:NOTCAPABLE,
+};
 function invalid(name: string, type: string): never {
   const kind = name.includes(".") ? "property" : "argument";
   throw Object.assign(new TypeError('The "' + name + '" ' + kind + ' must be of type ' + type),
@@ -42,39 +52,14 @@ function strings(values: string[]) {
   };
 }
 
-// Preview 1 filestat uses 64-bit fields with padding after the file type.
-function fileStat(view: DataView, file: number, out: number) {
-  if (out + 64 > view.byteLength) return OVERFLOW;
-  const stat = process.getBuiltinModule("fs").fstatSync(file, {bigint:true});
-  const type = stat.isFile() ? 4 : stat.isDirectory() ? 3 : stat.isCharacterDevice() ? 2 :
-    stat.isBlockDevice() ? 1 : stat.isSymbolicLink() ? 7 : stat.isSocket() ? 6 : 0;
-  view.setBigUint64(out,stat.dev,true);
-  view.setBigUint64(out+8,stat.ino,true);
-  view.setUint8(out+16,type);
-  view.setBigUint64(out+24,stat.nlink,true);
-  view.setBigUint64(out+32,stat.size,true);
-  view.setBigUint64(out+40,stat.atimeNs,true);
-  view.setBigUint64(out+48,stat.mtimeNs,true);
-  view.setBigUint64(out+56,stat.ctimeNs,true);
-  return 0;
-}
-
-type Preopen = {name: Uint8Array; path: string; dev?: string; ino?: string};
 type Entry = {
   name: string; nameBytes?: string; file: boolean; directory: boolean; symlink: boolean; socket: boolean;
 };
 
 // Use the nonrecursive, budgeted host listing in provider order. No cached
 // names survive a rights reduction, host revocation or descriptor replacement.
-function readDirectory(view: DataView, dir: Preopen, ptr: number, size: number, cookie: bigint, out: number) {
-  const matches = () => {
-    const stat = taskSync("fs.stat",[dir.path,true]);
-    return stat.directory && stat.dev === dir.dev && stat.ino === dir.ino;
-  };
-  if (!matches()) return BADF;
-  if (!dir.dev || !dir.ino) return NOSYS;
-  const entries: Entry[] = taskSync("fs.readdir",[dir.path,false]);
-  if (!matches()) return BADF;
+function readDirectory(view: DataView, dir: Directory, ptr: number, size: number, cookie: bigint, out: number) {
+  const entries: Entry[] = directoryEntries(dir);
   let used = 0;
   for (let i = Number(BigInt.asUintN(64,cookie)); i < entries.length && used < size; i++) {
     // uvwasi counts an incomplete header without modifying its bytes.
@@ -129,14 +114,14 @@ export class WASI {
     const environ = strings(Object.entries(env).filter(([,v])=>v !== undefined).map(([k,v])=>k+"="+v));
     const fs = process.getBuiltinModule("fs");
     const files = new Map([[0,stdin],[1,stdout],[2,stderr]]);
-    const dirs = new Map<number,Preopen>();
+    const dirs = new Map<number,Directory>();
     for (const [name,path] of Object.entries(preopens)) {
       try {
         const source = String(path);
         const stat = fs.statSync(source,{bigint:true});
         if (!stat.isDirectory()) throw Object.assign(new Error(),{code:"ENOTDIR"});
-        // Keep a virtual absolute path across chdir and verify its identity
-        // before and after listing. The provider has no directory handles.
+        // The host opens this virtual path and checks its identity before
+        // resolving any relative operation, even after a process.chdir().
         dirs.set(3 + dirs.size,{
           name:encoder.encode(name), path:fs.realpathSync.native(source),
           dev:stat.dev?.toString(), ino:stat.ino?.toString(),
@@ -153,18 +138,18 @@ export class WASI {
       fd_filestat_get: 1n << 21n, fd_filestat_set_size: 1n << 22n,
       fd_filestat_set_times: 1n << 23n, fd_pread: 6n, fd_pwrite: 68n,
     };
-    type Rights = {base: bigint; inheriting: bigint};
     const reduced = new Map<number, Rights>();
     const uint64 = (value: unknown): value is bigint =>
       typeof value === "bigint" && value >= 0n && value <= 0xffffffffffffffffn;
     function rights(fd: number): Rights | undefined {
       const stored = reduced.get(fd);
       if (stored) return stored;
-      if (!files.has(fd)) return dirs.has(fd) ? {base: 0xfbffe98n, inheriting: 0xfffffffn} : undefined;
+      if (!files.has(fd)) return dirs.has(fd) ? directoryRights : undefined;
       // These are uvwasi's maximum rights. The file's actual open mode
       // and Rune grant are enforced separately by every host operation.
-      return {base: 0x8e001ffn, inheriting: 0n};
+      return fileRights;
     }
+    const paths = pathOperations(this,files,dirs,reduced,rights);
     function setRights(fd: number, base: unknown, inheriting: unknown): number {
       const current = rights(fd);
       if (!current) return BADF;
@@ -193,7 +178,7 @@ export class WASI {
     function withFile(fd:number, action:(file:number)=>number) {
       const file = files.get(fd);
       if (file === undefined) return dirs.has(fd) ? NOTCAPABLE : BADF;
-      // Only a caller-supplied virtual file may be passed to descriptor tasks.
+      // Only a provider-owned virtual file may be passed to descriptor tasks.
       if (file < 3) return NOTCAPABLE;
       return action(file);
     }
@@ -293,6 +278,7 @@ export class WASI {
         return 0;
       },
       fd_close(_view,fd) {
+        paths.close(fd);
         reduced.delete(fd);
         return files.delete(fd) || dirs.delete(fd) ? 0 : BADF;
       },
@@ -306,9 +292,10 @@ export class WASI {
         const file = files.get(from), dir = dirs.get(from);
         if (file === undefined && dir === undefined) return BADF;
         if (!files.has(to) && !dirs.has(to)) return BADF;
-        // Only replace caller-supplied virtual files. Never close host stdio.
+        // Only replace virtual files. Never close host stdio.
         const target = files.get(to);
         if (target !== undefined && target >= 3) fs.closeSync(target);
+        paths.move(from,to);
         const limit = reduced.get(from);
         if (limit) reduced.set(to,limit);
         else reduced.delete(to);
@@ -325,7 +312,12 @@ export class WASI {
       fd_pread: (v,fd,p,n,off,out)=>transfer(v,false,fd,p,n,out,off),
       fd_pwrite: (v,fd,p,n,off,out)=>transfer(v,true,fd,p,n,out,off),
       fd_tell: (v,fd,out)=>seek(v,fd,0n,1,out),
-      fd_filestat_get: (v,fd,out)=>withFile(fd,file=>fileStat(v,file,out)),
+      fd_filestat_get(v,fd,out) {
+        if (out + 64 > v.byteLength) return OVERFLOW;
+        const dir = dirs.get(fd);
+        if (dir) return directoryStat(v,dir,out);
+        return withFile(fd,file=>writeStat(v,out,fs.fstatSync(file,{bigint:true})));
+      },
       fd_filestat_set_size: (_v,fd,size)=>withFile(fd,file=>{ fs.ftruncateSync(file,size); return 0; }),
       fd_sync: (_v,fd)=>withFile(fd,file=>{ fs.fsyncSync(file); return 0; }),
       fd_datasync: (_v,fd)=>withFile(fd,file=>{ fs.fdatasyncSync(file); return 0; }),
@@ -337,11 +329,9 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "path_create_directory","path_filestat_get",
-      "path_filestat_set_times","path_link","path_open","path_readlink","path_remove_directory","path_rename",
-      "path_symlink","path_unlink_file","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
+      "path_filestat_set_times","path_link","path_rename","path_symlink","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
-    for (const name of [...Object.keys(calls),"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
+    for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
         if (!this.#memory) {
           throw Object.assign(new Error("wasi.start() has not been called"), {code:"ERR_WASI_NOT_STARTED"});
@@ -350,6 +340,7 @@ export class WASI {
           const view = new DataView(this.#memory.buffer);
           const u32 = (n:number|bigint|undefined)=>Number(n)>>>0;
           const fd = u32(args[0]);
+          if (pathNames.includes(name)) return paths.invoke(name,view,args);
           if (name === "fd_readdir") {
             const ptr = u32(args[1]), size = u32(args[2]), cookie = args[3], out = u32(args[4]);
             if (typeof cookie !== "bigint") return INVAL;
@@ -400,13 +391,7 @@ export class WASI {
           if (error === this.#exit) throw error;
           if (error instanceof RangeError) return OVERFLOW;
           const code=(error as NodeJS.ErrnoException).code;
-          if (code === "EBADF") return BADF;
-          if (code === "EACCES") return 2;
-          if (code === "EINVAL") return INVAL;
-          if (code === "ENOTSUP") return NOSYS;
-          if (code === "EFBIG") return 22;
-          if (code === "EISDIR") return 31;
-          if (code) return IO;
+          if (code) return Object.hasOwn(errno,code) ? errno[code]! : IO;
           throw error;
         }
       };
