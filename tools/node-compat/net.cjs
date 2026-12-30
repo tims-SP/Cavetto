@@ -165,7 +165,9 @@ class Socket extends Duplex{
    try{open(host,family)}catch(e){queueMicrotask(()=>fail(e))}
   }else{
    // Resolving a name never grants TCP. Each address is rechecked by the host.
-   const all=(o.autoSelectFamily??selectFamily)&&!o.family&&!o.localAddress;
+   const requested=o.family;
+   const family=requested==='IPv4'?4:requested==='IPv6'?6:requested;
+   const all=(o.autoSelectFamily??selectFamily)&&!family&&!o.localAddress;
    // Install the wait before calling user lookup. It may synchronously
    // write, destroy and even start another connection on the same Socket.
    if(!current())return this;
@@ -192,10 +194,10 @@ class Socket extends Duplex{
    try{
     if(o.lookup===undefined){
      // Implicit loopback needs no DNS capability, but still uses the lookup turn.
-     if(!o.host)resolve(o.family===6?{address:"::1",family:6}:{address:"127.0.0.1",family:4});
-     else resolve(dns.lookup(host,{family:o.family,all}));
+     if(!o.host)resolve(family===6?{address:"::1",family:6}:{address:"127.0.0.1",family:4});
+     else resolve(dns.lookup(host,{family,hints:o.hints,all}));
     }else{
-     o.lookup(host,{family:o.family||0,hints:o.hints||0,all},(err,value,family)=>{
+     o.lookup(host,{family:family||0,hints:o.hints||0,all},(err,value,family)=>{
       if(err)reject(err);
       else resolve(Array.isArray(value)?value:{address:value,family});
      });
