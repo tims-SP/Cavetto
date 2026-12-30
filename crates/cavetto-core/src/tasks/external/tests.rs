@@ -17,6 +17,7 @@ enum Reply {
     Panic,
     Revoked,
     ReceiptFailure,
+    RevokedDuringCommit,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -100,6 +101,9 @@ impl ExternalSaveProvider for Provider {
 
     fn finish(&mut self, _status: &Status) -> Result<(), SaveError> {
         self.pause(Phase::Finish);
+        if self.reply == Reply::RevokedDuringCommit {
+            self.live = false;
+        }
         if self.reply == Reply::ReceiptFailure {
             Err(SaveError::Io)
         } else {
@@ -122,6 +126,7 @@ fn only_an_exact_read_and_private_commit_certify_external_creation() {
         Reply::Panic,
         Reply::Revoked,
         Reply::ReceiptFailure,
+        Reply::RevokedDuringCommit,
     ] {
         let root = tempfile::tempdir().unwrap();
         let mut tasks = Tasks::open(root.path()).unwrap();

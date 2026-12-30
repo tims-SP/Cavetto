@@ -96,6 +96,9 @@ pub trait ExternalSaveProvider: Send + 'static {
     fn read_back(&mut self, cancel: &ExternalCancellation) -> Result<Box<dyn Read>, SaveError>;
 
     /// Record the result locally while holding the lease. No external I/O.
+    /// The cancellation token has closed by now. Keep the original authorization
+    /// observable until Core drops the provider. A provider record on its own
+    /// cannot certify the Core outcome after an interruption.
     ///
     /// # Errors
     /// A failed receipt write cannot confirm publication.
@@ -205,6 +208,17 @@ impl Job {
         }
         let confirmed =
             catch_unwind(AssertUnwindSafe(|| writer.finish(&status).is_ok())).unwrap_or(false);
+        // An accepted cancellation is settled above. Revocation or timeout
+        // during the provider's local commit still invalidates a success.
+        if verified
+            && (!confirmed
+                || !catch_unwind(AssertUnwindSafe(|| writer.is_authorized())).unwrap_or(false)
+                || !cancel.caller.is_live()
+                || !cancel.provider.is_live()
+                || Instant::now() >= cancel.deadline)
+        {
+            return UNKNOWN;
+        }
         if confirmed
             || matches!(
                 status,
