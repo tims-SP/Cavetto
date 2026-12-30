@@ -799,6 +799,8 @@ struct HttpIdle {
     millis: AtomicU64,
     activity: AtomicU64,
     flushed: std::sync::atomic::AtomicBool,
+    response_ready: std::sync::atomic::AtomicBool,
+    response_drained: std::sync::atomic::AtomicBool,
 }
 impl HttpIdle {
     fn busy(&self) {
@@ -898,7 +900,10 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for HttpTransport<I> {
         // Interim replies use a separate writer. Only Hyper's main flush
         // proves its frame buffer and the casing adapter have both drained.
         if let Some(idle) = &this.idle_state {
-            if this.casing.is_some() && this.active.strong_count() == 1 {
+            if this.casing.is_some() && this.active.strong_count() == 1
+                && idle.response_ready.load(Ordering::Acquire)
+            {
+                idle.response_drained.store(true, Ordering::Release);
                 idle.flushed.store(true, Ordering::Release);
             }
         }
@@ -1036,7 +1041,11 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 },
                 timed_out = std::future::poll_fn(|cx| {
                     if let Poll::Ready(result) = $conn.as_mut().poll(cx) {
-                        return Poll::Ready(result.is_err_and(|e| e.is_timeout()));
+                        let send_408 = result.is_err_and(|e| e.is_timeout())
+                            && !(idle_state.response_drained.load(Ordering::Acquire)
+                                && matches!(&*idle_prefix.lock().unwrap_or_else(|e| e.into_inner()),
+                                    chunked::Capture::Start | chunked::Capture::Fixed(0)));
+                        return Poll::Ready(send_408);
                     }
                     // Poll Hyper first so new input wins a deadline tie.
                     // Incomplete headers and bodies keep their normal limits.
@@ -1071,6 +1080,10 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let names = casing.as_ref().map(|writer| writer.names.clone());
     let request_idle = idle_state.clone();
     let svc = service_fn(move |req: Request<Incoming>| {
+        let response_idle = request_idle.clone();
+        response_idle.busy();
+        response_idle.response_ready.store(false, Ordering::Release);
+        response_idle.response_drained.store(false, Ordering::Release);
         let writer = if req.version() == hyper::Version::HTTP_11 {
             let mut stream = HttpTransport::new(response_io.clone(), Prefix::default());
             stream.idle_state = Some(response_state.clone());
@@ -1094,6 +1107,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 req, None, None, close_on_abort, busy, writer, prefix, field_names,
                 connection, server, local, peer, encrypted, grant, events, metrics, lease,
             ).await;
+            response_idle.response_ready.store(true, Ordering::Release);
             serving.send_replace(false);
             Ok::<_, Infallible>(response)
         }
