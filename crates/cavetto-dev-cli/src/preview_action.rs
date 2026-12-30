@@ -1,5 +1,5 @@
 //! Spec: docs/specs/dev-runtime-control-plane.md (CTR-AGENT-OP-0.2).
-//! Check a Web Preview interaction using the selected Runtime's existing RPCs.
+//! Check a Linux or Web Preview SDK interaction using the selected Runtime's existing RPCs.
 //! Reads bracket a single dispatch. They do not lock the launcher or the page.
 
 use super::{resolve_endpoint, rpc_at, send_rpc, watch, Cli};
@@ -110,7 +110,7 @@ pub(super) fn run(
         return Ok(failure(
             preflight,
             "ACT_FRAME_MISMATCH",
-            "No input sent. Check the active build and painted frame with app status.",
+            "No input sent. Check the active SDK build and current Linux debug or Web Preview frame with app status.",
         ));
     }
     let previous = query()?;
@@ -177,6 +177,8 @@ pub(super) fn run(
     if after["ok"] != true
         || after["sessionId"] != *session
         || !watch::current_frame(&after, revision)
+        || before["data"]["session"]["target_environment_id"]
+            != after["data"]["session"]["target_environment_id"]
         || frame["generation"] != next["generation"]
         || frame["frame_seq"].as_u64() >= next["frame_seq"].as_u64()
         || frame["scene_revision"].as_u64() >= next["scene_revision"].as_u64()

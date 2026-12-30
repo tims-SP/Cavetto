@@ -84,7 +84,7 @@ enum Cmd {
         /// Opaque data.cursor from a previous watch response.
         #[arg(long)]
         after: Option<watch::Cursor>,
-        /// Require a current Web Preview frame from this SDK code_revision.
+        /// Require a current Linux debug or Web Preview frame from this SDK code_revision.
         #[arg(long, requires = "after", value_parser = clap::builder::NonEmptyStringValueParser::new())]
         expect_revision: Option<String>,
         /// Maximum wait in milliseconds (default 30000).
