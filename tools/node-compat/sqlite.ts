@@ -78,7 +78,37 @@ type FunctionOptions = {
 };
 type Registration = {request: unknown[], fn: Callback | undefined, options: FunctionOptions, name: string, arity: number};
 type Invocation = [phase:string, id:number, group:number, args:Encoded[]];
-const functionTypes = {useBigIntArguments:"boolean", varargs:"boolean", deterministic:"boolean", directOnly:"boolean"};
+function readFunctionOptions(options: FunctionOptions, aggregate: boolean): FunctionOptions {
+  check(options, "options", "object");
+  const snapshot: FunctionOptions = Object.create(null);
+  if (aggregate) {
+    const start = options.start;
+    if (start === undefined) {
+      throw invalid('The "options.start" argument must be a function or a primitive value.');
+    }
+    snapshot.start = start;
+    const step = options.step;
+    check(step, "options.step", "function");
+    if (step !== undefined) snapshot.step = step;
+    const result = options.result;
+    if (typeof result === "function") snapshot.result = result;
+  }
+  for (const key of ["useBigIntArguments", "varargs", "deterministic", "directOnly"] as const) {
+    if (aggregate && key === "deterministic") continue;
+    const value = options[key];
+    if (value === undefined) continue;
+    check(value, "options." + key, "boolean");
+    snapshot[key] = value;
+  }
+  if (aggregate) {
+    const inverse = options.inverse;
+    if (inverse !== undefined) {
+      check(inverse, "options.inverse", "function");
+      snapshot.inverse = inverse;
+    }
+  }
+  return snapshot;
+}
 
 function returned(value: unknown) {
   if (value === undefined || value === null) return null;
@@ -455,39 +485,38 @@ export class DatabaseSync {
     this.#call("sqlite.authorizer", [id, callback !== null]);
     this.#authorizer = callback;
   }
-  #register(name: string, options: FunctionOptions, fn?: Callback) {
+  #register(id: number, name: string, options: FunctionOptions, fn?: Callback) {
     const arity = options.varargs ? -1 : fn ? fn.length :
       Math.max(0, (options.step?.length ?? 1)-1, (options.inverse?.length ?? 1)-1);
+    if (this.#handle() !== id) throw invalid("database is not open", "ERR_INVALID_STATE");
     const key = ++this.#serial;
     const flags = {deterministic:options.deterministic, directOnly:options.directOnly};
     const kind = fn ? "scalar" : options.inverse ? "window" : "aggregate";
-    const request = [this.#handle(), name, arity, flags, key, kind];
+    const request = [id, name, arity, flags, key, kind];
     this.#call("sqlite.register", request);
     for (const [old, entry] of this.#callbacks) {
       if (entry.name === name && entry.arity === arity) this.#callbacks.delete(old);
     }
-    this.#callbacks.set(key, {request, fn, name, arity, options:{...options}});
+    this.#callbacks.set(key, {request, fn, name, arity, options});
   }
   function(name: string, options: FunctionOptions | Callback, fn?: Callback) {
-    this.#handle();
+    const id = this.#handle();
     check(name, "name", "string");
+    let snapshot: FunctionOptions;
     if (arguments.length < 3) {
       fn = options as Callback;
-      options = {};
+      snapshot = Object.create(null);
+    } else {
+      snapshot = readFunctionOptions(options as FunctionOptions, false);
     }
-    checkOptions(options, functionTypes);
     check(fn, "function", "function");
-    this.#register(name, options as FunctionOptions, fn);
+    this.#register(id, name, snapshot, fn);
   }
   aggregate(name: string, options: FunctionOptions) {
-    this.#handle();
+    const id = this.#handle();
     check(name, "name", "string");
-    checkOptions(options, {...functionTypes, result:"function", inverse:"function"});
-    if (options.start === undefined) {
-      throw invalid('The "options.start" argument must be a function or a primitive value.');
-    }
-    check(options.step, "options.step", "function");
-    this.#register(name, options);
+    const snapshot = readFunctionOptions(options, true);
+    this.#register(id, name, snapshot);
   }
   #handle() {
     this.#access();
