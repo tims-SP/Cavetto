@@ -525,7 +525,7 @@ class ClientRequest extends OutgoingMessage {
       if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
       if(info.statusCode>=100&&info.statusCode<200){
         interim=true;
-        this.#fetchTiming?.interim();
+        this.#fetchTiming?.interim(parser.offset < parser.end);
         if(info.statusCode===100)this.emit('continue');
         this.emit('information',{statusCode:info.statusCode,statusMessage:info.statusMessage,
           httpVersion:info.versionMajor+'.'+info.versionMinor,httpVersionMajor:info.versionMajor,httpVersionMinor:info.versionMinor,
@@ -594,6 +594,7 @@ class ClientRequest extends OutgoingMessage {
    const onData=chunk=>{
      if(!parser)return;
      try{
+       if(!res&&!done&&chunk.length)this.#fetchTiming?.receiveHeaders();
        const r=parser.execute(chunk);
        if(r instanceof Error)throw r;
      }catch(e){if(done)socket.destroy();else fail(e)}

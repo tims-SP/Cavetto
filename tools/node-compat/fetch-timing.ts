@@ -90,7 +90,11 @@ export function take(options: {href?: unknown}) {
       const next = stamp();
       if (next === undefined) return;
       trace.info.redirectStartTime ??= trace.info.startTime;
-      trace.info.redirectEndTime = next;
+      // node-fetch follows at headers and discards the previous body.
+      // Record the last transport data observed before it handled Location.
+      const end = trace.current?.headersEnd;
+      if (end !== undefined) trace.info.redirectEndTime = end;
+      else delete trace.info.redirectEndTime;
       trace.info.postRedirectStartTime = next;
       delete trace.info.finalNetworkRequestStartTime;
       delete trace.info.firstInterimNetworkResponseStartTime;
@@ -103,6 +107,8 @@ export function take(options: {href?: unknown}) {
 class Exchange {
   readonly #trace: Trace;
   #status: number | undefined;
+  #arrival: number | undefined;
+  #firstByte: number | null | undefined;
   #contentType = "";
   #encoding = "";
   constructor(trace: Trace) { this.#trace = trace; }
@@ -112,9 +118,20 @@ class Exchange {
     if (time !== undefined) this.#trace.info.finalNetworkRequestStartTime = time;
   }
 
-  interim() {
-    const time = stamp();
-    if (time !== undefined) this.#trace.info.firstInterimNetworkResponseStartTime ??= time;
+  receiveHeaders() {
+    this.#arrival = stamp();
+    if (this.#firstByte === undefined) this.#firstByte = this.#arrival ?? null;
+  }
+
+  get headersEnd() { return this.#arrival; }
+
+  interim(hasNextBytes: boolean) {
+    if (this.#firstByte != null) {
+      this.#trace.info.firstInterimNetworkResponseStartTime ??= this.#firstByte;
+    }
+    // A single read can finish one 1xx and start another response. Its
+    // arrival time precedes all user continue/information callbacks.
+    this.#firstByte = hasNextBytes ? this.#arrival ?? null : undefined;
   }
 
   header(key: string, value: string) {
@@ -126,8 +143,7 @@ class Exchange {
 
   headersReceived(status: number) {
     this.#status = status;
-    const time = stamp();
-    if (time !== undefined) this.#trace.info.finalNetworkResponseStartTime = time;
+    if (this.#firstByte != null) this.#trace.info.finalNetworkResponseStartTime = this.#firstByte;
   }
 
   response(emit: () => boolean) {
