@@ -133,6 +133,11 @@ fn read_intent(path: &Path) -> io::Result<Option<(Intent, File)>> {
     }
     let intent: Intent = serde_json::from_slice(&data)?;
     validate(&intent)?;
+    // The original inode can survive a rename with one link. Check the
+    // name again after reading, even for an identical replacement.
+    if !same_file(&file, &storage::open_regular(path, LIMIT, true)?)? {
+        return Err(io::Error::other("remote journal changed during read"));
+    }
     Ok(Some((intent, file)))
 }
 
