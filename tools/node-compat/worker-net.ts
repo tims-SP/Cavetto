@@ -18,7 +18,7 @@ function asError(reason:unknown) { return reason instanceof Error ? reason : new
 const accepted=Symbol("accepted");
 export class Socket extends Duplex {
   readonly #id:number;
-  readonly #local:Address|null;
+  #local:Address|null;
   readonly #remote:Address|null;
   #pending:Done|undefined;
   #closed=false;
@@ -90,6 +90,7 @@ export class Socket extends Duplex {
     }
   }
   override _destroy(err:Error|null,done:Done) {
+    this.#local=null;
     forget(this.#id);
     if(!this.#closed) {
       try { stopNet(this.#id,"destroy"); }
