@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, flush, For, onCleanup, Show } f
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
 import { FileReceiptDetails } from "./file-receipt-details.tsx";
+import { filesWebDAVPlan } from "./files-webdav.ts";
 
 interface SaveReceipt {
   status?: string;
@@ -773,4 +774,7 @@ start<FileState>({ files: [] }, (state, request) => {
       </row>
     </column>
   );
+}, {
+  files_webdav_protocol: () => ({ version: 1 }),
+  files_webdav: filesWebDAVPlan,
 });

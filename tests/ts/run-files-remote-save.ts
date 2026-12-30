@@ -28,6 +28,22 @@ function verify({ file, source }: { file: string; source: string }) {
   });
   vm.runInContext(source, scene, { filename: file });
 
+  const plan = (value: unknown) => JSON.parse(scene.__cavettoReceive({type:"files_webdav", value}));
+  assert.deepEqual(JSON.parse(scene.__cavettoReceive({type:"files_webdav_protocol"})), {version:1});
+  const version = {sha256:"a".repeat(64), bytes:256 * 1024};
+  const common = {version:1, name:"article-aaaaaaaaaaaaaaaa.txt", timeoutMs:30000};
+  assert.deepEqual(plan({...version, purpose:"create"}), {...common, method:"PUT", ifNoneMatch:"*",
+    contentType:"text/plain;charset=UTF-8", successStatus:201, conflictStatuses:[409,412]});
+  for (const purpose of ["readback", "verify"]) {
+    assert.deepEqual(plan({...version, purpose}), {...common, method:"GET", successStatus:200});
+  }
+  for (const request of [null, version, {...version, purpose:"delete"}, ...[
+    {bytes:0}, {bytes:1.5}, {bytes:version.bytes + 1}, {sha256:"A".repeat(64)},
+    {name:common.name}, {directory:diagnostic}, {ifNoneMatch:""},
+  ].map(change => ({...version, purpose:"create", ...change}))]) {
+    assert.equal(plan(request), null);
+  }
+
   function flush(expected: Record<string, string> | null = null) {
     scene.__cavettoTick();
     const action = scene.__cavettoReceive({ type: "drain" });
