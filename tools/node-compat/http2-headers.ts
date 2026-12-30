@@ -107,6 +107,18 @@ export function requestFields(input:Input,origin:URL) {
   return fields;
 }
 
+// A caller may wait for "continue" before writing the body. Inspect the
+// supplied spellings and array values without rewriting sentHeaders.
+export function expectsContinue(fields:SentFields) {
+  for(const [name,value] of Object.entries(fields)) {
+    if(name.toLowerCase()!=="expect") continue;
+    for(const item of Array.isArray(value) ? value : [value]) {
+      if(typeof item==="string" && item.toLowerCase()==="100-continue") return true;
+    }
+  }
+  return false;
+}
+
 export function authority(origin:URL) {
   return origin.hostname+":"+(origin.port || (origin.protocol==="https:" ? "443" : "80"));
 }

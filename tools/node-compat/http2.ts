@@ -21,7 +21,7 @@ export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
-import {authority,rawFields,wireOrder,validateFields,ordinaryPairs,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type SentFields,type Pair,type Input} from "./http2-headers.ts";
+import {authority,expectsContinue,rawFields,wireOrder,validateFields,ordinaryPairs,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type SentFields,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null;pendingUpload?:boolean});
 type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
@@ -344,7 +344,7 @@ class ClientSession extends EventEmitter {
     if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(method)) {
       stream.endStream=true;
       stream.end();
-    } else if(protocol!==undefined || String(headers.expect).toLowerCase()==="100-continue") {
+    } else if(protocol!==undefined || expectsContinue(headers)) {
       // Extended CONNECT can wait for a 2xx before providing its body.
       this.submit(stream,undefined);
     }
