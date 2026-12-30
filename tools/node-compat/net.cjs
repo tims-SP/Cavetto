@@ -1,6 +1,8 @@
 const {Duplex}=require('stream');
 const {idle}=require('./http-symbols.ts');
 const {EventEmitter}=require('events');
+const {abortError,addAbortListener}=require('./events.ts');
+const {received}=require('./argument-errors.ts');
 const {Buffer}=require('buffer');
 const b=require('./bridge.cjs'),timers=require('./timers.cjs'),context=require('./async-context.cjs');
 const {route}=require('./http-proxy.ts');
@@ -30,6 +32,18 @@ function checkedAttemptTimeout(value){
 function setDefaultAutoSelectFamilyAttemptTimeout(value){
  attemptTimeout=checkedAttemptTimeout(value);
 }
+function optionType(name,expected,value){
+ return Object.assign(TypeError('The "options.'+name+'" property must be '+expected+'. Received '+received(value)),{code:'ERR_INVALID_ARG_TYPE'});
+}
+function checkSignal(signal){
+ if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'||
+    typeof signal.removeEventListener!=='function'))throw optionType('signal','an instance of AbortSignal',signal);
+ return signal;
+}
+function checkList(list){
+ if(list!=null&&!BlockList.isBlockList(list))throw optionType('blockList','an instance of net.BlockList',list);
+ return list;
+}
 function portNumber(port){
  if((typeof port!=='number' && typeof port!=='string') || String(port).trim()==='' ||
     !Number.isInteger(+port) || +port<0 || +port>65535) throw error('invalid port','ERR_SOCKET_BAD_PORT');
@@ -50,11 +64,14 @@ function onReadableStreamEnd(){
 class Socket extends Duplex{
  #attempt;
  #pendingWrite;
+ #signal;
  constructor(opts={}){
   super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
   if(b.clusterEvents.has(0) && Number.isInteger(opts.fd) && opts.fd>=4){
    return require('./cluster-pipe.ts').openPipe(0,opts.fd);
   }
+  this.#signal=checkSignal(opts.signal);
+  if(opts.blockList!=null)this.blockList=checkList(opts.blockList);
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
@@ -114,20 +131,21 @@ class Socket extends Duplex{
   this._pipe=o.path!==undefined;
   if(o.noDelay!==undefined)this._noDelay=!!o.noDelay;
   if(o.keepAlive!==undefined)this.setKeepAlive(o.keepAlive,o.keepAliveInitialDelay);
-  const signal=o.signal;
-  if(signal!==undefined&&(!signal||typeof signal.aborted!=='boolean'||typeof signal.addEventListener!=='function'))
-   throw Object.assign(TypeError('Expected an AbortSignal'),{code:'ERR_INVALID_ARG_TYPE'});
+  const signal=o.signal===undefined?this.#signal:checkSignal(o.signal);
+  const blockList=checkList(o.blockList??this.blockList);
   const port=this._pipe?undefined:portNumber(o.port);
   if(onConnect)this.once('connect',onConnect);
+  this.#signal=undefined;
   const attempt=this.#attempt={onConnect};
   const current=()=>this.#attempt===attempt&&!this.destroyed;
   const fail=err=>{if(current())this.destroy(err)};
   this.connecting=true;
   if(signal!==undefined){
-   const abort=()=>{if(current())fail(require('./events.ts').abortError(signal))};
+   const abort=()=>{if(current())fail(abortError(signal))};
    if(signal.aborted){queueMicrotask(abort);return this}
-   signal.addEventListener('abort',abort,{once:true});
-   attempt.unwatch=()=>signal.removeEventListener('abort',abort);
+   const watch=addAbortListener(signal,abort);
+   attempt.unwatch=()=>watch[Symbol.dispose]();
+   if(!current()){attempt.unwatch();return this}
   }
   const timeout=o.timeout;
   if(!current())return this;
@@ -151,7 +169,7 @@ class Socket extends Duplex{
   const open=(ip,family)=>{
    if(!current())return;
    const type=family===6?'IPv6':'IPv4';
-   if(o.blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
+   if(blockList?.check(ip,type))throw error('IP address blocked','ERR_IP_BLOCKED');
    if(!current())return;
    this._destination={address:ip,port,family:type};
    if(reservation && reservation.address.family!==type)
@@ -421,11 +439,13 @@ for(const key of ['readyState','bufferSize','bytesWritten','bytesRead','localAdd
  Object.defineProperty(Socket.prototype,key,{configurable:false,enumerable:key!=='readyState'&&key!=='bufferSize'});
 }
 class Server extends EventEmitter{
+ #unwatch;
  get listening(){return this._listening}
  constructor(options,listener){
   super();
   if(typeof options==='function'){listener=options;options={}}
   this.options=options||{};
+  if(this.options.blockList!=null)this.blockList=checkList(this.options.blockList);
   this._id=null;
   this._address=null;
   this._connections=new Set();
@@ -434,6 +454,7 @@ class Server extends EventEmitter{
  }
  listen(port=0,host,backlog,callback){
   if(this._id!==null)throw error('server already listening','ERR_SERVER_ALREADY_LISTEN');
+  const signal=checkSignal(port?.signal);
   if(typeof backlog==='function')callback=backlog;
   if(typeof host==='function'){callback=host;host=undefined}
   if(typeof port==='function'){callback=port;port=0}
@@ -470,20 +491,28 @@ class Server extends EventEmitter{
   this._scope=context.snapshot();
   this._listening=true;
   b.servers.set(this._id,this);
+  if(signal!==undefined){
+   try{
+    const watch=addAbortListener(signal,()=>{
+     if(this._id===endpoint.id&&this.listening)this.close();
+    });
+    this.#unwatch=()=>watch[Symbol.dispose]();
+   }catch(err){this.close();throw err}
+  }
   if(callback)this.once('listening',callback);
   if(netServerListen.hasSubscribers)netServerListen.asyncEnd.publish({server:this});
-  queueMicrotask(()=>{if(this.listening){
+  queueMicrotask(()=>{if(this.listening&&this._id===endpoint.id){
     if(b.clusterEvents.has(0))require('./cluster-channel.ts').notifyListening(this._address);
     this.emit('listening');
-   }});
+   }else if(callback)this.removeListener('listening',callback)});
   return this;
  }
  _socket(){return new Socket(this.options)}
  _accept(id,info){
   // A completed TLS handshake can follow close() for an already accepted socket.
   if((!this.listening && !this._tls) || this._connections.size>=this.maxConnections ||
-     (this.options.blockList && (!info.remoteAddress || !info.remoteFamily ||
-      this.options.blockList.check(info.remoteAddress,info.remoteFamily)))){
+     (this.blockList && (!info.remoteAddress || !info.remoteFamily ||
+      this.blockList.check(info.remoteAddress,info.remoteFamily)))){
    b.rpc('command',id,'close');
    if(info.helloToken!==undefined)this._tlsHelloFailed(info.helloToken);
    this.emit('drop',info);
@@ -527,7 +556,10 @@ class Server extends EventEmitter{
   this._listening=false;
   return this;
  }
- _closed(){this._listening=false;this._address=null;this._id=null;this._finishClose()}
+ _closed(){
+  this.#unwatch?.();this.#unwatch=undefined;
+  this._listening=false;this._address=null;this._id=null;this._finishClose();
+ }
  _finishClose(){if(this._id===null&&!this._connections.size)this.emit('close')}
 }
 Object.defineProperty(Server.prototype,"listening",{enumerable:true});
