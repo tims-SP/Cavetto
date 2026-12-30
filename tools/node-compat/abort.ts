@@ -241,7 +241,11 @@ function waitForAbort(signal:globalThis.AbortSignal,ref:WeakRef<object>|undefine
 }
 
 export async function aborted(signal:globalThis.AbortSignal,resource:object) {
-  if(!(signal instanceof BaseSignal)) throw Object.assign(new TypeError("signal is not of type AbortSignal."),{code:"ERR_INVALID_ARG_TYPE"});
+  try {
+    Reflect.get(BaseSignal.prototype, "aborted", signal);
+  } catch {
+    throw Object.assign(new TypeError("signal is not of type AbortSignal."),{code:"ERR_INVALID_ARG_TYPE"});
+  }
   if(!resource || (typeof resource!=="object" && typeof resource!=="function")) {
     throw Object.assign(new TypeError('The "resource" argument must be of type object.'),{code:"ERR_INVALID_ARG_TYPE"});
   }
