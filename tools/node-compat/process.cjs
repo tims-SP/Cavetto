@@ -39,8 +39,11 @@ function hrtime(prev) {
   let seconds = Math.floor(ns / 1e9);
   let remainder = ns % 1e9;
   if (prev !== undefined) {
-    if (!Array.isArray(prev) || prev.length !== 2) {
+    if (!Array.isArray(prev)) {
       throw Object.assign(new TypeError("expected a [seconds, nanoseconds] pair"), {code:"ERR_INVALID_ARG_TYPE"});
+    }
+    if (prev.length !== 2) {
+      throw Object.assign(new RangeError('The value of "time" is out of range. It must be 2. Received '+prev.length), {code:"ERR_OUT_OF_RANGE"});
     }
     seconds -= prev[0];
     remainder -= prev[1];
