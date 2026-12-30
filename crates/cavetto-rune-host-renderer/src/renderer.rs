@@ -342,7 +342,13 @@ fn element(
         {
             col()
         }
-        (NodeCategory::VirtualList, _) => super::virtual_list::list(view, node, font, depth),
+        (NodeCategory::VirtualList, _) => super::virtual_list::list(
+            view,
+            node,
+            font,
+            depth,
+            layout.padding.unwrap_or_default()[0],
+        ),
         (NodeCategory::Input | NodeCategory::Textarea, _) if measuring => {
             input::measure_field(view, node, font.style())
         }

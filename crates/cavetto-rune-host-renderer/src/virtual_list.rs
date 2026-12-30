@@ -56,6 +56,7 @@ struct Window {
     owner: Option<SceneProducer>,
     subscription: u64,
     notify_listener: bool,
+    applied_jump: Option<usize>,
 }
 
 fn listener(node: &SceneNode) -> Option<&ListenerRegistration> {
@@ -66,10 +67,14 @@ impl Window {
     fn sync_listener(&mut self, scene: &Scene, node: &SceneNode) {
         let next = listener(node);
         let owner = super::input::owner(scene, node.id);
-        if self.listener.as_ref() == next && self.owner.as_ref().is_some_and(|p| p.owns(owner)) {
+        let same_owner = self.owner.as_ref().is_some_and(|p| p.owns(owner));
+        if self.listener.as_ref() == next && same_owner {
             return;
         }
         if self.owner.is_some() {
+            if !same_owner {
+                self.applied_jump = None;
+            }
             // Force Rune to report the range again even without wheel motion.
             self.subscription = self.subscription.wrapping_add(1);
         }
@@ -173,6 +178,11 @@ impl Windows {
             // Keep the last receipt even when the provider range is unchanged.
             window.sent_here.set(false);
             window.take_rejection();
+            // Observe removal even when two publications precede one layout.
+            window.applied_jump = window.applied_jump.filter(|&index| {
+                Rows::from_node(node)
+                    .is_some_and(|rows| rows.fixed && rows.jump(node) == Some(index))
+            });
             let pending = window.retry_rows(node);
             if let Some(rows) = pending {
                 self.pending.get_mut().insert(*id, rows);
@@ -318,6 +328,52 @@ impl Rows {
             height: height.unwrap_or(DEFAULT_HEIGHT),
             fixed: height.is_some() || count > node.children.len(),
             extra: number(node, "overscan").unwrap_or(0).min(MAX_EXTRA),
+        })
+    }
+
+    fn jump(self, node: &SceneNode) -> Option<usize> {
+        number(node, "scrollToIndex").filter(|i| *i < self.count)
+    }
+
+    fn position(self, view: &RuneView, viewport: El, index: usize, padding_top: f32) -> El {
+        let id = self.id;
+        if view
+            .lists
+            .lists
+            .get(&id)
+            .is_some_and(|window| window.applied_jump == Some(index))
+        {
+            return viewport;
+        }
+        // A fixed row has a logical position independent of which spacers
+        // Rune omits when it rebases a distant window. Place it once, before
+        // visible-row feedback, without revealing a transient mounted key.
+        let height = f64::from(self.height);
+        let top = f64::from(padding_top) + index as f64 * height;
+        let generation = view.generation;
+        let source = view.scene.clone();
+        viewport.on_mount(move |view: &mut RuneView, tx| {
+            if view.generation != generation || !source.same_snapshot(&view.scene) {
+                tx.live_only();
+                return;
+            }
+            // This state change removes the mount handler in the same frame.
+            // Later wheel input and resident-slice updates keep their offset.
+            view.lists.lists.entry(id).or_default().applied_jump = Some(index);
+            let key = super::node_key(generation, id);
+            tx.read_scroll_offset(key.clone(), move |_: &mut RuneView, pos, tx| {
+                tx.live_only();
+                let Some(pos) = pos else {
+                    tx.scroll_to_y_f64(key, top);
+                    return;
+                };
+                let offset = f64::from(pos.offset[1]);
+                let bottom_aligned = top + height - f64::from(pos.viewport[1]);
+                let nearest = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
+                if nearest != offset {
+                    tx.scroll_to_y_f64(key, nearest);
+                }
+            });
         })
     }
 
@@ -481,7 +537,13 @@ pub(super) fn viewport(frame: El) -> El {
 }
 
 /// The renderer applies the common outer layout, scroll and focus semantics.
-pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) -> El {
+pub(super) fn list(
+    view: &RuneView,
+    node: &SceneNode,
+    font: Type,
+    depth: usize,
+    padding_top: f32,
+) -> El {
     let Some(rows) = Rows::from_node(node) else {
         return font.text("Virtual list exceeds the supported row count");
     };
@@ -528,7 +590,10 @@ pub(super) fn list(view: &RuneView, node: &SceneNode, font: Type, depth: usize) 
         // without making any more provider data available.
         items = items.virtual_overscan(0., 0.);
     }
-    if let Some(index) = number(node, "scrollToIndex").filter(|i| *i < rows.count) {
+    if let Some(index) = rows.jump(node) {
+        if rows.fixed {
+            return rows.position(view, col().child(items), index, padding_top);
+        }
         let target = format!("vr-{id}-{index}");
         items = items
             .reveal_selected(true)
