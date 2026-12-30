@@ -626,14 +626,24 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       releaseTrailers();
       stream.rstCode ??= err ? 2 : 0;
       abortOpenWrite();
-      if(!output.writableFinished && !output.writableEnded && (!stream.writableEnded || waitForTrailers)) {
+      // end() marks the public stream ended before its deferred _final
+      // submits http_end. Destruction cancels that tick's submission.
+      if(!output.destroyed && !output.writableFinished && !output.writableEnded) {
         // Pass the reset reason to the native stream before discarding its slot.
-        Object.assign(output,{_http2Reset:stream.rstCode ?? (err?2:0)});
+        Object.assign(output,{_http2Reset:stream.rstCode});
         // A write acknowledged by the compatibility stream must reach h2
         // before a subsequent reset discards unsubmitted DATA.
-        if(output.writableLength && !output.destroyed) {
-          output.write(Buffer.alloc(0),()=>output.destroy());
-        } else output.destroy();
+        if(output.writableLength) {
+          // Closing an incomplete input also aborts the slot, without a
+          // reset code. Let the response issue the coded reset first.
+          if(!input.complete) input.pause();
+          output.write(Buffer.alloc(0),()=>{
+            output.destroy();
+            if(!input.complete) input.destroy();
+          });
+          return done(err);
+        }
+        output.destroy();
       }
       // http_end queues the final frame. Destroying a still-active upload
       // would send http_abort and could reset the response before that frame.
