@@ -156,7 +156,7 @@ function recovery(result?: SaveReceipt) {
   if (result?.status === "cancelled") return "To try again, select the item on Board and choose Save as…";
   if (result?.status === "conflict") return "The existing file was not verified. On Board, choose Save as… to try again.";
   if (result?.status !== "failed") return;
-  return failureHelp(result.reason) ?? "Check your files first. To try again, select the article on Board and choose Save as…";
+  return failureHelp(result.reason) ?? "Check your files first. To try again, select the item on Board and choose Save as…";
 }
 
 function failureHelp(reason?: string) {
@@ -174,7 +174,7 @@ function failureHelp(reason?: string) {
     case "Files storage unavailable":
       return "Check storage space and file access. On Board, choose Save as… to try again.";
     default:
-      return "Check your files first. To try again, select the item on Board and choose Save as…";
+      return undefined;
   }
 }
 
@@ -455,7 +455,8 @@ start<FileState>({ files: [] }, (state, request) => {
             )}</Show>
             <Action id="files-board-sharing-policy" compact quiet onClick={() => {
               flush();
-              if (state().fileSharing?.generation === sharing.generation) {
+              const current = state().fileSharing;
+              if (current === sharing && current.generation === sharing.generation) {
                 request("set_files_board_sharing", {generation:sharing.generation});
               }
             }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
