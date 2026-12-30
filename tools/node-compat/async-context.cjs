@@ -138,16 +138,35 @@ class AsyncResource {
     }
   }
   static bind(fn, type, receiver) {
-    return new this(type || fn.name || "bound-anonymous-fn").bind(fn, receiver);
+    return new AsyncResource(type || fn.name || "bound-anonymous-fn").bind(fn, receiver);
   }
   bind(fn, receiver) {
-    if (typeof fn !== "function") throw invalid("callback must be a function");
+    if (typeof fn !== "function") throw invalid("fn must be a function");
     const resource = this;
-    const bound = function(...args) {
-      return resource.runInAsyncScope(fn, receiver === undefined ? this : receiver, ...args);
-    };
-    Object.defineProperty(bound, "length", {value: fn.length});
-    Object.defineProperty(bound, "asyncResource", {value: this});
+    let bound;
+    if (receiver === undefined) {
+      bound = function(...args) {
+        return resource.runInAsyncScope(fn, this, ...args);
+      };
+    } else {
+      bound = Reflect.apply(Function.prototype.bind, resource.runInAsyncScope, [resource, fn, receiver]);
+    }
+    const {deprecate} = require("./util-functions.ts");
+    const message = "The asyncResource property on bound functions is deprecated";
+    let exposedResource = resource;
+    Object.defineProperties(bound, {
+      length: {
+        __proto__: null,
+        value: fn.length, configurable: true, enumerable: false, writable: false,
+      },
+      asyncResource: {
+        __proto__: null,
+        configurable: true,
+        enumerable: true,
+        get: deprecate(function() { return exposedResource; }, message, "DEP0172", {modifyPrototype: false}),
+        set: deprecate(function(value) { exposedResource = value; }, message, "DEP0172", {modifyPrototype: false}),
+      },
+    });
     return bound;
   }
   runInAsyncScope(fn, receiver, ...args) {
