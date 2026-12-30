@@ -2134,6 +2134,7 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
     fn handle(_: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
         let value = args.get(0).get();
         let mut class = js::ESClass::Other;
+        let mut direct = false;
         if value.is_object() {
             rooted!(&in(cx) let object = value.to_object());
             // SAFETY: The object is rooted and remains alive in this realm; the
@@ -2143,8 +2144,8 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
             // a valid JSObject, and its name field is a valid C string.
             let (name, flags) =
                 unsafe { (CStr::from_ptr((*clasp).name).to_bytes(), (*clasp).flags) };
-            let is_proxy = (flags & js::JSCLASS_IS_PROXY) != 0 && name == b"Proxy";
-            if is_proxy {
+            direct = flags & js::JSCLASS_IS_PROXY == 0;
+            if !direct && name == b"Proxy" {
                 args.rval().set(mozjs::jsval::Int32Value(12));
                 return Ok(());
             }
@@ -2172,6 +2173,9 @@ unsafe extern "C" fn node_builtin_class(cx: *mut RawJSContext, argc: u32, vp: *m
             Brand::SetIterator => 9,
             Brand::ArrayBuffer => 10,
             Brand::SharedArrayBuffer => 11,
+            // Only direct PlainObject/ArrayObject instances use the engine's
+            // enumerable-property clone path. Never project a proxy wrapper.
+            Brand::Object | Brand::Array if direct => 14,
             _ => 0,
         };
         args.rval().set(mozjs::jsval::Int32Value(code));
