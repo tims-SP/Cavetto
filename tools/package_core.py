@@ -23,8 +23,10 @@ else:
 
 DESKTOP = ("windows", "linux", "macos")
 IOS_SIMULATOR_APP = Path("target/ios-dev-app/CavettoDevHost.app")
-# Web Preview loads the same Foundation modules as the static site.
-WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + ("web-runtime.html", "web-runtime.js")
+# The Preview runtime also loads its drop adapter on the first authorized bind.
+WEB_ASSETS = tuple(name + ".js" for name in WEB_MODULES) + (
+    "web-runtime.html", "web-runtime.js", "file-drop.js",
+)
 
 
 def _bundle_bytes(path: Path, kind: str) -> bytes:

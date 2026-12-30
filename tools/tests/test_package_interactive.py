@@ -134,11 +134,11 @@ class InteractivePackageTests(unittest.TestCase):
                 self.assertIn("127.0.0.1", launcher)
                 compile(launcher, "serve-web.py", "exec")
 
-    def test_web_preview_includes_both_foundation_imports(self):
-        # Independent of WEB_ASSETS. A missing import leaves the Core package
-        # waiting for its first frame even though the ABI check succeeded.
+    def test_web_preview_includes_foundation_and_file_drop_imports(self):
+        # Independent of WEB_ASSETS. Check both initial imports and the lazy
+        # module used by bindRuntimeFileDrop after the first frame.
         web = Path("platforms/web")
-        names = ("cavetto-board-item-intake.js", "cavetto-builtin-access.js")
+        names = ("cavetto-board-item-intake.js", "cavetto-builtin-access.js", "cavetto-file-drop.js")
         for name in names:
             (self.root / web / name).write_text(name, encoding="utf-8")
         out = self.root / "Web preview"
