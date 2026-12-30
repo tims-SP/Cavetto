@@ -504,6 +504,29 @@ for (const id of ["save-1", 1]) {
   assert.equal(files.has(held), false);
 }
 
+{
+  const file = "Documents/images/image-0123456789abcdef.png";
+  const listing = {files:[file, "Archive/images/image-0123456789abcdef.png"], filePreviewEpoch:"png"};
+  await files.load(listing);
+  assert.equal(files.visible("file-preview-png:0"), false);
+  const web = {...listing, filePngPreview:true};
+  await files.load(web);
+  assert.equal(files.visible("file-preview-png:1"), false);
+  await files.click("file-preview-png:0", {action:"preview_home_export", id:"png:0"});
+  await files.load({...web, filePreviewCancelId:"one"});
+  await files.click("file-preview-close-one", {action:"close_home_preview", id:"one"});
+  const shown = {...web, filePreview:{file, text:"", image:"data:image/png;base64,AAAA", closeId:"two"},
+    fileDownload:"approved", fileSharing:{blocked:false, generation:1, selection:"unrelated"}};
+  await files.load(shown);
+  assert.equal(files.visible("files-share-board-unrelated"), false);
+  assert.equal(files.visible("file-preview-image"), true);
+  const old = files.node("file-preview-close-two")[0];
+  await files.click("files-download-approved", {action:"download_home_preview", id:"approved"});
+  files.queue({...shown, filePreview:{...shown.filePreview, closeId:"three"}, fileDownload:"renewed"});
+  await files.click("file-preview-close-two", null, old);
+  await files.click("file-preview-close-three", {action:"close_home_preview", id:"three"});
+}
+
 const preview = "file-preview-epoch:1";
 const library = {...saved, filePreviewEpoch: "epoch"};
 await files.load(library);

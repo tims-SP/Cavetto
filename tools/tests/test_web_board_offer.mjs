@@ -4,6 +4,7 @@ import {mkdtempSync, readFileSync, rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import vm from "node:vm";
+import {crc32, deflateSync} from "node:zlib";
 import {buildApplication} from "../app-build.mjs";
 import {BoardList} from "../../apps/foundation/board-list.ts";
 import {changeBoardDocument} from "../../apps/foundation/board-document.ts";
@@ -733,6 +734,7 @@ for (const app of ["reader", "board"]) {
   vm.runInNewContext('"use strict";\n' +
     source.slice(source.indexOf("const FILE_PREVIEW_LIMIT"), source.indexOf("async function existing(")) +
     source.slice(source.indexOf("function requireScopeGuard("), source.indexOf("async function write(")) +
+    source.slice(source.indexOf("class HomeFileTooLarge "), source.indexOf("class BoardChanged ")) +
     source.slice(source.indexOf("function validHomeVersion("), source.indexOf("function checkHomeVersion(")) +
     source.slice(source.indexOf("async function digest("), source.indexOf("const IMAGE_LIMIT")) +
     functions("const excerptExportPath =", "const unconfirmed =") +
@@ -844,10 +846,14 @@ for (const app of ["reader", "board"]) {
   assert.equal((await frame()).fileMarkdownPreview, undefined);
   const version = crypto.randomUUID();
   let pin = {version, sha256, bytes:bytes.length};
-  let approved;
+  let approved, delivered;
   Object.assign(host, {boot:{}, profile:"release", isSecureContext:true, self:1, top:1,
     HTMLDialogElement: {prototype:{showModal() {}}}, Uint8Array, ArrayBuffer});
-  host.resources.confirmFilesDownload = ({current}) => { approved = current; return true; };
+  host.resources.confirmFilesDownload = ({current}) => {
+    approved = current;
+    delivered = current();
+    return true;
+  };
   host.resources.bindHomeFileRead = gate => request => gate.read({
     ...request, ...gate.current(request.candidateId, request.requestId),
   });
@@ -871,7 +877,8 @@ for (const app of ["reader", "board"]) {
   assert.equal(approved, undefined, "an unpublished selection cannot download");
   vm.runInContext("filesDownload.published = true", host);
   await settle(() => host.startFilesDownload(markdown.fileDownload, () => true));
-  assert.deepEqual(approved(), bytes);
+  assert.deepEqual(delivered, bytes);
+  assert.equal(approved(), undefined, "the grant expires at the end of the download request");
   const suffix = sha256.endsWith("0") ? "1" : "0";
   pin = {...pin, sha256:sha256.slice(0, -1) + suffix};
   await preview(2);
@@ -880,4 +887,76 @@ for (const app of ["reader", "board"]) {
   pin = {...pin, sha256, version:crypto.randomUUID()};
   await preview(2);
   assert.equal((await frame()).filePreview, undefined);
+  // Build an independent single-pixel export to exercise chunk boundaries.
+  const chunk = (kind, body) => {
+    const result = Buffer.alloc(body.length + 12);
+    result.writeUInt32BE(body.length);
+    result.write(kind, 4);
+    result.set(body, 8);
+    result.writeUInt32BE(crc32(result.subarray(4, -4)), body.length + 8);
+    return result;
+  };
+  const signature = Buffer.from([137,80,78,71,13,10,26,10]);
+  const header = (x, y) => {
+    const ihdr = Buffer.from([0,0,0,0,0,0,0,0,8,2,0,0,0]);
+    ihdr.writeUInt32BE(x);
+    ihdr.writeUInt32BE(y, 4);
+    return chunk("IHDR", ihdr);
+  };
+  const data = chunk("IDAT", deflateSync(Buffer.from([0,15,20,30])));
+  const end = chunk("IEND", Buffer.alloc(0));
+  const png = Buffer.concat([signature, header(1, 1), data, end]);
+  for (const tag of ["acTL", "fcTL", "fdAT"]) {
+    assert.throws(() => host.checkFilesPng(Buffer.concat([signature, header(1,1),
+      chunk(tag, Buffer.alloc(8)), data, end])), /Invalid PNG/);
+  }
+  const broken = Buffer.from(png);
+  broken[41] ^= 1;
+  assert.throws(() => host.checkFilesPng(broken), /Invalid PNG/);
+  assert.throws(() => host.checkFilesPng(Buffer.concat([png, end])), /Invalid PNG/);
+  for (const dim of [[16385, 1], [8192, 4097]]) {
+    assert.throws(() => host.checkFilesPng(Buffer.concat([signature, header(...dim), data, end])), /size limit/);
+  }
+  const image = "Documents/images/image-0123456789abcdef.png";
+  names.push(image);
+  const content = "data:image/png;base64," + png.toString("base64");
+  const imagePin = {version, bytes:png.length, sha256:await host.digest(png)};
+  host.library.withHomeSelection = async (file, limit, signal, use, capture, inspect) => {
+    assert.equal(file, image);
+    assert.equal(limit, 32 << 20);
+    const result = await use(version, guard => {
+      assert.ok(guard());
+      inspect(png);
+      return png;
+    }, {sizeAfterRead:true});
+    capture(imagePin);
+    return result;
+  };
+  host.renderImage = async (input, _, mode) => {
+    assert.equal(input, png);
+    assert.equal(mode, "preview");
+    return "thumbnail";
+  };
+  host.previewUri = async value => {
+    assert.equal(value, "thumbnail");
+    return content;
+  };
+  const opening = preview(3);
+  const closeId = host.filesOperation.cancelId;
+  assert.ok(closeId);
+  await opening;
+  const shown = await frame();
+  assert.equal(shown.filePreview.closeId, closeId, "pending Cancel and the final preview share one identity");
+  assert.equal(shown.filePreview.image, content);
+  assert.equal(shown.fileSharing.selection, undefined);
+  assert.equal(host.filesPreviewPin, undefined);
+  vm.runInContext("filesDownload.published = true", host);
+  await settle(() => host.startFilesDownload(shown.fileDownload, () => true));
+  assert.equal(delivered, png, "only the approved original may leave the host");
+  assert.equal(approved(), undefined);
+  await preview(3);
+  assert.notEqual((await frame()).filePreview.closeId, closeId);
+  host.clearFilesPreview();
+  assert.equal((await frame()).fileDownload, undefined);
+
 }
