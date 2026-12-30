@@ -363,21 +363,42 @@ function invoke(body: Callback, context: TestContext): Promise<void> {
 function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, stop: (error: Error) => void) {
   const listeners: ReturnType<typeof addAbortListener>[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const dispose = () => {
-    if (timer !== undefined) clearDeadline(timer);
-    for (const listener of listeners) listener[Symbol.dispose]();
+  let notify: typeof stop | undefined = stop;
+  const cancel = (error: Error) => {
+    const callback = notify;
+    notify = undefined;
+    callback?.(error);
+  };
+  const dispose = (): Failure | undefined => {
+    // A user-supplied remover can throw or dispatch another abort. Retire
+    // delivery first, then attempt every release and retain the first error.
+    notify = undefined;
+    let failure: Failure | undefined;
+    if (timer !== undefined) {
+      const handle = timer;
+      timer = undefined;
+      try { clearDeadline(handle); }
+      catch (error) { failure = {error}; }
+    }
+    for (const listener of listeners.splice(0)) {
+      try { listener[Symbol.dispose](); }
+      catch (error) { failure ??= {error}; }
+    }
+    return failure;
   };
   try {
     for (const source of new Set([signal, parent])) {
       if (!source) continue;
-      if (source.aborted) {
-        stop(abortError(source));
+      const onAbort = () => { if (notify) cancel(abortError(source)); };
+      const aborted = source.aborted;
+      if (!aborted) listeners.push(addAbortListener(source, onAbort));
+      if (aborted || !notify || source.aborted) {
+        onAbort();
         return dispose;
       }
-      listeners.push(addAbortListener(source, () => stop(abortError(source))));
     }
     if (timeout != null && timeout !== Infinity) {
-      timer = scheduleDeadline(() => stop(failureFor(
+      timer = scheduleDeadline(() => cancel(failureFor(
         "test timed out after " + timeout + "ms", "testTimeoutFailure"
       )), timeout);
     }
@@ -389,16 +410,19 @@ function watch({timeout, signal}: HookOptions, parent: AbortSignal | undefined, 
 }
 
 async function limited(work: Work, options: HookOptions, parent?: AbortSignal) {
-  let dispose: (() => void) | undefined;
+  let dispose: ReturnType<typeof watch> | undefined;
   try {
     await new Promise<void>((resolve, reject) => {
       let stopped = false;
       dispose = watch(options, parent, error => { stopped = true; reject(error); });
       if (!stopped) void work().then(resolve, reject);
     });
-  } finally {
+  } catch (error) {
     dispose?.();
+    throw error;
   }
+  const failure = dispose?.();
+  if (failure) throw failure.error;
 }
 
 async function runHooks(hooks: Hook[], context: TestContext, teardown = false) {
@@ -466,10 +490,13 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         children.close();
         context.controller.abort(error);
       };
-      const dispose = watch(options, parent?.signal, cancel);
-      const started = !context.signal.aborted;
-      const each = started && !suite && !context.skipped;
+      let dispose: ReturnType<typeof watch> | undefined;
+      let started = false;
+      let each = false;
       try {
+        dispose = watch(options, parent?.signal, cancel);
+        started = !context.signal.aborted;
+        each = started && !suite && !context.skipped;
         if (each) await runEach(context, "beforeEach");
         if (callback || testChannel.start.hasSubscribers) {
           await limited(() => trace.run(callback), {signal: context.signal});
@@ -489,7 +516,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
           await children.drain();
         }
       } finally {
-        dispose();
+        const cleanup = dispose?.();
         children.close();
         const original = children.failure;
         if (expected && !context.skipped) {
@@ -503,6 +530,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
           children.failure = {error};
           context.recordResult(children.failure);
         };
+        if (cleanup) hookFailed(cleanup.error);
         if (each) {
           try {
             await runEach(context, "afterEach");
@@ -515,8 +543,8 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
         } catch (error) {
           hookFailed(error);
         }
-        context.controller.abort();
-        if (started) trace.end();
+        try { context.controller.abort(); }
+        finally { if (started) trace.end(); }
       }
       if (children.failure) throw children.failure.error;
     });
