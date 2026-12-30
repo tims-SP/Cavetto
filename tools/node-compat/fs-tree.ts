@@ -154,7 +154,8 @@ function *copyReferent(
 function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknown> {
   const queue: CopyTask[]=[root];
   while (queue.length) {
-    const {file,target,inputPath,outputPath,parent,finish}=queue.pop()!;
+    const {file,target,inputPath,outputPath,parent:directory,finish}=queue.pop()!;
+    const parent=opt.dereference ? directory : undefined;
     if (finish) {
       // Child writes change the parent timestamps. A filter can also
       // replace either directory, so verify both before editing metadata.
@@ -169,13 +170,14 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
       continue;
     }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
-    // Filters receive the caller's paths. Traversal beneath a followed
-    // directory uses its verified virtual location, even for long link chains.
-    if (parent && opt.filter) {
-      const sourceDir=(yield copyAt(file,()=>io.copyStat(parent.input,false))) as BigIntStats | undefined;
-      const destDir=(yield copyAt(target,()=>io.copyStat(parent.output,false))) as BigIntStats | undefined;
-      if (!identical(sourceDir,parent.source) || !identical(destDir,parent.destination))
-        throw failure("EACCES",target);
+    // A filter can replace either directory even without dereference.
+    // Recheck the routes this child will actually use, not just a cached
+    // canonical name which may no longer be reached through that route.
+    if (directory && opt.filter) {
+      const sourceDir=(yield copyAt(file,()=>io.copyStat(copyParent(inputPath),false))) as BigIntStats | undefined;
+      const destDir=(yield copyAt(target,()=>io.copyStat(copyParent(outputPath),false))) as BigIntStats | undefined;
+      if (!sourceDir?.isDirectory() || !identical(sourceDir,directory.source)) throw failure("EACCES",file);
+      if (!destDir?.isDirectory() || !identical(destDir,directory.destination)) throw failure("EACCES",target);
     }
     const entry=(yield copyAt(file,()=>io.copyStat(inputPath,false))) as BigIntStats | undefined;
     if (!entry) throw failure("ENOENT",file);
@@ -235,7 +237,7 @@ function *copy(io: IO, root: CopyTask, opt: Copy): Generator<unknown,void,unknow
         queue.push({file:path.join(file,display),target:path.join(target,display),
           inputPath:copyChild(opt.dereference ? input : inputPath,leaf),
           outputPath:copyChild(opt.dereference ? output : outputPath,leaf),
-          parent:opt.dereference ? branch : undefined});
+          parent:branch});
       }
     } else {
       if (source.isSocket()) throw failure("ERR_FS_CP_SOCKET",target);
