@@ -558,20 +558,7 @@ impl SceneData {
             } if event == "input"
                 || (matches!(event.as_str(), "click" | "change")
                     && self.nodes.get(id).is_some_and(|node| {
-                        node.is_toggle()
-                            || (event == "click"
-                                && matches!(
-                                    contract::NodeCategory::from_node(&node.kind, &node.name),
-                                    contract::NodeCategory::Button
-                                        | contract::NodeCategory::CustomPaint
-                                        | contract::NodeCategory::Image
-                                        | contract::NodeCategory::Text
-                                        | contract::NodeCategory::Container
-                                        | contract::NodeCategory::Row
-                                        | contract::NodeCategory::Column
-                                        | contract::NodeCategory::Scroll
-                                        | contract::NodeCategory::VirtualList
-                                ))
+                        node.is_toggle() || (event == "click" && edit::tracks_click(node))
                     })) =>
             {
                 // Detaching a field listener starts a fresh local edit session.

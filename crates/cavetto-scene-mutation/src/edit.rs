@@ -8,6 +8,36 @@ use super::{
 use serde_json::Value;
 use std::sync::Arc;
 
+// Allocate and retain the same listener identity for every container that
+// can carry a primary press. Context-menu gestures have a separate binding.
+fn click_container(kind: NodeCategory) -> bool {
+    matches!(
+        kind,
+        NodeCategory::Container
+            | NodeCategory::Row
+            | NodeCategory::Column
+            | NodeCategory::List
+            | NodeCategory::Divider
+            | NodeCategory::Spacer
+            | NodeCategory::Surface
+            | NodeCategory::Scroll
+            | NodeCategory::VirtualList
+            | NodeCategory::OverlayScope
+    )
+}
+
+pub(super) fn tracks_click(node: &super::SceneNode) -> bool {
+    let kind = NodeCategory::from_node(&node.kind, &node.name);
+    click_container(kind)
+        || matches!(
+            kind,
+            NodeCategory::Button
+                | NodeCategory::CustomPaint
+                | NodeCategory::Image
+                | NodeCategory::Text
+        )
+}
+
 impl Scene {
     /// Whether a field is still connected to the exact same input listener.
     /// Numeric node IDs may be reused across mounts or after a rebind.
@@ -90,14 +120,7 @@ impl Scene {
             return false;
         };
         let kind = NodeCategory::from_node(&node.kind, &node.name);
-        matches!(
-            kind,
-            NodeCategory::Container
-                | NodeCategory::Row
-                | NodeCategory::Column
-                | NodeCategory::Scroll
-                | NodeCategory::VirtualList
-        ) && self.same_click_binding(other, id, kind)
+        click_container(kind) && self.same_click_binding(other, id, kind)
     }
 
     fn same_click_binding(&self, other: &Self, id: u64, kind: NodeCategory) -> bool {

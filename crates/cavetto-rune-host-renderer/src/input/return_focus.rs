@@ -86,6 +86,10 @@ fn shares_observer(node: &SceneNode) -> bool {
         category(node),
         NodeCategory::Text
             | NodeCategory::Container
+            | NodeCategory::List
+            | NodeCategory::Divider
+            | NodeCategory::Spacer
+            | NodeCategory::Surface
             | NodeCategory::Row
             | NodeCategory::Column
             | NodeCategory::Scroll
