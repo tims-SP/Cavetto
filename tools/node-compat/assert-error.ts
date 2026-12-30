@@ -155,6 +155,7 @@ export function installErrorAssertions(equal: Equal): Equal {
             Reflect.ownKeys(b).some(k=>k!=="cause" && Object.prototype.propertyIsEnumerable.call(b,k)))) {
         try { return Reflect.apply(original,this,args); }
         catch (error) {
+          if (error === message) throw error;
           if (positive && error instanceof assert.AssertionError && error.generatedMessage &&
               ArrayBuffer.isView(a) && ArrayBuffer.isView(b) && !(a instanceof DataView || b instanceof DataView)) {
             error.message = formatSequenceDiff(a,b) ?? error.message;
