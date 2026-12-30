@@ -43,14 +43,12 @@ function validateOptions(options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw invalidArgType("options", "object", options);
   }
-  if (options.ref !== undefined && typeof options.ref !== "boolean") {
-    throw invalidArgType("options.ref", "boolean", options.ref);
-  }
   const signal = options.signal;
   if (signal !== undefined && !isAbortSignal(signal)) {
     throw invalidArgType("options.signal", "AbortSignal", signal);
   }
   const { ref = true } = options;
+  if (typeof ref !== "boolean") throw invalidArgType("options.ref", "boolean", ref);
   if (signal?.aborted) throw abortError(signal);
   return { signal, ref };
 }
@@ -67,16 +65,25 @@ function wait(schedule, delay, value, options = {}, immediate = false) {
     const { signal, ref } = validateOptions(options);
     let removeAbort;
     const finish = () => {
-      removeAbort?.();
+      try { removeAbort?.(); }
+      catch (error) { reject(error); return; }
       resolve(value);
     };
     const handle = immediate ? schedule(finish) : schedule(finish, delay);
-    if (ref === false) handle.unref();
     const abort = () => {
-      handle.close();
-      reject(abortError(signal));
+      try { handle.close(); }
+      finally { reject(abortError(signal)); }
     };
-    if (signal) removeAbort = resistAbort(signal, abort);
+    try {
+      if (ref === false) handle.unref();
+      // The timer's AsyncResource init hook can abort synchronously after
+      // validation and before a listener can be registered.
+      if (signal?.aborted) throw abortError(signal);
+      if (signal) removeAbort = resistAbort(signal, abort);
+    } catch (error) {
+      handle.close();
+      throw error;
+    }
   });
 }
 
