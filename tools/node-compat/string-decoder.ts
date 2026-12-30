@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "buffer";
+import {received} from "./argument-errors.ts";
 
 function normalize(value: string) {
   if (value == null || value === "") return "utf8";
@@ -35,7 +36,7 @@ function suffix(data: Buffer, encoding: BufferEncoding): [number,number] {
 }
 
 function invalidInput(input: unknown) {
-  return Object.assign(new TypeError('The "buf" argument must be an instance of Buffer, TypedArray, or DataView. Received '+String(input)), {code:"ERR_INVALID_ARG_TYPE"});
+  return Object.assign(new TypeError('The "buf" argument must be an instance of Buffer, TypedArray, or DataView. Received '+received(input)), {code:"ERR_INVALID_ARG_TYPE"});
 }
 class Decoder {
   readonly encoding: BufferEncoding;
