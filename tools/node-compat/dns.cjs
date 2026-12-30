@@ -1,4 +1,5 @@
 const {taskAsync}=require('./bridge.cjs');
+const {finishRequest}=require('./request-completion.ts');
 const {AsyncResource}=require('./async-context.cjs');
 const {isIP}=require('./net-address.ts');
 const {received}=require('./argument-errors.ts');
@@ -11,7 +12,7 @@ const uv=Object.freeze({UV_ENOENT:-2,UV_ENOMEM:-12,UV_EACCES:-13,UV_EINVAL:-22})
 const binding={
  DNS_ORDER_VERBATIM:0,DNS_ORDER_IPV4_FIRST:1,DNS_ORDER_IPV6_FIRST:2,
  getaddrinfo(req,host,family,hints,ordering){
-  taskAsync('dns.lookup',[host,family,hints]).then(rows=>{
+  finishRequest(taskAsync('dns.lookup',[host,family,hints]),rows=>{
    if(ordering===1)rows.sort((a,b)=>a.family-b.family);
    if(ordering===2)rows.sort((a,b)=>b.family-a.family);
    req.oncomplete(null,rows);
@@ -19,7 +20,7 @@ const binding={
   return 0;
  },
  getnameinfo(req,ip,port){
-  taskAsync('dns.lookupService',[ip,port]).then(v=>req.oncomplete(null,v),err=>req.oncomplete(err));
+  finishRequest(taskAsync('dns.lookupService',[ip,port]),v=>req.oncomplete(null,v),err=>req.oncomplete(err));
   return 0;
  }
 };
@@ -144,7 +145,7 @@ function lookup(host,o,callback){
   process.nextTick(cb,op.error);
   return {};
  }
- op.promise.then(result=>all?scope.invoke(null,result):scope.invoke(null,result[0].address,family||result[0].family),scope.invoke);
+ finishRequest(op.promise,result=>all?scope.invoke(null,result):scope.invoke(null,result[0].address,family||result[0].family),scope.invoke);
  return req;
 }
 function service(ip,port,cb,callback){
@@ -158,7 +159,7 @@ function service(ip,port,cb,callback){
  const op=request('getnameinfo',req,scope,req.port);
  if(!callback)return op.error?Promise.reject(op.error):op.promise;
  if(op.error)throw op.error;
- op.promise.then(v=>scope.invoke(null,v.hostname,v.service),scope.invoke);
+ finishRequest(op.promise,v=>scope.invoke(null,v.hostname,v.service),scope.invoke);
  return req;
 }
 function lookupService(ip,port,cb){

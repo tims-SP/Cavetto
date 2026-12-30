@@ -1,7 +1,7 @@
 // Node-shaped descriptor operations over opaque native generation-owned IDs.
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
-const {finishRequest}=require('./fs-completion.ts');
+const {finishRequest}=require('./request-completion.ts');
 const {rawBytes}=require('./buffer-read.ts');
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');

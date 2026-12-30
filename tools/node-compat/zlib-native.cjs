@@ -3,6 +3,7 @@
 const portable=require('./zlib.cjs'),{taskSync,taskAsync}=require('./bridge.cjs'),{Buffer}=require('buffer');
 const {codecBytes,validateCodecCallback,outputError}=require('./codec-options.ts');
 const {installCodecConstants,installCodecs,installZstd,opts,buffer}=require('./zlib-codecs.cjs');
+const {finishRequest}=require('./request-completion.ts');
 const out={...portable};
 function supported(o){return o===undefined||o===null||(typeof o==='object'&&Object.keys(o).every(k=>k==='level'||k==='maxOutputLength'))}
 for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','unzip']){
@@ -16,7 +17,7 @@ for(const k of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw','u
   if(!supported(o))return portable[k](d,o,cb);
   const args=opts(o);
   validateCodecCallback(cb);
-  taskAsync('zlib.'+k,args,codecBytes(d)).then(v=>cb(null,buffer(v)),e=>cb(outputError(e,args[1])));
+  finishRequest(taskAsync('zlib.'+k,args,codecBytes(d)),v=>cb(null,buffer(v)),e=>cb(outputError(e,args[1])));
  };
 }
 

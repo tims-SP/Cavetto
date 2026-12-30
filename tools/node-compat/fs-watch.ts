@@ -10,7 +10,7 @@ import {setTimeout, clearTimeout, setImmediate} from "./timers.cjs";
 
 import {matchesGlob} from "./path-glob.ts";
 import {received} from "./argument-errors.ts";
-import {finishRequest} from "./fs-completion.ts";
+import {finishRequest} from "./request-completion.ts";
 
 function makeIgnore(input: unknown): (name: string) => boolean {
   if (input === undefined || input === null) return () => false;

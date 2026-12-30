@@ -1,6 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
-const {finishRequest}=require('./fs-completion.ts');
+const {finishRequest}=require('./request-completion.ts');
 const {Dir,directoryOptions,readdirOptions,dirOptions,orderedEntries,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
