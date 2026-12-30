@@ -19,6 +19,21 @@ export function abortError(cause?: Error) {
   return Object.assign(new Error("The operation was aborted", {cause}), {name:"AbortError", code:"ABORT_ERR"});
 }
 
+const zlibFailures = new Set([
+  "Z_NEED_DICT", "Z_ERRNO", "Z_STREAM_ERROR", "Z_DATA_ERROR", "Z_MEM_ERROR", "Z_BUF_ERROR", "Z_VERSION_ERROR",
+]);
+
+// Both toWeb adapters report premature termination as an abort and codec
+// failures as Web type errors. Other errors retain their original identity.
+export function webStreamError(cause: NodeJS.ErrnoException) {
+  const code = cause?.code;
+  if (code === "ERR_STREAM_PREMATURE_CLOSE") return abortError(cause);
+  if (typeof code === "string" && (zlibFailures.has(code) || code.startsWith("ERR__ERROR_"))) {
+    return Object.assign(new TypeError(undefined, {cause}), {code});
+  }
+  return cause;
+}
+
 export function invalidStreamArgument(key: string, value: unknown, expected = "of type object"): never {
   throw Object.assign(new TypeError('The "' + key + '" argument must be ' + expected + '. Received ' + received(value)),
     {code: "ERR_INVALID_ARG_TYPE"});
@@ -96,13 +111,13 @@ export function toReadable(
   const onClose = () => {
     if (stream.readableEnded) return finish();
     const cause = Object.assign(new Error("Premature close"), {code:"ERR_STREAM_PREMATURE_CLOSE"});
-    onError(stream.errored ?? abortError(cause));
+    onError(stream.errored ?? cause);
   };
   const onError = (error: Error) => {
     if (canceled || closed) return;
     closed = true;
     detach();
-    ctrl.error(error);
+    ctrl.error(webStreamError(error));
   };
 
   const attach = (controller: ReadableByteStreamController | ReadableStreamDefaultController<unknown>) => {

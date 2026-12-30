@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
-import {abortError, destroyer, toReadable, invalidStreamArgument} from "./web-readable.ts";
+import {abortError, destroyer, toReadable, invalidStreamArgument, webStreamError} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
@@ -48,7 +48,7 @@ function toWritable(stream: Writable) {
         if (!error && closing) {
           closing.resolve();
         } else {
-          const reason = error?.code === "ERR_STREAM_PREMATURE_CLOSE" ? abortError(error) : error ?? abortError();
+          const reason = error == null ? abortError() : webStreamError(error);
           failure = reason;
           drain?.reject(reason);
           closing?.reject(reason);
