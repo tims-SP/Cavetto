@@ -29,7 +29,7 @@ function openRequest(options: boolean | Options): Open {
     settings, resettable = false, pledgedSrcSize, ...extra} = options;
   const decode = method === "brotliDecompress";
   if (!decode && method !== "brotliCompress") throw unsupported("method");
-  if (dictionary?.byteLength) throw unsupported("dictionary");
+  if (dictionary && dictionary.byteLength > limit) throw unsupported("dictionary size");
   if (!isInteger(level) || level < -1 || level > 4 || (decode && level !== -1)) throw unsupported("quality");
   if (!isInteger(max) || max < 1 || max > limit || typeof reject !== "boolean" ||
       typeof resettable !== "boolean" || pledgedSrcSize !== undefined || keys(extra).length) throw unsupported("option");
@@ -82,12 +82,15 @@ export class WebBrotliStream {
   #closed = false;
   #restart = false;
   #consumed = 0;
+  #dictionary: Uint8Array | undefined;
   readonly #open: Open;
   readonly #count: boolean;
 
   constructor(options: boolean | Options) {
     this.#open = openRequest(options);
     this.#count = typeof options !== "boolean";
+    // The shared Node option parser has already copied the dictionary.
+    if (typeof options !== "boolean") this.#dictionary = options.dictionary;
   }
 
   get bytesWritten() { return this.#consumed; }
@@ -101,7 +104,8 @@ export class WebBrotliStream {
   #write(chunk: Uint8Array, flag: number, keepMember: boolean): Uint8Array {
     if (this.#closed) throw cancelled();
     if (this.#id === undefined) {
-      const id = call(this.#open);
+      const id = call(this.#open, this.#dictionary);
+      this.#dictionary = undefined;
       if (typeof id !== "number") throw new Error("Invalid Brotli slot");
       this.#id = id;
       track?.(this, id, this);
@@ -153,6 +157,7 @@ export class WebBrotliStream {
 
   #release(released: boolean) {
     this.#closed = true;
+    this.#dictionary = undefined;
     if (this.#id === undefined) return;
     untrack?.(this);
     if (!released) closeSlot(this.#id);

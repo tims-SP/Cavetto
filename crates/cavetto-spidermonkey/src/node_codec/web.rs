@@ -1,5 +1,5 @@
 //! Synchronous, per-Worker Brotli for Web streams and Node transforms.
-//! No native task handles or dictionaries cross this boundary.
+//! Dictionaries are owned by the stream. No native task handles are exposed.
 use super::{Brotli, Budget, Flush, CANCELLED, INVALID, TRAILING};
 use crate::node_binary::{body, empty, TaskResult, MAX_BINARY};
 use serde_json::{json, Value};
@@ -19,11 +19,12 @@ struct Slot {
     codec: Option<Brotli>,
     quality: Option<u32>,
     settings: Value,
+    dictionary: Arc<Vec<u8>>,
     budget: Budget,
 }
 
 impl Slot {
-    fn open(id: u32, args: &[Value]) -> Result<Self, &'static str> {
+    fn open(id: u32, args: &[Value], dictionary: &[u8]) -> Result<Self, &'static str> {
         let [_, decode, level, max, reject, settings] = args else {
             return Err(INVALID);
         };
@@ -37,15 +38,21 @@ impl Slot {
             .as_u64()
             .filter(|n| (1..=MAX_BINARY as u64).contains(n))
             .ok_or(INVALID)?;
-        let budget = Budget::new(0, max as usize, reject.as_bool().ok_or(INVALID)?)?;
+        let budget = Budget::new(
+            dictionary.len(),
+            max as usize,
+            reject.as_bool().ok_or(INVALID)?,
+        )?;
         // Validate before retaining the settings. Brotli::new accepts only
         // bounded integer parameters, and none at all for a decoder.
-        let codec = Brotli::new(quality, Arc::default(), settings)?;
+        let dictionary = Arc::new(dictionary.to_vec());
+        let codec = Brotli::new(quality, dictionary.clone(), settings)?;
         Ok(Self {
             id,
             codec: Some(codec),
             quality,
             settings: settings.clone(),
+            dictionary,
             budget,
         })
     }
@@ -75,11 +82,11 @@ impl WebBrotli {
     pub(crate) fn call(&mut self, request: &Value, input: &[u8]) -> TaskResult {
         let args = request.as_array().ok_or(INVALID)?;
         match args.first().and_then(Value::as_str) {
-            Some("open") if input.is_empty() => {
+            Some("open") => {
                 let slot = self.slots.iter_mut().find(|s| s.is_none()).ok_or(FULL)?;
                 // Never recycle an ID. A late close cannot cancel another stream.
                 let id = self.next.checked_add(1).ok_or(FULL)?;
-                *slot = Some(Slot::open(id, args)?);
+                *slot = Some(Slot::open(id, args, input)?);
                 self.next = id;
                 empty(Value::from(id))
             }
@@ -109,7 +116,7 @@ impl WebBrotli {
                     // consumed byte counts.
                     stream.codec = Some(Brotli::new(
                         stream.quality,
-                        Arc::default(),
+                        stream.dictionary.clone(),
                         &stream.settings,
                     )?);
                 }
