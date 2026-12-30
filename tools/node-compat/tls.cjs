@@ -195,6 +195,7 @@ class TLSSocket extends Socket{
    const copy=Buffer.from(info.session,'base64');
    if(copy.length===32)this.#session=copy;
   }
+  this.secureConnecting=false;
   super.hostConnected(info,local,authorized);
  }
  getPeerCertificate(detailed=false){
@@ -300,6 +301,7 @@ class TLSSocket extends Socket{
 // Shared dial path for tls.connect() and TLSSocket#connect(). The optional
 // override carries a servername set with setServername() before connecting.
 function dial(s,o,override){
+ s.secureConnecting=true;
  s._tlsVersion=tlsVersion(o);
  if(o.enableTrace===true)s._trace=true;
  if(o.session!==undefined)s.setSession(o.session);
@@ -348,7 +350,7 @@ function connectOptions(args) {
  const callback = typeof args.at(-1) === "function" ? args.pop() : undefined;
  const port = args.shift();
  const host = typeof args[0] === "string" ? args.shift() : undefined;
- const options = tlsContext.clientOptions(typeof port === "object" ? port : {port, host, ...args[0]});
+ const options = tlsContext.clientOptions(typeof port === "object" ? {...port} : {port, host, ...args[0]});
  return {options, callback};
 }
 function connect(...args) {
