@@ -153,6 +153,23 @@ fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, String> {
     Ok(png.into_inner())
 }
 
+// The decoder reads the first frame. Walk the declared chunk boundaries so
+// a second IEND cannot hide trailing bytes and payload bytes stay opaque.
+fn ends_at_first_iend(mut chunks: &[u8]) -> bool {
+    while let Some(length) = chunks.first_chunk::<4>() {
+        if chunks.get(4..8) == Some(b"IEND".as_slice()) {
+            return chunks == b"\0\0\0\0IEND\xaeB\x60\x82";
+        }
+        // Each payload is framed by a length, a type and a CRC.
+        let size = u32::from_be_bytes(*length) as usize;
+        let Some(rest) = size.checked_add(12).and_then(|end| chunks.get(end..)) else {
+            return false;
+        };
+        chunks = rest;
+    }
+    false
+}
+
 /// Validate a private preview in the PNG representation emitted by this crate.
 /// The caller owns file access, bounded reading and authorization checks.
 pub fn checked_inline_png(data: &[u8]) -> Result<String, String> {
@@ -160,7 +177,7 @@ pub fn checked_inline_png(data: &[u8]) -> Result<String, String> {
         return Err("invalid inline PNG size".into());
     }
     if !data.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
-        || !data.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+        || !ends_at_first_iend(&data[8..])
     {
         return Err("invalid inline PNG header".into());
     }
@@ -317,6 +334,16 @@ mod tests {
         let last = damaged.len() - 1;
         damaged[last] ^= 1;
         assert!(checked_inline_png(&damaged).is_err());
+        let end = &png[png.len() - 12..];
+        let duplicate = [png.as_slice(), end].concat();
+        assert!(checked_inline_png(&duplicate).is_err());
+        let duplicate_uri = format!("{INLINE_PREFIX}{}", STANDARD.encode(&duplicate));
+        assert!(inline_png_bytes(&duplicate_uri).is_err());
+        // IEND bytes inside a payload are never a chunk boundary.
+        let framed = [b"\0\0\0\x0cIDAT".as_slice(), end, &[0; 4], end].concat();
+        assert!(ends_at_first_iend(&framed));
+        let unbounded = [b"\xff\xff\xff\xffIDAT".as_slice(), end].concat();
+        assert!(!ends_at_first_iend(&unbounded));
         let mut trailing = png.clone();
         trailing.push(0);
         assert!(checked_inline_png(&trailing).is_err());
