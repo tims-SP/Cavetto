@@ -10,6 +10,16 @@ use serde_json::{json, Value};
 use std::{io::Write, path::Path};
 
 const CHANGED: &str = "EACCES: copy entry changed";
+const STAGE_PREFIX: &str = ".cavetto-cp-";
+
+pub(super) fn is_stage_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|s| s.strip_prefix(STAGE_PREFIX))
+        .and_then(|s| s.strip_suffix('.'))
+        .is_some_and(|s| {
+            s.len() == 32 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
 
 fn same(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
@@ -36,7 +46,7 @@ impl<'a> Stage<'a> {
         getrandom::fill(&mut nonce).map_err(|_| "EIO: temporary name unavailable")?;
         // checked_components rejects final dots in string and byte paths. A
         // guest cannot supply, rename, hard-link, or overwrite this name.
-        let name = format!(".cavetto-cp-{:032x}.", u128::from_le_bytes(nonce));
+        let name = format!("{STAGE_PREFIX}{:032x}.", u128::from_le_bytes(nonce));
         let mut options = OpenOptions::new();
         options.write(true).create(true).mode(mode);
         let file = open_regular_mode(

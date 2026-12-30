@@ -925,6 +925,13 @@ impl Authority {
                                 }
                                 Err(e) => return Err(ioerr(e)),
                             };
+                            let name = e.file_name();
+                            // An in-flight cp replacement is private to the
+                            // producer, even to a concurrent watch or glob.
+                            #[cfg(target_os = "linux")]
+                            if copy_file::is_stage_name(&name) {
+                                continue;
+                            }
                             let t = match e.file_type() {
                                 Ok(t) => t,
                                 Err(e)
@@ -935,7 +942,6 @@ impl Authority {
                                 }
                                 Err(e) => return Err(ioerr(e)),
                             };
-                            let name = e.file_name();
                             bytes += name.len() + prefix.len();
                             if entries.len() >= 16384 || bytes > MAX_BINARY {
                                 return Err("EFBIG: directory entry budget".into());
