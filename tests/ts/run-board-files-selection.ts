@@ -95,7 +95,7 @@ const entries = [first, second].map(id => ({id, title, canRead: true, canSave: t
 const board = app("staging-board");
 {
   // The same application that renders the ordered rows must choose the ordinal.
-  assert.deepEqual(board.message("board_file_text_protocol"), {version:1, openShared:true, document:true});
+  assert.deepEqual(board.message("board_file_text_protocol"), {version:1, openShared:true, document:true, remove:true});
   const read = (value: unknown) => board.message("board_file_text", value);
   const prior = {kind:"file-text", snapshotId:"a".repeat(36), text:"Earlier"};
   const previous = {version:1, snapshots:[prior, {...prior}]};

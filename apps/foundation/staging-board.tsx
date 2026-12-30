@@ -49,6 +49,9 @@ interface BoardState {
   fileSnapshots?: readonly unknown[];
   fileSnapshotError?: string;
   fileSnapshotFocus?: string;
+  fileSnapshotEpoch?: string;
+  fileSnapshotRemoval?: { id: string; token: string };
+  fileSnapshotRemovalStatus?: "removed" | "changed" | "failed";
   boardImages?: readonly string[];
   boardHistory?: readonly string[];
   boardSnapshot?: SharedSnapshot;
@@ -62,7 +65,9 @@ let windowSequence=0;
 start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
   // The host drains a single request. Preserve the first write in the batch.
   function writePending() {
-    return hasPending("board_save_edit") || hasPending("remove") || hasPending("save_as");
+    return hasPending("board_save_edit") || hasPending("remove") || hasPending("save_as") ||
+      hasPending("review_shared_text_removal") || hasPending("confirm_shared_text_removal") ||
+      hasPending("cancel_shared_text_removal");
   }
   function beforeBoardAction() {
     flush();
@@ -86,7 +91,8 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return sameSnapshot(previous, next) ? previous : next;
   });
   const sharedFiles = createMemo<readonly FilesTextSnapshot[]>(previous => {
-    const rows = sharedTextRows(state().fileSnapshots ?? []);
+    const snapshots = state().fileSnapshots;
+    const rows = sharedTextRows(Array.isArray(snapshots) ? snapshots : []);
     return previous && previous.length === rows.length &&
       previous.every((row, i) => row.snapshotId === rows[i]?.snapshotId && row.text === rows[i]?.text)
       ? previous : rows;
@@ -102,6 +108,66 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     return previous && files.some(row => row.snapshotId === previous.snapshotId && row.text === previous.text)
       ? previous : undefined;
   });
+  type RemovalTarget = { row: FilesTextSnapshot; epoch: string; ordinal: number };
+  const removalTarget = createMemo<RemovalTarget | undefined>(previous => {
+    const row = selectedSharedFile();
+    const {fileSnapshotEpoch:epoch, fileSnapshots} = state();
+    if (!row || typeof epoch !== "string" || !epoch || !Array.isArray(fileSnapshots)) return;
+    // Legacy documents can contain duplicates that render as a single
+    // numbered row. Never offer a destructive action for an ambiguous ID.
+    const matches = fileSnapshots.filter(value => value && typeof value === "object" &&
+      value.snapshotId === row.snapshotId);
+    if (matches.length !== 1) return;
+    const ordinal = sharedFiles().findIndex(item => item.snapshotId === row.snapshotId && item.text === row.text) + 1;
+    if (!ordinal) return;
+    return previous?.row === row && previous.epoch === epoch && previous.ordinal === ordinal
+      ? previous : { row, epoch, ordinal };
+  });
+  const removalStatus = () => {
+    switch (state().fileSnapshotRemovalStatus) {
+      case "removed": return "Shared text removed from Board. The original file is unchanged.";
+      case "changed": return "Shared texts changed. Check the copy on Board before trying again.";
+      case "failed": return "Could not confirm removal. Check Board before trying again.";
+    }
+  };
+  function RemovalActions(target: RemovalTarget) {
+    const id = target.row.snapshotId;
+    // Opening a row again, even with identical text, starts a new review.
+    // A token already visible before this click cannot authorize it.
+    let review: { previous: string | undefined } | undefined;
+    function begin() {
+      if (!beforeBoardAction() || removalTarget() !== target || confirmation()) return;
+      review = { previous: state().fileSnapshotRemoval?.token };
+      request("review_shared_text_removal", { id, epoch: target.epoch });
+    }
+    function confirmation() {
+      const pending = state().fileSnapshotRemoval;
+      if (review && pending?.id === id && typeof pending.token === "string" &&
+          pending.token && pending.token !== review.previous) return pending.token;
+    }
+    function finish(action: "confirm_shared_text_removal" | "cancel_shared_text_removal", token: string) {
+      if (!beforeBoardAction() || removalTarget() !== target || confirmation() !== token) return;
+      review = undefined;
+      request(action, { id, token });
+    }
+    return (
+      <Show when={confirmation()} keyed fallback={
+        <Action id="board-file-remove" quiet onClick={begin}>Remove this copy…</Action>
+      }>
+        {token => <column gap={8} minWidth={0}>
+          <label role="status" width="full">
+            {"Remove shared text " + target.ordinal + " from Board? The original file will stay in Files."}
+          </label>
+          <row gap={8} flexWrap={true}>
+            <Action id="board-file-remove-cancel"
+              onClick={() => finish("cancel_shared_text_removal", token)}>Cancel</Action>
+            <Action id="board-file-remove-confirm" danger
+              onClick={() => finish("confirm_shared_text_removal", token)}>Remove copy</Action>
+          </row>
+        </column>}
+      </Show>
+    );
+  }
   const [query,setQuery]=createSignal("");
   // A view echo keeps the same editor. A different collection retires its
   // callbacks, including input that was queued before the UI Kit flushed.
@@ -351,23 +417,26 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
       <Show when={state().fileSnapshotError}>
         <label id="board-file-share-error" role="status">{state().fileSnapshotError}</label>
       </Show>
+      <Show when={removalStatus()}>
+        <label id="board-file-remove-status" role="status">{removalStatus()}</label>
+      </Show>
       <Show when={sharedFiles().length > 0}>
         <column id="board-file-shares" gap={8} minWidth={0}>
           <Heading level={2}>Text shared from Files</Heading>
           <Show when={selectedSharedFile()} keyed>{row => (
             <column gap={8} minWidth={0}>
               <Action id="board-file-share-close" quiet onClick={() => {
-                flush();
+                if (!beforeBoardAction()) return;
                 selectSharedFile(current => current === row ? undefined : current);
               }}>Close shared text</Action>
+              <Show when={removalTarget()} keyed>{target => RemovalActions(target)}</Show>
               <label id="board-file-share-text" width="full" selectable>{row.text}</label>
             </column>
           )}</Show>
           <row gap={8} flexWrap={true}>
             <For each={sharedFiles()}>{(row, index) => (
               <Action id={`board-file-share-${row.snapshotId}`} compact onClick={() => {
-                flush();
-                if (sharedFiles().includes(row)) selectSharedFile({ ...row });
+                if (beforeBoardAction() && sharedFiles().includes(row)) selectSharedFile({ ...row });
               }}>
                 {`Open shared text ${index() + 1}`}
               </Action>
@@ -606,7 +675,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     throw error;
   }
 }, board_list_protocol: () => ({version:1}),
-  board_file_text_protocol: () => ({version:1, openShared:true, document:true}),
+  board_file_text_protocol: () => ({version:1, openShared:true, document:true, remove:true}),
   board_file_text: boardFileText,
   board_item_protocol: () => ({version:1}),
 });
