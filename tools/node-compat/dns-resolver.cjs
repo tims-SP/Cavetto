@@ -137,8 +137,11 @@ class BaseResolver {
   }
   setServers(list) {
     if (!Array.isArray(list)) throw invalid('servers','an instance of Array',list);
+    const servers = [];
+    Array.prototype.forEach.call(list, value => servers.push(endpoint(value)));
+    // Reading a server entry can start a query on the current endpoints.
     if (this.#pending.size) throw Object.assign(new Error('Resolver busy'),{code:'ERR_DNS_SET_SERVERS_FAILED'});
-    this.#servers = Array.from(list, endpoint);
+    this.#servers = servers;
   }
   getServers() {
     return this.#servers.map(({address,port,family})=>port===53?address:
@@ -156,7 +159,8 @@ class BaseResolver {
     if (!name || name.length>253 || name.split('.').some(s=>!s||s.length>63)) {
       return Promise.reject(fail('EBADNAME'));
     }
-    if (!this.#servers.length) return Promise.reject(fail('ENOTFOUND'));
+    const servers=this.#servers;
+    if (!servers.length) return Promise.reject(fail('ENOTFOUND'));
     // Keep retries on the source policy selected for the original query.
     const local=this.#local;
     const handle = {cancel:undefined};
@@ -181,7 +185,7 @@ class BaseResolver {
       this.#pending.add(cancel);
       const send=()=>{
         if(done)return;
-        const {family,address,port}=this.#servers[attempt++ % this.#servers.length];
+        const {family,address,port}=servers[attempt++ % servers.length];
         try {
           const id=randomBytes(2).readUInt16BE();
           const body=packet.encode({id,type:'query',flags:packet.RECURSION_DESIRED,questions:[{name,type}]});
