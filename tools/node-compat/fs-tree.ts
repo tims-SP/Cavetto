@@ -54,14 +54,14 @@ function normalizeCopy(opt: Copy = {}): Copy {
 }
 
 function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
-  const from=path.resolve(src), to=path.resolve(dest);
-  if (from===to || to.startsWith(from.replace(/\/$/,"")+"/")) {
-    throw failure("ERR_FS_CP_EINVAL",dest);
-  }
   const queue: [string,string][]=[[src,dest]];
   while (queue.length) {
     const [file,target]=queue.pop()!;
     if (opt.filter && !(yield opt.filter(file,target))) continue;
+    const from=path.resolve(file), to=path.resolve(target);
+    if (from===to || to.startsWith(from.replace(/\/$/,"")+"/")) {
+      throw failure("ERR_FS_CP_EINVAL",target);
+    }
     const source=(yield io.stat(file)) as Stats | undefined;
     if (!source) throw failure("ENOENT",file);
     if (source.isSymbolicLink()) {
