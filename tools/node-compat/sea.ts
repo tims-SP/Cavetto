@@ -20,7 +20,6 @@ export function getAssetKeys() { return unavailable(); }
 export function getRawAsset(key: string) { validate("key", key); return unavailable(); }
 export function getAssetAsBlob(key: string, _options?: BlobPropertyBag) { validate("key", key); return unavailable(); }
 export function getAsset(key: string, encoding?: string) {
-  validate("key", key);
   if (encoding !== undefined) validate("encoding", encoding);
-  return unavailable();
+  return getRawAsset(key);
 }
