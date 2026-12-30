@@ -245,6 +245,7 @@ mod websocket;
 mod proxy;
 enum Command {
     Http2(Value, Option<tokio::sync::OwnedSemaphorePermit>),
+    Http2Update(crate::node_hpack::settings::Change),
     Write(u64, Payload),
     Datagram(u64, Payload, Arc<datagram::LocalPeer>),
     Resume,
@@ -846,7 +847,7 @@ async fn drive_socket(
           Some(Command::Resume)=>resume=true,
           Some(Command::Write(cb,p))=>{if ending{return Err("write after end".into())}if p.data.is_empty(){resource.emitter.send(Event::Write(id,cb))}else{pending.push_back((cb,p,0));}}
           Some(Command::Upgrade(next))=>{upgrade=Some(next);resume=false;}
-          Some(Command::Http2(..))=>return Err("expected HTTP/2 connection".into()),
+          Some(Command::Http2(..) | Command::Http2Update(_))=>return Err("expected HTTP/2 connection".into()),
           Some(Command::Datagram(..))=>return Err("expected datagram socket".into()),
           Some(Command::End(cb))=>{ending=true;on_shutdown=cb}
           Some(Command::Export{length,label,context,reply})=>{
@@ -995,6 +996,10 @@ impl NodeIo {
             .get(&id)
             .filter(|s| !*s.cancel.borrow() && self.permissions.is_handle_active(&s.handle))
     }
+    pub fn h2_update(&self, id: u64, change: crate::node_hpack::settings::Change) -> Result<(), String> {
+        self.send_h2(id, Command::Http2Update(change))
+    }
+
     pub fn h2_request(&self, id: u64, request: &Value) -> Result<(), String> {
         if request.to_string().len() > 384 * 1024 {
             return Err("EFBIG: HTTP/2 request exceeds budget".into());
@@ -1006,7 +1011,10 @@ impl NodeIo {
             Some(self.h2_limit.clone().try_acquire_owned()
                 .map_err(|_| "ENOBUFS: HTTP/2 stream budget")?)
         };
-        let command = Command::Http2(request.clone(), permit);
+        self.send_h2(id, Command::Http2(request.clone(), permit))
+    }
+
+    fn send_h2(&self, id: u64, command: Command) -> Result<(), String> {
         let tx = if let Some(session) = self.duplex.get(&id) {
             session.client.as_ref().ok_or("EINVAL: not a client")?
         } else {

@@ -783,6 +783,7 @@ fn flat_fields(headers: &hyper::HeaderMap) -> Vec<String> {
 }
 
 struct ConnectionControl {
+    settings: Option<mpsc::Sender<crate::node_hpack::settings::Change>>,
     drain: watch::Sender<bool>,
     server: u64,
     active: Weak<()>,
@@ -880,6 +881,7 @@ fn register_http(
         "servername": server_name,
     });
     let control = ConnectionControl {
+        settings: None,
         drain,
         server,
         active: Arc::downgrade(&active),
@@ -915,7 +917,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     if let Some(settings) = settings {
         let connection = id();
         let _guard = ConnectionGuard(events.clone(), server, connection);
-        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease), settings).await;
+        http2::serve(stream, connection, server, local, peer, encrypted, grant.into(), events, metrics, Arc::downgrade(&lease), settings, None).await;
         return;
     }
     let Some(AcceptedHttp {

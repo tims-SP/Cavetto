@@ -10,6 +10,7 @@ const BLOCK: usize = 16 * 1024;
 
 pub(super) struct Session {
     pub(super) client: Option<mpsc::Sender<Command>>,
+    server: Option<mpsc::Sender<crate::node_hpack::settings::Change>>,
     input: mpsc::Sender<Option<Vec<u8>>>,
     ack: Option<oneshot::Sender<()>>,
     cancel: watch::Sender<bool>,
@@ -132,14 +133,15 @@ impl NodeIo {
             eof: false,
             ack: None,
         };
-        let client = if let Some(server) = server {
+        let (client, server) = if let Some(server) = server {
+            let (tx, changes) = mpsc::channel(16);
             let serve =
-                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush, settings);
+                server.serve_duplex(wire, id, encrypted, cancel.clone(), stop.clone(), flush, settings, changes);
             self.runtime.spawn(async move {
                 serve.await;
                 emitter.send(Event::DuplexClosed(id, String::new()));
             });
-            None
+            (None, Some(tx))
         } else {
             let (tx, mut commands) = mpsc::channel(32);
             self.runtime.spawn(async move {
@@ -151,12 +153,13 @@ impl NodeIo {
                 };
                 emitter.send(Event::DuplexClosed(id, error));
             });
-            Some(tx)
+            (Some(tx), None)
         };
         self.duplex.insert(
             id,
             Session {
                 client,
+                server,
                 input,
                 ack: None,
                 cancel,
@@ -164,6 +167,14 @@ impl NodeIo {
             },
         );
         Ok(id)
+    }
+
+    pub fn duplex_update(&self, id: u64, change: crate::node_hpack::settings::Change) -> Result<(), String> {
+        self.duplex.get(&id)
+            .and_then(|session| session.server.as_ref())
+            .ok_or("ERR_HTTP2_INVALID_SESSION: no supplied server")?
+            .try_send(change)
+            .map_err(|_| "ENOBUFS: HTTP/2 session unavailable".into())
     }
 
     pub fn duplex_control(&mut self, id: u64, action: &str) -> bool {

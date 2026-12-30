@@ -3,7 +3,7 @@
 // even when several requests share the same underlying TCP connection.
 import {Duplex, Readable, Stream} from "node:stream";
 import {channel} from "./diagnostics.ts";
-import {SessionSettings, type SettingsUpdate} from "./http2-settings.ts";
+import {SessionSettings, type Settings, type SettingsCallback, type SettingsUpdate} from "./http2-settings.ts";
 import {trackStream} from "./http2-diagnostics.ts";
 import type {Socket} from "node:net";
 import {Socket as NetSocket} from "./net.cjs";
@@ -69,10 +69,15 @@ function field(name:string, value:Value) {
 class ServerSession extends Stream {
   [kTimeout]:ReturnType<typeof setTimeout>|undefined;
   readonly type=0;
-  #settings = new SessionSettings(this);
+  #settings = new SessionSettings(this, (name, value) => {
+    rpc("h2_update", this.connection, this.supplied ? "supplied" : "server", name, value);
+  });
+  settings(settings:Settings, callback?:SettingsCallback) { this.#settings.request(settings, callback); }
+  setLocalWindowSize(size:number) { this.#settings.setWindow(size); }
   get localSettings() { return this.#settings.local; }
   get remoteSettings() { return this.#settings.remote; }
   get pendingSettingsAck() { return this.#settings.pending; }
+  cancelSettings() { this.#settings.cancel(); }
   hostSettings(update: SettingsUpdate) { this.#settings.receive(update); }
   readonly connecting=false;
   closed=false;
@@ -89,6 +94,7 @@ class ServerSession extends Stream {
   destroy(reason?:Error) {
     if(this.destroyed) return;
     this.destroyed=this.closed=true;
+    this.#settings.cancel();
     clearTimeout(this[kTimeout]);
     rpc("http_destroy_connection",this.connection);
     if(reason) process.nextTick(()=>this.emit("error",reason));
@@ -110,6 +116,7 @@ export function disconnected(this:Server,connection:number) {
   const session=active?.get(connection);
   if(session) {
     session.closed=session.destroyed=true;
+    session.cancelSettings();
     clearTimeout(session[kTimeout]);
     active?.delete(connection);
     session.emit("close");

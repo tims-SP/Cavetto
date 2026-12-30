@@ -1,7 +1,7 @@
 //! HTTP/2 prior knowledge and negotiated h2 on an already-authorized connection.
 //! Each admitted request keeps its permit through delivery or cancellation.
 use super::{Command, Emitter, Event, Stream};
-use crate::node_hpack::{self, Kind, Marks};
+use crate::node_hpack::{self, settings::Change, Kind, Marks};
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
@@ -295,6 +295,18 @@ pub(super) async fn drive(
                 complete = true;
             },
             msg = commands.recv() => match msg {
+                Some(Command::Http2Update(change)) => {
+                    let conn = connection.as_mut().get_mut();
+                    match change {
+                        Change::StreamWindow(size) => {
+                            if conn.set_initial_window_size(size).is_err() {
+                                emitter.send(Event::Http2(socket, json!([0, {"settingsError":true}]), None));
+                            }
+                        }
+                        Change::ConnectionWindow(size) => conn.set_target_window_size(size),
+                        Change::ExtendedConnect => bail!("invalid client HTTP/2 setting"),
+                    }
+                }
                 Some(Command::Http2(request, None)) => {
                     if let Some(tx)=request["id"].as_u64().and_then(|id|uploads.remove(&id)){
                         let _=tx.send(request);

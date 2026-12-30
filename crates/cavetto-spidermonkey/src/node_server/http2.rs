@@ -1,6 +1,7 @@
 //! HTTP/2 keeps its SendResponse handle until all informational heads drain.
 //! Each stream uses the same scoped request slots and credit pump as HTTP/1.
 use super::*;
+use crate::node_hpack::settings::Change;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use h2::{Reason, RecvStream, SendStream};
 use std::future::poll_fn;
@@ -101,6 +102,7 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     metrics: Arc<Metrics>,
     lease: Weak<SocketLease>,
     settings: crate::node_hpack::settings::Settings,
+    supplied_changes: Option<mpsc::Receiver<Change>>,
 ) {
     let mut cancel = grant.cancel.subscribe();
     let mut stop = grant.stop_accepting.subscribe();
@@ -123,8 +125,11 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let active=Arc::new(());
     // Supplied duplexes already have their own control channel.
     let supplied=grant.listener.is_none();
-    if !supplied {
-        let control=ConnectionControl {server,active:Arc::downgrade(&active),drain,stop:stop_socket};
+    let mut changes = if let Some(changes) = supplied_changes {
+        changes
+    } else {
+        let (tx, changes) = mpsc::channel(16);
+        let control=ConnectionControl {server,active:Arc::downgrade(&active),drain,stop:stop_socket,settings:Some(tx)};
         let info = json!({
             "localAddress": local.map(|addr| addr.ip().to_string()),
             "localPort": local.map(|addr| addr.port()),
@@ -133,7 +138,8 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             "encrypted": encrypted,
         });
         if events.send(Event::Connection(server,connection,info,control)).is_err(){return;}
-    }
+        changes
+    };
     let mut draining = false;
     let mut tasks = FuturesUnordered::new();
     let deadline = tokio::time::sleep(IO_TIMEOUT);
@@ -165,6 +171,20 @@ pub(super) async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 conn.graceful_shutdown();
             },
             _=&mut deadline, if draining=>return,
+            Some(update)=changes.recv()=>{
+                let result = match update {
+                    Change::StreamWindow(size) => conn.set_initial_window_size(size),
+                    Change::ExtendedConnect => conn.enable_connect_protocol(),
+                    Change::ConnectionWindow(size) => {
+                        conn.set_target_window_size(size);
+                        Ok(())
+                    }
+                };
+                if result.is_err() {
+                    let _ = events.send(Event::Http2Settings(server, connection,
+                        json!({"settingsError":true}), grant.clone()));
+                }
+            },
             Some(_)=tasks.next(), if !tasks.is_empty()=>{},
             item=conn.accept()=>{
                 let Some(Ok((req,mut reply)))=item else {return};
@@ -224,6 +244,16 @@ pub(super) struct Parent {
 }
 
 impl NodeServer {
+    pub fn h2_update(&self, id: u64, change: Change) -> Result<(), String> {
+        let session = self.connections.get(&id).ok_or("ERR_HTTP2_INVALID_SESSION: closed")?;
+        if !self.listeners.get(&session.server).is_some_and(|listener| listener.grant.valid()) {
+            return Err("EACCES: HTTP/2 listener unavailable".into());
+        }
+        session.settings.as_ref().ok_or("ERR_HTTP2_INVALID_SESSION: not HTTP/2")?
+            .try_send(change)
+            .map_err(|_| "ENOBUFS: HTTP/2 session unavailable".into())
+    }
+
     pub fn serve_duplex<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         &self,
         stream: I,
@@ -233,9 +263,10 @@ impl NodeServer {
         stop_accepting: watch::Sender<bool>,
         flush: FlushQueue,
         settings: crate::node_hpack::settings::Settings,
+        changes: mpsc::Receiver<Change>,
     ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let grant = RequestGrant { listener: None, cancel, stop_accepting, flush: Some(flush) };
-        serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new(), settings)
+        serve(stream, id, id, None, None, encrypted, grant, self.events.clone(), self.metrics.clone(), Weak::new(), settings, Some(changes))
     }
 
     pub fn push(&mut self, parent: u64, request: &Value) -> Result<Value, String> {

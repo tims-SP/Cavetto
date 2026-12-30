@@ -229,3 +229,28 @@ impl Exchange {
         });
     }
 }
+
+/// The h2 public connection API permits only these live changes. Never
+/// inject an independent frame behind h2's flow-control or ACK state.
+pub(crate) enum Change {
+    StreamWindow(u32),
+    ExtendedConnect,
+    ConnectionWindow(u32),
+}
+
+impl Change {
+    pub(crate) fn decode(name: &str, value: &Value, server: bool) -> Result<Self, String> {
+        if server && name == "enableConnectProtocol" && value == true {
+            return Ok(Self::ExtendedConnect);
+        }
+        let size = value
+            .as_u64()
+            .filter(|n| *n <= 0x7fff_ffff)
+            .ok_or("EINVAL: invalid HTTP/2 window")? as u32;
+        match name {
+            "initialWindowSize" => Ok(Self::StreamWindow(size)),
+            "localWindowSize" => Ok(Self::ConnectionWindow(size)),
+            _ => Err("ENOTSUP: unsupported live HTTP/2 setting".into()),
+        }
+    }
+}

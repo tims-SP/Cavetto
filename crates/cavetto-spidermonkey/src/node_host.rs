@@ -1049,6 +1049,19 @@ impl NodeHost {
             }
             "h2_duplex" => json!(self.io.open_duplex((a[0] == true).then_some(&self.server), a[1] == true, &a[2])?),
             "h2_control" => json!(self.io.duplex_control(id, a[1].as_str().unwrap_or(""))),
+            "h2_update" => {
+                let target = a[1].as_str().ok_or("EINVAL: HTTP/2 target")?;
+                let change = crate::node_hpack::settings::Change::decode(
+                    a[2].as_str().ok_or("EINVAL: HTTP/2 setting")?, &a[3], target != "client"
+                )?;
+                match target {
+                    "server" => self.server.h2_update(id, change)?,
+                    "supplied" => self.io.duplex_update(id, change)?,
+                    "client" => self.io.h2_update(id, change)?,
+                    _ => return Err("EINVAL: HTTP/2 target".into()),
+                }
+                Value::Null
+            }
             "h2_push" => self.server.push(id, &a[1])?,
             "h2_request" => {
                 self.authorize_h2_stream(id, &a[1])?;

@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Rust h2 owns framing, flow control and connection state. Delivery to JS is bounded.
 export {sensitiveHeaders, getDefaultSettings, getPackedSettings, getUnpackedSettings} from "./http2-settings.ts";
-import {packSessionSettings, SessionSettings, type Settings, type SettingsUpdate} from "./http2-settings.ts";
+import {packSessionSettings, SessionSettings, type Settings, type SettingsCallback, type SettingsUpdate} from "./http2-settings.ts";
 import {promisify} from "node:util";
 import {channel} from "./diagnostics.ts";
 import {received} from "./argument-errors.ts";
@@ -137,7 +137,11 @@ class ClientSession extends EventEmitter {
   #streamId=1;
   #transport?:ReturnType<typeof bindDuplex>;
   readonly type=1;
-  #settings = new SessionSettings(this);
+  #settings = new SessionSettings(this, (name, value) => {
+    rpc("h2_update", this.#id, "client", name, value);
+  });
+  settings(settings:Settings, callback?:SettingsCallback) { this.#settings.request(settings, callback); }
+  setLocalWindowSize(size:number) { this.#settings.setWindow(size); }
   get localSettings() { return this.#settings.local; }
   get remoteSettings() { return this.#settings.remote; }
   get pendingSettingsAck() { return this.#settings.pending; }
@@ -186,7 +190,7 @@ class ClientSession extends EventEmitter {
     this.emit("connect", this, this.socket);
   }
   hostResponse([id, result]: [number, Result|SettingsUpdate|{promised:Headers;sensitive?:string[]}]) {
-    if ("localSettings" in result || "remoteSettings" in result) {
+    if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result) {
       this.#settings.receive(result);
       return;
     }
@@ -296,6 +300,7 @@ class ClientSession extends EventEmitter {
     const force=!this.closed || !!error;
     this.destroyed = true;
     this.closed = true;
+    this.#settings.cancel();
     if(this.#transport) this.#transport.release(force);
     else if (this.#id !== undefined) {
       sockets.delete(this.#id);
