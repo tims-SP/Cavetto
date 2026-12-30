@@ -15,7 +15,7 @@ import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
 
 type Value = string | number | string[];
-import {snapshot,pseudoValue,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type Input,type Pair} from "./http2-headers.ts";
+import {snapshot,pseudoValue,rawFields,validateFields,outgoing,receivedFields,markPairs,type Fields,type SentFields,type Input,type Pair} from "./http2-headers.ts";
 type Done = (error?: Error | null) => void;
 type PushCallback = (err:Error|null,response?:Http2ServerResponse)=>void;
 type Message = {endAfterHeaders:boolean;order?:string[]; sensitive?:string[]; pushed?:PushCallback; connection:number; streamId:number; method:string; url:string; encrypted:boolean; authority?:string; protocol?:string; scheme?:string};
@@ -26,7 +26,7 @@ type Http2Stream = Duplex & FileMethods & {
   session:ServerSession;
   respond(headers:Input, options?:ResponseOptions):void;
   endAfterHeaders:boolean;
-  sentHeaders?:Fields;
+  sentHeaders?:SentFields;
   sentInfoHeaders?:Fields[];
   sentTrailers?:Fields;
   sendTrailers(headers:Fields):void;

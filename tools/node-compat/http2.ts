@@ -19,7 +19,7 @@ export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
 
-import {authority,rawFields,wireOrder,validateFields,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type Pair,type Input} from "./http2-headers.ts";
+import {authority,rawFields,wireOrder,validateFields,ordinaryPairs,markPairs,receivedFields,requestFields,pseudoValue,type Fields as Headers,type SentFields,type Pair,type Input} from "./http2-headers.ts";
 type Result = {sensitive?:string[]} & ({headers: Headers; raw:string[];order:string[];endStream: boolean} |
   {error: string; code?:string; rstCode?:number} | {information:Headers} | {data:string} | {trailers:Headers|null;pendingUpload?:boolean});
 type Options = {settings?:Settings; strictSingleValueFields?:boolean; createConnection?:(origin:URL,options:Options)=>Transport; rejectUnauthorized?: boolean; servername?: string; key?: unknown; cert?: unknown};
@@ -42,7 +42,7 @@ class ClientStream extends Duplex {
   #trailers: ((pairs:Pair[])=>void)|undefined;
   deferred=false;
   rstCode=0;
-  constructor(readonly session:ClientSession,readonly headers:Headers,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) {
+  constructor(readonly session:ClientSession,readonly headers:SentFields,readonly waitForTrailers:boolean,readonly pushed:boolean,id:number) {
     super({decodeStrings:false});
     this.id=id;
     trackStream(this,"client");
@@ -298,12 +298,7 @@ class ClientSession extends EventEmitter {
     const {headers, id} = stream;
     if(!this.#pending.has(id)) return;
     const path = String(pseudoValue(headers,":path") ?? "/");
-    const pairs:[string,string][]=[];
-    for (const [name, value] of Object.entries(headers)) {
-      if (name && !name.startsWith(":") && value!==undefined) {
-        for(const item of Array.isArray(value)?value:[value]) pairs.push([name,String(item)]);
-      }
-    }
+    const pairs=ordinaryPairs(headers);
     try {
       if (!path.startsWith("/")) {
         throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
