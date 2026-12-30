@@ -122,7 +122,7 @@ class OutgoingMessage extends Writable {
   if(this._header||this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','Cannot render headers after they are sent to the client');
   return Object.fromEntries([...this.headers.values()].map(({name,value})=>[name,value]));
  }
- constructor(autoDestroy=false){super({autoDestroy:autoDestroy===true});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];this._validation=0;}
+ constructor(autoDestroy=false,emitClose=true){super({autoDestroy:autoDestroy===true,emitClose});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];this._validation=0;}
  get socket(){return this._socket}
  set socket(value){this._socket=value}
  get connection(){return this.socket}
@@ -195,9 +195,24 @@ class OutgoingMessage extends Writable {
  }
 }
 class ClientRequest extends OutgoingMessage {
+ #closeEmitted=false;
+ #socketClosePending=false;
+ #requestError;
+ #errorEmitted=false;
+ #emitRequestError(){
+  if(!this.#requestError||this.#errorEmitted)return;
+  this.#errorEmitted=true;
+  this.emit('error',this.#requestError);
+ }
+ #emitClose(){
+  if(this.#closeEmitted)return;
+  this.#closeEmitted=true;
+  this.destroyed=true;
+  this.emit('close');
+ }
  get finished(){return this.writableEnded}
  constructor(o,callback){
-  super();
+  super(false,false);
   if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
   o??={};
   this._validation=validationFlags(o);
@@ -331,8 +346,30 @@ class ClientRequest extends OutgoingMessage {
     this.#dispatch.then(()=>this.socket.write(this.#tail(),'latin1',cb),cb);return
   }
   (this.#dispatch??=this.start()).then(()=>cb(),e=>{this.destroy(e);cb()})}
- abort(){if(this.aborted)return;this.aborted=true;this.emit('abort');this.destroy()}
- _destroy(e,cb){if(this.socket?._httpMessage===this)this.socket.destroy();if(this.res&&!this.res.complete)this.res.destroy(e);cb(e)}
+ abort(){
+  if(this.aborted)return;
+  this.aborted=true;
+  process.nextTick(()=>this.emit('abort'));
+  this.destroy();
+ }
+ destroy(e){
+  if(this.destroyed)return this;
+  if(this.writableFinished&&this.res?.complete){
+   this.destroyed=true;
+   this.res.resume();
+   return this;
+  }
+  return super.destroy(e);
+ }
+ _destroy(e,cb){
+  const pending=this.#socketClosePending;
+  if(e)this.#requestError??=e;
+  this.res?.resume();
+  if(pending&&e)process.nextTick(()=>this.#emitRequestError());
+  if(this.socket?._httpMessage===this)this.socket.destroy();
+  cb(pending?null:e);
+  if(!pending)process.nextTick(()=>this.#emitClose());
+ }
  async #open(){
    const requestScope=context.snapshot();
    if(this.destroyed)return;
@@ -436,7 +473,12 @@ class ClientRequest extends OutgoingMessage {
    }
    raw+='\r\n';if(raw.length>16384)throw error('HPE_HEADER_OVERFLOW','outgoing header budget');
    let parser=acquireParser();let res,done=false,bodyBytes=0,interim=false;
-   const fail=e=>{if(done)return;done=true;if(res&&!res.complete)res.destroy(e);else this.destroy(e);socket.destroy()};
+   const fail=e=>{
+     if(done||this.destroyed)return;
+     done=true;
+     this.destroy(e);
+     this.#emitRequestError();
+   };
    parser[HTTPParser.kOnHeadersComplete]=info=>{
       if(done)throw error('HPE_INVALID_CONSTANT','unexpected response after completion');
       if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
@@ -458,21 +500,29 @@ class ClientRequest extends OutgoingMessage {
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       res.once('close',()=>{if(!res.complete)socket.destroy()});
-      res.once('end',()=>{
-        if(!done||!parser)return;
-        const reusable=pooled&&info.shouldKeepAlive&&this.writableFinished&&!socket.destroyed&&
-          !socket.writableLength&&!socket.writableNeedDrain&&
+      const release=()=>{
+        if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
+        const keepAlive=pooled&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
           String(this.getHeader('connection')).toLowerCase()!=='close'&&parser.state==='RESPONSE_LINE'&&!parser.line;
+        if(keepAlive&&!this.writableFinished&&!this.destroyed){
+          this.once('finish',release);
+          return;
+        }
+        const reusable=keepAlive&&this.writableFinished&&!socket.writableLength&&!socket.writableNeedDrain;
+        if(!reusable){socket.destroy();return}
         cleanup();
+        this.#socketClosePending=false;
         this.destroyed=true;
+        res.socket=null;
         // User end handlers may destroy the socket before the queue advances.
         process.nextTick(()=>{
-          this.emit('close');
-          if(reusable)socket.emit('free');else socket.destroy();
+          this.#emitClose();
+          if(!socket.destroyed&&socket._httpMessage===this)socket.emit('free');
         });
-      });
+      };
+      res.once('end',release);
       if(onClientResponseFinishChannel.hasSubscribers)onClientResponseFinishChannel.publish({request:this,response:res});
-      if(!this.emit('response',res))res.resume();
+      if(this.aborted||!this.emit('response',res))res.resume();
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
    parser[HTTPParser.kOnHeaders]=fields=>res?._receiveTrailers(fields.slice());
@@ -493,20 +543,21 @@ class ClientRequest extends OutgoingMessage {
      }catch(e){if(done)socket.destroy();else fail(e)}
    };
    const onEnd=()=>{
-     if(!parser)return;
-     if(!res&&!done){
-       // The request still owns the socket during its premature EOF error.
-       // The subsequent close removes the socket from the agent.
-       done=true;
-       try{this.emit('error',error('ECONNRESET','socket hang up'))}
-       finally{socket.destroy()}
-       return;
-     }
+     if(!parser||socket._httpMessage!==this)return;
      try{
-       const r=parser.finish();
-       if(r instanceof Error)fail(r);
-       if(!done)fail(error('ECONNRESET',res?'incomplete response':'socket hang up'));
-     }catch(e){fail(e)}
+       if(!res){
+         done=true;
+         if(!this.#requestError&&!this.#errorEmitted){
+           this.#requestError=error('ECONNRESET','socket hang up');
+           this.#emitRequestError();
+         }
+         return;
+       }
+       if(done||this.destroyed)return;
+       try{parser.finish()}catch(e){fail(e)}
+     }finally{
+       if(socket._httpMessage===this)socket.destroy();
+     }
    };
    const cleanup=()=>{
      socket.removeListener('data',onData);
@@ -520,14 +571,19 @@ class ClientRequest extends OutgoingMessage {
    };
    const onClose=()=>{
      cleanup();
-     if(this.destroyed)return;
-     if(!done&&res){
-       done=true;
-       res.destroy();
-       this.emit('close');
-     }else if(!done)fail(error('ECONNRESET','socket hang up'));
-     else {this.destroyed=true;this.emit('close')}
+     this.#socketClosePending=false;
+     if(!res&&!this.#requestError&&!this.#errorEmitted)this.#requestError=error('ECONNRESET','socket hang up');
+     done=true;
+     this.destroyed=true;
+     this.#emitRequestError();
+     if(res&&!res.complete){
+       const reset=error('ECONNRESET','aborted');
+       if(this.#requestError)Object.defineProperty(reset,'cause',{value:this.#requestError,writable:true,configurable:true});
+       res.destroy(reset);
+     }
+     this.#emitClose();
    };
+   this.#socketClosePending=true;
    socket.on('data',onData);
    socket.on('end',onEnd);
    socket.on('error',fail);
