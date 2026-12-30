@@ -181,8 +181,17 @@ function privateQueue<T>(
   const done: Result = {done: true, value: undefined};
   function finish(...reason: [] | [unknown]) {
     if (closed) return;
+    closeQueue(...reason);
+  }
+  function closeQueue(...reason: [] | [unknown]) {
     closed = true;
     paused = false;
+    if (reason.length) {
+      // A pending next() rejects even when the error payload is undefined.
+      const next = waiters.shift();
+      if (next) next.reject(reason[0]);
+      else failure = reason[0];
+    }
     let cleanupFailed = false;
     let cleanupError: unknown;
     // The abort subscription is registered last and disposed before the
@@ -197,12 +206,6 @@ function privateQueue<T>(
           cleanupError = error;
         }
       }
-    }
-    if (reason.length) {
-      // A pending next() rejects even when the error payload is undefined.
-      const next = waiters.shift();
-      if (next) next.reject(reason[0]);
-      else failure = reason[0];
     }
     for (const waiter of waiters.splice(0)) waiter.resolve(done);
     if (cleanupFailed) throw cleanupError;
@@ -318,7 +321,7 @@ function privateQueue<T>(
     if (!(error instanceof Error)) {
       throw invalidArg(`The "EventEmitter.AsyncIterator" property must be an instance of Error. Received ${received(error)}`);
     }
-    finish(error);
+    closeQueue(error);
   }});
   setPrototypeOf(iterator, asyncIteratorPrototype);
   return iterator;
