@@ -20,9 +20,12 @@ interface ResizableProps extends BaseProps, ControlProps {
 }
 interface TableColumn { header: string; key: string; sortable?: boolean; render?: (row: () => TableRow) => Element; }
 type TableRow = Record<string, unknown>;
-interface TableDataProps extends BaseProps { columns?: TableColumn[] | undefined; rows?: TableRow[] | undefined; }
-interface TableProps extends TableDataProps { name?: string | undefined; }
-interface DataTableProps extends TableDataProps {
+interface TableProps extends BaseProps {
+  name?: string | undefined;
+  columns?: TableColumn[] | undefined;
+  rows?: TableRow[] | undefined;
+}
+interface DataTableProps extends TableProps {
   onSort?: ((key: string) => void) | undefined;
   rowKey?: ((row: TableRow, index: number) => string | number) | undefined;
   selectedRowId?: string | number | undefined;
@@ -184,33 +187,50 @@ export function DataTable(props: DataTableProps) {
     return entries;
   });
   const keys = createMemo(() => Array.from(records().keys()));
+  const columns = () => props.columns ?? [];
+  // A selectable row is one button. Only structured rows expose individual
+  // cells. Count the header first and index the whole page before windowing.
+  const exposeCells = createMemo(() => !props.onRowSelect && columns().length > 0);
   return (
-    <column id={props.id} role="grid" gap={4}>
-      <row background={palette().secondary} color={palette().secondaryForeground} padding={[6, 4, 6, 4]} gap={8}>
-        <For each={props.columns ?? []}>
-          {column => <panel flex={1}><Show when={column.sortable === false ? undefined : props.onSort} keyed
-            fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
-            {sort => {
-              const current = liveChoice(() => column);
-              return <button id={id() + "-sort-" + tableKey(column.key)} variant="ghost" size="sm"
-                onClick={(event: unknown) => { if (current(event)) sort(column.key); }}>{column.header}</button>;
-            }}
-          </Show></panel>}
+    <column id={props.id} role="grid" name={controlName(props.name)} gap={4}
+      aria-rowcount={exposeCells() ? keys().length + 1 : undefined}
+      aria-colcount={exposeCells() ? columns().length : undefined}>
+      <row role={exposeCells() ? "row" : undefined} aria-rowindex={exposeCells() ? 1 : undefined}
+        background={palette().secondary} color={palette().secondaryForeground} padding={[6, 4, 6, 4]} gap={8}>
+        <For each={columns()}>
+          {(column, index) => <panel flex={1} role={exposeCells() ? "columnheader" : undefined}
+            aria-colindex={exposeCells() ? index() + 1 : undefined}>
+            <Show when={column.sortable === false ? undefined : props.onSort} keyed
+              fallback={<label flex={1} fontWeight="bold">{column.header}</label>}>
+              {sort => {
+                const current = liveChoice(() => column);
+                return <button id={id() + "-sort-" + tableKey(column.key)} variant="ghost" size="sm"
+                  onClick={(event: unknown) => { if (current(event)) sort(column.key); }}>{column.header}</button>;
+              }}
+            </Show>
+          </panel>}
         </For>
       </row>
-      <virtual_list id={id() + "-vlist"} itemCount={keys().length} itemHeight={rowHeight()}
+      <virtual_list id={id() + "-vlist"} role={exposeCells() ? "rowgroup" : undefined}
+        itemCount={keys().length} itemHeight={rowHeight()}
         height={props.height ?? Math.min(224, Math.max(rowHeight(), keys().length * rowHeight()))}>
         <For each={keys()}>
-          {key => {
+          {(key, rowIndex) => {
             const item = () => records().get(key)!;
-            const Cells = () => <For each={props.columns ?? []}>
-              {column => <panel flex={1}><Show when={column.render} keyed
-                fallback={<label flex={1}>{String(item().row[column.key] ?? "")}</label>}>
-                {render => <RenderCell render={render} row={() => item().row}/>}
-              </Show></panel>}
+            const Cells = () => <For each={columns()}>
+              {(column, index) => <panel flex={1} role={exposeCells() ? "gridcell" : undefined}
+                aria-colindex={exposeCells() ? index() + 1 : undefined}>
+                <Show when={column.render} keyed
+                  fallback={<label flex={1}>{String(item().row[column.key] ?? "")}</label>}>
+                  {render => <RenderCell render={render} row={() => item().row}/>}
+                </Show>
+              </panel>}
             </For>;
             return <panel height={rowHeight()}><Show when={props.onRowSelect} keyed fallback={
-              <row id={id() + "-row-" + tableKey(key)} padding={4} gap={8}><Cells/></row>
+              <row id={id() + "-row-" + tableKey(key)} padding={4} gap={8}
+                role={exposeCells() ? "row" : undefined} aria-rowindex={exposeCells() ? rowIndex() + 2 : undefined}>
+                <Cells/>
+              </row>
             }>
               {select => {
                 const current = liveChoice(item);
