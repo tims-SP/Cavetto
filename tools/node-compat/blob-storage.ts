@@ -3,7 +3,7 @@
 import {DomError,cloneDomError} from "./dom-exception";
 import {cloneBlockList,cloneSocketAddress} from "./net-address.ts";
 import {checkGraph,checkTransfer} from "./clone-policy";
-import {isTransferSignal,cloneWithSignals} from "./signal-transfer.ts";
+import {isTransferSignal,cloneWithHosts} from "./signal-transfer.ts";
 export type Segment = {
   size: number;
   read: (offset: number, count: number) => Uint8Array;
@@ -29,6 +29,8 @@ function cloneBlob(value: object) {
 
 export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts").cloneHistogram) {
   const clone = globalThis.structuredClone;
+  const {get, set} = Map.prototype;
+  const hasOwn = Object.hasOwn;
   if (!clone) return;
   const transfer = Reflect.get(ArrayBuffer.prototype,"transfer") as ((this:ArrayBuffer)=>ArrayBuffer) | undefined;
   globalThis.structuredClone = function structuredClone<T>(value: T, options?: StructuredSerializeOptions): T {
@@ -52,20 +54,28 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
       catch { throw new DomError("Detached ArrayBuffer","DataCloneError"); }
       buffers.add(item);
     }
-    checkGraph(value,signals);
+    const copies = new Map<object,object>();
+    checkGraph(value, signals, item => {
+      const copy = cloneBlockList(item) ?? cloneSocketAddress(item) ?? cloneHistogram?.(item)
+        ?? cloneDomError(item) ?? cloneBlob(item);
+      if (!copy) return false;
+      set.call(copies, item, copy);
+      return true;
+    });
     // Clone first so failed serialization leaves the source buffers intact.
     const finish = (result:T) => {
       for (const buffer of buffers) transfer?.call(buffer);
       return result;
     };
-    if (value && typeof value === "object") {
-      const copy = cloneBlockList(value) ?? cloneSocketAddress(value) ?? cloneHistogram?.(value)
-        ?? cloneDomError(value) ?? cloneBlob(value);
-      if (copy) return finish(copy as T);
+    if (!signals.size && value && typeof value === "object") {
+      // A DOMException cause can point back to the root or share an object
+      // with another host. Leave those edges to the single graph copy.
+      const copy: object | undefined = get.call(copies, value);
+      if (copy && !(copy instanceof Error && hasOwn(value,"cause"))) return finish(copy as T);
+      if (value instanceof ArrayBuffer && buffers.size === 1 && buffers.has(value) && transfer) {
+        return transfer.call(value) as T;
+      }
     }
-    if (value instanceof ArrayBuffer && buffers.size === 1 && buffers.has(value) && transfer) {
-      return transfer.call(value) as T;
-    }
-    return finish(signals.size ? cloneWithSignals(clone,value,signals) : clone(value));
+    return finish(copies.size || signals.size ? cloneWithHosts(clone,value,signals,copies) : clone(value));
   };
 }
