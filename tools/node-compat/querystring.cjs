@@ -1,19 +1,43 @@
 // Pure URL form codec. Null prototype prevents special-key prototype mutation.
 const {Buffer}=require('buffer');
 const nibble=code=>code>=48&&code<=57?code-48:code>=65&&code<=70?code-55:code>=97&&code<=102?code-87:-1;
+const stringIndexOf=Function.prototype.call.bind(String.prototype.indexOf);
+const stringCharCodeAt=Function.prototype.call.bind(String.prototype.charCodeAt);
 function unescapeBuffer(value,spaces=false){
+ if(stringIndexOf(value,'%')===-1&&(!spaces||stringIndexOf(value,'+')===-1)){
+  return Buffer.from(value,'latin1');
+ }
  const result=Buffer.alloc(value.length);
- let n=0;
- for(let i=0;i<value.length;i++){
-  let code=value.charCodeAt(i);
-  if(code===43&&spaces)code=32;
-  else if(code===37&&i+2<value.length){
-   const hi=nibble(value.charCodeAt(i+1)),lo=nibble(value.charCodeAt(i+2));
-   if(hi>=0&&lo>=0){code=hi*16+lo;i+=2}
+ let i=0,n=0;
+ const maxLength=value.length-2;
+ let hasHex=false;
+ while(i<value.length){
+  let code=stringCharCodeAt(value,i);
+  if(code===43&&spaces){
+   result[n++]=32;
+   i++;
+   continue;
+  }
+  if(code===37&&i<maxLength){
+   code=stringCharCodeAt(value,++i);
+   const hi=nibble(code);
+   if(hi<0){
+    result[n++]=37;
+    continue;
+   }
+   const lo=nibble(stringCharCodeAt(value,++i));
+   if(lo<0){
+    result[n++]=37;
+    i--;
+   }else{
+    hasHex=true;
+    code=hi*16+lo;
+   }
   }
   result[n++]=code;
+  i++;
  }
- return result.subarray(0,n);
+ return hasHex?result.subarray(0,n):result;
 }
 function unescape(value,spaces){try{return decodeURIComponent(value)}catch{return exportsObj.unescapeBuffer(value,spaces).toString()}}
 // String-hint conversion keeps the error stable across hosts while propagating
