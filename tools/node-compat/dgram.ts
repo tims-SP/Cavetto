@@ -112,6 +112,7 @@ export class Socket extends EventEmitter {
   readonly #sendSize:number | undefined;
   #connecting: Endpoint | undefined;
   #connectCallback: Callback | undefined;
+  #connectEvent: Endpoint | undefined;
   #listenCallback: (() => void) | undefined;
   #closed = false;
   #removeAbort: (() => void) | undefined;
@@ -315,13 +316,17 @@ export class Socket extends EventEmitter {
         (this.#connecting === destination || this.#destination === destination)) {
       const listener = callback;
       const wrapped: Callback = (...args: Parameters<Callback>) => {
-        if (this.#connectCallback !== wrapped) return;
+        if (this.#connectCallback !== wrapped ||
+            (this.#connectEvent !== undefined && this.#connectEvent !== destination)) return;
         this.#connectCallback = undefined;
-        listener.apply(this,args);
+        this.removeListener("connect",wrapped);
+        if (!this.#closed && (this.#destination === destination || this.#connecting === destination)) {
+          listener.apply(this,args);
+        }
       };
       this.#connectCallback = wrapped;
       try {
-        this.once("connect",wrapped);
+        this.on("connect",wrapped);
         if (this.#connectCallback !== wrapped) this.removeListener("connect",wrapped);
       } catch (error) {
         if (this.#connectCallback === wrapped) {
@@ -332,12 +337,16 @@ export class Socket extends EventEmitter {
       }
     }
   }
-  #finishConnect(destination:Endpoint) {
+  #finishConnect(destination:Endpoint, sync=false) {
     this.#connecting = undefined;
     this.#destination = destination;
     try {
       process.nextTick(()=>{
-        if (!this.#closed && this.#destination === destination) this.emit("connect");
+        if (this.#closed || (!sync && this.#destination !== destination)) return;
+        const previous = this.#connectEvent;
+        this.#connectEvent = destination;
+        try { this.emit("connect"); }
+        finally { this.#connectEvent = previous; }
       });
     } catch (error) {
       if (this.#destination === destination) {
@@ -364,7 +373,7 @@ export class Socket extends EventEmitter {
     // still require a live socket owned by this instance at that address.
     try {
       if (!this.#localOnly || !ip.startsWith("127.")) this.#checkPeer(n,ip);
-      this.#finishConnect({address:ip,port:n,family});
+      this.#finishConnect({address:ip,port:n,family},true);
     } catch (error) {
       if (implicit && !this.#destination && !this.#pending.size) {
         try { this.#releaseBinding(); } catch { /* Preserve the connect failure. */ }
