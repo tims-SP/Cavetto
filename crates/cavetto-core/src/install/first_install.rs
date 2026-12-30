@@ -63,6 +63,7 @@ impl Stage {
             self.check_directory()?;
             self.archive = Some(linux::write_owned_fragment(
                 &mut self.temp,
+                self.directory.as_file(),
                 archive,
                 artifact,
             )?);
@@ -406,7 +407,7 @@ mod linux {
     }
 
     impl Writer {
-        fn begin(temp: &mut TempDir) -> io::Result<Option<Self>> {
+        fn begin(temp: &mut TempDir, directory: &File) -> io::Result<Option<Self>> {
             temp.disable_cleanup(true);
             let path = temp.path().to_path_buf();
             let system = path.parent().expect("system parent");
@@ -414,7 +415,7 @@ mod linux {
                 return Ok(None);
             };
             let system_meta = open_dir(system)?.metadata()?;
-            let dir = open_dir(&path)?;
+            let dir = directory.try_clone()?;
             let dir_meta = dir.metadata()?;
             let (Some(system_id), Some(directory_id)) =
                 (Identity::read(&system_meta), Identity::read(&dir_meta))
@@ -478,6 +479,7 @@ mod linux {
 
     pub(super) fn write_owned_fragment(
         temp: &mut TempDir,
+        directory: &File,
         archive: &Path,
         artifact: &[u8],
     ) -> io::Result<same_file::Handle> {
@@ -485,14 +487,15 @@ mod linux {
         if fs::read_dir(temp.path())?.next().transpose()?.is_some() {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        if let Some(writer) = Writer::begin(temp)? {
+        // Both paths write relative to the directory pinned by Stage. A
+        // replacement at its original name must not inherit pending files.
+        if let Some(writer) = Writer::begin(temp, directory)? {
             return writer.finish(archive, artifact);
         }
         // Without stable identity, never reclaim or replace a name. The stage
         // stays outside the index until move_to publishes the complete directory.
-        let dir = open_dir(temp.path())?;
         let mut file = create(
-            &dir,
+            directory,
             archive
                 .file_name()
                 .and_then(OsStr::to_str)
@@ -500,7 +503,7 @@ mod linux {
         )?;
         file.write_all(artifact)?;
         file.sync_all()?;
-        dir.sync_all()?;
+        directory.sync_all()?;
         same_file::Handle::from_file(file)
     }
 

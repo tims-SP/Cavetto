@@ -15,11 +15,32 @@ fn first_install_creates_an_owner_only_staging_directory() -> io::Result<()> {
 fn partial(system: &Path, key: &str) -> io::Result<PathBuf> {
     let prefix = prepare(system, key, ARCHIVE)?;
     let mut dir = staging_dir(system, &prefix)?;
-    let mut writer = Writer::begin(&mut dir)?
+    let directory = open_dir(dir.path())?;
+    let mut writer = Writer::begin(&mut dir, &directory)?
         .ok_or_else(|| io::Error::other("expected a private stage with stable file identities"))?;
     writer.pending.write_all(&ARCHIVE[..15])?;
     writer.pending.sync_all()?;
     Ok(dir.path().to_path_buf())
+}
+
+#[test]
+fn replacing_the_staging_name_after_admission_does_not_receive_writer_files() -> io::Result<()> {
+    let system = tempfile::tempdir()?;
+    let mut stage = Stage::prepare(system.path(), "app", "publisher", "digest", ARCHIVE)?;
+    stage.check_directory()?;
+    let name = stage.path().to_path_buf();
+    fs::rename(&name, system.path().join("original"))?;
+    fs::create_dir(&name)?;
+    // Model the handoff between checking the stage and writing its files.
+    let _result = write_owned_fragment(
+        &mut stage.temp,
+        stage.directory.as_file(),
+        &name.join("release.bin"),
+        ARCHIVE,
+    );
+    assert!(fs::read_dir(&name)?.next().is_none());
+    assert!(stage.check_directory().is_err());
+    Ok(())
 }
 
 #[test]
@@ -112,7 +133,8 @@ fn preparation_failure_preserves_an_unknown_file() -> io::Result<()> {
     let mut dir = staging_dir(root, &prefix)?;
     let unknown = dir.path().join(PENDING);
     fs::write(&unknown, b"unknown file")?;
-    let error = match Writer::begin(&mut dir) {
+    let directory = open_dir(dir.path())?;
+    let error = match Writer::begin(&mut dir, &directory) {
         Err(error) => error,
         Ok(_) => panic!("unexpectedly accepted an existing file"),
     };
@@ -129,7 +151,8 @@ fn complete_ready_file_and_existing_destination_are_kept() -> io::Result<()> {
     let key = digest(b"original app, publisher and package");
     let prefix = prepare(root, &key, ARCHIVE)?;
     let mut dir = staging_dir(root, &prefix)?;
-    let mut writer = Writer::begin(&mut dir)?.unwrap();
+    let directory = open_dir(dir.path())?;
+    let mut writer = Writer::begin(&mut dir, &directory)?.unwrap();
     writer.pending.write_all(ARCHIVE)?;
     writer.pending.sync_all()?;
     let pending = dir.path().join(PENDING);
