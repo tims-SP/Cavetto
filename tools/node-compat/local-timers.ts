@@ -11,7 +11,7 @@ const maxDelay = 2147483647;
 // Both dedicated hosts drain ticks before Promise jobs. Remove each entry
 // before invoking it so a throw preserves the rest and callbacks may append.
 export function createTickQueue() {
-  type Tick = {callback: () => void; next?: Tick};
+  type Tick = {callback: () => void; next: Tick | undefined};
   let first: Tick | undefined;
   let last: Tick | undefined;
   let draining = false;
