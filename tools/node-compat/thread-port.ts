@@ -18,6 +18,7 @@ function invalid():never {
 export class PortLinks {
   readonly #links = new Map<number,MessagePort>();
   #next = 1;
+  #lastAccepted = 0;
   #closed = false;
 
   constructor(
@@ -67,7 +68,7 @@ export class PortLinks {
     if (!handles.some(item => item instanceof MessagePort)) return;
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
     const moving = new Set(ports);
-    if (moving.size !== ports.length || this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+    if (moving.size !== ports.length) invalid();
     // Only a fresh Worker has a known empty inbox. Runtime offers cannot
     // assume how much space is left in the receiver's paused queues.
     let available = environment ? portInboxLimit : 0;
@@ -75,7 +76,7 @@ export class PortLinks {
       const plan = preparePort(port,available);
       if (!plan || moving.has(plan.peer)) invalid();
       available -= plan.messages.length;
-      return {...plan,id:this.side*this.#next++};
+      return plan;
     });
     const validate = () => {
       checkTransfer(ports);
@@ -95,9 +96,13 @@ export class PortLinks {
     const queues = environment && available < portInboxLimit ? plans.map(plan => plan.messages) : undefined;
     const {data,buffers,ids} = environment
       ? packWorkerStartup(value,environment,ports,queues) : packWorkerData(value,ports);
-    const frame:PortOffer = {kind:"ports",ids:plans.map(plan=>plan.id),data};
+    // A getter can send another offer before this one. Assign tickets only
+    // after graph traversal so the receiving FIFO sees increasing numbers.
+    if (this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+    const frame:PortOffer = {kind:"ports",ids:plans.map(()=>this.side*this.#next++),data};
     const commit = () => {
-      const finish = plans.map(({move,peer,id}) => {
+      const finish = plans.map(({move,peer},index) => {
+        const id = frame.ids[index]!;
         this.#links.set(id,peer);
         return move(this.#connection(id));
       });
@@ -122,12 +127,16 @@ export class PortLinks {
 
   accept(frame:PortOffer,buffers:unknown[]=[],keys:unknown[]=[]) {
     const {ids} = frame;
-    if (this.#closed || !ids.length || ids.length > capacity || new Set(ids).size !== ids.length) invalid();
+    if (this.#closed || !Array.isArray(ids) || !ids.length || ids.length > capacity) invalid();
     let received = 0;
     for (const id of this.#links.keys()) if (id*this.side < 0) received++;
     if (received + ids.length > capacity) invalid();
+    // Retiring a port releases its slot, never its ticket. A single high
+    // water mark rejects duplicate and stale offers without a tombstone set.
+    let last = this.#lastAccepted;
     for (const id of ids) {
-      if (!Number.isSafeInteger(id) || id*this.side >= 0 || this.#links.has(id)) invalid();
+      if (!Number.isSafeInteger(id) || -id*this.side <= last) invalid();
+      last = -id*this.side;
     }
     const ports = ids.map(id=>connectPort(this.#connection(id)));
     const message = unpackWorkerData(frame.data,[...ports,...buffers],keys);
@@ -145,6 +154,7 @@ export class PortLinks {
         portQueues.length = 0;
       }
     }
+    this.#lastAccepted = last;
     ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
     return {message,ports};
   }
