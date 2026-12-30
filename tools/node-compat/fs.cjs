@@ -84,16 +84,20 @@ function openDirectory(path,entries,options){
   return new Dirent(metadata,parent,encoded(filename,options));
  });
 }
+// Deferred reads need an absolute virtual name without normalizing away
+// empty names, trailing slashes or bytes that cannot round-trip through UTF-8.
+function absoluteName(base){
+ const raw=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
+ return Buffer.isBuffer(raw)?(raw[0]===47?raw:joinPath('/',raw)):
+   !raw||raw.startsWith('/')?raw:'/'+raw;
+}
 // The public parent keeps the caller's spelling. Use a separate absolute
 // virtual path for delayed unknown-type lookups, even when cwd was '/'.
 function directoryPath(path){
  const parent=binaryPaths.has(path)?Buffer.from(path.unixBytes,'base64'):
    Buffer.isBuffer(path)?Buffer.from(path):rawPath(path);
  const base=name(parent);
- const raw=binaryPaths.has(base)?Buffer.from(base.unixBytes,'base64'):base;
- const lookup=Buffer.isBuffer(raw)?(raw[0]===47?raw:joinPath('/',raw)):
-   !raw||raw.startsWith('/')?raw:'/'+raw;
- return {parent,base,lookup};
+ return {parent,base,lookup:absoluteName(base)};
 }
 function listing(root, entries, options, stack=false) {
  return orderedEntries(entries,stack).map(entry=>{
@@ -569,7 +573,7 @@ fs.realpath=legacyRealpath;
 fs.realpathSync.native=nativeRealpathSync;
 fs.realpath.native=nativeRealpath;
 fs.promises=promises;
-fs.openAsBlob=(path,options)=>require('./file-blob.ts').openAsBlob(fs,name(path),options);
+fs.openAsBlob=(path,options)=>require('./file-blob.ts').openAsBlob(fs,()=>absoluteName(name(path)),options);
 require('./fs-handles.cjs')(fs,promises,Stats,name,decorate,output,gather,abort);
 const watches = require('./fs-watch.ts');
 // Keep raw bytes for unknown directory entries until lstat has resolved
