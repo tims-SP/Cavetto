@@ -243,11 +243,13 @@ if (!__CAVETTO_WEB__) {
 // builtin. Node 24 exposes the 2.1.0 API. The package stays at 2.3.1.
 {
   const punycode = modules.punycode;
-  let warned = false;
+  let loaded = false;
   Object.defineProperty(modules,"punycode",{enumerable:true,get() {
+    if (loaded) return punycode;
     const pending = process.execArgv.includes("--pending-deprecation");
-    if (!warned && (pending || !/(^|[\\/])node_modules[\\/]/.test(process.argv[1] ?? ""))) {
-      warned = true;
+    const shouldWarn = pending || !/(^|[\\/])node_modules[\\/]/.test(process.argv[1] ?? "");
+    loaded = true;
+    if (shouldWarn) {
       process.emitWarning("The \x60punycode\x60 module is deprecated. Please use a userland alternative instead.", "DeprecationWarning", "DEP0040");
     }
     return punycode;
