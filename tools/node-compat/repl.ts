@@ -53,6 +53,8 @@ export class REPLServer extends Interface {
   #buffer = "";
   #sequence = 0;
   #historyPath?: string;
+  last: unknown = undefined;
+  underscoreAssigned = false;
 
   constructor(options: Options | string = {}) {
     const opts = typeof options === "string" ? {prompt: options} : options;
@@ -68,7 +70,7 @@ export class REPLServer extends Interface {
     this.ignoreUndefined = opts.ignoreUndefined ?? false;
     this.replMode = opts.replMode ?? REPL_MODE_SLOPPY;
     this.historySize = opts.historySize ?? 30;
-    this.context = this.createContext();
+    this.context = this.#prepareContext();
     this.writer = opts.writer ?? (value => inspect(value, {colors:this.useColors}));
     this.eval = opts.eval ?? ((_code, _ctx, _filename, done) => done(Object.assign(
       new Error("This runtime requires a custom REPL evaluator"), {code:"ENOTSUP"})));
@@ -124,6 +126,7 @@ export class REPLServer extends Interface {
       if (!cmd) return this.#evaluate(line);
       const command = this.commands[cmd[1]!];
       if (command) command.action.call(this, cmd[2]!.trim());
+      else if (this.#buffer) return this.#evaluate(line);
       else { this.output?.write("Invalid REPL keyword\n"); this.displayPrompt(); }
     });
     this.displayPrompt();
@@ -138,7 +141,7 @@ export class REPLServer extends Interface {
         this.context._error = error;
         this.output?.write("Uncaught " + error + "\n");
       } else if (values.length && !(this.ignoreUndefined && values[0] === undefined)) {
-        this.context._ = values[0];
+        if (!this.underscoreAssigned) this.last = values[0];
         this.output?.write(this.writer(values[0]) + "\n");
       }
       this.displayPrompt();
@@ -172,8 +175,23 @@ export class REPLServer extends Interface {
   }
   clearBufferedCommand() { this.#buffer = ""; }
   createContext(): Context { return this.useGlobal ? globalThis : {...globalThis}; }
+  #prepareContext(): Context {
+    const context = this.createContext();
+    this.underscoreAssigned = false;
+    Object.defineProperty(context, "_", {
+      configurable: true,
+      get: () => this.last,
+      set: (value: unknown) => {
+        this.last = value;
+        if (this.underscoreAssigned) return;
+        this.underscoreAssigned = true;
+        this.output?.write("Expression assignment to _ now disabled.\n");
+      }
+    });
+    return context;
+  }
   resetContext() {
-    this.context = this.createContext();
+    this.context = this.#prepareContext();
     this.emit("reset", this.context);
     return this.context;
   }
