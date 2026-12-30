@@ -119,14 +119,14 @@ function installWebMethods() {
     stream.Stream[name] = stream[name] = fn;
   }
   expose("pipeline", callback, pipeline);
-  const {webCompletion} = require("./stream-from-web.ts");
+  const {webCompletion} = require("./web-streams.ts");
   const {addAbortListener} = require("./event-abort-listener.ts");
   const {abortError,invalidStreamArgument} = require("./web-readable.ts");
   const callbackFinished = stream.finished;
   const isWebTarget = target => target instanceof web.ReadableStream || target instanceof web.WritableStream;
   const unavailable = () => Object.assign(new Error("Web stream has no observed reader or writer"), {code: "ENOTSUP"});
 
-  function observe(target, options, done, completion) {
+  function observe(target, options, done) {
     if (options != null && (typeof options !== "object" || Array.isArray(options))) {
       invalidStreamArgument("options", options);
     }
@@ -154,25 +154,35 @@ function installWebMethods() {
       process.nextTick(abort);
       return cleanup;
     }
+    const finish = value => process.nextTick(settle, value);
+    function follow(completion) {
+      completion.closed.then(finish, error => {
+        if (!done) return;
+        if (!completion.released) return finish(error);
+        // A lock handoff is not a stream error. Observe its replacement, or
+        // report that there is no longer a public completion source.
+        const next = webCompletion(target);
+        if (next) follow(next);
+        else finish(unavailable());
+      });
+    }
+    const completion = webCompletion(target);
     if (!completion) throw unavailable();
     if (signal) subscription = addAbortListener(signal, abort);
-    const finish = value => process.nextTick(settle, value);
-    completion.then(finish, finish);
+    follow(completion);
     return cleanup;
   }
 
   expose("finished", function finished(target, options, done) {
-    const completion = webCompletion(target);
-    if (!completion && !isWebTarget(target)) return Reflect.apply(callbackFinished, this, arguments);
-    if (arguments.length === 2) return observe(target, undefined, options, completion);
-    return observe(target, options, done, completion);
+    if (!isWebTarget(target)) return Reflect.apply(callbackFinished, this, arguments);
+    if (arguments.length === 2) return observe(target, undefined, options);
+    return observe(target, options, done);
   }, function finishedPromise(target, options) {
-    const completion = webCompletion(target);
-    if (!completion && !isWebTarget(target)) return finished(target, options);
+    if (!isWebTarget(target)) return finished(target, options);
     const cleanup = options?.cleanup;
     if (cleanup && typeof cleanup !== "boolean") invalidStreamArgument("cleanup", cleanup, "of type boolean");
     return new Promise((resolve, reject) => {
-      observe(target, options, error => error ? reject(error) : resolve(), completion);
+      observe(target, options, error => error ? reject(error) : resolve());
     });
   });
 }

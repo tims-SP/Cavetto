@@ -5,13 +5,9 @@ import type {DuplexOptions, ReadableOptions, WritableOptions} from "node:stream"
 import {inspect} from "node:util";
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
 import {invalidStreamArgument} from "./web-readable.ts";
+import {trackWebLock} from "./web-streams.ts";
 
 type Complete = (error?: Error | null) => void;
-
-// Observe only the locks already acquired by a successful fromWeb adapter.
-// finished() must neither consume the stream nor obtain its own lock.
-const completions = new WeakMap<object, Promise<void>>();
-export function webCompletion(stream: object) { return completions.get(stream); }
 
 function asError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason));
@@ -54,7 +50,7 @@ function readPort(stream: ReadableStream<unknown>) {
     },
     observe(node: Readable, onFailure?: () => void) {
       const completion = reader.closed;
-      completions.set(stream, completion);
+      trackWebLock(stream, reader, completion);
       void completion.then(() => { closed = true; }, error => {
         closed = true;
         onFailure?.();
@@ -133,7 +129,7 @@ function writePort(stream: WritableStream<unknown>) {
     },
     observe(node: Writable, onFailure?: () => void) {
       const completion = writer.closed;
-      completions.set(stream, completion);
+      trackWebLock(stream, writer, completion);
       void completion.then(() => {
         closed = true;
         if (!node.writableEnded && !node.destroyed) {

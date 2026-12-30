@@ -7,6 +7,50 @@ export {streams};
 
 type Method = "getReader" | "values" | "cancel" | "getWriter" | "close" | "abort";
 
+// finished() can observe a caller's lock without acquiring its own or
+// consuming data. A released, still-open lock no longer observes the stream.
+type Completion = {closed: Promise<void>; released: boolean};
+const completions = new WeakMap<object, Completion>();
+const locks = new WeakMap<object, Completion>();
+
+export function trackWebLock(stream: object, lock: object, closed: Promise<void>) {
+  const current = locks.get(lock);
+  if (current && current === completions.get(stream)) return;
+  const completion = {closed, released: false};
+  completions.set(stream, completion);
+  locks.set(lock, completion);
+}
+
+export function webCompletion(stream: object) {
+  const completion = completions.get(stream);
+  if (!completion?.released) return completion;
+}
+
+function guardRelease(proto: object) {
+  const getter = Object.getOwnPropertyDescriptor(proto, "closed")!.get!;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, "releaseLock")!;
+  const {releaseLock} = {
+    releaseLock(this: object) {
+      const result = Reflect.apply(descriptor.value, this, []);
+      const completion = locks.get(this);
+      if (completion) {
+        locks.delete(this);
+        // Web Streams rejects the existing promise when releasing an open
+        // lock. For a settled lock it replaces the promise, leaving the
+        // captured one authoritative even for a same-turn error and release.
+        completion.released = completion.closed === getter.call(this);
+      }
+      return result;
+    },
+  };
+  Object.defineProperty(proto, "releaseLock", {...descriptor, value: releaseLock});
+  return getter;
+}
+
+const readerClosed = guardRelease(streams.ReadableStreamDefaultReader.prototype);
+const byobClosed = guardRelease(streams.ReadableStreamBYOBReader.prototype);
+const writerClosed = guardRelease(streams.WritableStreamDefaultWriter.prototype);
+
 function readerOptions(key: "values" | "getReader", options: unknown) {
   if (options == null) return undefined;
   if (typeof options !== "object" && typeof options !== "function") {
@@ -52,7 +96,12 @@ function guard(name: "ReadableStream" | "WritableStream", keys: Method[]): void 
           if (busy) {
             throw Object.assign(new TypeError("Invalid state: " + name + " is locked"), {code: "ERR_INVALID_STATE"});
           }
-          return Reflect.apply(original, this, args);
+          const result = Reflect.apply(original, this, args);
+          if (key === "getReader" || key === "getWriter") {
+            const closed = key === "getWriter" ? writerClosed : args[0] ? byobClosed : readerClosed;
+            trackWebLock(this as object, result as object, closed.call(result));
+          }
+          return result;
         } catch (error) {
           if (asynchronous) return Promise.reject(error);
           throw error;
