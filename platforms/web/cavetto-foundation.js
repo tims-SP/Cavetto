@@ -3828,6 +3828,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           if (bookReads && priorBookFrame.snapshot === books &&
               priorBookFrame.value === nextBookFrame.value) continue;
         }
+        // Listing files or preparing another surface can outlive the
+        // cancel window. Drop the button before dispatch. The completion
+        // wake carries the refreshed list and the matching final receipt.
+        if (mounted[i] === 3 && payload?.importCancelId && payload.importCancelId !== importTask?.cancelId) {
+          delete payload.importCancelId;
+          payload.importStatus = importTask ? importStatus : "Refreshing Files…";
+        }
         if (mounted[i] === 3 && payload?.remoteOffer) {
           nextOfferFrame = {vm:vms[3], value:JSON.stringify(payload)};
           if (!candidate && lastOfferFrame?.vm === vms[3] &&
