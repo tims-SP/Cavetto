@@ -139,8 +139,8 @@ impl Worker {
         engine: JSEngineHandle,
         source: String,
         budget: Duration,
-    ) -> Result<Self, String> {
-        let (worker, startup) = Self::launch(
+    ) -> Result<(Self, Completed), String> {
+        Self::launch(
             engine,
             "node-worker.js".into(),
             source,
@@ -149,9 +149,7 @@ impl Worker {
             budget,
             None,
             None,
-        )?;
-        startup.value?;
-        Ok(worker)
+        )
     }
 
     pub(crate) fn isolated(

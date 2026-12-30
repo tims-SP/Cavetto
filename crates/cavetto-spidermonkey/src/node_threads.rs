@@ -2,7 +2,7 @@
 //! The generation owns both bounded channels and joins every child on retirement.
 use super::{
     node_io::{Metrics, TaskReference, Wake},
-    spidermonkey::{Input, Worker},
+    spidermonkey::{Completed, Input, Worker},
 };
 use anyhow::{anyhow, bail, Context, Result};
 use mozjs::rust::JSEngineHandle;
@@ -427,7 +427,7 @@ fn run_child(
 ) -> Result<u8> {
     #[cfg(target_os = "linux")]
     let wait = init.wait.clone();
-    let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
+    let (worker, startup) = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
         outgoing
@@ -440,6 +440,20 @@ fn run_child(
         Returned(String),
         Exited(u8),
     }
+    fn turn(completed: Completed) -> Result<Turn> {
+        if let Some(code) = completed.exit_code {
+            return Ok(Turn::Exited(code as u8));
+        }
+        completed
+            .value
+            .map(Turn::Returned)
+            .map_err(anyhow::Error::msg)
+    }
+    // A terminal bootstrap has already closed the realm. Keep its exit
+    // status instead of posting ThreadStart to a disconnected channel.
+    if let Turn::Exited(code) = turn(startup)? {
+        return Ok(code);
+    }
     let call = |input| -> Result<Turn> {
         #[cfg(target_os = "linux")]
         wait.reset();
@@ -450,14 +464,7 @@ fn run_child(
         let reply = worker.receive_with_wait(queued, || wait.elapsed());
         #[cfg(not(target_os = "linux"))]
         let reply = worker.receive(queued);
-        let completed = reply.map_err(anyhow::Error::msg)?;
-        if let Some(code) = completed.exit_code {
-            return Ok(Turn::Exited(code as u8));
-        }
-        completed
-            .value
-            .map(Turn::Returned)
-            .map_err(anyhow::Error::msg)
+        turn(reply.map_err(anyhow::Error::msg)?)
     };
     send(json!(["online", null]))?;
     let mut pending = Some(Input::Call {
