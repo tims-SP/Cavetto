@@ -261,7 +261,14 @@ async function portableModules() {
   }));
   logger.log("items: %d", 2);
   logger.assert(false, "missing");
-  assert.deepEqual(output, ["items: 2\n", "Assertion failed: missing\n"]);
+  logger.assert(false, 42);
+  assert.deepEqual(output, ["items: 2\n", "Assertion failed: missing\n", "Assertion failed 42\n"]);
+  const warnings: unknown[][] = [];
+  logger.warn = (...args: unknown[]) => { warnings.push(args); };
+  logger.assert(true, "ignored");
+  logger.assert(false, "items: %d", 2);
+  logger.assert(false, {reason: "missing"});
+  assert.deepEqual(warnings, [["Assertion failed: items: %d", 2], ["Assertion failed", {reason: "missing"}]]);
   const emitter = new EventEmitter();
   const abort = new AbortController();
   const waiter = once(emitter, "sample", {signal: abort.signal});

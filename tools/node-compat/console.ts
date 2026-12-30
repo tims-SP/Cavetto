@@ -106,7 +106,10 @@ class Output {
   }
   table(data:unknown,properties?:string[]) {this.log(tableText(data,properties));}
   assert(condition:unknown,...args:unknown[]) {
-    if(!condition) this.error(args.length ? "Assertion failed: "+format(...args) : "Assertion failed");
+    if (condition) return;
+    if (typeof args[0] === "string") args[0] = "Assertion failed: " + args[0];
+    else args.unshift("Assertion failed");
+    this.warn(...args);
   }
   trace(...args:unknown[]) {this.error("Trace: "+format(...args)+"\n"+new Error().stack);}
   count(label="default") {
