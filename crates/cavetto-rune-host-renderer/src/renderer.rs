@@ -154,7 +154,14 @@ fn element(
         return None;
     }
     if depth > 128 {
-        return Some(inherited.text("Scene exceeds the supported nesting depth"));
+        let warning = inherited.text("Scene exceeds the supported nesting depth");
+        if visual
+            .transform_2d
+            .is_some_and(|t| transform_sample(t).is_none())
+        {
+            return Some(collapsed_subtree(view, warning));
+        }
+        return Some(warning);
     }
     if category == NodeCategory::Divider {
         // A separator has no children to supply intrinsic height. Resolve its
@@ -547,10 +554,7 @@ fn skew_angle(degrees: f32) -> f64 {
     }
 }
 
-fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
-    // Reduce only this paint sample. Converting many turns to f32 radians
-    // first can move an exact quarter turn outside Rune's CPU tolerance.
-    t.rotate_deg %= 360.;
+fn transform_sample(t: Transform2DSpec) -> Option<(f32, f32, bool)> {
     let x = skew_angle(t.skew_x_deg);
     let y = skew_angle(t.skew_y_deg);
     // A right angle has no tangent. Complementary skews collapse one
@@ -563,16 +567,30 @@ fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
         rotation_scale: [[t.scale_x, sx * t.scale_y], [sy * t.scale_x, t.scale_y]],
         translation: [0., 0.],
     };
-    let gpu = view.painter.get().is_gpu();
     if singular || linear.inverse_apply([0., 0.]).is_none() {
-        if !gpu {
-            view.adapted_transforms
-                .set(view.adapted_transforms.get() + 1);
-        }
-        // Empty paint prevents pointer hits but Rune can still tab to descendants.
-        return el.scale(0.).inert();
+        return None;
     }
-    let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && x == 0. && y == 0.;
+    Some((sx, sy, x == 0. && y == 0.))
+}
+
+fn collapsed_subtree(view: &RuneView, el: El) -> El {
+    if !view.painter.get().is_gpu() {
+        view.adapted_transforms
+            .set(view.adapted_transforms.get() + 1);
+    }
+    // Empty paint prevents pointer hits but Rune can still tab to descendants.
+    el.scale(0.).inert()
+}
+
+fn subtree_transform(view: &RuneView, el: El, mut t: Transform2DSpec) -> El {
+    // Reduce only this paint sample. Converting many turns to f32 radians
+    // first can move an exact quarter turn outside Rune's CPU tolerance.
+    t.rotate_deg %= 360.;
+    let Some((sx, sy, unskewed)) = transform_sample(t) else {
+        return collapsed_subtree(view, el);
+    };
+    let gpu = view.painter.get().is_gpu();
+    let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && unskewed;
     if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
         transform(el, t, sx, sy)
     } else {
