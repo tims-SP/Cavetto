@@ -25,6 +25,7 @@ function callbackifyOnRejected(rej: unknown, cb: Callback): void {
     const err = new Error("Promise was rejected with falsy value") as Error & {code?: string; reason?: unknown};
     err.code = "ERR_FALSY_VALUE_REJECTION";
     err.reason = rej;
+    (Error as ErrorConstructor & {captureStackTrace?: (error: Error, ctor: Function) => void}).captureStackTrace?.(err, callbackifyOnRejected);
     rej = err;
   }
   cb(rej);
