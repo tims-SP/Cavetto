@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Only node-fetch's private HTTP imports use this adapter. No Promise handlers,
 // body listeners, signal subscriptions or additional network work are needed.
+import {enqueueMicrotask as defer} from "./async-context.cjs";
 import type {Performance} from "./performance.ts";
 
 type TimingInfo = Parameters<Performance["markResourceTiming"]>[0];
@@ -10,7 +11,6 @@ const {parseURL, serializeURL} = require("whatwg-url");
 const apply = Reflect.apply;
 const descriptor = Object.getOwnPropertyDescriptor;
 const lower = String.prototype.toLowerCase;
-const defer = queueMicrotask;
 let now: Performance["now"];
 let mark: Performance["markResourceTiming"];
 let current: Trace | undefined;
