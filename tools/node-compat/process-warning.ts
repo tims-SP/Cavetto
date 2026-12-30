@@ -2,7 +2,12 @@
 import type {EventEmitter} from "node:events";
 
 type WarningOptions = {type?: string; code?: string; detail?: string; ctor?: Function};
-type WarningTarget = EventEmitter & {noDeprecation?: boolean; throwDeprecation?: boolean};
+type WarningTarget = EventEmitter & {
+  noDeprecation?: boolean;
+  throwDeprecation?: boolean;
+  traceProcessWarnings?: boolean;
+  traceDeprecation?: boolean;
+};
 
 function invalidWarningArgument(name: string, expected: string): never {
   throw Object.assign(new TypeError(`The "${name}" argument must be ${expected}.`), {
@@ -52,7 +57,14 @@ export function warningEmitter(target: WarningTarget, schedule: (callback: () =>
       }
     }
     schedule(() => {
-      if (!target.emit("warning", error)) console.warn(String(error));
+      if (target.emit("warning", error)) return;
+      const deprecated = error.name === "DeprecationWarning";
+      if (deprecated && target.noDeprecation) return;
+      const trace = target.traceProcessWarnings || (deprecated && target.traceDeprecation);
+      const stack = trace ? error.stack : undefined;
+      const prefix = error.code ? `[${error.code}] ` : "";
+      const detailText = typeof error.detail === "string" ? `\n${error.detail}` : "";
+      console.warn(`${prefix}${stack || String(error)}${detailText}`);
     });
   };
 }
