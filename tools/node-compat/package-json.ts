@@ -60,8 +60,9 @@ export function findPackageJSON(specifier:unknown, base:unknown = "data:") {
   catch {throw moduleError("ERR_INVALID_URL", "Invalid URL");}
   const fs = process.getBuiltinModule("fs");
   if (!fs) throw moduleError("ERR_MODULE_NOT_FOUND", "No application filesystem");
-  if (!id.startsWith("/") && !/^\.{1,2}(?:\/|$)/.test(id) && !/^[a-z][\w+.\-]*:/i.test(id)) {
-    return barePackage(fs, id, parent);
+  if (!id.startsWith("/") && !/^\.{1,2}(?:\/|$)/.test(id)) {
+    try {new URL(id);}
+    catch {return barePackage(fs, id, parent);}
   }
   let url:URL;
   try {url = new URL(id, parent);}
