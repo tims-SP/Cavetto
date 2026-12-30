@@ -139,10 +139,10 @@ export class TextDecoder {
     // Keep the codec responsible for buffering. Only UTF-8 needs Node's
     // BOM handling, which can reset independently of a pending character.
     if (normalizeEncoding(name) === "utf-8") {
-      this.#fatal = !!settings.fatal;
-      this.#ignoreBOM = !!settings.ignoreBOM;
-      this.#decodeIgnoreBOM = !!settings.ignoreBOM;
-      this.#codec = new Decoder(name, {fatal: !!settings.fatal, ignoreBOM: true});
+      this.#fatal = !!options?.fatal;
+      this.#ignoreBOM = !!options?.ignoreBOM;
+      this.#decodeIgnoreBOM = !!options?.ignoreBOM;
+      this.#codec = new Decoder(name, {fatal: !!options?.fatal, ignoreBOM: true});
       return;
     }
     try {
