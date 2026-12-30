@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // WASI preview1 operates on guest descriptor numbers. Only the native
 // filesystem provider resolves a relative path against a checked directory.
+import {Buffer} from "node:buffer";
 import type {BigIntStats} from "node:fs";
 import {taskSync} from "./bridge.cjs";
 
@@ -228,7 +229,8 @@ export function pathOperations(
       case "path_readlink": {
         const dest = at(3), size = at(4), out = at(5);
         if (dest >= view.byteLength || dest + size > view.byteLength || out + 4 > view.byteLength) return OVERFLOW;
-        const bytes = encoder.encode(taskSync("fs.wasi.readlink",target(dir,name)));
+        const link = taskSync("fs.wasi.readlink",target(dir,name));
+        const bytes = typeof link === "string" ? encoder.encode(link) : Buffer.from(link.unixBytes,"base64");
         if (bytes.length >= size) return 42; // uvwasi reserves the trailing NUL.
         new Uint8Array(view.buffer,dest,bytes.length).set(bytes);
         view.setUint8(dest + bytes.length,0);

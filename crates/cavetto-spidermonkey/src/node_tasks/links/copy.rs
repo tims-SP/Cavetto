@@ -5,6 +5,8 @@ use super::{decode_target, empty, encode_target, ioerr, Dir, TaskResult};
 use cap_std::fs::{DirBuilder, DirBuilderExt, MetadataExt};
 use rustix::fs::{fstat, openat, readlinkat, Mode, OFlags};
 use serde_json::Value;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 const CHANGED: &str = "EACCES: replaced or linked entry";
@@ -61,11 +63,11 @@ fn recheck(root: &Dir, path: &Path, held: &Dir, allowed: &impl Fn() -> bool) -> 
 fn copy_text(
     source_parent: &Path,
     target_parent: &Path,
-    raw: &str,
+    raw: &[u8],
     verbatim: bool,
-) -> Result<String, String> {
+) -> Result<Vec<u8>, String> {
     // Physical absolute targets cannot be imported as virtual paths.
-    if raw.starts_with('/') {
+    if raw.starts_with(b"/") {
         return Err("EACCES: absolute host link".into());
     }
     let text = decode_target(raw);
@@ -75,7 +77,7 @@ fn copy_text(
         return Err(CHANGED.into());
     }
     let depth = target_parent.components().count();
-    if text.starts_with('/') {
+    if text.starts_with(b"/") {
         return encode_target(&text, depth);
     }
     // Relative text must be valid both where it was read and where it is
@@ -84,7 +86,7 @@ fn copy_text(
         return encode_target(&text, depth);
     }
     let mut resolved = PathBuf::from(source_parent);
-    for component in Path::new(&text).components() {
+    for component in Path::new(OsStr::from_bytes(&text)).components() {
         match component {
             Component::CurDir => {}
             Component::Normal(name) => resolved.push(name),
@@ -92,8 +94,8 @@ fn copy_text(
             _ => return Err(CHANGED.into()),
         }
     }
-    let path = resolved.to_str().ok_or("EINVAL: link path encoding")?;
-    encode_target(&format!("/{path}"), depth)
+    let path = [b"/".as_slice(), resolved.as_os_str().as_bytes()].concat();
+    encode_target(&path, depth)
 }
 
 pub(in super::super) fn copy_link(
@@ -127,12 +129,7 @@ pub(in super::super) fn copy_link(
         return Err(CHANGED.into());
     }
     let raw = readlinkat(&fd, "", Vec::new()).map_err(|e| ioerr(e.into()))?;
-    let link = copy_text(
-        src_parent,
-        dst_parent,
-        raw.to_str().map_err(|_| "EINVAL: non-UTF8 link")?,
-        verbatim,
-    )?;
+    let link = copy_text(src_parent, dst_parent, raw.to_bytes(), verbatim)?;
     let dst = parent(root, dst_parent, Some(mode), &allowed)?;
     match dst.symlink_metadata(dest_leaf) {
         Ok(meta) if meta.is_dir() => {
@@ -155,6 +152,7 @@ pub(in super::super) fn copy_link(
     }
     check(&allowed)?;
     // A racing destination wins atomically. Never unlink or follow it.
-    dst.symlink(link, dest_leaf).map_err(ioerr)?;
+    dst.symlink(OsStr::from_bytes(&link), dest_leaf)
+        .map_err(ioerr)?;
     empty(Value::Null)
 }

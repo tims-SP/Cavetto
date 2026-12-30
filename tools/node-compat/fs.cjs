@@ -64,7 +64,7 @@ function encoded(path, options) {
  const enc=encoding(options);
  return enc==='buffer'?Buffer.from(path):enc||Buffer.isBuffer(path)?Buffer.from(path).toString(enc||'utf8'):path;
 }
-function realpathResult(value,options){
+function pathResult(value,options){
  // Decode a provider-owned byte path only at this boundary. In particular,
  // encoding:'buffer' must round-trip an opaque path into the next operation.
  return encoded(typeof value==='string'?value:Buffer.from(value.unixBytes,'base64'),options);
@@ -335,7 +335,8 @@ function mkdirOptions(options,promise=false) {
 function symlinkArgs(target,path,type) {
  if(type!=null&&!['file','dir','junction'].includes(type))
   throw Object.assign(TypeError('Invalid symlink type'),{code:'ERR_INVALID_ARG_VALUE'});
- const dest=rawPath(target,'target');
+ // A relative link target is based at the link, never at process.cwd().
+ const dest=process.platform==='linux'?name(target,'target','/'):rawPath(target,'target');
  return [name(path),dest,type];
 }
 function linkArgs(existing,path){return [name(existing,'existingPath'),name(path,'newPath')]}
@@ -388,7 +389,7 @@ const fs={
  lchmod:undefined,lchmodSync:undefined,
  linkSync(existing,path){s('link',...linkArgs(existing,path))},
  symlinkSync(target,path,type){s('symlink',...symlinkArgs(target,path,type))},
- readlinkSync(path,options){assertEncoding(options);return encoded(s('readlink',path),options)},
+ readlinkSync(path,options){assertEncoding(options);return pathResult(s('readlink',path),options)},
  chownSync(path,uid,gid){s('chown',name(path),...ownership(uid,gid))},
  lchownSync(path,uid,gid){s('lchown',name(path),...ownership(uid,gid))},
  statfsSync(p,o){return statfsCounters(s('statfs',p),o)},
@@ -413,7 +414,7 @@ const fs={
   const root=boundPath(p),opts=dirOptions(directoryOptions(o,true));
   return openDirectory(root,namedSync('readdir',root.base,opts.recursive),opts);
  },
- realpathSync(p,o){assertEncoding(o);return realpathResult(s('realpath',p),o)},
+ realpathSync(p,o){assertEncoding(o);return pathResult(s('realpath',p),o)},
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync,
  copyFileSync(p,q,mode){return copySync(...copyArgs(p,q,mode))},
@@ -433,7 +434,7 @@ const fs={
 const promises={
  async link(existing,path){await a('link',...linkArgs(existing,path))},
  async symlink(target,path,type){await a('symlink',...symlinkArgs(target,path,type))},
- async readlink(path,options){assertEncoding(options);return encoded(await a('readlink',path),options)},
+ async readlink(path,options){assertEncoding(options);return pathResult(await a('readlink',path),options)},
  async chown(path,uid,gid){await a('chown',name(path),...ownership(uid,gid))},
  async lchown(path,uid,gid){await a('lchown',name(path),...ownership(uid,gid))},
  async statfs(p,o){return statfsCounters(await a('statfs',p),o)},
@@ -467,7 +468,7 @@ const promises={
   return readDirectory(boundPath(p),opts,true);
  },
  async opendir(p,o){return openDirectoryAsync(boundPath(p),directoryOptions(o,true))},
- async realpath(p,o){assertEncoding(o);return realpathResult(await a('realpath',p),o)},
+ async realpath(p,o){assertEncoding(o);return pathResult(await a('realpath',p),o)},
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){return remove(name(p),validateRmOptions(o))},
  async copyFile(p,q,mode){return copyAsync(...copyArgs(p,q,mode))},
@@ -583,7 +584,7 @@ function* missingPrefixes(target,error){
 function legacyRealpathSync(path, options) {
   assertEncoding(options);
   const target = name(path);
-  try { return realpathResult(s('realpath', target), options); } catch (error) {
+  try { return pathResult(s('realpath', target), options); } catch (error) {
     for(const candidate of missingPrefixes(target,error))fs.lstatSync(candidate);
     throw error;
   }
@@ -593,7 +594,7 @@ function legacyRealpath(path, options, callback) {
   assertEncoding(options);
   const target = name(path);
   return wrap(async()=>{
-    try{return realpathResult(await a('realpath',target),options)}
+    try{return pathResult(await a('realpath',target),options)}
     catch(error){
       for(const candidate of missingPrefixes(target,error))await promises.lstat(candidate);
       throw error;
