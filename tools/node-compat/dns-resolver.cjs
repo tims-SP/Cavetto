@@ -8,26 +8,27 @@ const {received} = require('./argument-errors.ts');
 const {randomBytes} = require('./crypto.cjs');
 const {AsyncResource} = require('./async-context.cjs');
 const wireQueries = new WeakMap();
-function queryCallback(promise, cb) {
+function queryCallback(promise, req) {
   const handle = wireQueries.get(promise);
-  if (!handle) {
-    promise.then(v=>cb(null,v),e=>cb(e));
-    return;
-  }
-  wireQueries.delete(promise);
   let resource;
-  try {
-    resource = new AsyncResource('QUERYWRAP');
-  } catch (error) {
-    promise.catch(()=>{});
-    try { handle.cancel?.(); } catch { /* Preserve the hook exception. */ }
-    throw error;
+  if (handle) {
+    wireQueries.delete(promise);
+    try {
+      resource = new AsyncResource('QUERYWRAP');
+    } catch (error) {
+      promise.catch(()=>{});
+      try { handle.cancel?.(); } catch { /* Preserve the hook exception. */ }
+      throw error;
+    }
   }
+  req.oncomplete=(...args)=>req.callback(...args);
   const invoke = (...args) => {
-    try { return resource.runInAsyncScope(cb,undefined,...args); }
+    if (!resource) return req.oncomplete(...args);
+    try { return resource.runInAsyncScope(req.oncomplete,req,...args); }
     finally { resource.emitDestroy(); }
   };
   promise.then(v=>invoke(null,v),e=>invoke(e));
+  return req;
 }
 const invalid = (name, expected, value) => Object.assign(new TypeError(
   'The "' + name + (name.includes('.') ? '" property' : '" argument') + ' must be ' + expected + '. Received ' + received(value)),
@@ -101,6 +102,7 @@ function records(answer, type, options) {
   }
   return out;
 }
+const bindingFor=(type,reverse)=>reverse?'getHostByAddr':'query'+type[0]+type.slice(1).toLowerCase();
 function resolverOption(options, name, fallback, min, max) {
   // Each option is validated from a fresh snapshot, in constructor order.
   const {[name]: value = fallback} = {...options};
@@ -113,7 +115,9 @@ function resolverOption(options, name, fallback, min, max) {
   }
   return value + 0;
 }
+let queryRecords;
 class BaseResolver {
+  static { queryRecords=(resolver,...args)=>resolver.#query(...args); }
   #servers = [];
   #local = {};
   #pending = new Set();
@@ -141,13 +145,12 @@ class BaseResolver {
       (family===6?'['+address+']':address)+':'+port);
   }
   cancel() { for (const cancel of [...this.#pending]) cancel(); }
-  _query(hostname, type, options, reverse=false) {
-    checkText(hostname,'name');
-    const syscall = reverse ? 'getHostByAddr' : 'query' + type[0] + type.slice(1).toLowerCase();
+  #query(hostname, type, options, reverse=false) {
+    const syscall=bindingFor(type,reverse);
     const fail=code=>queryError(code,syscall,hostname);
     let name=hostname.replace(/\.$/,'');
     if (reverse) {
-      if (!isIP(hostname)) throw Object.assign(new Error('Invalid IP address'),{code:'EINVAL'});
+      if (!isIP(hostname)) throw fail('EINVAL');
       name=reverseName(hostname);
     }
     if (!name || name.length>253 || name.split('.').some(s=>!s||s.length>63)) {
@@ -224,42 +227,60 @@ function reverseName(address) {
 module.exports=function install(dns) {
   class Resolver extends BaseResolver {}
   class PromiseResolver extends BaseResolver {}
-  const shared=new BaseResolver();
   const types={reverse:'PTR',resolveAny:'ANY',resolveSrv:'SRV',resolve4:'A',resolve6:'AAAA',
     resolveCaa:'CAA',resolveNaptr:'NAPTR',resolveSoa:'SOA',resolveTlsa:'TLSA',
     resolveCname:'CNAME',resolveNs:'NS',resolvePtr:'PTR',resolveMx:'MX',resolveTxt:'TXT'};
+  const callbacks=new Map(), promises=new Map();
   for(const [method,type] of Object.entries(types)){
+    const reverse=method==='reverse',bindingName=bindingFor(type,reverse);
     const query=function(name,options){
-      const opts=type==='A'||type==='AAAA'?{ttl:!!options?.ttl}:undefined;
-      return this._query(name,type,opts,method==='reverse');
+      checkText(name,'name');
+      const ttl=!!options?.ttl;
+      try { return queryRecords(this,name,type,{ttl},reverse); }
+      catch (error) { return Promise.reject(error); }
     };
-    const callback=function(name,options,cb){
-      if(typeof options==='function'){cb=options;options=undefined}
+    const callback=function(name,cb){
+      const options=arguments.length>2?cb:undefined;
+      if(arguments.length>2)cb=arguments[2];
+      checkText(name,'name');
       if(typeof cb!=='function')throw invalid('callback','of type function',cb);
-      queryCallback(query.call(this,name,options),cb);
+      const ttl=!!options?.ttl;
+      return queryCallback(queryRecords(this,name,type,{ttl},reverse),{hostname:name,callback:cb,bindingName,ttl});
     };
+    Object.defineProperty(callback,'name',{value:bindingName});
+    Object.defineProperty(query,'name',{value:bindingName});
     Resolver.prototype[method]=callback;
     PromiseResolver.prototype[method]=query;
-    dns[method]=callback.bind(shared);
-    dns.promises[method]=query.bind(shared);
+    if(!reverse){callbacks.set(type,callback);promises.set(type,query)}
   }
-  function recordType(rrtype='A'){
+  function recordQuery(table,rrtype){
     if(typeof rrtype!=='string')throw invalid('rrtype','of type string',rrtype);
-    if(!Object.values(types).includes(rrtype))throw Object.assign(new TypeError('Invalid DNS record type: '+rrtype),{code:'ERR_INVALID_ARG_VALUE'});
-    return rrtype;
+    const fn=table.get(rrtype);
+    if(!fn)throw Object.assign(new TypeError("The argument 'rrtype' is invalid. Received "+require('util').inspect(rrtype)),
+      {code:'ERR_INVALID_ARG_VALUE'});
+    return fn;
   }
-  function resolve(name,rrtype,cb){
-    if(typeof rrtype==='function'){cb=rrtype;rrtype=undefined}
-    const type=recordType(rrtype);
-    if(typeof cb!=='function')throw invalid('callback','of type function',cb);
-    queryCallback(this._query(name,type),cb);
-  }
-  function resolvePromise(name,rrtype){return this._query(name,recordType(rrtype))}
-  Resolver.prototype.resolve=resolve;
-  PromiseResolver.prototype.resolve=resolvePromise;
-  dns.resolve=resolve.bind(shared);
-  dns.promises.resolve=resolvePromise.bind(shared);
+  Resolver.prototype.resolve=function resolve(name,rrtype,cb){
+    if(typeof rrtype==='function'){cb=rrtype;rrtype='A'}
+    return recordQuery(callbacks,rrtype).call(this,name,cb);
+  };
+  PromiseResolver.prototype.resolve=function resolve(name,rrtype){
+    return recordQuery(promises,rrtype===undefined?'A':rrtype).call(this,name);
+  };
   dns.Resolver=Resolver;
   dns.promises.Resolver=PromiseResolver;
-  for(const key of ['getServers','setServers'])dns[key]=dns.promises[key]=shared[key].bind(shared);
+  function bindDefault(shared){
+    for(const key of ['getServers','resolve',...Object.keys(types)]){
+      dns[key]=Resolver.prototype[key].bind(shared);
+      dns.promises[key]=PromiseResolver.prototype[key].bind(shared);
+    }
+  }
+  dns.setServers=dns.promises.setServers=function setServers(servers){
+    // Existing calls keep their original channel, including pending retries.
+    // Publish the replacement to both APIs only after full validation.
+    const shared=new BaseResolver();
+    shared.setServers(servers);
+    bindDefault(shared);
+  };
+  bindDefault(new BaseResolver());
 };
