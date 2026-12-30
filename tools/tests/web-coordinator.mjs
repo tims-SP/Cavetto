@@ -476,17 +476,31 @@ export function coordinatorTests() {
     page.fire("pagehide");
   });
 
-  test("Deck distinguishes an app rejection or exit from a failed host write", async () => {
+  test("Deck cannot treat a terminal or malformed Worker response as a layout rejection", async () => {
     const page = await open();
     const bundle = {manifest:JSON.stringify({artifact_id:"shell-deck:release"})};
-    const provider = await page.openProvider(bundle);
-    const failedTurn = assert.rejects(provider.dispatch({message:{type:"state", value:{}}}),
-      error => error.code === "APPLICATION_TURN_FAILED");
-    await page.vmWorker().onmessage({data:{dev_error:"invalid optional layout"}});
-    await failedTurn;
-    assert.equal(provider.signal.aborted, false);
-    page.vmWorker().onmessage({data:{error:"SpiderMonkey Worker exited unexpectedly"}});
-    assert.equal(provider.signal.reason.code, "APPLICATION_TURN_FAILED");
+    const terminal = "SpiderMonkey Worker exited unexpectedly";
+    const invalid = "Invalid SpiderMonkey Worker response";
+    for (const [data, message] of [
+      [{error:terminal}, terminal],
+      [{error:"WASI exit 1"}, "WASI exit 1"],
+      [{error:"diagnostic", batches:[]}, invalid],
+      [{error:"diagnostic", dev_error:"failed"}, invalid],
+      [{dev_error:"invalid optional layout", batches:[]}, invalid],
+      [{dev_error:"failed", capability:{id:"storage.app"}}, invalid],
+    ]) {
+      const provider = await page.openProvider(bundle);
+      const failed = assert.rejects(provider.dispatch({message:{type:"state", value:{}}}),
+        error => error === provider.signal.reason && error.message === message &&
+          error.code !== "APPLICATION_TURN_FAILED");
+      await page.vmWorker().onmessage({data});
+      await failed;
+      assert.equal(provider.signal.aborted, true);
+    }
+    const idle = await page.openProvider(bundle);
+    page.vmWorker().onmessage({data:{error:terminal}});
+    assert.equal(idle.signal.reason.message, terminal);
+    assert.notEqual(idle.signal.reason.code, "APPLICATION_TURN_FAILED");
     const oversized = await page.openProvider(bundle);
     await assert.rejects(oversized.dispatch({message:{type:"state", value:"a".repeat(1 << 20)}}),
       error => error.code !== "APPLICATION_TURN_FAILED" && /Input batch too large/.test(error.message));
@@ -533,7 +547,11 @@ export function coordinatorTests() {
   }
 
   test("malformed Worker errors settle the turn and release the mailbox for reload", async () => {
-    for (const field of [{dev_error:{toString:0}}, {error:{toString:0}}, {error:""}, {dev_error:false}]) {
+    for (const field of [
+      {dev_error:{toString:0}}, {error:{toString:0}}, {error:""}, {dev_error:false},
+      {dev_error:"failed", reply:"success"}, {dev_error:"failed", batches:[0]},
+      {dev_error:"failed", capability:{id:"storage.app"}},
+    ]) {
       const {page, host, worker, output} = await preview();
       host.postMessage({type:"eval_source", id:1});
       await setImmediate();

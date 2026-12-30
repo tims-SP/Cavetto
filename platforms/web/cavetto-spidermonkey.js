@@ -239,19 +239,20 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
   const fail = message => close(new Error(
     typeof message === "string" && message ? message : "Invalid SpiderMonkey Worker response"));
   const invalidResponse = () => fail();
-  // Only an explicit application rejection or termination has this
-  // provenance. Host writes, protocol errors and deadline failures retain
-  // their ordinary errors and must not look like an optional app failure.
-  const applicationError = message => Object.assign(Error(message), {code:"APPLICATION_TURN_FAILED"});
-  const exited = message => typeof message === "string" && message
-    ? close(applicationError(message)) : invalidResponse();
+  // Protocol failures, WASI exits and application exceptions all use error.
+  // A terminal record cannot identify which one occurred.
+  const exited = data => {
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        Object.keys(data).length !== 1 || !Object.hasOwn(data, "error")) return invalidResponse();
+    fail(data.error);
+  };
   function afterTurn({data}) {
     // After the reply the command must block on stdin. Only a terminal
     // error is expected here, and any other message also retires the VM.
     if (worker?.onmessage !== afterTurn) return;
-    exited(data?.error);
+    exited(data);
   }
-  function turn(send, timeout, expiresAt) {
+  function turn(send, timeout, expiresAt, devTurn = false) {
     if (lifetime.signal.aborted) return Promise.reject(Error("Application Worker stopped. Reload the preview."));
     const now = performance.now();
     const turnDeadline = Math.min(now + timeout, Number.isFinite(expiresAt) ? expiresAt : Infinity);
@@ -277,9 +278,12 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
       async function receive({data}) {
         if (!current()) return;
         if (!data || typeof data !== "object" || Array.isArray(data)) return invalidResponse();
-        if ("error" in data) return exited(data.error);
-        if ("dev_error" in data && typeof data.dev_error !== "string") return invalidResponse();
-        if (data.capability) {
+        if ("error" in data) return exited(data);
+        if ("dev_error" in data && (!devTurn || typeof data.dev_error !== "string" ||
+            "reply" in data || "capability" in data)) return invalidResponse();
+        if ("capability" in data) {
+          if (Object.keys(data).length !== 1 || !data.capability ||
+              typeof data.capability !== "object" || Array.isArray(data.capability)) return invalidResponse();
           // The same Worker thread is blocked in WASI stdin. Only a complete
           // reply wakes it. Leave the original turn deadline in force.
           const capabilityReply = await capability(data.capability);
@@ -294,13 +298,15 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         }
         // SpiderMonkey stringifies thrown values. Even throw "" is a failed turn.
         const devError = data.dev_error === "" ? "SpiderMonkey development command failed" : data.dev_error;
-        if (!devError && (!Array.isArray(data.batches) || !data.batches.every(Array.isArray))) {
+        const localBatches = Array.isArray(data.batches) && data.batches.every(Array.isArray);
+        if (devError && "batches" in data && !localBatches) return invalidResponse();
+        if (!devError && !localBatches) {
           return fail("Application Workers may only submit local mutation batches");
         }
         worker.onmessage = afterTurn;
         clearTimeout(timer);
         lifetime.signal.removeEventListener("abort", stopped);
-        if (devError) reject(applicationError(devError));
+        if (devError) reject(Error(devError));
         else resolve(data);
       }
       worker.onmessage = receive;
@@ -364,8 +370,8 @@ async function openVM(boot, deadline, mailboxes, {provider = false, wake, signal
         }
       }
     } : undefined,
-    send(payload, timeout = 5000, expiresAt) {
-      return turn(() => post(payload), timeout, expiresAt);
+    send(payload, timeout = 5000, expiresAt, devTurn = false) {
+      return turn(() => post(payload), timeout, expiresAt, devTurn);
     },
     async dispatch(events, gesture) {
       if (!picker || !active || !gesture?.()) return this.send(events, 5000);
@@ -606,7 +612,7 @@ export class SpiderMonkeyWorker {
               : type === "install_host_override"
                 ? command.config ?? {}
                 : { id: command.overrideId ?? command.id ?? "" };
-      turn = await this.#vm.send({ dev_call: type, argument }, 8000, command.expiresAt);
+      turn = await this.#vm.send({ dev_call: type, argument }, 8000, command.expiresAt, true);
       payloadData = turn.reply ? JSON.parse(turn.reply) : {};
     } else if (type === "eval_source" || type === "apply_hmr_module") {
       if (!this.#vm?.send) throw Error(`Unsupported SpiderMonkey Worker command: ${type}`);
@@ -615,7 +621,7 @@ export class SpiderMonkeyWorker {
           eval_source: String(command.source || ""),
           url: String(sourceUrl || "cavetto://dev-eval.js"),
         },
-        10000, command.expiresAt
+        10000, command.expiresAt, true
       );
       payloadData = { ok: true, raw: turn.reply };
     } else if (type === "storage_usage") {
