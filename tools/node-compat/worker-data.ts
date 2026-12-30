@@ -68,12 +68,19 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
 // A caller's object with the same properties remains an ordinary object.
 function restoreStartup(data:Startup,buffers:unknown[],keys:object[]) {
   if (buffers.length !== data.startup+1) fail();
-  const packet = buffers[data.startup] as {value:unknown;markers:object[]};
-  const leases = [...buffers.slice(0,data.startup),...keys];
-  if (packet.markers.length !== leases.length) fail();
+  return restoreWorkerGraph(buffers[data.startup] as WorkerGraph,[...buffers.slice(0,data.startup),...keys]);
+}
+
+export type WorkerGraph = {value:unknown;markers:object[]};
+export function restoreWorkerGraph(packet:WorkerGraph,leases:readonly unknown[]) {
+  if (!packet || !Array.isArray(packet.markers) || packet.markers.length !== leases.length) fail();
   if (!leases.length) return packet.value;
   const replacements = new Map<object,unknown>();
-  packet.markers.forEach((marker,index)=>replacements.set(marker,leases[index]));
+  for (let index=0; index<leases.length; index++) {
+    const marker = packet.markers[index];
+    if (!marker || typeof marker !== "object" || replacements.has(marker)) fail();
+    replacements.set(marker,leases[index]);
+  }
   const seen = new Set<object>();
   function restore(value:unknown):unknown {
     if (!value || typeof value !== "object") return value;

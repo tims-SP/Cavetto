@@ -4,12 +4,18 @@
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {connectPort,endPort,enqueuePort,MessagePort,portInboxLimit,preparePort,queuedMessages} from "./message-port.ts";
-import {encodeMessage,packWorkerStartup,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
-import {packWorkerData,unpackWorkerData,type Payload} from "./worker-data.ts";
+import {
+  encodeMessage,packPortMessage,packWorkerStartup,prepareWorkerMessage,
+  validateWorkerBuffers,workerTransfers,type WorkerTransfer,
+} from "./thread-message.ts";
+import {restoreWorkerGraph,unpackWorkerData,type Payload,type WorkerGraph} from "./worker-data.ts";
 
 export type PortOffer = {kind:"ports";ids:number[];data:Payload};
 export type PortClosure = {kind:"closePorts";ids:number[]};
-type Envelope = [number,unknown];
+// Ordinary data is always the second item of a pair. Only an internal
+// three-item envelope can offer new tickets. Its route is the first fresh
+// ticket, which cannot be read synchronously by any existing endpoint.
+type Envelope = [number,unknown] | [number,number[],WorkerGraph];
 const capacity = 128;
 function invalid():never {
   throw new DomError("Invalid, busy, or already transferred MessagePort","DataCloneError");
@@ -64,14 +70,11 @@ export class PortLinks {
     return remaining;
   }
 
-  prepare(value:unknown, handles:readonly unknown[], environment?:Map<unknown,unknown>) {
+  #plan(handles:readonly unknown[],available:number) {
     if (!handles.some(item => item instanceof MessagePort)) return;
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
     const moving = new Set(ports);
     if (moving.size !== ports.length) invalid();
-    // Only a fresh Worker has a known empty inbox. Runtime offers cannot
-    // assume how much space is left in the receiver's paused queues.
-    let available = environment ? portInboxLimit : 0;
     const plans = ports.map(port => {
       const plan = preparePort(port,available);
       if (!plan || moving.has(plan.peer)) invalid();
@@ -93,40 +96,50 @@ export class PortLinks {
       }
     };
     validate();
-    const queues = environment && available < portInboxLimit ? plans.map(plan => plan.messages) : undefined;
-    const {data,buffers,ids} = environment
-      ? packWorkerStartup(value,environment,ports,queues) : packWorkerData(value,ports);
+    const queues = plans.some(plan => plan.messages.length) ? plans.map(plan => plan.messages) : undefined;
     // A getter can send another offer before this one. Assign tickets only
     // after graph traversal so the receiving FIFO sees increasing numbers.
-    if (this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
-    const frame:PortOffer = {kind:"ports",ids:plans.map(()=>this.side*this.#next++),data};
-    const commit = () => {
-      const finish = plans.map(({move,peer},index) => {
-        const id = frame.ids[index]!;
-        this.#links.set(id,peer);
-        return move(this.#connection(id));
-      });
-      // Close notifications may run scheduling hooks. Commit the whole set first.
-      for (const release of finish) release();
+    const issue = () => {
+      validate();
+      if (this.#next + ports.length > Number.MAX_SAFE_INTEGER) invalid();
+      const ids = plans.map(()=>this.side*this.#next++);
+      const commit = () => {
+        const finish = plans.map(({move,peer},index) => {
+          const id = ids[index]!;
+          this.#links.set(id,peer);
+          return move(this.#connection(id));
+        });
+        // Close notifications may run scheduling hooks. Commit the whole set first.
+        for (const release of finish) release();
+      };
+      return {ids,commit};
     };
-    return {frame,data,buffers:buffers.slice(ports.length),ids,validate,commit};
+    return {ports,queues,validate,issue};
   }
 
-  send(value:unknown,handles:readonly unknown[],active?:()=>boolean) {
-    const offer = this.prepare(value,handles);
-    if (!offer) return false;
-    // Startup has a separate binary packet. The later ticket envelope must
-    // never turn binary data or key leases into JSON records.
-    if (offer.buffers.length || offer.ids.length) invalid();
-    const text = encodeMessage(offer.frame);
-    offer.validate();
-    if ((active && !active()) || !this.service(text)) invalid();
-    offer.commit();
+  prepare(value:unknown, handles:readonly unknown[], environment:Map<unknown,unknown>) {
+    const plan = this.#plan(handles,portInboxLimit);
+    if (!plan) return;
+    const {data,buffers,ids} = packWorkerStartup(value,environment,plan.ports,plan.queues);
+    const tickets = plan.issue();
+    const frame:PortOffer = {kind:"ports",ids:tickets.ids,data};
+    return {frame,data,buffers:buffers.slice(plan.ports.length),ids,validate:plan.validate,commit:tickets.commit};
+  }
+
+  send(value:unknown,handles:readonly unknown[],buffers:ArrayBuffer[],active?:()=>boolean) {
+    // Only a fresh Worker has a known empty inbox. Runtime offers cannot
+    // assume how much space is left in the receiver's paused queues.
+    const plan = this.#plan(handles,0);
+    if (!plan) return false;
+    const graph = packPortMessage(value,plan.ports);
+    validateWorkerBuffers(buffers);
+    const {ids,commit} = plan.issue();
+    if ((active && !active()) || !this.post([ids[0]!,ids,graph],buffers)) invalid();
+    commit();
     return true;
   }
 
-  accept(frame:PortOffer,buffers:unknown[]=[],keys:unknown[]=[]) {
-    const {ids} = frame;
+  #bind(ids:number[],decode:(ports:MessagePort[])=>unknown) {
     if (this.#closed || !Array.isArray(ids) || !ids.length || ids.length > capacity) invalid();
     let received = 0;
     for (const id of this.#links.keys()) if (id*this.side < 0) received++;
@@ -139,11 +152,23 @@ export class PortLinks {
       last = -id*this.side;
     }
     const ports = ids.map(id=>connectPort(this.#connection(id)));
+    const message = decode(ports);
+    this.#lastAccepted = last;
+    ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
+    return {ids,message,ports};
+  }
+
+  // Startup data and older JSON service frames keep their original decoder.
+  accept(frame:PortOffer,buffers:unknown[]=[],keys:unknown[]=[]) {
+    return this.#bind(frame.ids,ports => this.#unpack(frame,ports,buffers,keys));
+  }
+
+  #unpack(frame:PortOffer,ports:MessagePort[],buffers:unknown[],keys:unknown[]) {
     const message = unpackWorkerData(frame.data,[...ports,...buffers],keys);
     if (frame.data && typeof frame.data === "object" && "startup" in frame.data) {
       const {portQueues} = message as {portQueues?:unknown[][]};
       if (portQueues) {
-        if (this.#links.size || !Array.isArray(portQueues) || portQueues.length !== ids.length) invalid();
+        if (this.#links.size || !Array.isArray(portQueues) || portQueues.length !== ports.length) invalid();
         let remaining = portInboxLimit;
         for (const [index,queue] of portQueues.entries()) {
           if (!Array.isArray(queue) || queue.length > remaining) invalid();
@@ -154,13 +179,17 @@ export class PortLinks {
         portQueues.length = 0;
       }
     }
-    this.#lastAccepted = last;
-    ids.forEach((id,index)=>this.#links.set(id,ports[index]!));
-    return {message,ports};
+    return message;
   }
 
   deliver(packet:unknown) {
-    if (!Array.isArray(packet) || packet.length !== 2 || !Number.isSafeInteger(packet[0])) invalid();
+    if (!Array.isArray(packet) || !Number.isSafeInteger(packet[0])) invalid();
+    if (packet.length === 3) {
+      const [route,ids,graph] = packet;
+      if (!Array.isArray(ids) || ids[0] !== route) invalid();
+      return this.#bind(ids,ports => restoreWorkerGraph(graph,ports));
+    }
+    if (packet.length !== 2) invalid();
     const port = this.#links.get(packet[0]);
     if (!port) return;
     enqueuePort(port,packet[1],this.#available() <= 0);

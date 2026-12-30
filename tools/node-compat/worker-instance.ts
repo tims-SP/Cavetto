@@ -127,7 +127,11 @@ export class Worker extends EventEmitter {
     startWorker(this.#id, filename, input, ids, buffers, variables===null, transfer);
     startup?.commit(this.#id);
     workerEvents.set(this.#id, Object.assign((kind: string, value: unknown) => {
-      if (kind === "port") return this.#ports.deliver(value);
+      if (kind === "port") {
+        const offer = this.#ports.deliver(value);
+        if (offer && !this.emit("message",offer.message)) this.#ports.discard(offer.ids);
+        return;
+      }
       if (kind === "service") {
         const frame=value as Request|Returned|CpuReply|StdioFrame|PortOffer|PortClosure|DescendantRequest;
         if (frame.kind === "closePorts") return this.#ports.retire(frame.ids);
@@ -263,7 +267,8 @@ export class Worker extends EventEmitter {
     const {buffers,handles} = workerTransfers(transferList);
     if (this.#stopping || this.#id===-1) return;
     if (handles.length) {
-      if (!this.#loader && this.#ports.send(value,handles)) return;
+      if (!this.#loader && this.#ports.send(value,handles,buffers)) return;
+      if (buffers.length) throw workerMessageError();
       postBindings(this.#id,value,handles);
     }
     else if (this.#loader) rpc("worker_post", this.#id, encodeMessage(value,buffers));

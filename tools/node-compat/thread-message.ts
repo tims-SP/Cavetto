@@ -2,7 +2,7 @@
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
 import {DomError} from "./dom-exception";
 import {requireTransfer} from "./signal-transfer.ts";
-import {isWorkerKey,workerKeyId,type Startup} from "./worker-data.ts";
+import {isWorkerKey,workerKeyId,type Startup,type WorkerGraph} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkTransfer,checkClone} from "./clone-policy";
 export function encodeMessage(value: unknown, transfer: readonly unknown[] = []): string {
@@ -60,8 +60,8 @@ const sharedSize = Shared && (Object.getOwnPropertyDescriptor(Shared.prototype,"
   Object.getOwnPropertyDescriptor(Shared.prototype,"byteLength")!.get!);
 const Bytes = Uint8Array;
 
-// Keep the file/socket ticket protocol separate from the ordinary clone
-// channel. Startup already has both a ticket table and a binary packet.
+// Separate native buffers from handles before selecting a transport. Only
+// the port and startup packets support both in a single admission.
 export function workerTransfers(input:WorkerTransfer, startup=false) {
   const buffers:ArrayBuffer[] = [], handles:unknown[] = [];
   const list = Array.isArray(input) ? input : (input as {transfer?:Iterable<unknown>})?.transfer;
@@ -74,7 +74,6 @@ export function workerTransfers(input:WorkerTransfer, startup=false) {
     if (item instanceof NativeBuffer) buffers.push(item);
     else handles.push(item);
   }
-  if (!startup && handles.length && buffers.length) unsupported();
   validateWorkerBuffers(buffers,startup);
   return {buffers,handles};
 }
@@ -126,7 +125,18 @@ export function packWorkerStartup(
   return {data,ids,buffers:[...transfers,{value,markers:[...markers.values()]}]};
 }
 
-export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?:StartupPolicy):unknown {
+// Runtime port offers use ordinary message policy. In particular the
+// presence of a ticket cannot enable startup keys or shared memory.
+export function packPortMessage(input:unknown,ports:readonly object[]):WorkerGraph {
+  const markers = new nativeMap<object,object>();
+  for (const port of ports) markers.set(port,{});
+  const value = prepareWorkerMessage(input,65_536,undefined,markers);
+  return {value,markers:[...markers.values()]};
+}
+
+export function prepareWorkerMessage(
+  input:unknown, remaining = 65_536, startup?:StartupPolicy, ports?:ReadonlyMap<object,object>,
+):unknown {
   const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);
   let copyingEnvironment = false;
@@ -179,7 +189,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
     if (typeof value !== "object") unsupported();
     checkClone(value);
     if (seen.has(value)) return seen.get(value);
-    const lease = startup?.lease(value);
+    const lease = startup?.lease(value) ?? ports?.get(value);
     if (lease) {
       if (copyingEnvironment) unsupported();
       seen.set(value,lease);

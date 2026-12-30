@@ -108,7 +108,11 @@ function postPacket(snapshot:unknown,buffers:ArrayBuffer[],endpoint?:number) {
   size += bytes;
 }
 if (timers) Object.defineProperty(host,"__cavettoThreadReceivePort",{
-  value:(packet:unknown) => { if (!exiting) links.deliver(packet); },
+  value:(packet:unknown) => {
+    if (exiting) return;
+    const offer = links.deliver(packet);
+    if (offer) receivePort({kind:"message",value:offer.message,ports:offer.ports,ids:offer.ids});
+  },
 });
 Object.setPrototypeOf(process,EventEmitter.prototype);
 installFinalization(process);
@@ -160,7 +164,8 @@ export const parentPort = connectPort({
     const {buffers,handles} = workerTransfers(transfer);
     if (closed) return;
     if (handles.length) {
-      if (timers && links.send(value,handles,()=>!closed)) return;
+      if (timers && links.send(value,handles,buffers,()=>!closed)) return;
+      if (buffers.length) throw workerMessageError();
       return sendBack(value,handles,frame=>transmit("service",encodeMessage(frame)));
     }
     // Loader registration is a synchronous, private JSON exchange.
