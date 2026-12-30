@@ -14,6 +14,23 @@ const t=process.getBuiltinModule('timers/promises');
 const {getEventListeners}=process.getBuiltinModule('events');
 async function run(){
   const results={};
+  const a = new AbortController();
+  const b = new AbortController();
+  const resource = {};
+  a.signal.addEventListener("abort", event => event.stopImmediatePropagation(), {once:true});
+  const combined = AbortSignal.any(new Set([a.signal, b.signal]));
+  const finished = process.getBuiltinModule("util").aborted(a.signal, resource);
+  const cause = new Error("cancelled");
+  a.abort(cause);
+  await finished;
+  results.combined = [combined.aborted, combined.reason === cause, getEventListeners(b.signal, "abort").length];
+  results.invalid = [];
+  for(const fn of [
+    () => AbortSignal.any([a.signal, null]), () => AbortSignal.any(new Array(1)),
+    () => AbortSignal.any({}), () => AbortSignal.timeout("1"), () => AbortSignal.timeout(-1),
+  ]){
+    try { fn(); } catch (err) { results.invalid.push([err.name, err.code, err.message]); }
+  }
   for (const kind of ['setImmediate','setTimeout','setInterval','scheduler.wait']) {
     const ac = new AbortController();
     const signal = ac.signal;
@@ -73,6 +90,8 @@ try{
   for (const kind of ['setImmediate','setTimeout','setInterval','scheduler.wait']) {
     assert.deepEqual(ref[kind],{code:'ABORT_ERR',causeIsReason:true,abortEvents:0,listenersAfter:1});
   }
+  assert.deepEqual(ref.combined,[true,true,0]);
+  assert.equal(ref.invalid.length,5);
   assert.deepEqual(ref.cleanup,{returnResult:{done:true},listenersAfter:0});
   assert.deepEqual(actual,ref);
   console.log(JSON.stringify({status:"PASS",keys:Object.keys(ref)}));

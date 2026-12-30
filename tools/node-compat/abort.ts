@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {received} from "./argument-errors.ts";
 import {checkTargetLimit, setTargetLimit} from "./event-target-limits.ts";
 import {AbortController as BaseController, AbortSignal as BaseSignal} from "abort-controller";
 
@@ -111,8 +112,14 @@ export const AbortSignal = Object.assign(BaseSignal, {
     return controller.signal;
   },
   timeout(delay: number) {
+    if (typeof delay !== "number") {
+      throw Object.assign(new TypeError('The "delay" argument must be of type number. Received ' + received(delay)),
+        {code: "ERR_INVALID_ARG_TYPE"});
+    }
     if (!Number.isInteger(delay) || delay < 0 || delay > 0xffffffff) {
-      throw Object.assign(new RangeError("Invalid abort timeout"), {code: "ERR_OUT_OF_RANGE"});
+      const expected = Number.isInteger(delay) ? ">= 0 && <= 4294967295" : "an integer";
+      throw Object.assign(new RangeError('The value of "delay" is out of range. It must be ' + expected + '. Received ' + delay),
+        {code: "ERR_OUT_OF_RANGE"});
     }
     if (typeof setTimeout !== "function") {
       throw Object.assign(new Error("Timer provider unavailable"), {code: "ENOTSUP"});
@@ -123,24 +130,34 @@ export const AbortSignal = Object.assign(BaseSignal, {
     }, delay).unref();
     return controller.signal;
   },
-  any(signals: globalThis.AbortSignal[]) {
-    if (!Array.isArray(signals) || !signals.every(signal => signal instanceof BaseSignal)) {
-      throw Object.assign(new TypeError("Expected AbortSignal array"), {code: "ERR_INVALID_ARG_TYPE"});
+  any(signals: Iterable<globalThis.AbortSignal>) {
+    if (!signals || (typeof signals !== "object" && typeof signals !== "function") ||
+        typeof signals[Symbol.iterator] !== "function") {
+      throw Object.assign(new TypeError("signals cannot be converted to sequence."), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    // Convert the entire sequence before subscribing or choosing an already aborted source.
+    const sources = new Set<globalThis.AbortSignal>();
+    let index = 0;
+    for (const signal of signals) {
+      if (!(signal instanceof BaseSignal)) {
+        throw Object.assign(new TypeError("signals[" + index + "] is not of type AbortSignal."), {code: "ERR_INVALID_ARG_TYPE"});
+      }
+      sources.add(signal);
+      index++;
     }
     const controller = new AbortController();
-    const aborted = signals.find(signal => signal.aborted);
-    if (aborted) {
-      controller.abort(aborted.reason);
-      return controller.signal;
+    for (const source of sources) {
+      if (source.aborted) {
+        controller.abort(source.reason);
+        return controller.signal;
+      }
     }
     const remove: (() => void)[] = [];
-    for (const signal of new Set(signals)) {
-      const notify = () => {
+    for (const source of sources) {
+      remove.push(resistAbort(source, () => {
         for (const cleanup of remove) cleanup();
-        controller.abort(signal.reason);
-      };
-      signal.addEventListener("abort", notify, {once: true});
-      remove.push(() => signal.removeEventListener("abort", notify));
+        controller.abort(source.reason);
+      }));
     }
     return controller.signal;
   },
@@ -158,7 +175,7 @@ function waitForAbort(signal:globalThis.AbortSignal,ref:WeakRef<object>|undefine
       if(ref) watches?.unregister(ref);
       if(!ref || ref.deref()!==undefined) resolve();
     };
-    signal.addEventListener("abort",listener,{once:true});
+    resistAbort(signal, listener);
   });
   return {done,listener:listener!};
 }
