@@ -6,15 +6,17 @@ import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
 const key=Symbol("histogram");
-const states=new WeakMap<object,Data>();
+const states=new WeakMap<object,{data:Data,recordable:boolean}>();
+const read=states.get.bind(states), store=states.set.bind(states);
 function state(h:unknown, other=false) {
-  const d=states.get(h as object);
-  if (!d) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","Histogram");
-  return d;
+  const slot=read(h as object);
+  if (!slot) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","Histogram");
+  return slot.data;
 }
 function recordable(h:unknown,other=false) {
-  if (!(h instanceof RecordableHistogram)) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","RecordableHistogram");
-  return state(h,other);
+  const slot=read(h as object);
+  if (!slot?.recordable) fail(other ? "ERR_INVALID_ARG_TYPE" : "ERR_INVALID_THIS","RecordableHistogram");
+  return slot.data;
 }
 function percent(p:number) {
   numeric(p,"percentile");
@@ -147,7 +149,8 @@ function distribution(data:Data,options:DensityOptions) {
 class Histogram {
   constructor(token:symbol,d:Data) {
     if (token!==key) fail("ERR_ILLEGAL_CONSTRUCTOR","constructor");
-    states.set(this,d);
+    // A prototype change must not grant or remove recording capability.
+    store(this,{data:d,recordable:new.target===RecordableHistogram});
   }
   get countBigInt(){return state(this).count;}
   get count(){return Number(state(this).count);}
@@ -300,16 +303,23 @@ class RecordableHistogram extends Histogram {
   add(other:RecordableHistogram){recordable(this).merge(recordable(other,true));}
   subtract(other:RecordableHistogram){recordable(this).merge(recordable(other,true),true);}
 }
-export function createHistogram(options:Options={}) { return new RecordableHistogram(key,new Data(options)); }
-export function importHistogram(bytes:Uint8Array) { return new RecordableHistogram(key,decode(bytes)); }
+// The derived class adds methods only. Invoke the trusted initializer directly
+// so a replaced superclass cannot intercept the internal key or measurement.
+const construct=Reflect.construct;
+function createRecordable(data:Data): RecordableHistogram {
+  return construct(Histogram,[key,data],RecordableHistogram) as RecordableHistogram;
+}
+export function createHistogram(options:Options={}) { return createRecordable(new Data(options)); }
+export function importHistogram(bytes:Uint8Array) { return createRecordable(decode(bytes)); }
 export function isRecordable(value:unknown): value is RecordableHistogram {
-  return value instanceof RecordableHistogram && states.has(value);
+  return read(value as object)?.recordable===true;
 }
 // Structured clone shares the native measurement, but never gives recipients
 // access to the source monitor's timer.
 export function cloneHistogram(value:unknown) {
-  if (!value || typeof value!=="object" || !states.has(value)) return undefined;
-  return isRecordable(value) ? new RecordableHistogram(key,state(value)) : new Histogram(key,state(value));
+  const slot=read(value as object);
+  if (!slot) return undefined;
+  return slot.recordable ? createRecordable(slot.data) : new Histogram(key,slot.data);
 }
 
 type WindowOptions=Options & {chunks:number;chunkDuration?:number;recordsPerChunk?:number};
