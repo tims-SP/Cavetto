@@ -16,6 +16,18 @@ function invalidWarningArgument(name: string, expected: string): never {
 }
 
 export function warningEmitter(target: WarningTarget, schedule: (callback: () => void) => void) {
+  target.on("warning", function onWarning(warning: unknown) {
+    if (!(warning instanceof Error)) return;
+    const error: Error & {code?: string; detail?: string} = warning;
+    const deprecated = error.name === "DeprecationWarning";
+    if (deprecated && target.noDeprecation) return;
+    const trace = target.traceProcessWarnings || (deprecated && target.traceDeprecation);
+    const stack = trace ? error.stack : undefined;
+    const prefix = error.code ? `[${error.code}] ` : "";
+    const message = stack || (typeof error.toString === "function" ? error.toString() : Error.prototype.toString.call(error));
+    const detailText = typeof error.detail === "string" ? `\n${error.detail}` : "";
+    console.warn(`${prefix}${message}${detailText}`);
+  });
   return function emitWarning(warning: string | Error, options?: string | WarningOptions | Function, code?: string | Function, ctor?: Function): void {
     if (target.noDeprecation && options === "DeprecationWarning") return;
     let type: unknown = options;
@@ -57,14 +69,7 @@ export function warningEmitter(target: WarningTarget, schedule: (callback: () =>
       }
     }
     schedule(() => {
-      if (target.emit("warning", error)) return;
-      const deprecated = error.name === "DeprecationWarning";
-      if (deprecated && target.noDeprecation) return;
-      const trace = target.traceProcessWarnings || (deprecated && target.traceDeprecation);
-      const stack = trace ? error.stack : undefined;
-      const prefix = error.code ? `[${error.code}] ` : "";
-      const detailText = typeof error.detail === "string" ? `\n${error.detail}` : "";
-      console.warn(`${prefix}${stack || String(error)}${detailText}`);
+      target.emit("warning", error);
     });
   };
 }
