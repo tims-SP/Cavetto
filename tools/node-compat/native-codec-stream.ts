@@ -42,6 +42,7 @@ export class NativeCodecStream {
   }
 
   get bytesWritten() { return this.#consumed; }
+  get closed() { return this.#closed; }
 
   // The next write performs the reset on its worker. Repeated resets before
   // any input are a no-op and never allocate another native slot.
@@ -50,23 +51,43 @@ export class NativeCodecStream {
     this.#restart = this.#id !== undefined;
   }
 
-  async write(chunk: Uint8Array, flag: number, keepMember = false): Promise<Uint8Array> {
+  #prepare(flag: number, keepMember: boolean) {
     if (this.#closed) throw cancelled();
+    if (this.#id === undefined) {
+      const id: number = taskSync("zlib.stream.open", this.#args, this.#dictionary);
+      this.#id = id;
+      this.#dictionary = undefined;
+      collected?.register(this, id, this);
+    }
+    const restart = this.#restart;
+    this.#restart = false;
+    return [this.#id, flag, restart, keepMember];
+  }
+
+  #complete(result: WriteResult, finished: boolean): Uint8Array {
+    if (this.#closed) throw cancelled();
+    if (finished) this.#release(true);
+    if (result instanceof Uint8Array) return result;
+    this.#consumed = result.consumed;
+    return result.bytes;
+  }
+
+  // Synchronous convenience methods process the input with finishFlush.
+  // Even a nonterminal finishFlush must release the slot before returning.
+  finishSync(chunk: Uint8Array, flag: number): Uint8Array {
     try {
-      if (this.#id === undefined) {
-        const id: number = taskSync("zlib.stream.open", this.#args, this.#dictionary);
-        this.#id = id;
-        this.#dictionary = undefined;
-        collected?.register(this, id, this);
-      }
-      const restart = this.#restart;
-      this.#restart = false;
-      const result: WriteResult = await taskAsync("zlib.stream.write", [this.#id, flag, restart, keepMember], chunk);
-      if (this.#closed) throw cancelled();
-      if (flag === 2 && !keepMember) this.#release(true);
-      if (result instanceof Uint8Array) return result;
-      this.#consumed = result.consumed;
-      return result.bytes;
+      const result = taskSync("zlib.stream.write", this.#prepare(flag, false), chunk);
+      return this.#complete(result, flag === 2);
+    } finally {
+      this.close();
+    }
+  }
+
+  async write(chunk: Uint8Array, flag: number, keepMember = false): Promise<Uint8Array> {
+    try {
+      const args = this.#prepare(flag, keepMember);
+      const result: WriteResult = await taskAsync("zlib.stream.write", args, chunk);
+      return this.#complete(result, flag === 2 && !keepMember);
     } catch (error) {
       this.close();
       throw error;

@@ -33,7 +33,7 @@ out.constants=Object.freeze({...abi.zlib,Z_MAX_CHUNK:Infinity});
 for(const name of abi.zlibExports)Object.defineProperty(out,name,{value:out.constants[name]});
 const coded=(error,code)=>Object.assign(error,{code});
 const limit=8*1024*1024;
-const codecKeys=new Set(['maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
+const codecKeys=new Set(['info','maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
 const maxFlush=method=>method.startsWith('brotli')?3:2;
 function* codecParameters(params,maximum,codec,code){
   for(const key of Object.keys(params)){
@@ -130,6 +130,29 @@ function submit(op,config,data,callback){
   const {args,dict,flush}=config;
   taskAsync(op,[...args,flush],payload(data,dict)).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
 }
+// Return the Transform that actually processed the input. Compression and
+// finalization stay on its asynchronous native write path.
+function submitInfo(engine,input,callback){
+  const chunks=[];
+  let total=0;
+  function collect(chunk){chunks.push(chunk);total+=chunk.length}
+  function fail(error){
+    engine.off('data',collect);
+    engine.off('end',done);
+    callback(error);
+  }
+  function done(){
+    engine.off('data',collect);
+    engine.off('error',fail);
+    const bytes=chunks.length===1?chunks[0]:Buffer.concat(chunks,total);
+    engine.close();
+    callback(null,{buffer:bytes,engine});
+  }
+  engine.once('error',fail);
+  engine.once('end',done);
+  engine.on('data',collect);
+  engine.end(input);
+}
 // A zero-length write participates in the same queue as ordinary data. This
 // preserves the order of writes, explicit flushes, corking and end().
 const flushMarkers=new WeakMap();
@@ -143,18 +166,44 @@ const {NativeCodecStream}=require('./native-codec-stream.ts');
 
 for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zstdDecompress']) {
   const op='zlib.'+method;
-  out[method+'Sync']=(data,options)=>{
-    const {args,dict}=codecOptions(method,options??{});
-    try{return buffer(taskSync(op,args,payload(data,dict)))}catch(e){throw codecError(e,args[1])}
-  };
+  function withInfo(data,options){
+    const input=codecBytes(data);
+    // Like the native convenience job, a one-shot Zstd encoder knows the
+    // complete source size. An explicit pledge always takes precedence.
+    if(method==='zstdCompress'&&options.pledgedSrcSize===undefined)
+      options={...options,pledgedSrcSize:input.byteLength};
+    return {engine:new Codec(options),input};
+  }
   out[method]=(data,options,callback)=>{
     if(typeof options==='function'){callback=options;options=undefined}
     validateCodecCallback(callback);
+    if(options?.info){
+      const {engine,input}=withInfo(data,options);
+      return submitInfo(engine,input,callback);
+    }
     submit(op,codecOptions(method,options??{}),data,callback);
   };
   class Codec extends Transform{
     #stream; #max; #pending; #resume; #ended=false;
     #flushFlag; #finishFlag; #chunkSize; #remaining;
+    static {
+      // Keep synchronous access private to the convenience API. Calling it
+      // on a live Transform would bypass queued writes and backpressure.
+      out[method+'Sync']=(data,options)=>{
+        if(options?.info){
+          const {engine,input}=withInfo(data,options);
+          if(input.length>engine.#remaining)throw coded(RangeError('codec input budget'),'EFBIG');
+          try{
+            const result=engine.#stream.finishSync(input,engine.#finishFlag);
+            engine.bytesWritten=engine.#stream.bytesWritten;
+            engine.#ended=true;
+            return {buffer:buffer(result),engine};
+          }catch(error){throw codecError(error,engine.#max)}
+        }
+        const {args,dict}=codecOptions(method,options??{});
+        try{return buffer(taskSync(op,args,payload(data,dict)))}catch(e){throw codecError(e,args[1])}
+      };
+    }
     constructor(options){
       const {highWaterMark,readableHighWaterMark,
         writableHighWaterMark,signal,...codec}=options??{};
@@ -170,8 +219,9 @@ for (const method of ['brotliCompress', 'brotliDecompress', 'zstdCompress', 'zst
       this.bytesWritten=0;
       if(signal!==undefined)addAbortSignal(signal,this);
     }
+    get _closed(){return this.#stream.closed}
     reset(){
-      if(this.destroyed||this.writableEnded)throw coded(Error('zlib binding closed'),'ERR_ASSERTION');
+      if(this.#stream.closed||this.destroyed||this.writableEnded)throw coded(Error('zlib binding closed'),'ERR_ASSERTION');
       // A reset must follow earlier writes, including corked data, without
       // racing an in-flight native job or overwriting a pending flush.
       const marker=Buffer.alloc(0);
