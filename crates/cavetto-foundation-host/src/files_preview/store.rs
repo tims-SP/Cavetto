@@ -27,7 +27,7 @@ pub(super) struct Policy {
 
 pub(super) struct Index {
     root: PathBuf,
-    directory: File,
+    directory: storage::LockedFile,
     path: PathBuf,
     limit: u64,
     previous: Option<PrivateSnapshot>,
@@ -41,7 +41,8 @@ impl Index {
 
     fn open(root: &Path, name: &str, limit: u64, writable: bool) -> io::Result<Self> {
         let directory = storage::lock_private_directory(root, writable)?;
-        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join(name);
+        let fd = directory.file().as_raw_fd();
+        let path = PathBuf::from(format!("/proc/self/fd/{fd}")).join(name);
         let mut index = Self {
             root: root.to_owned(),
             directory,
@@ -73,11 +74,11 @@ impl Index {
 
     // Keep both identities pinned between gestures without retaining a
     // directory lock. A confirmation must reopen under an exclusive lock.
-    pub(super) fn displayed(self) -> io::Result<Self> {
+    pub(super) fn displayed(mut self) -> io::Result<Self> {
         if self.writable || self.previous.is_none() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        self.directory.unlock()?;
+        self.directory.release()?;
         Ok(self)
     }
 

@@ -46,7 +46,7 @@ pub(crate) struct Slot<'a> {
     root: &'a Path,
     installation: &'a str,
     library: Library,
-    directory: File,
+    directory: storage::LockedFile,
     index: Option<(File, Revision)>,
 }
 
@@ -58,7 +58,7 @@ impl<'a> Slot<'a> {
         write: bool,
     ) -> io::Result<Self> {
         let directory = storage::lock_private_directory(root, write)?;
-        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let path = PathBuf::from(format!("/proc/self/fd/{}", directory.file().as_raw_fd()));
         // A temporarily unreadable Images index must not undo a separate
         // Home write. Keep the lock, but never issue a proof for that index.
         let index = storage::open_regular(
@@ -78,7 +78,8 @@ impl<'a> Slot<'a> {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        PathBuf::from(format!("/proc/self/fd/{}", self.directory.as_raw_fd())).join(name)
+        let fd = self.directory.file().as_raw_fd();
+        PathBuf::from(format!("/proc/self/fd/{fd}")).join(name)
     }
 
     fn check(&self, allowed: impl Fn() -> bool) -> io::Result<()> {
@@ -133,7 +134,7 @@ impl<'a> Slot<'a> {
             prior.check().map_err(err_msg)?;
             authorize()?;
             fs::remove_file(path).map_err(err_msg)?;
-            slot.directory.sync_all().map_err(err_msg)?;
+            slot.directory.file().sync_all().map_err(err_msg)?;
         }
         Ok(slot)
     }

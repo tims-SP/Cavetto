@@ -37,7 +37,7 @@ impl BooksState {
         }
         self.excerpt_snapshot(index, key)?;
         let directory = storage::lock_private_directory(root, true).map_err(err_msg)?;
-        let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.file().as_raw_fd()));
         let path = pinned.join(NAME);
         let current = || Self::excerpt_epoch(&pinned, owner.0, owner.1).is_ok_and(|id| id == epoch);
         if !current() || !allowed() {

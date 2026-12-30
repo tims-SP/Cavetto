@@ -1,6 +1,8 @@
 //! One host-private index revision. Keep the original file alive so a
 //! replacement cannot recycle its inode, even when all bytes are identical.
 use super::open_regular;
+#[cfg(target_os = "linux")]
+use super::LockedFile;
 use std::{
     fs::File,
     io::{self, Read},
@@ -9,7 +11,7 @@ use std::{
 
 // Keep the private directory pinned across a checked read or replacement.
 #[cfg(target_os = "linux")]
-pub(crate) fn lock_private_directory(root: &Path, writable: bool) -> io::Result<File> {
+pub(crate) fn lock_private_directory(root: &Path, writable: bool) -> io::Result<LockedFile> {
     if !root.symlink_metadata()?.is_dir() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -19,15 +21,16 @@ pub(crate) fn lock_private_directory(root: &Path, writable: bool) -> io::Result<
     } else {
         directory.try_lock_shared()?;
     }
+    let directory = LockedFile::acquired(directory);
     verify_private_directory(root, &directory)?;
     Ok(directory)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn verify_private_directory(root: &Path, directory: &File) -> io::Result<()> {
+pub(crate) fn verify_private_directory(root: &Path, directory: &LockedFile) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let current = root.symlink_metadata()?;
-    let pinned = directory.metadata()?;
+    let pinned = directory.file().metadata()?;
     if !current.is_dir() || current.dev() != pinned.dev() || current.ino() != pinned.ino() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }

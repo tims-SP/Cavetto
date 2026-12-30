@@ -62,14 +62,14 @@ impl Index {
 
     pub(in crate::files_preview) fn list_images(root: &Path) -> io::Result<Vec<String>> {
         let directory = crate::storage::lock_private_directory(root, false)?;
-        let rows = ids(&directory)?;
+        let rows = ids(directory.file())?;
         crate::storage::verify_private_directory(root, &directory)?;
         Ok(rows)
     }
 
     pub(in crate::files_preview) fn image_ids(&self) -> io::Result<Vec<String>> {
         self.check_directory()?;
-        let rows = ids(&self.directory)?;
+        let rows = ids(self.directory.file())?;
         self.check_directory()?;
         Ok(rows)
     }
@@ -88,7 +88,7 @@ impl Index {
             return Err(invalid());
         }
         std::fs::remove_file(&self.path)?;
-        self.directory.sync_all()?;
+        self.directory.file().sync_all()?;
         self.check_directory()?;
         if !self
             .path
