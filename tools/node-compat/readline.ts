@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {inspect, promisify} from "node:util";
 import {received} from "./argument-errors.ts";
-import {TerminalEditor, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
+import {TerminalEditor, commandErrored, completionPrefix, continueLine, editKey, submittedCursor} from "./readline-editor.ts";
 import {LineHistory, type LineHistoryOptions} from "./readline-history.ts";
 import {clearScreenDown, cursorTo, moveCursor, Readline} from "./cursor.ts";
 export {clearLine, clearScreenDown, cursorTo, moveCursor} from "./cursor.ts";
@@ -83,6 +83,7 @@ class LineReader extends EventEmitter {
   #submittedCursor: number | undefined;
   #previousRows = 0;
   #verticalColumn: number | undefined;
+  protected [commandErrored] = false;
   protected get [submittedCursor]() { return this.#submittedCursor; }
   tabSize: number;
   get line() { return this.#editor.line; }
@@ -255,7 +256,7 @@ class LineReader extends EventEmitter {
   #emitLine() {
     let line = this.line;
     const cursor = this.cursor;
-    if (this.terminal && this.#history.add(line)) {
+    if (this.terminal && this.#history.add(line, this[commandErrored])) {
       // Node's terminal line event keeps the history record's CR separators
       // in the original order. Editing and recalling use LF internally.
       line = line.replaceAll("\n", "\r");

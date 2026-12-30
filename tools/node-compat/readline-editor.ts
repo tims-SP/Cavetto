@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 export const editKey = Symbol("editKey");
 export const submittedCursor = Symbol("submittedCursor");
+export const commandErrored = Symbol("commandErrored");
 export const continueLine = Symbol("continueLine");
 export function completionPrefix(hits: string[]): string {
   let prefix: string | undefined;

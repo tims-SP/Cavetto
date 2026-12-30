@@ -37,12 +37,12 @@ export class LineHistory {
     this.removeHistoryDuplicates = removeHistoryDuplicates ?? false;
   }
 
-  add(line: string): boolean {
+  add(line: string, replaceFailed = false): boolean {
     if (!this.historySize || !line.trim()) return false;
     // History files are newest-first. A multiline command replaces its
     // unfinished predecessor and occupies one record in reverse line order.
     const multiline = line.includes("\n");
-    if (multiline && this.historyIndex === -1) this.history.shift();
+    if ((multiline && this.historyIndex === -1) || replaceFailed) this.history.shift();
     const normalized = multiline ? line.split("\n").reverse().join("\r") : line;
     if (this.history[0] !== normalized) {
       if (this.removeHistoryDuplicates) {
