@@ -128,7 +128,7 @@ export class WASI {
   readonly #namespace: string;
   readonly #exit = {};
   #memory?: WebAssembly.Memory;
-  #code = 0;
+  #code: unknown = 0;
 
   constructor(options: Options) {
     if (options === undefined) invalid("options.version","string");
@@ -423,11 +423,7 @@ export class WASI {
       fd_filestat_set_size: (_v,fd,size)=>withFile(fd,file=>{ fs.ftruncateSync(file,size); return 0; }),
       fd_sync: (_v,fd)=>withFile(fd,file=>{ fs.fsyncSync(file); return 0; }),
       fd_datasync: (_v,fd)=>withFile(fd,file=>{ fs.fdatasyncSync(file); return 0; }),
-      proc_exit: (_view,code)=>{
-        if (!returnOnExit) process.exit(code);
-        this.#code = code;
-        throw this.#exit;
-      },
+      proc_exit: (_view,code)=>process.exit(code),
       // Sending signals to the process shared by applications is unavailable.
       proc_raise: ()=>NOSYS,
       sched_yield: ()=>rpc("wasi_sched_yield") === true ? 0 : NOSYS,
@@ -514,6 +510,13 @@ export class WASI {
           if (code) return Object.hasOwn(errno,code) ? errno[code]! : IO;
           throw error;
         }
+      };
+    }
+    // Like Node, the default return path is independent of memory and ABI coercion.
+    if (returnOnExit) {
+      this.wasiImport.proc_exit = (code:unknown):never => {
+        this.#code = code;
+        throw this.#exit;
       };
     }
   }
