@@ -8,6 +8,8 @@ import {received} from "./argument-errors.ts";
 import {resistAbort} from "./abort.ts";
 import type {PingCallback} from "./http2-ping.ts";
 import {trackStream} from "./http2-diagnostics.ts";
+import {setIdleTimeout,clearIdleTimeout} from "./http2-timeout.ts";
+import {kTimeout} from "./timer-key.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {Duplex} from "node:stream";
@@ -56,6 +58,12 @@ class ClientStream extends Duplex {
   priority() { priority(); }
   get sentHeaders() { return this.pushed ? undefined : this.headers; }
   get aborted() { return this.#aborted; }
+  [kTimeout]:ReturnType<typeof setTimeout>|undefined;
+  setTimeout(ms:number,callback?:()=>void) { return setIdleTimeout(this,ms,callback,this.session); }
+  #activity() {
+    this[kTimeout]?.refresh();
+    this.session[kTimeout]?.refresh();
+  }
   close(code=0, callback?:()=>void) {
     validateStreamClose(code,callback);
     if(this.closed || resetCodes.has(this)) return;
@@ -76,6 +84,7 @@ class ClientStream extends Duplex {
     }
   }
   override _destroy(err:Error|null,done:(error:Error|null)=>void) {
+    clearIdleTimeout(this);
     this.#chunks=[];
     this.#writes=[];
     this.#trailers=undefined;
@@ -112,12 +121,14 @@ class ClientStream extends Duplex {
     this.#size += bytes.length;
     if (this.#size > 256 * 1024) return done(failure("ERR_HTTP2_OUT_OF_STREAMS"));
     this.#chunks.push(bytes);
+    this.#activity();
     if(onClientStreamBodyChunkSentChannel.hasSubscribers) {
       this.#writes.push(typeof chunk==="string" ? {chunk,encoding} : {chunk:bytes,encoding:"buffer"});
     }
     done();
   }
   [reportBody]() {
+    this.#activity();
     const writes=this.#writes;
     this.#writes=[];
     const first=writes[0];
@@ -143,6 +154,7 @@ class ClientStream extends Duplex {
   }
   deliver(result: Result) {
     if (this.destroyed) return;
+    this[kTimeout]?.refresh();
     if ("error" in result) { this.rstCode=result.rstCode??0;this.destroy(Object.assign(new Error(result.error),{code:result.code})); return; }
     if ("information" in result) {
       if (result.information[":status"]===100) this.emit("continue");
@@ -174,8 +186,11 @@ class ClientSession extends EventEmitter {
   #streamId=1;
   #transport?:ReturnType<typeof bindDuplex>;
   readonly type=1;
+  [kTimeout]:ReturnType<typeof setTimeout>|undefined;
+  setTimeout(ms:number,callback?:()=>void) { return setIdleTimeout(this,ms,callback); }
   #control = new SessionControl(this, (name, value) => {
     rpc("h2_update", this.#id, "client", name, value);
+    this[kTimeout]?.refresh();
   });
   ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
     return this.#control.pings.ping(payload, callback);
@@ -227,6 +242,7 @@ class ClientSession extends EventEmitter {
     sockets.set(this.#id, this);
   }
   hostConnected() {
+    this[kTimeout]?.refresh();
     this.connecting = false;
     this.#control.connected();
     for (const [stream, args] of this.#queue) this.submit(stream,...args);
@@ -234,6 +250,7 @@ class ClientSession extends EventEmitter {
     this.emit("connect", this, this.socket);
   }
   hostResponse([id, result]: [number, Result|SessionUpdate|{uploadComplete:true}|{cancelled:true}|{promised:Headers;sensitive?:string[]}]) {
+    this[kTimeout]?.refresh();
     if ("localSettings" in result || "remoteSettings" in result || "settingsError" in result || "ping" in result || "pong" in result) {
       this.#control.receive(result);
       return;
@@ -293,6 +310,7 @@ class ClientSession extends EventEmitter {
     const stream = new ClientStream(this, headers,!!options.waitForTrailers,false,this.#streamId);
     this.#streamId+=2;
     this.#pending.set(stream.id, stream);
+    this[kTimeout]?.refresh();
     stream.once("close", () => {
       // After a remote half-close, normal Duplex auto-destruction can
       // precede the native write acknowledgement. Let it finish draining.
@@ -366,6 +384,10 @@ class ClientSession extends EventEmitter {
         endStream:stream.endStream,order:wireOrder(headers),headers:markPairs(headers,pairs),
         body,trailers,deferred:stream.deferred});
       this.#admitted.add(stream);
+      if(body===undefined) {
+        stream[kTimeout]?.refresh();
+        this[kTimeout]?.refresh();
+      }
       if(onClientStreamStartChannel.hasSubscribers) onClientStreamStartChannel.publish({stream,headers});
       if(body!==undefined) stream[reportBody]();
     } catch (error) {
@@ -386,6 +408,7 @@ class ClientSession extends EventEmitter {
     const force=!this.closed || !!error;
     this.destroyed = true;
     this.closed = true;
+    clearIdleTimeout(this);
     this.#control.cancel();
     if(this.#transport) this.#transport.release(force);
     else if (this.#id !== undefined) {
@@ -394,6 +417,7 @@ class ClientSession extends EventEmitter {
     }
     for (const stream of this.#pending.values()) {
       if(stream.destroyed) continue;
+      clearIdleTimeout(stream);
       if (error) stream.destroy(error);
       else {
         stream.push(null);
