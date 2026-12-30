@@ -11,6 +11,7 @@ import {Socket as NetSocket} from "./net.cjs";
 import {validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse, type Server} from "node:http";
 import {rpc} from "./bridge.cjs";
 import {kTimeout} from "./timer-key.ts";
+import {setIdleTimeout,clearIdleTimeout} from "./http2-timeout.ts";
 import {fileMethods, type FileMethods} from "./http2-file.ts";
 import {received} from "./argument-errors.ts";
 
@@ -34,7 +35,8 @@ type Http2Stream = Duplex & FileMethods & {
   readonly pushAllowed:boolean;
   pushStream(fields:Fields,callback:(err:Error|null,stream?:Http2Stream)=>void):void;
   pushResponse(fields:Fields,cb:PushCallback):void;
-  setTimeout(ms:number, callback?:()=>void):void;
+  [kTimeout]:ReturnType<typeof setTimeout>|undefined;
+  setTimeout(ms:number, callback?:()=>void):Http2Stream;
   close(code?:number, callback?:()=>void):void;
   socket:Socket;
   headersSent:boolean;
@@ -84,6 +86,7 @@ class ServerSession extends Stream {
   readonly type=0;
   #control = new SessionControl(this, (name, value) => {
     rpc("h2_update", this.connection, this.supplied ? "supplied" : "server", name, value);
+    this[kTimeout]?.refresh();
   });
   ping(payload:ArrayBufferView|PingCallback|undefined, callback?:PingCallback) {
     return this.#control.pings.ping(payload, callback);
@@ -95,7 +98,7 @@ class ServerSession extends Stream {
   get [peerPush]() { return this.#control.pushEnabled; }
   get pendingSettingsAck() { return this.#control.pending; }
   cancelControl() { this.#control.cancel(); }
-  hostControl(update: SessionUpdate) { this.#control.receive(update); }
+  hostControl(update: SessionUpdate) { this[kTimeout]?.refresh(); this.#control.receive(update); }
   readonly connecting=false;
   closed=false;
   destroyed=false;
@@ -112,17 +115,11 @@ class ServerSession extends Stream {
     if(this.destroyed) return;
     this.destroyed=this.closed=true;
     this.#control.cancel();
-    clearTimeout(this[kTimeout]);
+    clearIdleTimeout(this);
     rpc("http_destroy_connection",this.connection);
     if(reason) process.nextTick(()=>this.emit("error",reason));
   }
-  setTimeout(ms:number,cb?:()=>void) {
-    if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
-    clearTimeout(this[kTimeout]);
-    if(cb) this.once("timeout",cb);
-    this[kTimeout]=ms ? setTimeout(()=>this.emit("timeout"),ms) : undefined;
-    return this;
-  }
+  setTimeout(ms:number,cb?:()=>void) { return setIdleTimeout(this,ms,cb); }
 }
 const sessions=new WeakMap<Server,Map<number,ServerSession>>();
 export function receiveControl(this:Server,connection:number,update:SessionUpdate) {
@@ -134,7 +131,7 @@ export function disconnected(this:Server,connection:number) {
   if(session) {
     session.closed=session.destroyed=true;
     session.cancelControl();
-    clearTimeout(session[kTimeout]);
+    clearIdleTimeout(session);
     active?.delete(connection);
     session.emit("close");
   }
@@ -232,7 +229,7 @@ export class Http2ServerRequest extends Readable {
   get authority() { return this.headers[":authority"] ?? this.headers.host; }
   get url() { return String(this.headers[":path"]); }
   set url(value:string) { this.headers[":path"]=value; }
-  setTimeout(ms:number, cb?:()=>void) { if(cb) this.once("timeout",cb); this.stream.setTimeout(ms); return this; }
+  setTimeout(ms:number, cb?:()=>void) { if(!this.stream.closed) this.stream.setTimeout(ms,cb); return this; }
 }
 
 let warned=false;
@@ -405,7 +402,7 @@ export class Http2ServerResponse extends Stream {
     }
     return this;
   }
-  setTimeout(ms:number, cb?:()=>void) { if(cb) this.once("timeout",cb); this.stream.setTimeout(ms);return this; }
+  setTimeout(ms:number, cb?:()=>void) { if(!this.stream.closed) this.stream.setTimeout(ms,cb); return this; }
   cork() { this.stream.cork(); }
   uncork() { this.stream.uncork(); }
 }
@@ -428,14 +425,12 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   if(extended && meta.protocol!==undefined) pseudo[":protocol"]=meta.protocol;
   const headers=Object.assign(receivedFields(pseudo,meta.sensitive),input.headers);
   const raw=rawFields(Object.entries(pseudo).flatMap(([key,value])=>[key,String(value)]).concat(input.rawHeaders),meta.order);
-  let timer:ReturnType<typeof setTimeout>|undefined;
   let waitForTrailers=false;
   let finishTrailers:(()=>void)|undefined;
   const stream=new ServerHttp2Stream({
     read() { input.resume(); },
     write(chunk,encoding,done) {
-      timer?.refresh();
-      stream.session[kTimeout]?.refresh();
+      activity();
       // A supplied transport can wake the reader and writer in a single
       // host turn. Deliver drain after the reader's pending jobs.
       if(stream.session.supplied) {
@@ -451,6 +446,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       });
     },
     destroy(err,done) {
+      clearIdleTimeout(stream);
       stream.rstCode ??= err ? 2 : 0;
       if(!output.writableFinished && !stream.writableEnded) {
         stream.emit("aborted");
@@ -466,12 +462,21 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
       done(err);
     },
   }) as Http2Stream;
-  input.on("data",(chunk:Buffer)=>{
-    timer?.refresh();
+  function activity() {
+    if(stream.destroyed) return;
+    stream[kTimeout]?.refresh();
     stream.session[kTimeout]?.refresh();
+  }
+  stream.id=meta.streamId;
+  stream.endAfterHeaders=meta.endAfterHeaders;
+  stream.session=sessionFor(this,meta.connection,input.socket);
+  activity();
+  input.on("data",(chunk:Buffer)=>{
+    activity();
     if(!stream.push(chunk)) input.pause();
   });
   input.once("end",()=>{
+    activity();
     if(input.rawTrailers.length) {
       const names=(input as IncomingMessage & {_sensitiveTrailers?:string[]})._sensitiveTrailers;
       stream.emit("trailers",receivedFields(Object.assign(Object.create(null),input.trailers),names),input.rawTrailers);
@@ -484,9 +489,6 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
   output.once("close",()=>{
     if(!output.writableFinished && !stream.destroyed) stream.destroy();
   });
-  stream.id=meta.streamId;
-  stream.endAfterHeaders=meta.endAfterHeaders;
-  stream.session=sessionFor(this,meta.connection,input.socket);
   Object.assign(stream.session.socket,{_server:this});
   stream.socket=socketFor(stream,stream.session.socket);
   // The public remoteSettings snapshot is mutable. Consult the negotiated
@@ -532,6 +534,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     stream.sentHeaders=fields;
     waitForTrailers=!!options.waitForTrailers;
     output.flushHeaders();
+    activity();
     if(serverStreamFinish.hasSubscribers) {
       // READY | HEADERS_SENT, followed by HEAD_REQUEST and HAS_TRAILERS.
       const flags=0x1 | 0x4 | (meta.method==="HEAD" ? 0x8 : 0) | (waitForTrailers ? 0x20 : 0);
@@ -552,6 +555,7 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     const response=output as ServerResponse & {_trailers:[string,string][]|Pair[]};
     response._trailers=markPairs(fields,response._trailers.map(([key,value])=>[key,value]));
     stream.sentTrailers=snapshot(fields);
+    activity();
     finishTrailers?.();
     finishTrailers=undefined;
   };
@@ -563,28 +567,18 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     if(!Number.isInteger(status) || status<100 || status>=200)
       throw error("ERR_HTTP2_INVALID_INFO_STATUS","Invalid informational status code: "+status,RangeError);
     output.writeInformation(status,outgoing(fields));
+    activity();
     (stream.sentInfoHeaders??=[]).push(snapshot(fields));
   };
-  function resetTimer() {
-    clearTimeout(timer);
-    timer=undefined;
-  }
-  stream.once("finish",resetTimer);
-  stream.once("close",resetTimer);
-  stream.setTimeout=(ms,cb)=>{
-    if(!Number.isSafeInteger(ms)||ms<0) throw error("ERR_OUT_OF_RANGE","Invalid socket timeout",RangeError);
-    resetTimer();
-    if(cb) stream.once("timeout",cb);
-    if(ms && !stream.destroyed && !stream.writableFinished) {
-      timer=setTimeout(()=>stream.emit("timeout"),ms);
-    }
-    return stream;
-  };
+  // A response can finish while the peer is still uploading. Keep the
+  // idle timer for that readable half until the stream actually closes.
+  stream.setTimeout=(ms,cb)=>setIdleTimeout(stream,ms,cb,stream.session);
   stream.close=(code=0,cb)=>{
     validateStreamClose(code,cb);
     if(stream.closed || stream.closedByUser) return;
     if(cb) stream.once("close",cb);
     stream.closedByUser=true;
+    clearIdleTimeout(stream);
     finishTrailers?.();
     finishTrailers=undefined;
     stream.rstCode=code;
