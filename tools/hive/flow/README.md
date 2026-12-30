@@ -53,9 +53,26 @@
 
 补入只限初始批次主题内、同一提交和架构基线、实施组互不重叠的具名开发批次。必须至少有一个初始批次限定实施组。初始批次通过预检并接入后，前台就会接续符合条件的批次，沿用原有预检、共享租约和时限。运行期间的 `development supply` 显示本次选中项和未入选原因。没有可执行工作时直接退出，不等待新登记。末尾的 `follow-develop` 分开报告已接入阶段和未接入原因，仍有遗漏时返回非零。该选项不能和全队列发现、恢复或自动回归混用。
 
+只需要源码提案、当前不运行单测或应用时，在登记和前台启动时都显式选择 `--source-only`。在干净的同一提交上，用新的批次名执行。单批可以省略 `--follow-develop` 和后续登记。
+
+```sh
+./hive flow queue reader-source --develop --source-only --topic M4-SOURCE --case reader.update
+./hive flow live reader-source --source-only --follow-develop reader-source-host
+```
+
+在前台仍有工作时从另一终端登记后续批次，或提前登记。用 `proposals` 按批查看结果。
+
+```sh
+./hive flow queue reader-source-host --develop --source-only --topic M4-SOURCE --case reader.native
+./hive flow proposals reader-source --summary
+./hive flow proposals reader-source-host --diffs
+```
+
+源码模式核对固定版本的生产文件与路径，派工前只执行静态架构 `plan`。输出标有 `source_only`，仅供人工挑选，不执行、采纳或提交提案。它不调用含单测的 `audit`，不生成或复用正式预检回执，不能与 `--prepare-master`、普通批次或全队列发现混用，也不能作为正式批次的前置证明。正式开发和最终验收仍须按实际候选另行核对。
+
 若主控需要在登记前执行本批架构检查，可用 `./hive flow queue reader-work --develop --topic M4-SOURCE --prepare-master` 一次完成。只用新批次名，等待命令成功再启动 `live`。主控在本批定义锁内运行 plan 和 audit，结束后重新核对提交和登记范围。首败留在 `iteration/plans`，未登记的失败批次须排除根因后换新名称。
 
-`live` 仍校验主控回执并独立执行实施预检。只有提交、架构基线、席位、完整路径与两份报告的内容摘要都匹配时，才会复用已完成的报告。缺失或不匹配的范围记录须重新检查。预检分两段执行时，计时应包含登记和启动两段。组装检查、独立复核与验收要求不变。
+普通批次的 `live` 仍校验主控回执并独立执行实施预检。只有提交、架构基线、席位、完整路径与两份报告的内容摘要都匹配时，才会复用已完成的报告。缺失或不匹配的范围记录须重新检查。预检分两段执行时，计时应包含登记和启动两段。组装检查、独立复核与验收要求不变。
 
 交错推进多个主题时，优先按组比较上一次派工的实际输入。保留每批结束时导出的普通公开回执，按从旧到新的顺序传给计划和登记。并发随可用资源变化，空闲席位留给新工作，不用未变组凑数。
 

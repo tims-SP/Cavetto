@@ -107,7 +107,7 @@ def render(data):
              f"本批 {work['tasks']} 项任务，{work['groups']} 组，收到 {progress['received']} 组回复，"
              f"{len(progress['complete_tasks'])} 项任务回复已齐"]
     if data.get('source_only') is True:
-        lines.append('source_only=true，仅静态提案，非正式开发申请，不作为预检或验收凭据。')
+        lines.append('仅含源码提案（source_only）。未执行正式预检，不能据此确认验收。')
     if data['state'] == 'registered':
         lines.append('已登记，尚未派发。当前没有执行记录，无法据此判断预检结果。')
     for task, cases in progress['preview'].items():
