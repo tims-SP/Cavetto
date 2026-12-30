@@ -3915,9 +3915,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           state.available = [];
           delete state.recentImport;
           offers = undefined;
-          if (!fitsBooks(state)) {
+          // A removal offer must never displace existing Board actions.
+          if (state.excerptRemoval && !fitsBooks(state)) {
             delete state.excerptRemoval;
             excerptRemoval = undefined;
+          }
+          if (!fitsBooks(state)) {
             state.excerpts = excerpts.map(({key, ...excerpt}) => excerpt);
             if (state.sharingSetup) delete state.sharingSetup.status;
             if (!fitsBooks(state)) return oversizedBookView(state.shelf);
