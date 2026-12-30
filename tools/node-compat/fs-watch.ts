@@ -266,15 +266,7 @@ export class FSWatcher extends EventEmitter {
         error => {
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#diff(new Map(), true);
-          else {
-            this.#scope.hold(() => {
-              try {
-                if (this.#args[1]) this.close();
-                else this.#dispose();
-                this.#scope.run(() => this.emit("error", error));
-              } finally { this.#scope.end(); }
-            });
-          }
+          else this.#fail(error);
         },
       );
     }, interval);
@@ -285,6 +277,16 @@ export class FSWatcher extends EventEmitter {
     this.#timer = timer;
     watchTimers.add(this.#timer);
     if (!this.#referenced) this.#timer.unref();
+  }
+  #fail(error: unknown) {
+    if (this.#closed) return;
+    this.#scope.hold(() => {
+      try {
+        if (this.#args[1]) this.close();
+        else this.#dispose();
+        this.#scope.run(() => this.emit("error", error));
+      } finally { this.#scope.end(); }
+    });
   }
   #diff(current: Map<string, Entry>, removed = false) {
     if (this.#closed) return;
@@ -327,7 +329,10 @@ export class FSWatcher extends EventEmitter {
     this.#previous = current;
     this.#setResources();
     if (removed) this.close();
-    else this.#schedule();
+    else {
+      try { this.#schedule(); }
+      catch (error) { this.#fail(error); }
+    }
   }
   ref() { this.#referenced = true; this.#setResources(); this.#timer?.ref(); return this; }
   unref() { this.#referenced = false; watchResources.delete(this); this.#timer?.unref(); return this; }
@@ -503,7 +508,7 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
           if (this.#closed) return;
           if (error.code === "ENOENT") this.#update(undefined);
-          else {this.stop(); this.#scope.run(() => this.emit("error",error));}
+          else this.#fail(error);
         });
       },this.#interval);
       if (this.#closed) {
@@ -513,6 +518,11 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#timer = timer;
       if (!this.#referenced) this.#timer.unref();
     }
+    #fail(error: unknown) {
+      if (this.#closed) return;
+      this.stop();
+      this.#scope.run(() => this.emit("error",error));
+    }
     #update(next: FileStat | undefined) {
       if (this.#closed) return;
       const prev = this.#previous;
@@ -520,7 +530,8 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       if (next?.ino !== prev?.ino || next?.size !== prev?.size || next?.mtimeMs !== prev?.mtimeMs ||
           next?.mode !== prev?.mode || next?.nlink !== prev?.nlink)
         this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
-      this.#schedule();
+      try { this.#schedule(); }
+      catch (error) { this.#fail(error); }
     }
     [adjustRefs](operation: "add" | "clean" | "cleanAll") {
       if (operation === "add") {
@@ -560,8 +571,10 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         try { this.#scope.run(() => this.emit("stop")); }
         finally { this.#scope.end(); }
       };
+      const timer = this.#timer;
+      this.#timer = undefined;
       try {
-        if (this.#timer) clearTimeout(this.#timer);
+        if (timer) clearTimeout(timer);
         process.nextTick(notify);
       } catch (error) {
         this.#scope.end();
