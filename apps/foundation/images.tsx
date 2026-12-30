@@ -43,6 +43,7 @@ interface ImageState {
     // own trusted dialog and never sets this field.
     readonly approval?: string;
     readonly openId?: string;
+    readonly outcome?: "sent" | "cancelled" | "unconfirmed";
     readonly notice?: "sent" | "full" | "cancelled" | "changed" | "unconfirmed";
     readonly selection?: {
       readonly id: string;
@@ -261,7 +262,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   const sharedPreview = () => {
     const sharing = state().imageSharing;
     const selection = shareSelection();
-    if (selection && !selection.requestId && sharing?.notice === "sent" &&
+    if (selection && !selection.requestId && (sharing?.notice === "sent" || sharing?.outcome === "sent") &&
         typeof sharing.openId === "string" && SHARE_TOKEN.test(sharing.openId)) return sharing.openId;
   };
   function dispatchImageShare(key: string, requestId?: string, confirm = false) {

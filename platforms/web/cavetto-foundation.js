@@ -1202,7 +1202,7 @@ export async function openLibrary(installation, authority) {
             });
           },
         }),
-        append(kind, id, data, live, claim, source) {
+        append(kind, id, data, live, claim, source, pin) {
           const blob = boardItemBlob(kind, data);
           return navigator.locks.request(lock, async () => {
             if (!boardSnapshotId(id) || !live()) return false;
@@ -1212,10 +1212,16 @@ export async function openLibrary(installation, authority) {
             if ((await boardItemIds(dir)).length >= BOARD_ITEM_COUNT || await existing(dir, id)) return false;
             let declined = false;
             try {
-              await writeNew(dir, id, blob, live, () => {
+              const entry = await writeNew(dir, id, blob, live, () => {
                 declined = claim() !== true;
                 return !declined;
               });
+              if (authority === packages && pin) {
+                // Keep the entry that was actually committed under this lock.
+                // Losing the optional shortcut cannot undo a successful write.
+                try { Object.assign(pin, {entry, modified:(await entry.getFile()).lastModified}); }
+                catch { /* A missing or unreadable entry offers no shortcut. */ }
+              }
               return true;
             } catch (error) {
               if (declined || (!live() && error.message === "Operation scope expired")) return false;
@@ -1562,13 +1568,14 @@ export async function openLibrary(installation, authority) {
         if (keys.length > BOARD_ITEM_COUNT) throw Error("Board snapshot collection exceeds its size limit");
         return keys.map(key => key.slice(prefix.length)).filter(boardSnapshotId);
       },
-      async read(kind, id) {
+      async read(kind, id, capture) {
         if (!boardSnapshotId(id)) return;
         const data = await read("state", boardItemPrefix(kind) + id);
+        if (authority === packages && data?.name) capture?.({publication:data.name});
         if (data !== undefined) return boardItemBlob(kind, data);
       },
       ...(authority === packages && {
-        remove({kind, id, size, sha256}, live, signal) {
+        remove({kind, id, size, sha256, publication}, live, signal) {
           if (!Object.hasOwn(BOARD_ITEM_TYPES, kind) || !boardSnapshotId(id) || !live()) return Promise.resolve("denied");
           const key = boardItemPrefix(kind) + id;
           return new Promise((resolve, reject) => {
@@ -1592,7 +1599,10 @@ export async function openLibrary(installation, authority) {
               const blob = current.result;
               if (!live()) return;
               if (blob === undefined) { outcome = "missing"; return; }
-              if (!(blob instanceof Blob) || blob.size !== size) { outcome = "changed"; return; }
+              if (!(blob instanceof Blob) || blob.size !== size || (publication && publication !== blob.name)) {
+                outcome = "changed";
+                return;
+              }
               let hash;
               blob.arrayBuffer().then(digest).then(value => { hash = value; }, error => {
                 failure = error;
@@ -1611,9 +1621,16 @@ export async function openLibrary(installation, authority) {
           });
         },
       }),
-      append(kind, id, data, live, claim, source) {
+      append(kind, id, data, live, claim, source, pin) {
         if (!boardSnapshotId(id) || !live()) return Promise.resolve(false);
-        const blob = boardItemBlob(kind, data);
+        let blob = boardItemBlob(kind, data);
+        // IndexedDB stores a File as a Blob with a private publication nonce.
+        // Old unnamed Blobs remain readable. No source filename is retained.
+        if (authority === packages && pin && typeof File === "function") {
+          const publication = crypto.randomUUID();
+          blob = new File([blob], publication, {type:blob.type});
+          pin.publication = publication;
+        }
         const prefix = boardItemPrefix(kind), key = prefix + id;
         return new Promise((resolve, reject) => {
           const tx = db.transaction(source ? ["state", "files"] : "state", "readwrite");
@@ -2121,6 +2138,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   let filesRequest = 0;
   let filesDownloadActor, filesDownload, filesDownloadOperation, filesDownloadStatus;
   let boardRecipient, openBoardSnapshot, boardItemError, boardItemRemovalStatus, imageSharing;
+  const imagePublications = new WeakMap();
   let boardSharingChanged = false;
 
   function wakeBoardSharing() {
@@ -2140,7 +2158,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   function attachImageSharing(intake) {
     const actor = vms[5];
-    let operation;
+    let operation, shortcut;
     const selectedImage = () => imagesVisible() && !unavailable.has(indexes.images) &&
       images.items.find(item => item.id === images.selected);
     function readSelection() {
@@ -2167,7 +2185,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         return {version:offer.version, image, source:{file:item.path, contents:new Uint8Array(bytes)}};
       },
     });
-    return resources.createImageShareAdapter({
+    const adapter = resources.createImageShareAdapter({
       lifetime:actor.signal,
       readSelection,
       async selectImage(id) {
@@ -2182,6 +2200,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       },
       async confirm(offer, signal, {id, gesture}) {
         const pending = {offer, id, gesture};
+        shortcut = undefined;
         operation = pending;
         const finish = () => { if (operation === pending) operation = undefined; };
         signal.addEventListener("abort", finish, {once:true});
@@ -2189,9 +2208,47 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (!approved) finish();
         return approved;
       },
-      deliver:(offer, item, claim, signal) => bridge.deliver(offer, item, claim, signal),
+      async deliver(offer, item, claim, signal) {
+        const current = operation, recipient = liveBoardRecipient();
+        const pin = {kind:item.kind, id:item.snapshotId, size:item.image.size};
+        imagePublications.set(item.image, pin);
+        try {
+          const stored = await bridge.deliver(offer, item, claim, signal);
+          if (stored && (pin.entry || pin.publication)) {
+            try {
+              pin.sha256 = await digest(await item.image.arrayBuffer());
+              if (!signal.aborted && current?.offer === offer && operation === current &&
+                  recipient && liveBoardRecipient() === recipient && readSelection()?.version === offer.version) {
+                shortcut = {id:crypto.randomUUID(), pin, recipient, selectionId:offer.selectionId};
+              }
+            } catch { /* A receipt is still valid without a shortcut. */ }
+          }
+          return stored;
+        } finally {
+          imagePublications.delete(item.image);
+        }
+      },
       wake:wakeBoardSharing,
     });
+    function current(receipt, projection) {
+      return document.visibilityState === "visible" && projection?.outcome === "sent" && !projection.selection?.requestId &&
+        projection.selection?.selectionId === receipt.selectionId && liveBoardRecipient() === receipt.recipient &&
+        !stopped(2) && !stopped(5) && imagesVisible();
+    }
+    return {
+      dispatch:adapter.dispatch,
+      invalidate() { shortcut = undefined; adapter.invalidate(); },
+      projection() {
+        const projection = adapter.projection();
+        return shortcut && current(shortcut, projection) ? {...projection, openId:shortcut.id} : projection;
+      },
+      take(id) {
+        const receipt = shortcut;
+        if (!receipt || receipt.id !== id || !current(receipt, adapter.projection())) return;
+        shortcut = undefined;
+        return {pin:receipt.pin, live:() => current(receipt, adapter.projection())};
+      },
+    };
   }
 
   async function boardItemRemoval(owner, events, action, gesture) {
@@ -2250,6 +2307,32 @@ export async function foundation(boot, open, wake, validate, resources, localFil
 
   function boardStorageFailure(error) {
     return error?.name === "NotAllowedError" || error?.name === "SecurityError" ? "denied" : "failed";
+  }
+
+  async function openBoardItem(kind, id, recipient, focus) {
+    let received = false;
+    try {
+      const pin = {kind, id};
+      const snapshot = await library.boardItems.read(kind, id, file => Object.assign(pin, file));
+      if (!snapshot) return {error:"missing"};
+      const bytes = await snapshot.arrayBuffer();
+      received = true;
+      if (recipient.remove || focus) Object.assign(pin, {size:bytes.byteLength, sha256:await digest(bytes)});
+      if (focus) {
+        const expected = focus.pin;
+        const same = expected.entry ? pin.entry && pin.modified === expected.modified &&
+          await pin.entry.isSameEntry(expected.entry) : expected.publication && expected.publication === pin.publication;
+        if (!same || expected.size !== pin.size || expected.sha256 !== pin.sha256) return {error:"changed"};
+      }
+      const value = kind === "image-item"
+        ? {kind, snapshotId:id, bytes:snapshot.size,
+          preview:await previewUri(await renderImage(bytes, {rotation:0, brightness:0}, "preview"))}
+        : readBoardHistorySnapshot(JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes)));
+      if (kind === "history-text" && value?.snapshotId !== id) return {error:"changed"};
+      return {opened:{recipient, value, pin, epoch:crypto.randomUUID()}};
+    } catch (error) {
+      return {error:boardStorageFailure(error), interrupted:!received};
+    }
   }
 
   async function boardItemProjection(payload) {
@@ -5294,50 +5377,44 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       await boardItemRemoval(owner, events, action, gesture);
       return publish();
     }
-    if (action?.action === "board_open_snapshot" || action?.action === "board_close_snapshot") {
+    const locating = action?.action === "images_open_shared";
+    if (locating || action?.action === "board_open_snapshot" || action?.action === "board_close_snapshot") {
       const first = events[0], recipient = liveBoardRecipient();
-      const opening = action.action === "board_open_snapshot";
-      const target = opening ? `board-snapshot-${action.kind}-${action.id}` : "board-close-snapshot";
-      if (!recipient || owner !== 2 || events.length !== 1 || first.phase !== "target" ||
+      const opening = action.action !== "board_close_snapshot";
+      const target = locating ? "image-open-board-" + action.id :
+        opening ? `board-snapshot-${action.kind}-${action.id}` : "board-close-snapshot";
+      if (!recipient || owner !== (locating ? 5 : 2) || events.length !== 1 || first.phase !== "target" ||
           first.origin_node_id != null || first.event_type !== "click" || first.public_id !== target ||
-          (opening && (!Object.hasOwn(BOARD_ITEM_TYPES, action.kind) || !boardSnapshotId(action.id)))) {
-        throw Error("Choose a shared item directly in Board.");
+          (opening && !locating && (!Object.hasOwn(BOARD_ITEM_TYPES, action.kind) || !boardSnapshotId(action.id))) ||
+          (locating && (typeof action.id !== "string" || Object.keys(action).length !== 2 || !gesture?.()))) {
+        throw Error("Choose the shared item directly.");
       }
-      boardItemError = boardItemRemovalStatus = undefined;
+      const focus = locating ? imageSharing?.take(action.id) : undefined;
+      if (locating && !focus) return publish();
       const previous = openBoardSnapshot;
-      openBoardSnapshot = undefined;
       if (opening) {
-        let received = false;
-        try {
-          const pin = {kind:action.kind, id:action.id};
-          const snapshot = await library.boardItems.read(action.kind, action.id, file => Object.assign(pin, file));
-          if (!snapshot) {
-            boardItemError = "missing";
-            return publish();
-          }
-          const bytes = await snapshot.arrayBuffer();
-          received = true;
-          const value = action.kind === "image-item"
-            ? {kind:action.kind, snapshotId:action.id, bytes:snapshot.size,
-              preview:await previewUri(await renderImage(bytes, {rotation:0, brightness:0}, "preview"))}
-            : readBoardHistorySnapshot(JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes)));
-          if (action.kind === "history-text" && value?.snapshotId !== action.id) {
-            throw Error("Invalid shared history item");
-          }
-          if (recipient.remove) Object.assign(pin, {size:bytes.byteLength, sha256:await digest(bytes)});
-          if (liveBoardRecipient() === recipient) {
-            openBoardSnapshot = {recipient, value, pin, epoch:crypto.randomUUID()};
-          }
-        } catch (error) {
-          boardItemError = boardStorageFailure(error);
-          // An interrupted reread can keep the same verified preview. The
-          // previous approval and any action queued on its epoch are retired.
-          if (!received && boardItemError === "failed" && previous?.recipient === recipient &&
-              previous.value.kind === action.kind && previous.value.snapshotId === action.id &&
-              liveBoardRecipient() === recipient) {
-            openBoardSnapshot = {recipient, value:previous.value, pin:previous.pin, epoch:crypto.randomUUID()};
-          }
+        const {kind, id} = focus?.pin ?? action;
+        const result = await openBoardItem(kind, id, recipient, focus);
+        if (liveBoardRecipient() !== recipient || (focus && !focus.live())) return publish();
+        boardItemError = result.error;
+        openBoardSnapshot = result.opened;
+        // Only a reread of the same copy may reuse a preview. Always retire
+        // the old approval, even if the underlying file remains unchanged.
+        if (!focus && result.interrupted && result.error === "failed" && previous?.recipient === recipient &&
+            previous.value.kind === kind && previous.value.snapshotId === id) {
+          openBoardSnapshot = {recipient, value:previous.value, pin:previous.pin, epoch:crypto.randomUUID()};
         }
+      } else {
+        boardItemError = openBoardSnapshot = undefined;
+      }
+      boardItemRemovalStatus = undefined;
+      if (focus) {
+        active = 2;
+        const turn = await publish();
+        if (workspace && !failedProviders().includes(NAMES[2])) {
+          recent = [NAMES[2], ...recent.filter(name => name !== NAMES[2])].slice(0, 3);
+        }
+        return turn;
       }
       return publish();
     }
@@ -5564,8 +5641,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       } catch { /* Older Board releases continue with their existing protocols. */ }
       if (boardRecipient && typeof resources.confirmBoardItemShare === "function") {
         const intake = createBoardItemIntake({
-          store:{async append(...args) {
-            const stored = await library.boardItems.append(...args);
+          store:{async append(kind, id, data, live, claim, source) {
+            const stored = await library.boardItems.append(kind, id, data, live, claim, source, imagePublications.get(data));
             if (stored) wakeBoardSharing();
             return stored;
           }},

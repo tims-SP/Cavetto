@@ -58,7 +58,7 @@ interface BoardState {
   boardSnapshot?: SharedSnapshot;
   boardItemError?: string;
   boardListErrors?: Partial<Record<SharedSnapshot["kind"], "failed" | "denied">>;
-  boardItemReadError?: "missing" | "denied" | "failed" | "limit";
+  boardItemReadError?: "missing" | "changed" | "denied" | "failed" | "limit";
   boardItemEpoch?: string;
   boardItemRemoval?: { kind: SharedSnapshot["kind"]; id: string; token: string };
   boardItemRemovalStatus?: "removed" | "changed" | "missing" | "denied" | "gesture" | "failed";
@@ -155,6 +155,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
       case "missing": return "This copy is no longer on Board.";
       case "denied": return "Board no longer has access to this copy.";
       case "failed": return "Could not read this copy. Open it again to retry.";
+      case "changed": return "This copy changed. Open the current item on Board to review it.";
       case "limit": return "This shared item exceeds the display limit.";
     }
     const images = frame.boardListErrors?.["image-item"];
