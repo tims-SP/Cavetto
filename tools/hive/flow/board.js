@@ -65,7 +65,7 @@ function init(){
     for(const [vote,count] of Object.entries(dispatch.pressure)){
       reasons.push("其中前台观察到"+admissionVotes[vote]+" "+count);
     }
-    if(dispatch.idle)reasons.push("暂无待派节点");
+    if(dispatch.no_pending)reasons.push("暂无待派节点");
     if(dispatch.unobserved)reasons.push("缺少近期调度记录 "+dispatch.unobserved);
     if(dispatch.unstarted)reasons.push("登记待启动 "+dispatch.unstarted);
     breakdown("dispatch",reasons);

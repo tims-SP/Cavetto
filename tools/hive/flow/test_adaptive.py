@@ -542,6 +542,21 @@ with open(sys.argv[1],'a') as f:
                 self.assertEqual(control.applied, expected)
                 self.assertEqual(p.claim_many(1), [])
 
+    def test_delayed_local_pressure_survives_a_provider_pause(self):
+        for room, free, vote in [(0, 4096, 'pressure_process'), (18, 0, 'pressure_memory')]:
+            with self.subTest(vote=vote):
+                self.db = self.home / vote
+                p = self.flow('local', remote=False)
+                clock = iter([0, capacity.TTL])
+                control = Admission(self.feed, clock=lambda: next(clock))
+                self.feed.process_room = room
+                self.feed.available = free << 20
+                with patch.object(self.window, 'status', return_value={'until':time.time()+30}):
+                    self.assertEqual(self.claim(p, control=control), 0)
+                with p.transaction() as c:
+                    rows = c.execute('SELECT DISTINCT reason,vote,target FROM flow_admission')
+                    self.assertEqual([tuple(row) for row in rows], [('capacity', vote, 0)])
+
     def test_aged_sample_and_unavailable_pressure_do_not_expand(self):
         p = self.flow('pause')
         self.claim(p)

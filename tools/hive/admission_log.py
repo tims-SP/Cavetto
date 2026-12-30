@@ -28,6 +28,17 @@ def batch_id(jobs):
     return digest(json.dumps(sorted(jobs))) if jobs else None
 
 
+def rebind(c, key, batch, attempt, now):
+    """A different ordinary roster must not inherit an earlier live wait."""
+    slot = digest(key)
+    previous = c.execute("""SELECT batch FROM flow_admission WHERE slot=? AND attempt=?
+                            AND at>? ORDER BY at DESC LIMIT 1""", (slot, attempt, now - TTL)).fetchone()
+    if previous and previous[0] != batch:
+        # This is a boundary only. Do not manufacture a capacity sample.
+        c.execute("""INSERT OR REPLACE INTO flow_admission(slot,batch,attempt,reason,vote,at)
+                     VALUES(?,?,?,'roster','unknown',?)""", (slot, batch, attempt, now))
+
+
 def provider_gate(window):
     return 'quota' if window.get('cause') in ('429', 'credit') else 'provider'
 
@@ -40,7 +51,7 @@ def vote_of(controller):
         return 'unknown'
     if controller.vote:
         at, reason = controller.vote
-        if reason in VOTES and 0 <= controller.clock() - at < TTL:
+        if reason in VOTES and 0 <= controller.observed_at - at < TTL:
             return reason
     return 'unknown'
 
@@ -104,9 +115,13 @@ def attach(c, items, *, ordinary=False):
     for item in items:
         slot = digest(item['id'])
         history = []
+        last = None
         for row in c.execute("""SELECT slot,batch,attempt,reason,vote,first_at,at,active,target,models,model_cap
                    FROM flow_admission WHERE slot=? AND (batch<>'')=?
                    ORDER BY at,attempt,reason='claimed'""", (slot, ordinary)):
+            if ordinary and row['reason'] == 'roster':
+                last = None
+                continue
             sample = public(dict(row))
             if sample is None:
                 continue
@@ -117,8 +132,10 @@ def attach(c, items, *, ordinary=False):
                     continue
                 sample['batch'] = roster[:16]
             history.append(sample)
+            last = sample
+        if last:
+            item['admission'] = last
         if history:
-            item['admission'] = history[-1]
             item['admission_history'] = history
 
 
@@ -131,6 +148,10 @@ def ordinary_jobs(c, has_runs):
     return rows
 
 
+def selected(data, group):
+    return group.get('revision') == data.get('revision') or bool(data.get('selected_run'))
+
+
 def summary(data):
     """Count only the selected queue. Missing telemetry never means idle."""
     from collections import Counter
@@ -138,7 +159,7 @@ def summary(data):
     pressure = Counter()
     unknown = 0
     groups = [(g['nodes'], bool(data.get('barriers', {}).get(g['name'])))
-              for g in data['groups'] if g['stage'] == 'active']
+              for g in data['groups'] if g['stage'] == 'active' and selected(data, g)]
     groups.append((data.get('ordinary', ()), False))
     for nodes, gated in groups:
         for node in nodes:
@@ -154,6 +175,9 @@ def summary(data):
                         pressure[vote] += 1
             else:
                 unknown += 1
-    unstarted = len(data.get('unstarted_development', {})) + len(data.get('unstarted_proposals', {}))
+    unstarted = sum(selected(data, plan)
+                    for key in ('unstarted_development', 'unstarted_proposals')
+                    for plan in data.get(key, {}).values())
+    no_pending = not (waits or unknown or unstarted)
     return dict(waits=dict(waits), pressure=dict(pressure), unobserved=unknown, unstarted=unstarted,
-                idle=not (waits or unknown or unstarted))
+                no_pending=no_pending, idle=no_pending and data.get('active') == 0)

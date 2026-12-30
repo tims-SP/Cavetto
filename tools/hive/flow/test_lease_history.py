@@ -39,6 +39,31 @@ class LeaseHistoryTest(unittest.TestCase):
         self.assertEqual(data['dispatch']['unobserved'],1)
         self.assertFalse(data['dispatch']['idle'])
         self.assertNotIn('private-',json.dumps(data['ordinary']))
+        with self.assertRaisesRegex(ValueError,'unknown run'):
+            self.report('absent')
+
+    def test_new_ordinary_roster_cannot_inherit_an_existing_jobs_wait(self):
+        import admission_log
+        jobs=[Job(key,'review',str) for key in ('one','two')]
+        pool=Pool(self.db,jobs,limit=1)
+        self.assertIsNotNone(pool.claim())
+        self.assertIsNone(pool.claim())
+        self.assertEqual(self.report()['dispatch']['waits'],{'width':1})
+        Pool(self.db,jobs[1:])
+        data=self.report()
+        self.assertEqual(data['dispatch']['unobserved'],1)
+        item=next(row for row in data['ordinary'] if row['slot']==admission_log.digest('two')[:16])
+        self.assertNotIn('admission',item)
+        self.assertEqual(item['admission_history'][0]['reason'],'width')
+
+    def test_status_distinguishes_current_and_explicitly_selected_older_work(self):
+        self.flow('previous')
+        with patch.multiple(ledger,I=self.root,WINDOW=self.window),patch.object(ledger,'git',return_value='f'*40):
+            current=ledger.report(self.db,include_catalog=False)
+            selected=ledger.report(self.db,'previous',include_catalog=False)
+        self.assertTrue(current['dispatch']['idle'])
+        self.assertEqual(selected['dispatch']['unobserved'],1)
+        self.assertFalse(selected['dispatch']['no_pending'])
 
     def test_live_wait_is_not_a_permanent_decision_or_a_lease(self):
         from decisions import inbox
@@ -60,7 +85,8 @@ class LeaseHistoryTest(unittest.TestCase):
         self.assertEqual(second[1],1)
         fresh=dict(self.report(),catalog=[])
         self.assertFalse(inbox(fresh))
-        self.assertTrue(fresh['dispatch']['idle'])
+        self.assertTrue(fresh['dispatch']['no_pending'])
+        self.assertFalse(fresh['dispatch']['idle'])
         item=next(n for n in fresh['groups'][0]['nodes'] if n['id']==second[0].key)
         self.assertEqual([s['reason'] for s in item['admission_history']],['width','claimed'])
         item['admission']['extra']='private-path'

@@ -33,7 +33,7 @@ ADMISSION_ACTIONS={
 
 def admission_waits(data,group):
     import admission_log
-    if group.get('stage')!='active':
+    if group.get('stage')!='active' or not admission_log.selected(data,group):
         return []
     gated=data.get('barriers',{}).get(group['name'])
     waits=defaultdict(list)

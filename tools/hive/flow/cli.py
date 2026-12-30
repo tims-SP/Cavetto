@@ -148,7 +148,7 @@ def status(a):
         print('模型通道',label_text,'恢复探测中' if provider['probing'] else '共享退避中，最早探测时间 '+next_check)
     dispatch=v.get('dispatch')
     if dispatch:
-        if dispatch['idle']:print('所选队列暂无待派节点')
+        if dispatch['no_pending']:print('所选队列暂无待派节点')
         if dispatch['unobserved']:print('尚无近期调度依据',dispatch['unobserved'],'项')
         for reason,count in dispatch['waits'].items():
             print('等待调度',count,'项，'+ADMISSION_ACTIONS[reason])

@@ -39,10 +39,12 @@ class Admission:
             self.vote_seconds[cause] += max(0, min(now - start, TTL))
             self.vote = None
 
-    def observe_wait(self, blocked, lifetime):
+    def observe_wait(self, blocked, lifetime, *, voted=True):
         """Measure a local runnable backlog only while its observation is fresh."""
-        # A new Pool may follow a peer before making its own first vote.
-        now = self.clock()
+        # Reuse the decision instant. A Pool following a peer might never vote.
+        if not voted:
+            self.observed_at = self.clock()
+        now = self.observed_at
         if self.wait is not None:
             start, expiry = self.wait
             self.wait_at_capacity += max(0, min(now, expiry) - start)
@@ -155,7 +157,8 @@ class Admission:
                 # known memory or process constraint from the pending poll.
                 if self.pending:
                     self._headroom(active, models)
-                self.target, reason = min(self.applied, LIMIT, self.ceiling), 'missing'
+                self.target = min(self.applied, LIMIT, self.ceiling)
+                reason = 'pressure' if self.ceiling < min(self.applied, LIMIT) else 'missing'
             else:
                 self.target, reason = self._next(active, models, waiting and not paused)
             if paused:
@@ -194,11 +197,13 @@ class Admission:
                 c.execute("DELETE FROM flow_capacity WHERE owner=?", (self.owner,))
             self.observed_at = self.clock()
             self._finish_vote(self.observed_at)
+            self.observe_wait(False, 0)
             self.started = self.pending = False
             self.stable = 0
             self.last = None
             self.target = LIMIT
-        self.observe_wait(False, 0)
+        elif self.wait is not None:
+            self.observe_wait(False, 0, voted=False)
 
     def summary(self):
         return dict(base=LIMIT, maximum=ADAPTIVE_MAX, target=self.applied, peak_target=self.peak,

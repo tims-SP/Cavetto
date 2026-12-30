@@ -86,10 +86,13 @@ class Pool:
             for j in jobs:
                 if not j.key or j.attempts < 1 or len(set(j.writes))!=len(j.writes):
                     raise ValueError("invalid job")
-                c.execute("INSERT OR IGNORE INTO job VALUES(?,?,?,'ready',0,NULL,NULL,NULL,?)",
-                          (j.key,j.role,j.identity(),j.priority))
-                if c.execute("SELECT spec FROM job WHERE id=?", (j.key,)).fetchone()[0]!=j.identity():
+                inserted=c.execute("INSERT OR IGNORE INTO job VALUES(?,?,?,'ready',0,NULL,NULL,NULL,?)",
+                                   (j.key,j.role,j.identity(),j.priority)).rowcount
+                spec,state,n=c.execute("SELECT spec,state,attempt FROM job WHERE id=?", (j.key,)).fetchone()
+                if spec!=j.identity():
                     raise ValueError("changed specification requires fresh task id: "+j.key)
+                if not inserted and state=='ready':
+                    admission_log.rebind(c,j.key,self._batch,n+1,time.time())
                 c.execute("INSERT OR REPLACE INTO budget VALUES(?,?)", (j.key,j.attempts))
 
     @contextmanager
@@ -183,11 +186,11 @@ class Pool:
             cap=model_limit(c,now,total)
             full=self._limit<LIMIT and sum(states[k]=='running' for k in self.jobs)>=self._limit
             entries={}
-            following=False
+            following=voted=False
 
             def publish(claim=None, *, waiting=False):
                 if controller is not None:
-                    controller.observe_wait(waiting, TTL)
+                    controller.observe_wait(waiting, TTL, voted=voted)
                 admission_log.record(c,now,entries,controller,active+int(claim is not None),total,
                                      models+int(claim is not None and claim[0].remote),cap,
                                      following=following)
@@ -224,6 +227,7 @@ class Pool:
                         (now,now+TTL)).fetchone() is not None
                 if not following:
                     total=controller.decide(c,now,active,models,[window],waiting=True)
+                    voted=True
                     cap=model_limit(c,now,total)
                 allowance=remote_limit(window,now,cap)
                 if active>=total or models>=allowance:

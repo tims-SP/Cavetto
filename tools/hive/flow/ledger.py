@@ -496,11 +496,13 @@ def report(db=DB,run=None,*,include_catalog=True):
         now=time.time()
         active_by_role,remote,expired=lease_activity(c,now)
         target=admission_limit(c,now)
-        has_runs=bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_node'").fetchone())
+        has_runs=c.execute("SELECT count(*) FROM sqlite_master WHERE type='table' "
+                           "AND name IN ('flow_run','flow_node')").fetchone()[0]==2
         names=[run] if run else []
         if has_runs and not run:
             names=[x[0] for x in c.execute("SELECT name FROM flow_run r WHERE EXISTS (SELECT 1 FROM flow_node n WHERE n.run=r.name) ORDER BY created DESC")]
         development=unstarted_development(c,run)
+        if run and not has_runs and run not in development:raise ValueError('unknown run')
         groups=[nodes(c,n) for n in names if n not in development]
         admission_log.attach(c,(node for group in groups for node in group['nodes']))
         ordinary=[] if run else admission_log.ordinary_jobs(c,has_runs)
@@ -531,6 +533,7 @@ def report(db=DB,run=None,*,include_catalog=True):
                 lease_peak=lease_peak,provider=window,resources=busy,counts=total,groups=groups,barriers=barriers,
                 declarations=declarations,unstarted_proposals=proposals,
                 unstarted_development=development,ordinary=ordinary,timing=call_stats(calls))
+    if run:result['selected_run']=run
     result['dispatch']=admission_log.summary(result)
     if include_catalog:result['catalog']=catalog(sha=result['revision'])
     return result
