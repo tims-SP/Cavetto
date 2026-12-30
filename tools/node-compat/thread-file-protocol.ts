@@ -4,6 +4,7 @@ export type FileTicket={file:true;id:number;fd:number};
 export type FileMetadata = Record<string,number|string|boolean>;
 export type FileOperation =
   | {op:"stat";bigint:boolean}
+  | {op:"truncate";length:number}
   | {op:"read";length:number;position:number|null}
   | {op:"write";data:string;position:number|null}
   | {op:"sync"|"datasync"|"close"|"probe"};

@@ -92,6 +92,13 @@ export class FileHub {
         await handle.close();
         return send({});
       }
+      if(frame.op==="truncate") {
+        if(!Number.isSafeInteger(frame.length) || frame.length<0) return send({error:"EINVAL"});
+        // The original descriptor determines write access and the host's
+        // resize budget. Never reopen a path or reposition the cursor.
+        await handle.truncate(frame.length);
+        return send({});
+      }
       if(frame.op==="probe") return send({more:await probeFile(handle)});
       if(frame.op==="stat") {
         if(typeof frame.bigint!=="boolean") return send({error:"EINVAL"});
