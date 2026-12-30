@@ -494,27 +494,40 @@ class ClientRequest extends OutgoingMessage {
    const earlyClose=()=>{earlySocketError=true;this.destroy(error('ECONNRESET','socket hang up'))};
    const earlySocketClose=()=>{earlyClosed=true;earlyClose()};
    let socket;
-   if(pooled){
+   const assignedConnection=pooled||(!proxy&&this.options.createConnection);
+   if(assignedConnection){
      socket=await new Promise((resolve,reject)=>{
-       this.#assigned=(socket,err)=>{
+       let settled=false;
+       const assign=(socket,err)=>{
+         if(settled)return;
+         settled=true;
          if(err)return reject(err);
-         // A failed native connect can report its error in the same turn,
-         // before the promise continuation attaches the request parser.
-         socket.once('error',earlyError);
-         socket.once('close',earlySocketClose);
-         socket.once('end',earlyClose);
+         try{
+           socket.once('error',earlyError);
+           socket.once('close',earlySocketClose);
+           socket.once('end',earlyClose);
+         }catch(reason){
+           // A custom connection can reject one of these subscriptions.
+           // Settle even when it was delivered by an asynchronous callback.
+           reject(reason);
+           socket?.removeListener?.('error',earlyError);
+           socket?.removeListener?.('close',earlySocketClose);
+           socket?.removeListener?.('end',earlyClose);
+           return;
+         }
          resolve(socket);
        };
-       this.agent.addRequest(this,{...target,host:this.host,_resolvedHost:target.host,socketPath:this.options.socketPath});
-     });
-   }else if(!proxy&&this.options.createConnection){
-     socket=await new Promise((resolve,reject)=>{
-       const value=this.options.createConnection(target,(err,socket)=>err?reject(err):resolve(socket));
-       if(value)resolve(value);
+       if(pooled){
+         this.#assigned=assign;
+         this.agent.addRequest(this,{...target,host:this.host,_resolvedHost:target.host,socketPath:this.options.socketPath});
+       }else{
+         const value=this.options.createConnection(target,(err,socket)=>assign(socket,err));
+         if(value)assign(value);
+       }
      });
    }else socket=secure?tls.connect(target):net.createConnection(target);
    if(this.destroyed){
-     if(pooled){
+     if(assignedConnection){
        socket.removeListener('close',earlySocketClose);
        socket.removeListener('end',earlyClose);
      }
@@ -523,7 +536,7 @@ class ClientRequest extends OutgoingMessage {
        if(this.socket===socket)this.socket=null;
        socket.emit('free');
      }else{
-       if(pooled){
+       if(assignedConnection){
          if(earlyClosed)socket.removeListener('error',earlyError);
          else socket.once('close',()=>socket.removeListener('error',earlyError));
        }
@@ -547,7 +560,7 @@ class ClientRequest extends OutgoingMessage {
      socket.removeListener('timeout',timeout);
      earlyClose();
    };
-   if(pooled)socket.removeListener('close',earlySocketClose);
+   if(assignedConnection)socket.removeListener('close',earlySocketClose);
    else{
      socket.once('error',earlyError);
      socket.once('end',earlyClose);
@@ -563,9 +576,6 @@ class ClientRequest extends OutgoingMessage {
    this.#connectedState=undefined;
    if(!state||this.destroyed)return;
    const {socket,ip,proxy,secure,pooled,timeout,earlyError,earlyClose,beforeStartClose,snapshot}=state;
-   socket.removeListener('error',earlyError);
-   socket.removeListener('close',beforeStartClose);
-   socket.removeListener('end',earlyClose);
    if(!this.hasHeader('host')&&Array.isArray(this.options.headers)&&this.options.setDefaultHeaders!==false&&this.options.setHost!==false){
      this.setHeader('Host',this.host+':'+this.port);
    }
@@ -749,12 +759,24 @@ class ClientRequest extends OutgoingMessage {
    socket.on('end',onEnd);
    socket.on('error',fail);
    socket.once('close',onClose);
+   socket.removeListener('error',earlyError);
+   socket.removeListener('close',beforeStartClose);
+   socket.removeListener('end',earlyClose);
    const ready=new Promise((resolve,reject)=>{
-    const failed=e=>reject(e);
-    const closed=()=>reject(error('ECONNRESET','socket closed before connect'));
-    socket.once('error',failed);socket.once('close',closed);
+    const event=secure?'secureConnect':'connect';
+    let waiting=true;
+    const detach=()=>{
+     if(!waiting)return false;
+     waiting=false;
+     socket.removeListener('error',failed);
+     socket.removeListener('close',closed);
+     socket.removeListener(event,send);
+     return true;
+    };
+    const failed=e=>{if(detach())reject(e)};
+    const closed=()=>failed(error('ECONNRESET','socket closed before connect'));
     const send=()=>{
-     socket.removeListener('error',failed);socket.removeListener('close',closed);
+     if(!detach())return;
      if(snapshot){
        const {protocol,host,port}=snapshot;
        const changed=this.host!==host||this.port!==port||this.protocol!==protocol||hosts.length!==1;
@@ -774,7 +796,11 @@ class ClientRequest extends OutgoingMessage {
      this.chunks=[];resolve();
     };
     if(this.reusedSocket||(!socket.connecting&&(!secure||socket.secureConnecting===false)))send();
-    else socket.once(secure?'secureConnect':'connect',send);
+    else{
+     socket.once('error',failed);
+     socket.once('close',closed);
+     socket.once(event,send);
+    }
    });
    return ready;
  }
