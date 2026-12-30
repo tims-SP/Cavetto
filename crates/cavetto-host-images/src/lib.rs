@@ -334,14 +334,21 @@ mod tests {
         let last = damaged.len() - 1;
         damaged[last] ^= 1;
         assert!(checked_inline_png(&damaged).is_err());
-        let end = &png[png.len() - 12..];
+        let (body, end) = png.split_at(png.len() - 12);
         let duplicate = [png.as_slice(), end].concat();
         assert!(checked_inline_png(&duplicate).is_err());
         let duplicate_uri = format!("{INLINE_PREFIX}{}", STANDARD.encode(&duplicate));
         assert!(inline_png_bytes(&duplicate_uri).is_err());
-        // IEND bytes inside a payload are never a chunk boundary.
-        let framed = [b"\0\0\0\x0cIDAT".as_slice(), end, &[0; 4], end].concat();
-        assert!(ends_at_first_iend(&framed));
+        // A private ancillary chunk with a complete IEND as payload.
+        // The last four bytes are the CRC32 of the type and payload.
+        let chunk = [b"\0\0\0\x0cruSt".as_slice(), end, b"\xa0\xa0\xe9\xe2"].concat();
+        let embedded = [body, chunk.as_slice(), end].concat();
+        let encoded = checked_inline_png(&embedded).unwrap();
+        assert_eq!(inline_png_bytes(&encoded).unwrap(), embedded);
+        for cut in [3, 7, 19, chunk.len() - 1] {
+            let truncated = [body, &chunk[..cut], end].concat();
+            assert!(checked_inline_png(&truncated).is_err());
+        }
         let unbounded = [b"\xff\xff\xff\xffIDAT".as_slice(), end].concat();
         assert!(!ends_at_first_iend(&unbounded));
         let mut trailing = png.clone();
