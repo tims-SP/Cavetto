@@ -55,6 +55,36 @@ fn completed_peer_keeps_its_reply_while_first_target_is_paused() {
 }
 
 #[test]
+fn a_parked_peer_cannot_extend_a_running_inspector_evaluation() {
+    let root = tempfile::tempdir().unwrap();
+    let mut rt = Runtime::new(root.path().into(), Duration::from_millis(500)).unwrap();
+    let wait = Duration::from_secs(5);
+    let a = rt.activate(bundle("reader"), &[]).unwrap();
+    let b = rt.activate(bundle("board"), &[]).unwrap();
+    let reader = rt.debug_control(a).unwrap();
+    let board = rt.debug_control(b).unwrap();
+    reader.set_breakpoint("reader", 2).unwrap();
+    board.set_breakpoint("board", 2).unwrap();
+    let batch = std::thread::spawn(move || rt.messages([(a, &json!(7)), (b, &json!(9))]));
+    let frames = reader.take_pause_frames(wait).unwrap();
+    board.take_pause_frames(wait).unwrap();
+    let evaluation = board.eval_in_frame(0, "(() => { while (true) {} })()", wait);
+    let expired = board.take_expired_pause();
+    let held = reader.active_frames();
+    reader.disconnect();
+    board.disconnect();
+    let [first, second] = batch.join().unwrap();
+    assert!(evaluation.is_err());
+    assert!(expired, "peer must time out before the reader resumes");
+    assert_eq!(held.as_ref(), Some(&frames));
+    assert_eq!(first.unwrap(), json!(8));
+    assert_eq!(
+        second.unwrap_err(),
+        "SpiderMonkey execution budget exceeded"
+    );
+}
+
+#[test]
 fn host_submits_new_messages_after_another_target_has_stopped() {
     let root = tempfile::tempdir().unwrap();
     let mut rt = Runtime::new(root.path().into(), Duration::from_secs(2)).unwrap();

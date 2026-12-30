@@ -1475,9 +1475,9 @@ impl Runtime {
         &mut self,
         inputs: [(Target, &serde_json::Value); N],
     ) -> [Result<serde_json::Value, String>; N] {
-        // A start on any VM can bring the next deadline forward. One shared
-        // wake-up is enough because every notification causes a fresh scan.
-        let (wake, starts) = (N > 1).then(|| sync_channel(1)).unzip();
+        // A VM start, reply or debugger clock change can move a deadline.
+        // One shared wake-up is enough because each wake causes a fresh scan.
+        let (wake, changes) = (N > 1).then(|| sync_channel(1)).unzip();
         let mut pending = [None; N];
         let mut replies: [_; N] = std::array::from_fn(|i| {
             let (target, data) = inputs[i];
@@ -1496,7 +1496,7 @@ impl Runtime {
             }
         });
         drop(wake);
-        while let Some(index) = self.next_message(&pending, starts.as_ref()) {
+        while let Some(index) = self.next_message(&pending, changes.as_ref()) {
             let (target, queued) = pending[index].take().expect("selected pending turn");
             replies[index] = Some(
                 self.lookup_mut(target)
@@ -1509,14 +1509,18 @@ impl Runtime {
     fn next_message(
         &self,
         pending: &[Option<(Target, Instant)>],
-        mut starts: Option<&Receiver<()>>,
+        mut changes: Option<&Receiver<()>>,
     ) -> Option<usize> {
-        if let [only] = pending {
-            return only.map(|_| 0);
+        let mut active = pending
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.is_some());
+        let (first, _) = active.next()?;
+        if active.next().is_none() {
+            return Some(first);
         }
         loop {
             let now = Instant::now();
-            let mut waiting = false;
             let (remaining, index) = pending
                 .iter()
                 .enumerate()
@@ -1527,20 +1531,15 @@ impl Runtime {
                         .ok()
                         .and_then(|app| app.worker.as_ref())
                         .expect("submitted worker is still installed");
-                    let (remaining, in_queue) = worker.pending_limit(queued, now);
-                    waiting |= in_queue;
-                    Some((remaining, i))
+                    Some((worker.pending_limit(queued, now), i))
                 })
                 .min()?;
-            // Once every VM has picked up its command, the earliest actual
-            // deadline wins. Never block on a queued VM past a running peer.
-            let Some(rx) = starts.filter(|_| waiting && !remaining.is_zero()) else {
+            let Some(rx) = changes.filter(|_| !remaining.is_zero()) else {
                 return Some(index);
             };
             if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(remaining) {
-                // All senders have dropped. Re-read starts once, including
-                // an exit that produced no start notification.
-                starts = None;
+                // Re-read the last replies before choosing the next owner.
+                changes = None;
             }
         }
     }

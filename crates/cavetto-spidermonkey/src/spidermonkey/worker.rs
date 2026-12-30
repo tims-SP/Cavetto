@@ -66,10 +66,21 @@ struct Command {
     batch: Option<SyncSender<()>>,
 }
 
+// The host can be parked on a different VM's deadline. Wake it after
+// publishing the reply, including the error and explicit exit paths.
+struct WakeOnReply(SyncSender<()>);
+
+impl Drop for WakeOnReply {
+    fn drop(&mut self) {
+        let _ = self.0.try_send(());
+    }
+}
+
 pub(crate) struct Worker {
     commands: Option<SyncSender<Command>>,
     starts: Receiver<Instant>,
     running: Cell<Option<Instant>>,
+    ready: RefCell<Option<(Instant, Reply)>>,
     replies: Receiver<(Instant, Reply)>,
     interrupt: Arc<Interrupt>,
     #[cfg(feature = "devtools")]
@@ -276,6 +287,7 @@ impl Worker {
                     error: RefCell::default(),
                     unhandled: Cell::new(0),
                 };
+                let mut wake = None;
                 if let Err(e) = run(
                     engine,
                     &state,
@@ -300,6 +312,7 @@ impl Worker {
                         replies
                             .send((Instant::now(), Ok(scene)))
                             .map_err(|_| "runtime closed")?;
+                        drop(wake.take());
                         let Ok(command) = commands.recv() else {
                             return Ok(None);
                         };
@@ -309,6 +322,7 @@ impl Worker {
                         started.try_send(start).map_err(|_| "runtime closed")?;
                         if let Some(batch) = command.batch {
                             let _ = batch.try_send(());
+                            wake = Some(WakeOnReply(batch));
                         }
                         if queue_left(command.queued, start).is_zero()
                             || state.interrupt.requested.load(Ordering::Acquire)
@@ -336,6 +350,7 @@ impl Worker {
             commands: Some(tx),
             starts,
             running: Cell::new(None),
+            ready: RefCell::new(None),
             replies: rx,
             interrupt,
             #[cfg(feature = "devtools")]
@@ -389,7 +404,7 @@ impl Worker {
         batch: Option<SyncSender<()>>,
     ) -> Result<Instant, String> {
         #[cfg(feature = "devtools")]
-        self.debug.begin_turn();
+        self.debug.begin_turn(batch.clone());
         let queued = Instant::now();
         self.commands
             .as_ref()
@@ -408,9 +423,9 @@ impl Worker {
         Ok(queued)
     }
 
-    // A batch can inspect starts repeatedly while it picks the next deadline.
-    // Only receive consumes the cached start, including on a late host wake.
-    pub(crate) fn pending_limit(&self, queued: Instant, now: Instant) -> (Duration, bool) {
+    // A batch observes every worker without parking on one VM's debugger.
+    // Only receive consumes the cached timestamps and classifies the result.
+    pub(crate) fn pending_limit(&self, queued: Instant, now: Instant) -> Duration {
         let start = match self.running.get() {
             Some(start) => start,
             None => match self.starts.try_recv() {
@@ -418,18 +433,26 @@ impl Worker {
                     self.running.set(Some(start));
                     start
                 }
-                Err(TryRecvError::Empty) => return (queue_left(queued, now), true),
-                Err(TryRecvError::Disconnected) => return (Duration::ZERO, false),
+                Err(TryRecvError::Empty) => return queue_left(queued, now),
+                Err(TryRecvError::Disconnected) => return Duration::ZERO,
             },
         };
-        if queue_left(queued, start).is_zero() {
-            return (Duration::ZERO, false);
+        if queue_left(queued, start).is_zero() || self.ready.borrow().is_some() {
+            return Duration::ZERO;
         }
-        (
-            self.turn_budget()
-                .saturating_sub(self.execution_time(start, now)),
-            false,
-        )
+        match self.replies.try_recv() {
+            Ok(reply) => {
+                *self.ready.borrow_mut() = Some(reply);
+                return Duration::ZERO;
+            }
+            Err(TryRecvError::Disconnected) => return Duration::ZERO,
+            Err(TryRecvError::Empty) => {}
+        }
+        #[cfg(feature = "devtools")]
+        return self.debug.pending_limit(start, now, self.turn_budget());
+        #[cfg(not(feature = "devtools"))]
+        self.turn_budget()
+            .saturating_sub(now.saturating_duration_since(start))
     }
 
     fn expire(&self, reason: &str) -> Reply {
@@ -473,7 +496,8 @@ impl Worker {
             let remaining = self.debug.wait_budget(start, limit());
             #[cfg(not(feature = "devtools"))]
             let remaining = limit().saturating_sub(start.elapsed());
-            match self.replies.recv_timeout(remaining) {
+            let reply = self.ready.borrow_mut().take();
+            match reply.map_or_else(|| self.replies.recv_timeout(remaining), Ok) {
                 Ok((finished, result)) if self.execution_time(start, finished) < limit() => {
                     if result.is_ok() {
                         self.lifecycle.borrow_mut().completed(finished);
@@ -558,6 +582,7 @@ mod tests {
             commands: None,
             starts,
             running: Cell::new(None),
+            ready: RefCell::new(None),
             replies,
             interrupt: Arc::default(),
             #[cfg(feature = "devtools")]
@@ -575,10 +600,10 @@ mod tests {
         let (worker, started, finished) = in_flight(ms(10));
         let queued = Instant::now() - QUEUE_TIMEOUT - ms(20);
         let start = queued + QUEUE_TIMEOUT - ms(1);
-        assert_eq!(worker.pending_limit(queued, start), (ms(1), true));
+        assert_eq!(worker.pending_limit(queued, start), ms(1));
         started.try_send(start).unwrap();
-        assert_eq!(worker.pending_limit(queued, start + ms(3)), (ms(7), false));
-        assert_eq!(worker.pending_limit(queued, start + ms(8)), (ms(2), false));
+        assert_eq!(worker.pending_limit(queued, start + ms(3)), ms(7));
+        assert_eq!(worker.pending_limit(queued, start + ms(8)), ms(2));
         let reply = Completed {
             thread_cpu: None,
             #[cfg(feature = "node-compat")]
@@ -587,6 +612,7 @@ mod tests {
             value: Ok(String::new()),
         };
         assert!(finished.try_send((start + ms(9), Ok(reply))).is_ok());
+        assert_eq!(worker.pending_limit(queued, start + ms(9)), Duration::ZERO);
         assert!(worker.receive(queued).is_ok());
         assert_eq!(worker.lifecycle().completed_turns, 1);
         assert!(worker.running.get().is_none());

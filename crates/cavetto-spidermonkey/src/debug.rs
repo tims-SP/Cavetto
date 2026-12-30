@@ -80,6 +80,7 @@ const PAUSE_LIMIT: Duration = Duration::from_secs(120);
 
 struct DebugInner {
     clock: WaitClock,
+    batch: Option<mpsc::SyncSender<()>>,
     deadline: Option<Instant>,
     controller_deadline: Option<Instant>,
     detached: bool,
@@ -102,6 +103,7 @@ impl Default for DebugInner {
     fn default() -> Self {
         Self {
             clock: WaitClock::default(),
+            batch: None,
             deadline: None,
             controller_deadline: None,
             detached: false,
@@ -149,8 +151,24 @@ impl DebugSession {
         *self.interrupt_cb.lock().unwrap() = None;
     }
 
-    pub(crate) fn begin_turn(&self) {
-        self.state.lock().unwrap().clock = WaitClock::default();
+    pub(crate) fn begin_turn(&self, batch: Option<mpsc::SyncSender<()>>) {
+        let mut g = self.state.lock().unwrap();
+        g.clock = WaitClock::default();
+        g.batch = batch;
+    }
+
+    // Only an actual control wait is exempt. Evaluating a paused frame
+    // still consumes this VM's budget and must keep its own deadline.
+    pub(crate) fn pending_limit(&self, start: Instant, now: Instant, limit: Duration) -> Duration {
+        let g = self.state.lock().unwrap();
+        let left = limit.saturating_sub(g.clock.elapsed(start, now));
+        if g.clock.waiting() && !left.is_zero() {
+            // The VM wakes the batch on resume, including lease expiry.
+            // Bound even the all-parked host wait by one pause lease.
+            PAUSE_LIMIT
+        } else {
+            left
+        }
     }
 
     /// A breakpoint just before a deadline should park both owners rather
@@ -185,6 +203,7 @@ impl DebugSession {
     pub(crate) fn finish_turn(&self) {
         let waiter = {
             let mut g = self.state.lock().unwrap();
+            g.batch = None;
             g.turn_seq = g.turn_seq.saturating_add(1);
             if !g.paused {
                 g.step_waiter.take().map(|(_, _, tx)| tx)
@@ -257,8 +276,14 @@ impl DebugSession {
             // Only the time actually waiting for a controller is free.
             // Running an inspector expression can execute target JS too.
             g.clock.park(Instant::now());
+            if let Some(batch) = &g.batch {
+                let _ = batch.try_send(());
+            }
             (g, _) = self.cv.wait_timeout(g, remaining).unwrap();
             g.clock.resume(Instant::now());
+            if let Some(batch) = &g.batch {
+                let _ = batch.try_send(());
+            }
             self.cv.notify_all();
         }
     }
