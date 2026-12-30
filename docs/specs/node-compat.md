@@ -148,7 +148,7 @@ npm run test:node:engine
 - **二进制分片**。[Blob 和 File](../../tools/node-compat/binary.ts) 按 Node.js v24.24.0 的顺序读取视图的 `buffer`、`byteOffset` 和 `byteLength`，在请求切片前固定范围。所有分片准备完成后才接管切片结果。共享存储需要复制。[字节校验](../../tools/node-compat/byte-view.ts) 使用类型化数组的内部范围，拒绝 DataView。可运行 [视图对照](../../tools/node-compat/buffer-arraybuffer-interop.mts) 核对校验器。
 - **内存条件**。SpiderMonkey 上下文的堆上限为 64 或 128 MiB。上游 `test-string-decoder.js` 的常规分支单独验证，未执行需要超过 1.75 GiB 可用内存的超长字符串分支。该文件不计入扩展通过数。
 - **SQLite**。只打开内存数据库。应用主线程和每个预打包 Worker 各自按需启动一个独立线程管理最多 64 个内存数据库，主库页合计至多 64 MiB，每库最多 8 MiB 和 64 个会话。会话从创建时起跟踪主键变更。应用变更集时，SQLite 在[同一次写入](../../crates/cavetto-spidermonkey/src/node_tasks/sqlite.rs)中依次向 JavaScript 请求过滤和冲突决策。回调中禁止重入。写入前按原授权读取主库日志模式。无法读取或禁用了回滚日志时拒绝写入。日志检查、两类回调和最终提交共用 200 毫秒时限。过滤、冲突回调抛错或超时会回滚本次写入，JavaScript 抛出的原值会传回调用方。Worker 内支持同名表隔离、序列化、反序列化和 SQL 函数回调，不共享主线程的连接、文件权限或备份目录。主线程备份先生成主库快照，进度按页数分批通知，最终由文件适配器写入授权的应用目录。活跃写事务中的备份、附加库、原生扩展和文件数据库尚不支持。反序列化要求先关闭会话并结束事务。官方文件锁测试 `test-sqlite-timeout.js` 需要跨连接打开同一个文件，尚未通过，不计入扩展回归。
-- **SQLite 回调**。自定义标量、聚合、窗口函数与授权回调通过同步消息回到创建它们的应用线程，累加器和异常对象都保留在原 JavaScript 环境。允许从函数中查询同一库的其他语句，嵌套最多 8 层。禁止重入正在执行的语句，授权回调内禁止操作该库。用户授权不能绕过宿主的文件或扩展限制。新建内存库支持在生成列中调用确定性函数，反序列化导入的库保持非可信模式。迭代器在第一次 `next()` 时缓冲有界结果。查询诊断覆盖单条语句和参数展开，多语句 `exec()` 的逐条报告尚未对齐。
+- **SQLite 回调**。自定义标量、聚合、窗口函数与授权回调通过同步消息回到创建它们的应用线程，累加器和异常对象都保留在原 JavaScript 环境。允许从函数中查询同一库的其他语句，嵌套最多 8 层。禁止重入正在执行的语句，授权回调内禁止操作该库。用户授权不能绕过宿主的文件或扩展限制。新建内存库支持在生成列中调用确定性函数，反序列化导入的库保持非可信模式。普通迭代器在第一次 `next()` 时打开有界游标，逐行解码。读尽、提前返回或行解码失败时释放游标。回调内的嵌套迭代仍使用有界结果。订阅查询诊断后，`exec()` 按已完成的语句报告，遇到错误停止。活动游标的耗时在结束时结算，单位为纳秒。
 - **Linux 端的 `node:zlib`**。[Brotli 和 Zstd](../../tools/node-compat/zlib-native.cjs) 提供同步、回调和增量 Transform 接口。每次写入都复用同一份[原生编解码状态](../../crates/cavetto-spidermonkey/src/node_tasks/codec_stream.rs)，按顺序处理 `flush()`、`finishFlush` 和读取端背压。两种格式均支持字典、`reset()` 和 `rejectGarbageAfterEnd`。同步和回调接口在 `info: true` 时返回结果及处理该输入的引擎，`bytesWritten` 统计实际消费的输入字节。重置保留原配置、字典和累计资源限制。Zstd 支持连续帧，压缩时按 `pledgedSrcSize` 核对输入总长度。每条流的输入含字典与输出分别累计上限 8 MiB。同一任务宿主同时保留至多 8 条流，结束、销毁或应用代次退出时释放。部分调优参数尚未接入。
 - **原生限制**。文件监听以快照轮询，同一应用的 unlink 操作会暂存最多 256 个不同相对路径，下一次授权快照后才通知。其他短时变化仍可能合并。UDP 限明确授权的回环端点对。配置同一回环地址且两端端口均为零时，发送目标限本实例已绑定的 UDP 套接字。Resolver 通过显式配置和授权的 UDP 端点进行记录查询，不读取系统域名服务器，不支持 TCP 回退。DNS 正向和反向查询分别检查主机名和 IP 授权。
 - **外部命令**。Linux 支持预授权的 `spawn`、`execFile`、`exec` 及同步版本。命令行只解析字面量和引号，`exec` 不启动 shell。宿主为每个别名固定可信 ELF 文件及参数，不允许 shell、自定义环境或标准输入。每路输出上限 256 KiB，完成后交付。宿主须审查程序的全部副作用及输出，子进程仍以宿主系统身份运行。
@@ -190,6 +190,14 @@ npm run test:node:engine
 - **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。[注册表](../../tools/node-compat/builtin-registry.json)列出 54 个模块名（含别名）。[构建器](../../tools/node-compat/build.cjs)排除 10 个需要原生服务的入口，Web 可导入 44 个。静态导入不可用模块会在构建阶段被拒绝。
 - **受限导出**。Web 的 CommonJS 与 ESM 共享构建器的 `webExports`。其中 `net` 提供地址解析与规则，`http` 提供常量和字段校验，`http2` 提供常量与 SETTINGS 转换，`tls` 提供身份检查与 ALPN 编码。这些接口均不创建网络连接。`worker_threads` 提供本地端口、广播、锁、环境数据和线程信息，不启动原生线程。
 - **仅限原生的入口**。Web 不提供 `fs`、`fs/promises`、`https`、`dns`、`dns/promises`、`dgram`、`node:sqlite`、`child_process`、`cluster` 和 `wasi`。各端已实现的操作与限制见[兼容性台账](node-api-ledger.md)。
+
+### 文件、网络与事件的实现边界
+
+- **文件所有权**。Linux 的文件队列保留 8 个执行位。普通等待项最多 256 个，数据总量最多 8 MiB。另有 128 个关闭等待位，供宿主持有的文件和内建文件流使用。流销毁先等已提交的读写返回，再刷新并关闭文件。应用提供的文件描述符或自定义接口继续走原来的关闭路径。[排队规则](../../tools/node-compat/file-queue.ts)和[流所有权](../../tools/node-compat/fs-handles.cjs)共同限制这条路径。
+- **文件替换**。Linux 的 `cp` 替换普通文件时，先在目标目录的[私有暂存文件](../../crates/cavetto-spidermonkey/src/node_tasks/copy_file.rs)中准备数据与属性，复核身份后重命名。外部进程仍可能在最后一次核对与重命名之间修改目标。目录监听按原始字节区分名称，`encoding: "buffer"` 可保留非 UTF-8 文件名。
+- **HTTP**。Linux 的[共享服务端](../../tools/node-compat/http-server.cjs)按监听代次绑定取消信号和关闭回调。`ref()`、`unref()` 使用已有宿主引用，`getConnections()` 统计本服务持有的传输连接，包含关闭后的排空阶段。HTTP/2 同一连接的多个流只记一次。应用自有 Duplex 的 HTTP/1.1 客户端可处理满足升级条件的 101 响应。代理及托管连接不走此交接路径。
+- **普通 Worker**。Linux 的普通 Worker 可对移交的文件句柄调用 `readLines()` 与 `readableWebStream()`，复用应用的 readline、事件等待、监听上限与参数解析接口。不能借此访问新的文件路径或终端。加载器使用单独的导入清单。服务帧和释放票据有各自上限，计时器名额耗尽时可借后续普通调度轮重试。链路完全静默时可能延迟。
+- **Web 流**。Linux 和 Web 的[适配器](../../tools/node-compat/web-streams.ts)通过已捕获的控制器转发取消。独立克隆分支中的一端出错不会直接取消另一端。未捕获的外部控制器和任意 TransformStream 的单端中止仍有限制。
 
 ### 回归入口
 

@@ -72,6 +72,8 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 `scroll` 和上述元素的 `overflow="scroll"` 形式支持[固定视口裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)。滚动内容保留原来的节点键、偏移和阅读锚点，遮罩不参与内容高度计算。动态矩形在外层视口的局部坐标中判断命中，滚动元素的边界和圆角在内层单独检查。未指定高度时，滚动内容、内边距和间距共同决定视口固有高度，再应用外框的尺寸约束。图片省略宽高时的 40 × 40 尺寸和间隔元素的默认伸展均由外框保留。[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)在行数上限内使用同一视口机制，未指定尺寸时仍占满可用宽度、高度为 260 逻辑像素。固定行、测量行及按需加载的行共用同一视口，裁剪不改变可见行和 `rangechange` 请求范围。
 
+[虚拟列表](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)分别记录实测可见范围与数据提供方需要准备的范围。视口静止时，只改 `overscan` 也会重新计算请求。跳转或运动结束后，等当前场景画出列表、可见区首尾行挂载并与列表局部视口相交，再提交对应的范围变化。已失效的代次和相同的重复请求不会交给应用。固定行的滚动边界取布局尺寸。
+
 [`OverlayScope`](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs) 解析出 `OverlaySpec` 时，裁剪目标是根图层中的真实滚动面板。原位置的零尺寸占位元素和面板外的背景不参与裁剪。命中检查从面板处停止向逻辑父级追溯。未配置弹层属性的同名容器仍按原位行列排版，继承父级裁剪。
 
 - [面板外框](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::PanelClip)接受根图层的尺寸、定位和可用空间约束。任一轴依赖内容时，仅在遮罩生效期间使用[透明测量子树](../../crates/cavetto-rune-host-renderer/src/renderer.rs::measure_panel)，沿用原有排版、换行和间距。测量不挂接编辑、事件、媒体、虚拟行或嵌套弹层。抽屉拖动时，裁剪窗口与面板一同移动。
