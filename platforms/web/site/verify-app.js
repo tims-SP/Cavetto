@@ -88,23 +88,35 @@ if (typeof DedicatedWorkerGlobalScope !== "undefined" && self instanceof Dedicat
   };
 }
 
-async function verify({bytes, key, expected}) {
+async function verify({bytes, key, expected, mode}) {
+  const catalog = mode === 2;
   const load = expected !== undefined;
-  if (!(key instanceof Uint8Array) || key.length !== 32 || !(bytes instanceof Uint8Array) ||
-      bytes.length <= 64 || bytes.length > limit || (load && !hash(expected))) throw failed();
+  if (catalog) {
+    if (key !== undefined || load || !(bytes instanceof Uint8Array) ||
+        !bytes.length || bytes.length > (512 << 10)) throw failed();
+  } else if (mode !== undefined || !(key instanceof Uint8Array) || key.length !== 32 ||
+      !(bytes instanceof Uint8Array) || bytes.length <= 64 || bytes.length > limit ||
+      (load && !hash(expected))) throw failed();
   const module = await WebAssembly.compileStreaming(fetch("/pkg/cavetto_web_verify_app.wasm", {
     mode:"same-origin", redirect:"error", credentials:"omit", integrity:verifierIntegrity,
   }));
   if (WebAssembly.Module.imports(module).some(entry => entry.kind !== "function" ||
       entry.module !== "wasi_snapshot_preview1" || !imports.has(entry.name))) throw failed();
-  const parts = [Uint8Array.of(load ? 1 : 0), key];
+  const parts = catalog ? [Uint8Array.of(2)] : [Uint8Array.of(load ? 1 : 0), key];
   if (load) parts.push(new TextEncoder().encode(expected));
   parts.push(bytes);
+  const outputLimit = catalog ? (512 << 10) : 4096 + (load ? bytes.length : 0);
   let output = "";
   await runWasi(module, () => parts.shift() ?? new Uint8Array(), (fd, text) => {
-    if (fd !== 1 || output.length + text.length > 4096 + (load ? bytes.length : 0)) throw failed();
+    if (fd !== 1 || output.length + text.length > outputLimit) throw failed();
     output += text;
   });
+  if (catalog) {
+    if (new TextEncoder().encode(output).length > outputLimit) throw failed();
+    const result = JSON.parse(output);
+    if (!Array.isArray(result?.applications)) throw failed();
+    return result.applications;
+  }
   const split = load ? output.indexOf("\n") : output.length;
   if (split < 1 || split > 4096) throw failed();
   const result = JSON.parse(output.slice(0, split));

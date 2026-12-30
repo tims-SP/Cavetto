@@ -6,13 +6,13 @@ import vm from "node:vm";
 const offline = await readFile(new URL("../../platforms/web/site/offline.js", import.meta.url), "utf8");
 const generation = digit => `cavetto-web-v1-${digit.repeat(64)}`;
 
-function worker(caches, claim, fetch) {
+function worker(caches, claim, fetch, extras = {}) {
   const listeners = new Map();
   vm.runInNewContext(offline, {
     self: {addEventListener(type, listener) { listeners.set(type, listener); }, clients: {claim},
       location: {origin:"https://cavetto.invalid"}},
     URL, Response, fetch,
-    caches, CACHE: generation("a"), ASSETS: {"/index.html": "index", "/start.js": "start"},
+    caches, CACHE: generation("a"), ASSETS: {"/index.html": "index", "/start.js": "start", ...extras},
     Request: class extends Request {
       constructor(path, init) { super(new URL(path, "https://cavetto.invalid"), init); }
     },
@@ -77,6 +77,12 @@ function requestAsset(listeners, path = "/", mode = "navigate") {
   });
   return pending;
 }
+
+test("catalog requests bypass even a stale manifest entry", () => {
+  const paths = ["/v1/apps", "/v1/apps/org.example.one/2"];
+  const listeners = worker(undefined, undefined, undefined, Object.fromEntries(paths.map(path => [path, "stale"])));
+  for (const path of paths) assert.equal(requestAsset(listeners, path, "same-origin"), undefined);
+});
 
 for (const error of ["access", "open", "match"]) {
   test(`when cache ${error} fails only integrity-pinned release assets can recover`, async () => {

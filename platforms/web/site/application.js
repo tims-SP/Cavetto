@@ -11,6 +11,7 @@ import { readBoardFiles, prepareBoardShare, prepareBoardRemoval, sharedTextOrdin
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { filesWebDAV } from "./files-webdav.js";
 import { siteFeed } from "./reader-feed.js";
+import { appCatalog } from "./app-catalog.js";
 import { registerSiteFeed } from "./reader-session.js";
 import { packageReview } from "./package-review.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
@@ -328,11 +329,16 @@ async function parseLocalEpub(name, bytes, signal) {
 
 // Private to the production host. Transfer only the review copies, never
 // an installation handle or a VM command. Terminate even a stalled verifier.
-/** @param {Uint8Array} bytes @param {Uint8Array} key @param {AbortSignal} signal */
-async function cavetto_web_verify_app(bytes, key, signal) {
+/** @param {Uint8Array} bytes @param {Uint8Array | undefined} key @param {AbortSignal} signal @param {2} [mode] */
+async function cavetto_web_verify_app(bytes, key, signal, mode) {
   signal.throwIfAborted();
-  if (!(bytes instanceof Uint8Array) || !(key instanceof Uint8Array) || key.byteLength !== 32 ||
-      bytes.byteLength <= 64 || bytes.byteLength > (32 << 20) + 64) throw Error("Invalid release input");
+  const catalog = mode === 2;
+  if (catalog) {
+    if (key !== undefined || !(bytes instanceof Uint8Array) || !bytes.byteLength ||
+        bytes.byteLength > (512 << 10)) throw Error("Invalid catalog input");
+  } else if (mode !== undefined || !(bytes instanceof Uint8Array) || !(key instanceof Uint8Array) ||
+      key.byteLength !== 32 || bytes.byteLength <= 64 ||
+      bytes.byteLength > (32 << 20) + 64) throw Error("Invalid release input");
   const worker = new Worker("./verify-app.js", {type:"module"});
   const failed = () => Error("Could not verify the selected application");
   let timer, abort;
@@ -343,7 +349,9 @@ async function cavetto_web_verify_app(bytes, key, signal) {
       timer = setTimeout(() => reject(failed()), 15000);
       worker.onerror = worker.onmessageerror = () => reject(failed());
       worker.onmessage = ({data}) => data ? resolve(data) : reject(failed());
-      worker.postMessage({bytes, key}, [bytes.buffer, key.buffer]);
+      if (catalog) worker.postMessage({mode:2, bytes}, [bytes.buffer]);
+      else if (key !== undefined) worker.postMessage({bytes, key}, [bytes.buffer, key.buffer]);
+      else reject(failed());
     });
   } finally {
     clearTimeout(timer);
@@ -378,6 +386,8 @@ function workspaceResources(lifetime, pending) {
     providerSignal:active,
     packageReview:(store, digest, open, pickerProtocol) => packageReview(store, digest, {
       verify:(bytes, key, signal) => track(cavetto_web_verify_app(bytes, key, active(signal))),
+      catalog:appCatalog(lifetime, (bytes, signal) =>
+        track(cavetto_web_verify_app(bytes, undefined, signal, 2)), digest),
       open, hostModule, track, parseFeed, pickerProtocol, trackPicker:trackFileGestures,
     }),
     bundle:(name, deadline) => track(bundle(name, active(deadline))),

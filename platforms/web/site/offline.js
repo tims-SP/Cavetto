@@ -11,9 +11,15 @@ async function discardCache(name) {
   }
 }
 
+/** @param {string} path */
+function catalogPath(path) {
+  return path === "/v1/apps" || path.startsWith("/v1/apps/");
+}
+
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     if (!ASSETS["/index.html"] || !ASSETS["/start.js"]) throw Error("Incomplete startup manifest");
+    if (Object.keys(ASSETS).some(catalogPath)) throw Error("Unexpected catalog release asset");
     const fresh = !await caches.has(CACHE);
     const cache = await caches.open(CACHE);
     try {
@@ -85,8 +91,8 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.search) return;
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
-  // A reviewed subscription is a live request, never a cached release file.
-  if (path === "/feed.xml" || !Object.hasOwn(ASSETS, path)) return;
+  // Live subscriptions, the application catalog and its packages bypass release caches.
+  if (path === "/feed.xml" || catalogPath(path) || !Object.hasOwn(ASSETS, path)) return;
   event.respondWith((async () => {
     const opening = request.mode === "navigate" && path === "/index.html";
     try {

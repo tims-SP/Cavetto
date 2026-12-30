@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APPS = ("shell", "shell-deck", "feed-reader", "staging-board", "file-manager",
         "home", "images", "books", "video")
 WEB = ROOT / "platforms/web"
-SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "files-webdav.js", "package-review.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "reader-feed.js", "reader-session.js", "_headers", "app.webmanifest")
+SITE = ("index.html", "site.css", "start.js", "application.js", "save-location.js", "files-webdav.js", "package-review.js", "app-catalog.js", "verify-app.js", "trial-view.js", "app-storage.js", "reader.js", "reader-feed.js", "reader-session.js", "_headers", "app.webmanifest")
 MODULES = ("board-item-intake", "builtin-access", "foundation", "local-file", "spidermonkey", "spidermonkey-worker", "wasi",
            "video", "video-static", "video-worker")
 
@@ -126,7 +126,10 @@ def write_offline_worker(site: Path) -> None:
     for path in sorted(site.rglob("*")):
         if path.is_dir() or path.name == "_headers":
             continue
-        entries["/" + path.relative_to(site).as_posix()] = integrity(read_asset(path))
+        resource = "/" + path.relative_to(site).as_posix()
+        if resource == "/v1/apps" or resource.startswith("/v1/apps/"):
+            raise ValueError("The application catalog and packages cannot be release assets")
+        entries[resource] = integrity(read_asset(path))
     if "/feed.xml" in entries:
         raise ValueError("The current subscription feed cannot be a release asset")
     script = read_asset(WEB / "site/offline.js")
@@ -149,7 +152,8 @@ def stage_runtime_assets(source: Path, dest: Path) -> None:
         raise ValueError("Cannot verify the staged SpiderMonkey Worker") from error
 
 
-def stage(pkg: Path, site: Path, *, webdav: bool = False, reader_feed: bool = False) -> None:
+def stage(pkg: Path, site: Path, *, webdav: bool = False, reader_feed: bool = False,
+          app_catalog: bool = False) -> None:
     with (ROOT / "Cargo.toml").open("rb") as stream:
         revision = tomllib.load(stream)["workspace"]["dependencies"]["rune"]["rev"]
     verify_binding(pkg, revision)
@@ -166,7 +170,7 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False, reader_feed: bool = Fa
                     f"--video={site / 'pkg/cavetto_video.wasm'}"], check=True, cwd=ROOT)
     for name in SITE:
         (site / name).write_bytes(read_asset(WEB / "site" / name))
-    if webdav or reader_feed:
+    if webdav or reader_feed or app_catalog:
         index = site / "index.html"
         html = index.read_text(encoding="utf-8")
         settings = []
@@ -174,6 +178,8 @@ def stage(pkg: Path, site: Path, *, webdav: bool = False, reader_feed: bool = Fa
             settings.append('<meta name="cavetto-webdav" content="/dav/">')
         if reader_feed:
             settings.append('<meta name="cavetto-reader-feed" content="/feed.xml">')
+        if app_catalog:
+            settings.append('<meta name="cavetto-app-catalog" content="/v1/apps">')
         entry = "\n  ".join(settings)
         if html.count("</head>") != 1:
             raise ValueError("Cannot configure the site resources")
@@ -275,7 +281,8 @@ def _build(pkg: Path, target: Path, cache: Path) -> None:
     run(sys.executable, "tools/build_media.py", "wasm", "--out", str(pkg / "cavetto_video.wasm"))
 
 
-def package(out: Path, *, webdav: bool = False, reader_feed: bool = False) -> None:
+def package(out: Path, *, webdav: bool = False, reader_feed: bool = False,
+            app_catalog: bool = False) -> None:
     if out.exists() or out.is_symlink():
         raise ValueError("Choose a new output directory")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -284,7 +291,7 @@ def package(out: Path, *, webdav: bool = False, reader_feed: bool = False) -> No
         site = Path(staging) / "site"
         site.mkdir()
         build(pkg)
-        stage(pkg, site, webdav=webdav, reader_feed=reader_feed)
+        stage(pkg, site, webdav=webdav, reader_feed=reader_feed, app_catalog=app_catalog)
         site.rename(out)
 
 
@@ -295,9 +302,12 @@ if __name__ == "__main__":
                         help="Offer a same-origin /dav/ directory with conditional creation (requires user consent)")
     parser.add_argument("--reader-feed", action="store_true",
                         help="Offer manual Reader refreshes of the same HTTPS site's /feed.xml after explicit consent")
+    parser.add_argument("--app-catalog", action="store_true",
+                        help="Offer user-initiated access to the same HTTPS site's public /v1/apps catalog")
     args = parser.parse_args()
     try:
-        package(args.out.absolute(), webdav=args.webdav, reader_feed=args.reader_feed)
+        package(args.out.absolute(), webdav=args.webdav, reader_feed=args.reader_feed,
+                app_catalog=args.app_catalog)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     print(f"Built a local static site in {args.out}. Serve the directory at / with the supplied _headers.")

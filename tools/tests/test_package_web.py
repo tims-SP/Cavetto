@@ -29,6 +29,16 @@ class StaticWebTests(unittest.TestCase):
                          }])
         self.manifest.write_text(json.dumps(self.info))
 
+    def test_catalog_and_selection_are_never_release_assets(self):
+        for route in ("v1/apps", "v1/apps/org.example.one/2"):
+            with self.subTest(route=route):
+                path = self.apps / route
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"private selection")
+                with self.assertRaisesRegex(ValueError, "application catalog"):
+                    package_web.write_offline_worker(self.apps)
+                path.unlink()
+
     def test_exact_release_and_no_dev_entries(self):
         package_web.stage_application(self.root, self.apps, "shell")
         payload = json.loads((self.apps / "shell.js.json").read_bytes())
@@ -236,8 +246,9 @@ class StaticWebTests(unittest.TestCase):
                     site = target / "static-web"
                     self.assertFalse(site.exists())
 
-                    def publish(pkg, dest, *, webdav, reader_feed):
+                    def publish(pkg, dest, *, webdav, reader_feed, app_catalog):
                         self.assertFalse(reader_feed)
+                        self.assertFalse(app_catalog)
                         (dest / "index.html").write_bytes((pkg / "cavetto_spidermonkey.wasm").read_bytes())
 
                     with patch.object(package_web, "stage", side_effect=publish):

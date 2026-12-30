@@ -145,6 +145,7 @@ export async function open(block, clock = performance, hooks = {}) {
   });
   stub("files-webdav", {filesWebDAV:null});
   stub("reader-feed", {siteFeed:() => null});
+  stub("app-catalog", {appCatalog:() => null});
   stub("reader-session", {registerSiteFeed:null});
   stub("package-review", {packageReview:(_store, _digest, bindings) => bindings});
   stub("cavetto-image-sharing", {createImageShareAdapter:null});
