@@ -160,7 +160,7 @@ npm run test:node:engine
 
 - **进程和线程**。子进程与预打包 Worker 的 ref 和 unref 会更新宿主活动任务计数。同步执行只阻塞调用线程，Tokio 继续处理超时、管道与撤权。工作线程的逻辑名称通过启动数据传入。
 - **原生 Web 接口**。全局 fetch、Headers、Request、Response 复用 node-fetch 2 和应用的网络授权，response.body 仍为 Node 流。DOMException 的顶层结构化克隆保留消息、名称、代码及堆栈。不可克隆标记检查数据属性，未覆盖访问器动态返回的嵌套对象。标记不可转移的对象会拒绝转移，一般转移列表仍未实现。
-- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。Web 端仅注册 33 个模块，排除原生文件、网络、定时器、Worker、子进程、SQLite 等能力。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
+- **Web**。WASI 启用 `node-compat-web` 并按 manifest 加载 Web 引导代码。按 [内置注册表](../../tools/node-compat/builtin-registry.json) 的 54 个入口扣除 [构建器](../../tools/node-compat/build.cjs) 中的 19 个原生专用入口，Web 构建允许导入 35 个模块名（含别名）。原生文件、网络、定时器、Worker、子进程、SQLite 等能力仍不开放。构建静态导入时直接拒绝不可用的内建模块。各端具体语义以台账与对应测试为准。
 
 ### 回归入口
 
