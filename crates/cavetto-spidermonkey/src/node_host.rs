@@ -125,6 +125,17 @@ pub struct NodeConfig {
     pub server_identity: Option<(String, String)>,
 }
 impl NodeConfig {
+    #[cfg(target_os = "linux")]
+    fn terminal_stderr(&self) -> Option<&std::fs::File> {
+        use std::io::IsTerminal;
+        match &self.entry {
+            Some(NodeEntry::TerminalOutput { stderr }) if stderr.is_terminal() => {
+                Some(stderr.as_ref())
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn udp_v6_pair(&self) -> Option<(SocketAddr, SocketAddr)> {
         let v4 = SocketAddr::from(([127, 0, 0, 1], 0));
         let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0));
@@ -458,15 +469,18 @@ impl NodeHost {
             #[cfg(not(target_os = "linux"))]
             "entry_piped" => json!(false),
             #[cfg(target_os = "linux")]
-            "entry_tty" => {
-                use std::io::IsTerminal;
-                match &self.config.entry {
-                    Some(NodeEntry::TerminalOutput { stderr }) if stderr.is_terminal() => json!(2),
-                    _ => json!(0),
-                }
-            }
+            "entry_tty" => json!(if self.config.terminal_stderr().is_some() { 2 } else { 0 }),
             #[cfg(not(target_os = "linux"))]
             "entry_tty" => json!(0),
+            #[cfg(target_os = "linux")]
+            "entry_tty_size" if a.as_array().is_some_and(Vec::is_empty) => {
+                match self.config.terminal_stderr() {
+                    Some(stderr) => rustix::termios::tcgetwinsize(stderr)
+                        .map_or(Value::Null, |size| json!([size.ws_col, size.ws_row])),
+                    None => Value::Null,
+                }
+            }
+            "entry_tty_size" => Value::Null,
             "entry_argv" => match &self.config.entry {
                 Some(NodeEntry::Child { argv, .. }) => json!(argv),
                 Some(NodeEntry::Parent { argv, .. }) => json!([argv.first()]),
