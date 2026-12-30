@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Keep the HTTP/1 host adapter private. HTTP/2 users operate on one stream,
 // even when several requests share the same underlying TCP connection.
-import {Duplex, Readable, Stream} from "node:stream";
+import {Duplex, Readable, Stream, type ReadableOptions} from "node:stream";
 import {channel} from "./diagnostics.ts";
 import {SessionControl, sessionLimits, type SessionLimits, type Settings, type SettingsCallback, type SessionUpdate} from "./http2-settings.ts";
 import type {PingCallback} from "./http2-ping.ts";
@@ -191,6 +191,7 @@ function allowSocketAccess(key:PropertyKey) {
     throw error("ERR_HTTP2_NO_SOCKET_MANIPULATION","HTTP/2 sockets should not be directly manipulated (e.g. read and written)");
 }
 
+const requests=new WeakMap<Http2Stream,Http2ServerRequest>();
 function socketFor(stream:Http2Stream, socket:Socket) {
   // Expose connection metadata, but route events and destruction to one stream.
   return new Proxy(socket,{
@@ -198,6 +199,7 @@ function socketFor(stream:Http2Stream, socket:Socket) {
     get(target,key) {
       allowSocketAccess(key);
       if(key==="connecting") return false;
+      if(key==="readable") return !stream.destroyed && (requests.get(stream)?.readable ?? stream.readable);
       if(key==="address") return ()=>({address:target.localAddress,family:target.localFamily,port:target.localPort});
       if(key==="destroy" && stream.writableEnded) return ()=>stream.socket;
       const owner=key==="setTimeout" ? stream.session : mapped.has(String(key)) ? stream : target;
@@ -212,13 +214,22 @@ function socketFor(stream:Http2Stream, socket:Socket) {
   });
 }
 
+// Compatibility requests consume the transport's error event. Only direct
+// HTTP/2 stream listeners receive the original transport error.
+function onCompatibilityError() {}
+function onRequestData(this:Http2Stream,chunk:Buffer) {
+  const request=requests.get(this);
+  if(request && !request.destroyed && !request.push(chunk)) this.pause();
+}
+
 export class Http2ServerRequest extends Readable {
   #stream:Http2Stream;
   #headers:Fields;
   #rawHeaders:string[];
   #trailers:Fields = Object.create(null);
   #rawTrailers:string[] = [];
-  #complete = false;
+  #closed = false;
+  #reading = false;
   #aborted = false;
   get httpVersion() { return "2.0"; }
   get httpVersionMajor() { return 2; }
@@ -228,33 +239,65 @@ export class Http2ServerRequest extends Readable {
   get trailers() { return this.#trailers; }
   get rawTrailers() { return this.#rawTrailers; }
   get stream() { return this.#stream; }
-  get complete() { return this.#complete; }
+  get complete() { return this.#aborted || this.readableEnded || this.#closed || this.stream.destroyed; }
   get aborted() { return this.#aborted; }
-  constructor(stream:Http2Stream, headers:Fields, _options:unknown = {}, rawHeaders:string[] = []) {
-    super();
+  constructor(stream:Http2Stream, headers:Fields, options:ReadableOptions = {}, rawHeaders:string[] = []) {
+    super({autoDestroy:false,...options});
     this.#stream=stream;
     this.#headers=headers;
     this.#rawHeaders=rawHeaders;
-    stream.on("timeout",()=>this.emit("timeout"));
-    stream.on("data",(chunk:Buffer)=>{ if(!this.push(chunk)) stream.pause(); });
-    stream.on("trailers",(headers:Fields,raw?:string[])=>{
+    requests.set(stream,this);
+    const timeout=()=>this.emit("timeout");
+    const trailers=(headers:Fields,raw?:string[])=>{
       Object.assign(this.trailers,headers);
       if(raw) this.rawTrailers.push(...raw);
       else for (const [key,value] of Object.entries(headers)) this.rawTrailers.push(key,String(value));
-    });
-    stream.once("end",()=>{
-      this.#complete=true;
-      this.push(null);
-      if(!this.readableLength) this.read(0);
-    });
-    stream.once("aborted",()=>{
+    };
+    const end=()=>{ if(!this.destroyed) this.push(null); };
+    const aborted=()=>{
       this.#aborted=true;
-      this.#complete=true;
       this.emit("aborted");
+    };
+    // The host Duplex closes after both halves finish. Drain an untouched
+    // upload once its response has finished so unread data cannot pin it.
+    const finish=()=>{
+      if(this.destroyed) stream.resume();
+      else if(!this.#reading) this.resume();
+    };
+    stream.on("timeout",timeout);
+    stream.on("error",onCompatibilityError);
+    stream.once("trailers",trailers);
+    stream.once("end",end);
+    stream.once("aborted",aborted);
+    stream.once("finish",finish);
+    this.on("pause",()=>{ if(!this.#closed) stream.pause(); });
+    this.on("resume",()=>{ if(!this.#closed) stream.resume(); });
+    this.once("close",()=>{ if(!this.#closed) stream.resume(); });
+    stream.once("close",()=>{
+      this.#closed=true;
+      requests.delete(stream);
+      stream.off("timeout",timeout);
+      stream.off("data",onRequestData);
+      stream.off("trailers",trailers);
+      stream.off("end",end);
+      stream.off("aborted",aborted);
+      stream.off("finish",finish);
+      if(this.destroyed) return;
+      this.push(null);
+      if(!this.#reading) this.resume();
+      this.emit("close");
     });
-    stream.once("close",()=>{if(!this.destroyed) this.destroy();});
   }
-  override _read() { this.stream.resume(); }
+  override _read() {
+    if(this.#closed) return;
+    const stream=this.stream;
+    if(this.#reading) {
+      process.nextTick(()=>{ if(!this.#closed) stream.resume(); });
+      return;
+    }
+    this.#reading=true;
+    stream.on("data",onRequestData);
+  }
   get socket() { return this.stream.socket; }
   get connection() { return this.socket; }
   get method() { return String(this.headers[":method"]); }
