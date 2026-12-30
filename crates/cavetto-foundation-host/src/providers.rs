@@ -32,6 +32,8 @@ mod image_export;
 #[cfg(target_os = "linux")]
 mod media_export;
 #[cfg(target_os = "linux")]
+pub(crate) use media_export::recovery::{Library as ExportLibrary, Slot as ExportSlot};
+#[cfg(target_os = "linux")]
 pub(crate) use image_export::PngExport;
 
 const MAX_IMAGES: usize = 200;
@@ -437,7 +439,7 @@ pub struct ImagesState {
     preview: Option<Arc<str>>,
     #[cfg(target_os = "linux")]
     #[serde(skip)]
-    prior_export_unverified: bool,
+    export_view: media_export::View,
 }
 
 impl ImagesState {
@@ -562,8 +564,14 @@ impl ImagesState {
         }
     }
 
+    fn replace_receipt(&mut self, receipt: Option<Value>) {
+        #[cfg(target_os = "linux")]
+        { self.export_view = Default::default(); }
+        self.receipt = receipt;
+    }
+
     fn commit(&mut self, business: &Path, mut next: Self) -> Result<(), String> {
-        next.receipt = None;
+        next.replace_receipt(None);
         next.save(business)?;
         *self = next;
         Ok(())
@@ -582,7 +590,7 @@ impl ImagesState {
         let (rel, data) = library_path(root, rel, IMAGE_EXTENSIONS, IMAGE_LIMIT)?;
         let id = short(&data);
         if self.items.iter().any(|item| item.id == id) {
-            self.receipt = Some(json!({"status":"conflict","reason":"image already imported"}));
+            self.replace_receipt(Some(json!({"status":"conflict","reason":"image already imported"})));
             self.status = "Image already imported".into();
             return Ok(());
         }
@@ -604,7 +612,7 @@ impl ImagesState {
         next.preview = Some(Self::prepare_preview(&record, &data, Some(cache))?);
         next.items.push(record);
         next.selected = Some(id.clone());
-        next.receipt = None;
+        next.replace_receipt(None);
         next.status = "Image imported".into();
         commit_import(business, "images", &id, &data, &next)?;
         *self = next;
@@ -760,7 +768,7 @@ impl ImagesState {
             next.restore_preview(business);
         }
         next.status = "Image removed".into();
-        next.receipt = None;
+        next.replace_receipt(None);
         commit_removal(business, "images.json", self, next, &path)
     }
 
@@ -793,7 +801,7 @@ impl ImagesState {
             payload["canOrganizeCollections"] = json!(true);
         }
         #[cfg(target_os = "linux")]
-        let payload = media_export::project(payload, self.prior_export_unverified);
+        let payload = media_export::project(payload, &self.export_view);
         payload
     }
 }
@@ -838,7 +846,7 @@ pub struct BooksState {
     reading: OnceLock<Reading>,
     #[cfg(target_os = "linux")]
     #[serde(skip)]
-    prior_export_unverified: bool,
+    export_view: media_export::View,
 }
 
 // Hash the actual parser projection without copying a whole publication into
@@ -916,8 +924,14 @@ impl BooksState {
         write_state(dir, "books.json", self)
     }
 
+    fn replace_receipt(&mut self, receipt: Option<Value>) {
+        #[cfg(target_os = "linux")]
+        { self.export_view = Default::default(); }
+        self.receipt = receipt;
+    }
+
     fn commit(&mut self, business: &Path, mut next: Self) -> Result<(), String> {
-        next.receipt = None;
+        next.replace_receipt(None);
         next.save(business)?;
         *self = next;
         Ok(())
@@ -976,12 +990,12 @@ impl BooksState {
             }
             Self::restore_copy(business, record, &data)?;
             self.reading = OnceLock::new();
-            self.receipt = None;
+            self.replace_receipt(None);
             self.status = "Book copy restored".into();
             return Ok(());
         }
         if self.shelf.iter().any(|book| book.id == id) {
-            self.receipt = Some(json!({"status":"conflict","reason":"book already imported"}));
+            self.replace_receipt(Some(json!({"status":"conflict","reason":"book already imported"})));
             self.status = "Book already imported".into();
             return Ok(());
         }
@@ -1003,7 +1017,7 @@ impl BooksState {
         });
         next.current = Some(id.clone());
         next.positions.insert(id.clone(), 0);
-        next.receipt = None;
+        next.replace_receipt(None);
         next.status = "Book imported".into();
         commit_import(business, "books", &id, &data, &next)?;
         next.reading = OnceLock::new();
@@ -1251,10 +1265,16 @@ impl BooksState {
         &mut self,
         core: &Core,
         business: &Path,
+        _installation: &str,
         bytes: &[u8],
         check: impl Fn(&Self) -> Result<(), String>,
     ) -> Result<(), String> {
         let name = format!("Documents/books/excerpt-{}.md", &digest(bytes)[..12]);
+        #[cfg(target_os = "linux")]
+        let proof = {
+            check(self)?;
+            ExportSlot::begin(business, _installation, ExportLibrary::Books, || check(self).is_ok())?
+        };
         let mut rejection = None;
         let published = core_storage::write_home_file_if(core.home_root(), &name, bytes, || {
             match check(self) {
@@ -1270,7 +1290,7 @@ impl BooksState {
         }
         #[cfg(target_os = "linux")]
         {
-            self.prior_export_unverified = false;
+            self.export_view = media_export::View::default();
             (self.status, self.receipt) = match published {
                 Ok((entry, sync)) if check(self).is_ok() => {
                     media_export::published(core, bytes, "Excerpt exported".into(), entry, sync)
@@ -1288,7 +1308,12 @@ impl BooksState {
             check(self).and_then(|()| self.save(business)),
             &mut self.status,
             self.receipt.as_mut(),
-        )
+        )?;
+        #[cfg(target_os = "linux")]
+        if !ExportSlot::finish(proof.as_ref(), self.receipt.as_ref(), || check(self).is_ok()) {
+            self.status.push_str(" Could not keep the receipt. Check Files before retrying.");
+        }
+        Ok(())
     }
 
     pub fn remove(&mut self, business: &Path, id: &str) -> Result<(), String> {
@@ -1314,7 +1339,7 @@ impl BooksState {
             next.current = next.shelf.first().map(|book| book.id.clone());
             next.reading = OnceLock::new();
         }
-        next.receipt = None;
+        next.replace_receipt(None);
         next.status = "Book removed".into();
         commit_removal(business, "books.json", self, next, &path)
     }
@@ -1407,7 +1432,7 @@ impl BooksState {
             "receipt":self.receipt,
         });
         #[cfg(target_os = "linux")]
-        let payload = media_export::project(payload, self.prior_export_unverified);
+        let payload = media_export::project(payload, &self.export_view);
         payload
     }
 }
@@ -2225,7 +2250,7 @@ mod tests {
         images.import(&business, &cache, core.home_root(), "Imports/art.png")?;
         let id = images.selected.clone().unwrap();
         let export = |images: &mut ImagesState, mode| {
-            images.export_png_file(&core, &business, &id, mode, || true)
+            images.export_png_file(&core, &business, "images-test", &id, mode, || true)
         };
         export(&mut images, PngExport::OfferCopy)?;
         let original = format!("Documents/images/image-{id}.png");
@@ -2242,9 +2267,9 @@ mod tests {
         assert_ne!(alternate, original);
         assert!(ImagesState::load(&business)?.copy_digest(&id).is_none());
         let checks = std::cell::Cell::new(0);
-        let denied = images.export_png_file(&core, &business, &id, PngExport::Copy, || {
+        let denied = images.export_png_file(&core, &business, "images-test", &id, PngExport::Copy, || {
             checks.set(checks.get() + 1);
-            checks.get() <= 2
+            checks.get() <= 3
         });
         assert!(denied.is_err() && !path.exists());
         assert!(images.copy_digest(&id).is_none());
@@ -2259,7 +2284,7 @@ mod tests {
         assert_eq!(receipt["file"], alternate);
         assert_eq!(receipt["sha256"], hash);
         let mut reopened = ImagesState::load(&business)?;
-        reopened.check_last_export(&core);
+        reopened.check_last_export(&core, Ok(None), || true);
         assert_eq!(reopened.payload(core.home_root())["receipt"]["status"], "saved");
         let published = File::open(&path).unwrap();
         export(&mut images, PngExport::OfferCopy)?;
@@ -2271,19 +2296,19 @@ mod tests {
         let moved = root.path().join("saved-elsewhere.png");
         fs::rename(&path, &moved).unwrap();
         let mut missing = ImagesState::load(&business)?;
-        missing.check_last_export(&core);
+        missing.check_last_export(&core, Ok(None), || true);
         assert_eq!(missing.payload(core.home_root())["receipt"]["reason"], "prior_export_unverified");
         assert_eq!(missing.receipt.as_ref(), Some(&receipt));
         assert!(!path.exists());
         fs::rename(moved, &path).unwrap();
-        missing.check_last_export(&core);
+        missing.check_last_export(&core, Ok(None), || true);
         assert_eq!(missing.payload(core.home_root())["receipt"]["status"], "saved");
         let mut changed = second;
         changed[0] ^= 1;
         fs::write(&path, &changed).unwrap();
         let index_before = fs::read(business.join("images.json")).unwrap();
         let mut reopened = ImagesState::load(&business)?;
-        reopened.check_last_export(&core);
+        reopened.check_last_export(&core, Ok(None), || true);
         assert_eq!(reopened.payload(core.home_root())["receipt"]["status"], "unknown");
         assert_eq!(reopened.receipt.as_ref(), Some(&receipt));
         assert_eq!(fs::read(business.join("images.json")).unwrap(), index_before);

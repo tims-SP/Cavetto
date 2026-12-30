@@ -72,14 +72,19 @@ impl Workspace {
         let app = &self.apps[&IMAGES];
         let worker = runtime.subject(app.target)?.clone();
         let business = self.core.data_dir(&app.subject)?;
-        self.media
-            .images
-            .export_png_file(&self.core, &business, id, mode, || {
+        self.media.images.export_png_file(
+            &self.core,
+            &business,
+            app.subject.installation(),
+            id,
+            mode,
+            || {
                 lease.permits(&app.subject)
                     && runtime
                         .subject(app.target)
                         .is_ok_and(|live| live == &worker && live.is_live())
-            })?;
+            },
+        )?;
         self.status = format!("Images · {}", self.media.images.status);
         Ok(())
     }

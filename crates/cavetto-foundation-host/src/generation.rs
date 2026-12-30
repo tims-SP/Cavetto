@@ -60,14 +60,19 @@ impl MediaState {
             if !lease.permits(owner) {
                 return Err(super::provider_storage::DENIED.into());
             }
-            let images = ImagesState::load(&core.data_dir(owner)?)?;
+            let root = core.data_dir(owner)?;
+            #[cfg(target_os = "linux")]
+            let proof = crate::providers::ExportSlot::for_read(
+                &root, owner.installation(), crate::providers::ExportLibrary::Images,
+            );
+            let images = ImagesState::load(&root)?;
             if !lease.permits(owner) {
                 return Err(super::provider_storage::DENIED.into());
             }
             self.images = images;
             #[cfg(target_os = "linux")]
             {
-                self.images.check_last_export(core);
+                self.images.check_last_export(core, proof, || lease.permits(owner));
                 if !lease.permits(owner) {
                     self.defer_images();
                     return Err(super::provider_storage::DENIED.into());
@@ -93,14 +98,19 @@ impl MediaState {
             if !lease.permits(owner) {
                 return Err(super::provider_storage::DENIED.into());
             }
-            let books = BooksState::load(&core.data_dir(owner)?)?;
+            let root = core.data_dir(owner)?;
+            #[cfg(target_os = "linux")]
+            let proof = crate::providers::ExportSlot::for_read(
+                &root, owner.installation(), crate::providers::ExportLibrary::Books,
+            );
+            let books = BooksState::load(&root)?;
             if !lease.permits(owner) {
                 return Err(super::provider_storage::DENIED.into());
             }
             self.books = books;
             #[cfg(target_os = "linux")]
             {
-                self.books.check_last_export(core);
+                self.books.check_last_export(core, proof, || lease.permits(owner));
                 if !lease.permits(owner) {
                     self.defer_books();
                     return Err(super::provider_storage::DENIED.into());

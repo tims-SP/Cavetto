@@ -3,6 +3,9 @@
 //! Only the current view reports a later change to a previously saved file.
 use super::*;
 
+pub(crate) mod recovery;
+use recovery::Slot;
+
 pub(super) fn unconfirmed() -> (String, Option<Value>) {
     (
         "Export unconfirmed. Check Files before retrying.".into(),
@@ -31,16 +34,29 @@ pub(super) fn published(
     }
 }
 
-fn unverified(
+// Keep the durable receipt intact. In particular, the caller must never
+// copy a recovered view into its next ordinary library update.
+#[derive(Clone, Default)]
+pub(super) enum View {
+    #[default]
+    Current,
+    Changed,
+    Recovery {
+        receipt: Value,
+        previous_status: String,
+    },
+}
+
+fn view(
     core: &Core,
     receipt: Option<&Value>,
-    accepts: impl FnOnce(&str, &str, Option<&Value>) -> bool,
-) -> bool {
-    let Some(receipt) = receipt.filter(|r| r["status"] == "saved") else {
-        return false;
-    };
-    let matches = || -> Option<bool> {
-        let hash = receipt["sha256"].as_str()?;
+    status: &str,
+    slot: std::io::Result<Option<Slot<'_>>>,
+    allowed: impl Fn() -> bool,
+    accepts: impl Fn(&str, &str, Option<&Value>) -> bool,
+) -> View {
+    let matches = |result: &Value| -> Option<bool> {
+        let hash = result["sha256"].as_str()?;
         if hash.len() != 64
             || !hash
                 .bytes()
@@ -48,21 +64,51 @@ fn unverified(
         {
             return None;
         }
-        let file = receipt["file"].as_str()?;
-        let size = receipt["bytes"].as_u64()?;
-        if size == 0 || !accepts(file, hash, receipt.get("copyOf")) {
+        let file = result["file"].as_str()?;
+        let size = result["bytes"].as_u64()?;
+        if size == 0 || !accepts(file, hash, result.get("copyOf")) || !allowed() {
             return None;
         }
         let bytes = core.read_home_file(file).ok()?;
-        Some(bytes.len() as u64 == size && digest(&bytes) == hash)
+        Some(bytes.len() as u64 == size && digest(&bytes) == hash && allowed())
     };
-    matches() != Some(true)
+    let recovered = match slot {
+        Ok(Some(slot)) => slot.inspect(&allowed, |proof| matches(proof) == Some(true)),
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    };
+    match recovered {
+        Ok(None) => {
+            if receipt.is_some_and(|r| r["status"] == "saved" && matches(r) != Some(true)) {
+                View::Changed
+            } else {
+                View::Current
+            }
+        }
+        result => View::Recovery {
+            receipt: result
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| json!({"status":"unknown"})),
+            previous_status: status.to_owned(),
+        },
+    }
 }
 
 impl ImagesState {
-    pub(crate) fn check_last_export(&mut self, core: &Core) {
-        self.prior_export_unverified =
-            unverified(core, self.receipt.as_ref(), |file, hash, source| {
+    pub(crate) fn check_last_export(
+        &mut self,
+        core: &Core,
+        slot: std::io::Result<Option<Slot<'_>>>,
+        allowed: impl Fn() -> bool,
+    ) {
+        self.export_view = view(
+            core,
+            self.receipt.as_ref(),
+            &self.status,
+            slot,
+            allowed,
+            |file, hash, source| {
                 let name = |id: &str| format!("Documents/images/image-{id}.png");
                 match source {
                     Some(id) => {
@@ -71,25 +117,53 @@ impl ImagesState {
                     }
                     None => self.items.iter().any(|item| file == name(&item.id)),
                 }
-            });
+            },
+        );
     }
 }
 
 impl BooksState {
-    pub(crate) fn check_last_export(&mut self, core: &Core) {
-        self.prior_export_unverified =
-            unverified(core, self.receipt.as_ref(), |file, hash, source| {
+    pub(crate) fn check_last_export(
+        &mut self,
+        core: &Core,
+        slot: std::io::Result<Option<Slot<'_>>>,
+        allowed: impl Fn() -> bool,
+    ) {
+        self.export_view = view(
+            core,
+            self.receipt.as_ref(),
+            &self.status,
+            slot,
+            allowed,
+            |file, hash, source| {
                 source.is_none()
                     && !self.excerpts.is_empty()
                     && file == format!("Documents/books/excerpt-{}.md", &hash[..12])
-            });
+            },
+        );
     }
 }
 
-pub(super) fn project(mut payload: Value, unverified: bool) -> Value {
-    if unverified && payload["receipt"]["status"] == "saved" {
-        payload["receipt"]["status"] = json!("unknown");
-        payload["receipt"]["reason"] = json!("prior_export_unverified");
+pub(super) fn project(mut payload: Value, view: &View) -> Value {
+    match view {
+        View::Changed if payload["receipt"]["status"] == "saved" => {
+            payload["receipt"]["status"] = json!("unknown");
+            payload["receipt"]["reason"] = json!("prior_export_unverified");
+        }
+        View::Recovery {
+            receipt,
+            previous_status,
+        } => {
+            payload["receipt"] = receipt.clone();
+            if payload["status"].as_str() == Some(previous_status.as_str()) {
+                payload["status"] = json!(if receipt["status"] == "recovered" {
+                    "Content verified. Original export unconfirmed."
+                } else {
+                    "Export unconfirmed. Check Files before retrying."
+                });
+            }
+        }
+        _ => {}
     }
     payload
 }
@@ -112,7 +186,7 @@ mod tests {
         books.save(&business)?;
         let bytes = b"Trail\n";
         let check = |books: &BooksState| books.check_export_snapshot(&business, 0, &excerpt);
-        books.export_formatted(&core, &business, bytes, check)?;
+        books.export_formatted(&core, &business, "books-test", bytes, check)?;
         let file = format!("Documents/books/excerpt-{}.md", &digest(bytes)[..12]);
         let receipt = books.receipt.clone().unwrap();
         assert_eq!(receipt["status"], "saved");
@@ -120,7 +194,7 @@ mod tests {
         let index = fs::read(business.join("books.json")).unwrap();
         let reopen = || -> Result<Value, String> {
             let mut state = BooksState::load(&business)?;
-            state.check_last_export(&core);
+            state.check_last_export(&core, Ok(None), || true);
             assert_eq!(state.receipt.as_ref(), Some(&receipt));
             assert_eq!(fs::read(business.join("books.json")).unwrap(), index);
             Ok(state.payload(core.home_root(), &business)["receipt"].clone())
@@ -135,7 +209,7 @@ mod tests {
         assert!(!path.exists());
         core.write_home_file(&file, bytes)?;
         assert_eq!(reopen()?, receipt);
-        books.export_formatted(&core, &business, bytes, check)?;
+        books.export_formatted(&core, &business, "books-test", bytes, check)?;
         assert_eq!(
             books.receipt,
             Some(json!({"status":"conflict","file":file}))
@@ -156,8 +230,8 @@ mod tests {
             ),
             ..Default::default()
         };
-        books.check_last_export(&core);
-        assert!(books.prior_export_unverified);
+        books.check_last_export(&core, Ok(None), || true);
+        assert!(matches!(books.export_view, View::Changed));
         Ok(())
     }
 }

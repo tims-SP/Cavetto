@@ -33,6 +33,7 @@ impl ImagesState {
         &mut self,
         core: &Core,
         business: &Path,
+        installation: &str,
         id: &str,
         mode: PngExport,
         allowed: impl Fn() -> bool,
@@ -60,7 +61,7 @@ impl ImagesState {
         };
         if copy && (expected.as_deref() != Some(hash.as_str()) || snapshot.is_none()) {
             self.status = "Image changed. Export PNG again before saving a copy.".into();
-            self.receipt = None;
+            self.replace_receipt(None);
             return Ok(());
         }
         let name = |key: &str| format!("Documents/images/image-{key}.png");
@@ -71,6 +72,7 @@ impl ImagesState {
         }
         let file = if copy { &alternate } else { &original };
         let valid = || allowed() && snapshot.as_ref().is_none_or(|index| index.check().is_ok());
+        let proof = ExportSlot::begin(business, installation, ExportLibrary::Images, valid)?;
         let publication = core_storage::write_home_file_if(core.home_root(), file, &png, valid);
         if !allowed() {
             return Err(crate::provider_storage::DENIED.into());
@@ -110,9 +112,8 @@ impl ImagesState {
         if !valid() {
             return Err(crate::provider_storage::DENIED.into());
         }
-        self.prior_export_unverified = false;
         self.status = status;
-        self.receipt = receipt;
+        self.replace_receipt(receipt);
         if copy {
             if let Some(result) = self.receipt.as_mut().filter(|r| r["status"] == "saved") {
                 result["copyOf"] = json!(id);
@@ -129,6 +130,10 @@ impl ImagesState {
             .map_err(err_msg)
         });
         finish_export(saved, &mut self.status, self.receipt.as_mut())?;
+        if !ExportSlot::finish(proof.as_ref(), self.receipt.as_ref(), valid) {
+            self.status
+                .push_str(" Could not keep the receipt. Check Files before retrying.");
+        }
         // Preserve the regular conflict receipt on disk. Only this foreground
         // session can turn it into an offer by observing the actual PNG.
         if add_offer {

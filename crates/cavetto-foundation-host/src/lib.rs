@@ -3051,7 +3051,7 @@ impl Workspace {
                 check(runtime, &self.media.books)?;
                 let text = reply.as_str().filter(|text| !text.is_empty())
                     .ok_or("Could not format the saved excerpt.")?;
-                self.media.books.export_formatted(&self.core, &business, text.as_bytes(), |books| {
+                self.media.books.export_formatted(&self.core, &business, subject.installation(), text.as_bytes(), |books| {
                     check(runtime, books)
                 })?;
                 self.status = format!("Books · {}", self.media.books.status);
