@@ -213,30 +213,38 @@ function taskText({ task, receipt }: Pick<FileState, "task" | "receipt">) {
   return `${phases[task.phase] ?? task.phase}  ·  ${progress}`;
 }
 
+function knownSize(value?: number): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
+function reportedSize(value?: number) {
+  return knownSize(value) ? size(value) : "Size unknown";
+}
+
+function appSize(storage: StorageInfo | undefined, field: "total_bytes" | "cache_bytes") {
+  return storage?.app_sandboxes?.reduce<number | undefined>((total, app) => {
+    const bytes = app[field];
+    return total !== undefined && knownSize(bytes) ? total + bytes : undefined;
+  }, 0);
+}
+
 function storageSummary(storage?: StorageInfo) {
   if (!storage) return "";
-  const sysBytes = storage.system?.total_bytes ?? 0;
   const appCount = storage.app_sandboxes?.length ?? 0;
-  const sbxBytes = (storage.app_sandboxes || []).reduce((acc, s) => acc + (s.total_bytes || 0), 0);
-  const homeBytes = storage.cavetto_home?.total_bytes ?? 0;
   const homeCount = storage.cavetto_home?.file_count ?? 0;
   return [
-    "System · " + size(sysBytes),
-    "App storage · " + size(sbxBytes) + " across " + quantity(appCount, "app"),
-    "Cavetto Home · " + size(homeBytes) + " across " + quantity(homeCount, "file"),
+    "System · " + reportedSize(storage.system?.total_bytes),
+    "App storage · " + reportedSize(appSize(storage, "total_bytes")) + " across " + quantity(appCount, "app"),
+    "Cavetto Home · " + reportedSize(storage.cavetto_home?.total_bytes) + " across " + quantity(homeCount, "file"),
   ].join("\n");
 }
 
 // Some hosts report only space totals, which include private data and metadata.
 function cacheSummary(storage?: StorageInfo) {
-  const valid = (value?: number): value is number =>
-    value !== undefined && Number.isSafeInteger(value) && value >= 0;
-  const bytes = (value?: number) => valid(value) ? size(value) : "Size unknown";
-  const apps = storage?.app_sandboxes?.reduce<number | undefined>((total, { cache_bytes }) =>
-    total !== undefined && valid(cache_bytes) ? total + cache_bytes : undefined, 0);
+  const apps = appSize(storage, "cache_bytes");
   const system = storage?.system?.cache_bytes;
-  if (!valid(apps) && !valid(system)) return "Cache sizes unavailable.\nReopen Files to refresh totals.";
-  return `App caches · ${bytes(apps)}\nSystem cache · ${bytes(system)}`;
+  if (!knownSize(apps) && !knownSize(system)) return "Cache sizes unavailable.\nReopen Files to refresh totals.";
+  return `App caches · ${reportedSize(apps)}\nSystem cache · ${reportedSize(system)}`;
 }
 
 function size(bytes: number) {

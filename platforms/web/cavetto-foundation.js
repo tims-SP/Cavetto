@@ -1487,29 +1487,43 @@ export async function openLibrary(installation, authority) {
     const keys = await transaction("files", "readonly", t => t.getAllKeys());
     const homeEntries = [];
     let homeBytes = 0;
-    for (const k of keys.sort()) {
-      const buf = await read("files", k);
-      const size = buf ? buf.byteLength : 0;
-      homeBytes += size;
-      if (includeEntries) homeEntries.push({ relative_path:String(k), bytes:size, sha256:await digest(buf) });
+    // Directory views may inspect keys and existing version records only.
+    // Cloning a file to measure it would read the contents before selection.
+    const missing = new Set(includeEntries ? [] : keys.map(versionKey));
+    if (includeEntries) {
+      for (const k of keys.sort()) {
+        const buf = await read("files", k);
+        const size = buf ? buf.byteLength : 0;
+        homeBytes += size;
+        homeEntries.push({relative_path:String(k), bytes:size, sha256:await digest(buf)});
+      }
     }
+    const sum = (a, b) => Number.isSafeInteger(a + b) ? a + b : undefined;
     const sKeys = await transaction("state", "readonly", t => t.getAllKeys());
     let systemBytes = 0;
     let systemCache = 0;
     const sandboxes = new Map(APPS.map(app => [app, {business:0, storage:0, cache:0, files:0}]));
     for (const k of sKeys) {
-      const val = await read("state", k);
-      const size = encodedSize(val);
+      let size;
+      if (includeEntries) size = encodedSize(await read("state", k));
+      else if (missing.has(k)) {
+        const record = await read("state", k);
+        if (validHomeVersion(record)) {
+          homeBytes = sum(homeBytes, record.bytes);
+          missing.delete(k);
+          size = encodedSize(record);
+        }
+      }
       const parts = String(k).split("/");
       if (parts[0] === "system") {
-        systemBytes += size;
-        if (parts[1] === "cache") systemCache += size;
+        systemBytes = sum(systemBytes, size);
+        if (parts[1] === "cache") systemCache = sum(systemCache, size);
       } else if (parts[0] === "sandboxes" && parts.length >= 4) {
         const app = parts[1];
         const area = parts[2];
         const entry = sandboxes.get(app);
         if (!entry) continue;
-        if (area === "business" || area === "storage" || area === "cache") entry[area] += size;
+        if (area === "business" || area === "storage" || area === "cache") entry[area] = sum(entry[area], size);
         entry.files += 1;
       }
     }
@@ -1517,7 +1531,7 @@ export async function openLibrary(installation, authority) {
       spaces: [`system:IndexedDB:${name}/system`, `app_sandbox:IndexedDB:${name}/sandboxes`, `cavetto_home:IndexedDB:${name}/home`],
       system: {
         root: `IndexedDB:${name}/system`,
-        metadata_bytes: systemBytes - systemCache,
+        metadata_bytes: systemBytes === undefined ? undefined : systemBytes - systemCache,
         cache_bytes: systemCache,
         total_bytes: systemBytes,
       },
@@ -1528,12 +1542,12 @@ export async function openLibrary(installation, authority) {
         business_bytes: entry.business,
         storage_bytes: entry.storage,
         cache_bytes: entry.cache,
-        total_bytes: entry.business + entry.storage + entry.cache,
+        total_bytes: sum(sum(entry.business, entry.storage), entry.cache),
         file_count: entry.files,
       })),
       cavetto_home: {
         root: `IndexedDB:${name}/home`,
-        total_bytes: homeBytes,
+        total_bytes: missing.size ? undefined : homeBytes,
         file_count: keys.length,
         ...(includeEntries ? {entries:homeEntries} : {}),
       },
