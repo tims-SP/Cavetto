@@ -246,6 +246,16 @@ impl AppGateway {
         &self.ctx
     }
 
+    /// Bind the host's audit destination once, while this generation is live.
+    pub fn bind_http_evidence(
+        &self,
+        generation: &str,
+        evidence: crate::network::HttpEvidence,
+    ) -> Result<(), String> {
+        let _state = self.active(generation)?;
+        self.network.bind_http_evidence(evidence)
+    }
+
     fn bind(
         storage: std::path::PathBuf,
         generation: &str,

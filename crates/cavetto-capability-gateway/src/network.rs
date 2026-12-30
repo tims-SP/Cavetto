@@ -135,9 +135,26 @@ pub struct HttpResponseData {
     pub truncated: bool,
 }
 
+/// The host supplies the existing store and its live session identity.
+/// Neither the store nor this binding confers a network grant.
+#[derive(Clone)]
+pub struct HttpEvidence {
+    store: Arc<dyn EvidenceStoreBackend>,
+    session: Option<(String, String)>,
+}
+
+impl HttpEvidence {
+    pub fn for_session(store: Arc<dyn EvidenceStoreBackend>, process: &str, session: &str) -> Self {
+        Self {
+            store,
+            session: Some((process.to_owned(), session.to_owned())),
+        }
+    }
+}
+
 pub struct NetworkGateway {
     permissions: Arc<DynamicPermissionEngine>,
-    evidence: Option<Arc<dyn EvidenceStoreBackend>>,
+    evidence: OnceLock<HttpEvidence>,
     seq: AtomicU64,
     reactor: OnceLock<Result<tokio::runtime::Runtime, String>>,
     scopes: OnceLock<Vec<HttpScope>>,
@@ -212,13 +229,25 @@ impl NetworkGateway {
         );
         Ok(Self {
             permissions,
-            evidence,
+            evidence: evidence
+                .map(|store| HttpEvidence {
+                    store,
+                    session: None,
+                })
+                .map(OnceLock::from)
+                .unwrap_or_default(),
             seq: AtomicU64::new(0),
             reactor: OnceLock::new(),
             scopes: OnceLock::new(),
             #[cfg(test)]
             test_loopback: false,
         })
+    }
+
+    pub(crate) fn bind_http_evidence(&self, evidence: HttpEvidence) -> Result<(), String> {
+        self.evidence
+            .set(evidence)
+            .map_err(|_| "HTTP evidence already bound".to_string())
     }
 
     pub(crate) fn install_scopes(&self, scopes: Vec<HttpScope>) -> Result<(), String> {
@@ -365,7 +394,7 @@ impl NetworkGateway {
         outcome: &'static str,
         status_code: Option<u16>,
     ) {
-        if let Some(ref ev) = self.evidence {
+        if let Some(ev) = self.evidence.get() {
             // Response metadata may retain a path. Persistent evidence is
             // stricter: only the HTTP origin and a fixed method vocabulary.
             let origin = match url.scheme() {
@@ -378,7 +407,7 @@ impl NetworkGateway {
                 _ => "OTHER",
             };
             let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
-            let rec = make_event(
+            let mut rec = make_event(
                 "network.gateway.request",
                 json!({
                     "capability_id": CAP_NET_HTTP,
@@ -396,7 +425,14 @@ impl NetworkGateway {
                 PersistenceClass::Critical,
                 seq,
             );
-            let _ = ev.submit(rec);
+            if let Some((process, session)) = &ev.session {
+                // Each AppGateway has a fresh session UUID and sequence.
+                // Keep its generation and trace, but index under the host session.
+                rec.producer.instance_id.clone_from(&ctx.session_id);
+                rec.context.runtime_process_instance_id = Some(process.clone());
+                rec.context.session_id = Some(session.clone());
+            }
+            let _ = ev.store.submit(rec);
         }
     }
 
