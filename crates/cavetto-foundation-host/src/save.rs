@@ -201,11 +201,22 @@ struct LibraryWriter {
 }
 
 impl LibraryWriter {
-    fn persist(&self) -> io::Result<()> {
+    fn persist(&self, cancelled: &dyn Fn() -> bool) -> io::Result<bool> {
+        // Activity holds this same sandbox inode while verifying its selection.
+        // Take it only for the local journal write, never during publication.
+        #[cfg(target_os = "linux")]
+        let Some(_guard) = Self::wait_for_lock(File::open(&self.state_dir)?, cancelled)? else {
+            return Ok(false);
+        };
+        if cancelled() {
+            return Ok(false);
+        }
         let bytes = serde_json::to_vec(&self.record)?;
         let path = self.state_dir.join(LAST_SAVE);
-        storage::check_index(&path, MAX_RECORD_BYTES)?;
-        storage::write_private(&path, &bytes)
+        storage::write_private_checked(&path, &bytes, || {
+            storage::check_index(&path, MAX_RECORD_BYTES)
+        })?;
+        Ok(true)
     }
 
     fn acquire(&self, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
@@ -222,6 +233,10 @@ impl LibraryWriter {
             .create(true)
             .truncate(false)
             .open(&lock)?;
+        Self::wait_for_lock(lease, cancelled)
+    }
+
+    fn wait_for_lock(lease: File, cancelled: &dyn Fn() -> bool) -> io::Result<Option<File>> {
         let deadline = Instant::now() + LOCK_TIMEOUT;
         while !cancelled() {
             match lease.try_lock() {
@@ -255,13 +270,15 @@ impl SaveJournal for LibraryWriter {
         if self.lease.is_none() || cancelled() || !self.is_authorized() {
             return Ok(false);
         }
-        self.persist().map_err(|_| SaveError::Io)?;
-        Ok(true)
+        self.persist(&|| cancelled() || !self.is_authorized())
+            .map_err(|_| SaveError::Io)
     }
 
     fn finish(&mut self, status: &Status) -> Result<(), SaveError> {
         self.record.result = Some(receipt_from_status(&self.record.file, status));
-        self.persist().map_err(|_| SaveError::UnknownOutcome)
+        self.persist(&|| false)
+            .map(|_| ())
+            .map_err(|_| SaveError::UnknownOutcome)
     }
 }
 

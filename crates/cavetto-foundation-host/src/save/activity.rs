@@ -249,6 +249,20 @@ impl Workspace {
             .map_err(|_| UNAVAILABLE.into())
     }
 
+    fn activity_checkpoint(&mut self) -> Result<(PathBuf, Option<std::fs::File>), String> {
+        let checkpoint = self.activity_index().and_then(|path| {
+            #[cfg(target_os = "linux")]
+            let guard = Some(lock_selection(&path)?);
+            #[cfg(not(target_os = "linux"))]
+            let guard = None;
+            Ok((path, guard))
+        });
+        // Validate an earlier confirmation even for an invalid selection.
+        // A successful guard covers both the old receipt and any replacement.
+        self.recheck_activity_receipt();
+        checkpoint
+    }
+
     // Match the existing Activity view's 50-row limit and eight-character
     // display labels. Never treat a prefix or a stale row as authority.
     fn activity_row(&mut self, label: &str) -> Result<Snapshot, String> {
@@ -274,10 +288,7 @@ impl Workspace {
     /// # Errors
     /// The view or task changed, or the private checkpoint cannot be saved.
     pub fn follow_activity_task(&mut self, label: &str, revision: u64) -> Result<(), String> {
-        self.recheck_activity_receipt();
-        let path = self.activity_index()?;
-        #[cfg(target_os = "linux")]
-        let _guard = lock_selection(&path)?;
+        let (path, _guard) = self.activity_checkpoint()?;
         let row = self.activity_row(label)?;
         let mut watch = self
             .core
@@ -306,10 +317,7 @@ impl Workspace {
     /// # Errors
     /// Unavailable storage, a stale selection or an inactive Activity view.
     pub fn take_activity_completion(&mut self) -> Result<Option<String>, String> {
-        self.recheck_activity_receipt();
-        let path = self.activity_index()?;
-        #[cfg(target_os = "linux")]
-        let _guard = lock_selection(&path)?;
+        let (path, _guard) = self.activity_checkpoint()?;
         let Some(data) = storage::read_index(&path, MAX_RECORD_BYTES).map_err(|_| UNAVAILABLE)?
         else {
             return Ok(None);
