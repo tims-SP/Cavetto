@@ -198,8 +198,9 @@ export class PerformanceObserver {
           {code: "ERR_INVALID_ARG_TYPE"});
       }
       this.#types.clear();
-      for (const kind of entryTypes) {
-        if (PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
+      for (let index = 0; index < entryTypes.length; index++) {
+        const kind = entryTypes[index];
+        if (kind && PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
       }
       if (!this.#types.size) return this.disconnect();
     } else {
