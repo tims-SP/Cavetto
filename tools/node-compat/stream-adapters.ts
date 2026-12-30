@@ -159,42 +159,67 @@ export function installAdapters() {
   });
 }
 
-// One side's write callback is released by the peer's read when its queue
-// reaches highWaterMark. Closing the write half does not close the read half.
+// Each side serializes writes. Its peer can owe one read acknowledgement
+// or one EOF acknowledgement, never both.
 export function duplexPair(options: import("node:stream").DuplexOptions = {}) {
   type Complete = (error?: Error | null) => void;
-  const blocked = new WeakMap<Duplex,Complete>();
+  const peers = new WeakMap<Duplex, Duplex>();
+  const pending = new WeakMap<Duplex, {done: Complete; end?: () => void}>();
+  const destroyed = () => Object.assign(new Error("Peer stream destroyed"), {code: "ERR_STREAM_DESTROYED"});
+
+  function take(reader: Duplex) {
+    const wait = pending.get(reader);
+    if (!wait) return;
+    pending.delete(reader);
+    if (wait.end) reader.off("end", wait.end);
+    return wait.done;
+  }
+
   function side() {
     return new Duplex({
       ...options,
       read(this: Duplex) {
-        const done = blocked.get(this);
-        blocked.delete(this);
-        done?.();
+        if (!pending.get(this)?.end) take(this)?.();
       },
       write(this: Duplex, chunk, _encoding, done) {
-        const peer = this === left ? right : left;
-        if (peer.destroyed) {
-          done(Object.assign(new Error("Peer stream destroyed"), {code:"ERR_STREAM_DESTROYED"}));
-        } else if (peer.push(chunk)) {
-          done();
-        } else {
-          blocked.set(peer,done);
-        }
+        const peer = peers.get(this)!;
+        if (peer.destroyed) return done(destroyed());
+        if (chunk.length === 0) return process.nextTick(done);
+        // push can invoke a data listener which immediately destroys a side.
+        pending.set(peer, {done});
+        peer.push(chunk);
       },
       final(this: Duplex, done) {
-        (this === left ? right : left).push(null);
-        done();
+        const peer = peers.get(this)!;
+        if (peer.readableEnded || peer.destroyed) return done();
+        const end = () => take(peer)?.();
+        pending.set(peer, {done, end});
+        peer.once("end", end);
+        peer.push(null);
       },
       destroy(this: Duplex, error, done) {
-        const pending = blocked.get(this);
-        blocked.delete(this);
-        pending?.(error ?? Object.assign(new Error("Peer stream destroyed"),{code:"ERR_STREAM_DESTROYED"}));
+        const peer = peers.get(this);
+        if (peer) {
+          // A destroyed reader cannot acknowledge a write or emit end.
+          // Detach first, then settle callbacks once outside the destroy stack.
+          const incoming = take(this);
+          const outgoing = take(peer);
+          process.nextTick(() => {
+            if (!peer.destroyed) {
+              if (error) peer.destroy();
+              else peer.push(null);
+            }
+            outgoing?.(error ?? destroyed());
+            incoming?.(error ? destroyed() : undefined);
+          });
+        }
         done(error);
       },
     });
   }
-  const left: Duplex = side();
-  const right: Duplex = side();
-  return [left,right] as const;
+  const left = side();
+  const right = side();
+  peers.set(left, right);
+  peers.set(right, left);
+  return [left, right] as const;
 }
