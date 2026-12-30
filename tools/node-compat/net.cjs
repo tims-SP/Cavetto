@@ -207,13 +207,26 @@ class Socket extends Duplex{
   this._unref=false;
   this._pipe=false;
   const handle=opts.handle;
-  if(handle instanceof BoundSocket){
+  if(handle==null){
+   this._noDelay=opts.noDelay;
+   if(opts.keepAlive)this.setKeepAlive(true,opts.keepAliveInitialDelay);
+   return;
+  }
+  if(!(handle instanceof BoundSocket))throw optionType('handle','an instance of net.BoundSocket',handle);
+  const noDelay=opts.noDelay,keepAlive=opts.keepAlive;
+  const initialDelay=keepAlive?opts.keepAliveInitialDelay:undefined;
+  if(this.destroyed)throw error('Socket is closed','ERR_SOCKET_CLOSED');
+  try{
    const {address}=bound.transfer(handle,this);
    this._pipe=typeof address==='string';
    this._local=this._pipe?{address}:address;
+   this._noDelay=noDelay;
+   if(keepAlive)this.setKeepAlive(true,initialDelay);
+   if(this.destroyed)bound.release(this);
+  }catch(err){
+   try{bound.release(this)}catch{}
+   throw err;
   }
-  this._noDelay=opts.noDelay;
-  if(opts.keepAlive)this.setKeepAlive(true,opts.keepAliveInitialDelay);
  }
  emit(event,...args){
   if(event==='close'&&!args.length)return super.emit(event,!!this._hadError);
