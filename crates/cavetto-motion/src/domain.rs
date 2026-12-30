@@ -884,6 +884,36 @@ impl MotionDomain {
         self.resolve_frame_channels();
     }
 
+    /// A renderer can withdraw target-specific ClipRect support without
+    /// evicting the element's other channels, layout or shared transitions.
+    pub fn retire_clip_rect_tracks(&mut self, ids: impl IntoIterator<Item = String>) {
+        let mut changed = false;
+        for id in ids {
+            let Some(track) = self.tracks.get(&id) else {
+                continue;
+            };
+            if track.descriptor.channel != MotionPropertyChannel::ClipRect {
+                continue;
+            }
+            if track.state == TrackState::Completed {
+                // Completed fills survive ordinary cancel. Retire them just
+                // as on element eviction, without rewriting their terminal.
+                let element = track.descriptor.identity.element_id.clone();
+                self.tracks.remove(&id);
+                self.refresh_capability_key(&id);
+                self.refresh_capability_key(&format!("{element}.ClipRect"));
+            } else if track.state.is_active() {
+                let _ = self.stage_control(&id, TrackControlOp::Cancel);
+            } else {
+                continue;
+            }
+            changed = true;
+        }
+        if changed {
+            self.resolve_frame_channels();
+        }
+    }
+
     fn stage_track(
         &mut self,
         mut desc: MotionTrackDescriptor,

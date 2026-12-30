@@ -59,6 +59,9 @@ pub(super) struct Stream {
     provider_motion: BTreeMap<u16, ProviderMotion>,
     pub(super) motion_gap_count: u64,
     last_motion_gap: Option<MotionGap>,
+    // The mixer resolves names. Keep the approved numeric owner separately,
+    // including the host namespace of a mounted provider.
+    clip_owners: BTreeMap<String, u64>,
     overrides: BTreeMap<String, Vec<(MotionPropertyChannel, MotionValue)>>,
 }
 
@@ -157,6 +160,38 @@ impl Stream {
     }
 
     fn ingest(&mut self, domain: &mut MotionDomain, scene: &Scene, epoch: Instant) {
+        let targets = ClipTargets::default();
+        self.ingest_events(domain, scene, epoch, &targets);
+        // Attribute-only batches can rename, duplicate or change the overflow
+        // of a target without adding a single motion event. Recheck all fills
+        // and contributors once per publication, before drawing or hit testing.
+        let mut retired = Vec::new();
+        self.clip_owners.retain(|key, owner| {
+            let Some(track) = domain.tracks.get(key) else {
+                return false;
+            };
+            if track.descriptor.channel != MotionPropertyChannel::ClipRect
+                || !(track.state.is_active()
+                    || track.state == cavetto_motion::TrackState::Completed)
+            {
+                return false;
+            }
+            if targets.supports(scene, Some(*owner), &track.descriptor.identity.element_id) {
+                return true;
+            }
+            retired.push(key.clone());
+            false
+        });
+        domain.retire_clip_rect_tracks(retired);
+    }
+
+    fn ingest_events(
+        &mut self,
+        domain: &mut MotionDomain,
+        scene: &Scene,
+        epoch: Instant,
+        clip_targets: &ClipTargets,
+    ) {
         if self
             .motion_root
             .as_ref()
@@ -199,7 +234,6 @@ impl Stream {
             // Sample existing tracks at the handoff timestamp before retargeting.
             domain.sample_to_us(now_us);
         }
-        let clip_targets = &mut ClipTargets::default();
         let mut events = events.into_iter().peekable();
         while let Some((_, _, op)) = events.peek() {
             if matches!(op, MotionOp::SubmitTrack { .. }) {
@@ -209,6 +243,9 @@ impl Stream {
                     };
                     let supported = track.channel == MotionPropertyChannel::ClipRect
                         && clip_targets.supports(scene, *id, &track.identity.element_id);
+                    if let (true, Some(owner)) = (supported, *id) {
+                        self.clip_owners.insert(track.track_id.clone(), owner);
+                    }
                     let track = track.clone();
                     events.next();
                     Some((track, supported))
@@ -276,6 +313,10 @@ impl Stream {
                             && clip_targets.supports(source, id, &track.identity.element_id);
                         track.track_id.insert_str(0, &prefix);
                         track.identity.element_id.insert_str(0, &prefix);
+                        if let (true, Some(owner)) = (supported, id) {
+                            self.clip_owners
+                                .insert(track.track_id.clone(), (u64::from(ns) << 32) | owner);
+                        }
                         domain.submit_tracks_with_clip_rect_support(std::iter::once((
                             track, supported,
                         )));
