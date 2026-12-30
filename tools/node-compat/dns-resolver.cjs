@@ -170,7 +170,10 @@ module.exports=function install(dns) {
     resolveCaa:'CAA',resolveNaptr:'NAPTR',resolveSoa:'SOA',resolveTlsa:'TLSA',
     resolveCname:'CNAME',resolveNs:'NS',resolvePtr:'PTR',resolveMx:'MX',resolveTxt:'TXT'};
   for(const [method,type] of Object.entries(types)){
-    const query=function(name,options){return this._query(name,type,options,method==='reverse')};
+    const query=function(name,options){
+      const opts=type==='A'||type==='AAAA'?{ttl:!!options?.ttl}:undefined;
+      return this._query(name,type,opts,method==='reverse');
+    };
     const callback=function(name,options,cb){
       if(typeof options==='function'){cb=options;options=undefined}
       if(typeof cb!=='function')throw invalid('callback','of type function',cb);
