@@ -18,7 +18,7 @@ function render(headers:string[],rows:string[][]) {
 }
 function cell(value:unknown) {
   const keys=value && typeof value==="object" ? Object.keys(value) : [];
-  const depth=keys.length>2 ? -1 : 0;
+  const depth=!Array.isArray(value) && keys.length>2 ? -1 : 0;
   const options={depth,colors:false,compact:true as const,breakLength:Infinity,maxArrayLength:3};
   const preview=():unknown[]|undefined=>{
     try {
