@@ -74,9 +74,11 @@ CPU 内容模糊另有独立预算，每帧每个窗口累计处理至多 2,097,
 
 [`input` 和 `textarea` 的裁剪](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)要求布局能独立于编辑器内容确定宽高。固定像素尺寸可直接使用。Rune 通过 `memo::layout_size` 读取带键外框的尺寸，在同一次提交内重测相对尺寸。外框保留布局内边距，遮罩同时限制绘制和指针命中。内层编辑器保留原坐标、编辑绑定、键盘焦点和输入法组合。[实时共享过渡](../../crates/cavetto-rune-host-renderer/src/renderer.rs::project)不投影编辑器。
 
-- `full`、百分比和相对的最小或最大尺寸要求父级在对应轴上有确定基准。滚动内容不提供纵向基准。任一轴仍需内容撑开或缺少基准时，拒绝该动画。
-- 非换行容器的主轴尺寸已知时，正值 `flex` 或 `flexGrow` 可分配剩余空间，交叉轴仍需声明尺寸。纵向伸缩的单行输入框若已声明高度且自动最小高度仍依赖文本，须给出可确定的 `minHeight`。使用 `flex` 简写且省略 `minHeight` 时，[布局适配](../../crates/cavetto-rune-host-renderer/src/renderer.rs::place)将其下限设为零。
-- [虚拟行](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)由独立的纵向容器承载，[弹层](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs)在根节点的独立滚动面板中布局。[尺寸判定](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::measured_editor)跨过这两处边界时将宽高视为未知。直接挂在列表或弹层下的编辑器只支持固定像素裁剪。嵌套容器能独立确定所需轴时，内部编辑器可使用百分比、`full` 或伸缩尺寸。例如，宽 240、高 48 逻辑像素的内层容器可承载宽 `50%`、高 `full` 的输入框。
+- 同一轴的[最小和最大尺寸](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::fixed_limit)若是相等、有限且非负的像素值，例如 `minWidth` 和 `maxWidth` 均为 160 或 `minHeight` 和 `maxHeight` 均为 48，则这一轴即使省略尺寸、指定 `auto`、`full` 或百分比，也可由上下限确定。内边距总和仍是尺寸下限。另一轴须单独确定。若非像素尺寸还受 `aspectRatio` 影响，则读取实际布局。
+- 未被等值像素上下限固定的 `full` 和百分比尺寸，以及相对的最小或最大尺寸，都要求父级在对应轴上有确定基准。滚动内容不提供纵向基准。任一轴仍需内容撑开或缺少所需基准时，拒绝该动画。
+- `position="absolute"` 的编辑器可通过[双侧定位](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::independent_axes)确定省略或设为 `auto` 的尺寸。父级对应轴必须已知，宽度需同时给出有限像素值 `left` 和 `right`，高度同理需要 `top` 和 `bottom`。Rune 按父级内边距框分配空间。仅指定一侧、任一侧使用百分比或父轴未知时，不能据此确定该轴。
+- 非换行容器的主轴尺寸已知时，正值 `flex` 或 `flexGrow` 可分配剩余空间，交叉轴仍需独立确定。需要按主轴伸缩时，等值像素上下限也不能替代父级的尺寸基准。纵向伸缩的单行输入框若已声明高度且自动最小高度仍依赖文本，须给出可确定的 `minHeight`。使用 `flex` 简写且省略 `minHeight` 时，[布局适配](../../crates/cavetto-rune-host-renderer/src/renderer.rs::place)将其下限设为零。
+- [虚拟行](../../crates/cavetto-rune-host-renderer/src/virtual_list.rs)由独立的纵向容器承载，[弹层](../../crates/cavetto-rune-host-renderer/src/input/overlay.rs)在根节点的独立滚动面板中布局。[尺寸判定](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs::measured_editor)跨过这两处边界时将宽高视为未知。直接挂在列表或弹层下的编辑器只接受能直接算出宽高的固定像素尺寸，含无需重测的等值像素上下限。嵌套容器能独立确定所需轴时，内部编辑器可使用百分比、`full`、伸缩尺寸或绝对定位双侧像素约束。例如，宽 240、高 48 逻辑像素的内层容器可承载宽 `50%`、高 `full` 的输入框。
 
 子树绘制与[指针命中](../../crates/cavetto-rune-host-renderer/src/renderer/rounded_clip.rs)共用目标局部坐标下的采样矩形，宽或高非正时裁剪区域为空。画布保留原始绘制坐标。可点击容器、按钮、切换控件、画布、独立图片和独立文本的按下和释放分别按各自画面的局部矩形判定。按住时，无关场景更新保留原手势，替换监听器或重新挂载会取消手势。按下时落在裁剪区域外，之后移除遮罩也不会触发点击。
 
