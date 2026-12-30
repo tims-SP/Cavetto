@@ -206,7 +206,27 @@ pub(super) fn reject_next_replace(path: &Path) {
 #[cfg(test)]
 fn obstruct_replace(path: &Path) -> io::Result<()> {
     BLOCK_REPLACE.with(|slot| {
-        if slot.borrow().as_ref().is_some_and(|(target, _)| target == path) {
+        if slot.borrow().as_ref().is_some_and(|(target, obstruction)| {
+            if target == path {
+                return true;
+            }
+            match obstruction {
+                Obstruction::ReplaceIndex => false,
+                #[cfg(target_os = "linux")]
+                Obstruction::DenyRename => {
+                    use std::os::unix::fs::MetadataExt;
+                    let parent_id = |p: &Path| {
+                        let meta = p.parent()?.metadata().ok()?;
+                        Some((meta.dev(), meta.ino()))
+                    };
+                    path.file_name()
+                        .is_some_and(|name| target.file_name() == Some(name))
+                        && parent_id(target)
+                            .zip(parent_id(path))
+                            .is_some_and(|(a, b)| a == b)
+                }
+            }
+        }) {
             match slot.take().unwrap().1 {
                 Obstruction::ReplaceIndex => {
                     fs::rename(path, path.with_extension("backup")).unwrap();
@@ -371,6 +391,35 @@ pub fn files(root: &Path) -> io::Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reject_next_replace_matches_pinned_directory_once() -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+
+        let root = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let path = root.path().join("books.json");
+        let unrelated = other.path().join("books.json");
+        let directory = File::open(root.path())?;
+        let pinned =
+            PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd())).join("books.json");
+        write_private(&path, b"original")?;
+
+        reject_next_replace(&path);
+        write_private(&unrelated, b"other")?;
+        assert_eq!(fs::read(&unrelated)?, b"other");
+        assert_eq!(
+            write_private_checked(&pinned, b"rejected", || Ok(()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(fs::read(&path)?, b"original");
+        write_private_checked(&pinned, b"accepted", || Ok(()))?;
+        assert_eq!(fs::read(&path)?, b"accepted");
+        Ok(())
+    }
 
     #[test]
     fn lists_only_exact_permitted_public_names() {
