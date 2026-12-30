@@ -2208,12 +2208,14 @@ async function handleBridgeCommand(cmd) {
             dispatchKeyName("Escape");
           }
         } else if (wheel) {
-          // rune-window sends the wheel delta at the *last pointer position*.
-          // It negates DOM pixel deltas to obtain Rune's direction convention.
-          dispatchPointer("pointermove", "mousemove", 0, 0);
+          // Rune hit-tests this event's canvas-local CSS point. A synthetic
+          // move would also change hover or interfere with a captured drag.
           canvas.dispatchEvent(
             new WheelEvent("wheel", {
               ...evInitBase,
+              clientX: clientX + (canvas.clientLeft || 0),
+              clientY: clientY + (canvas.clientTop || 0),
+              // Rune negates the DOM pixel deltas.
               deltaX: -wheel.delta[0],
               deltaY: -wheel.delta[1],
               deltaMode: 0,
