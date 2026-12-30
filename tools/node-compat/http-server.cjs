@@ -590,7 +590,7 @@ module.exports=function install(http){
      :b.rpc('server_listen',host||'127.0.0.1',port,tls,false,http2,headers,timeout,validation,config);
     if(binding)bound.consumed(this);
    }catch(e){
-    if(binding)try{bound.release(this)}catch{/* Preserve the original listen failure. */}
+    if(binding)bound.rollback(this);
     if(e?.code!=='EADDRINUSE')throw e;
     queueMicrotask(()=>this.emit('error',e));return this;
    }

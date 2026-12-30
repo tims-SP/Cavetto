@@ -99,3 +99,10 @@ export function release(owner:object) {
     rpc("release_bound",binding.id);
   }
 }
+
+// Only use this when propagating an earlier setup failure. Explicit
+// release must still report any error from the host.
+export function rollback(owner:object) {
+  try { release(owner); }
+  catch { /* Keep the original failure. */ }
+}

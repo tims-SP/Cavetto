@@ -224,7 +224,7 @@ class Socket extends Duplex{
    if(keepAlive)this.setKeepAlive(true,initialDelay);
    if(this.destroyed)bound.release(this);
   }catch(err){
-   try{bound.release(this)}catch{}
+   bound.rollback(this);
    throw err;
   }
  }
@@ -392,9 +392,11 @@ class Socket extends Duplex{
     dial('connect',ip,port,name,name!==null,false,ca,source?undefined:localAddress,rejectUnauthorized===false,null,proxy,id,alpnProtocols,
       name!==null && !!this._trace,session,name!==null && !!this.encrypted,
       this._tlsVersion);
-   }finally{
-    if(source)bound.release(source);
+   }catch(err){
+    if(source)bound.rollback(source);
+    throw err;
    }
+   if(source)bound.release(source);
   };
   const start=(ip,family)=>{
    try{open(ip,family)}
@@ -879,8 +881,8 @@ class Server extends EventEmitter{
       this._tls&&typeof this.getTicketKeys==='function'?this.getTicketKeys().toString('base64'):undefined,this._tlsVersion);
    if(binding)bound.consumed(this);
   }catch(e){
-   bound.release(this);
-   if(e.code!=='EADDRINUSE'){
+   if(binding)bound.rollback(this);
+   if(e?.code!=='EADDRINUSE'){
     if(netServerListen.hasSubscribers)netServerListen.error.publish({server:this,error:e});
     throw e;
    }
@@ -1143,7 +1145,7 @@ function createConnection(...args){
  try{return socket.connect(...args)}
  catch(err){
   // A failed factory call leaves no socket for the caller to retry or close.
-  try{bound.release(socket)}catch{}
+  bound.rollback(socket);
   throw err;
  }
 }
