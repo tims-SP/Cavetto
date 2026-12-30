@@ -14,12 +14,19 @@ pub(crate) fn overlay_root(root: El) -> El {
     root.overlay_target(TARGET)
 }
 
-pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlaySpec) -> El {
+pub(crate) fn overlay(
+    view: &RuneView,
+    node: &SceneNode,
+    el: El,
+    spec: &OverlaySpec,
+    clip: Option<crate::renderer::PanelClip>,
+) -> El {
     let anchor =
         view.scene
             .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref());
-    let panel = behavior(view, node, el, spec, anchor);
-    let panel = if spec.scope == OverlayIntent::Drawer
+    let rect = clip.as_ref().and_then(|clip| clip.rect);
+    let panel = behavior(view, node, el, spec, anchor, rect);
+    let mut panel = if spec.scope == OverlayIntent::Drawer
         && spec.open
         && spec.modal
         && node
@@ -33,12 +40,17 @@ pub(crate) fn overlay(view: &RuneView, node: &SceneNode, el: El, spec: &OverlayS
     } else {
         panel
     };
-    let layer = position(
-        panel,
-        node,
-        spec,
-        anchor.map(|id| node_key(view.generation, id)),
-    );
+    if !node.attrs.contains_key("background") && spec.scope != OverlayIntent::Toast {
+        panel = panel
+            .fill(Color::srgb(0xfafafa))
+            .border(1., Color::srgb(0xd8dad8))
+            .radius(8.);
+    }
+    panel = panel.scroll(ScrollSpec::default());
+    if let Some(clip) = clip {
+        panel = clip.wrap(panel);
+    }
+    let layer = position(panel, spec, anchor.map(|id| node_key(view.generation, id)));
 
     // Keep the logical owner under the invoking component, with no flex footprint.
     // The keyed, interactive panel itself paints and receives input at the root.
@@ -202,13 +214,7 @@ fn draggable_panel(view: &RuneView, id: u64, panel: El, allow_back: bool) -> El 
         })
 }
 
-fn position(mut panel: El, node: &SceneNode, spec: &OverlaySpec, anchor: Option<String>) -> El {
-    if !node.attrs.contains_key("background") && spec.scope != OverlayIntent::Toast {
-        panel = panel
-            .fill(Color::srgb(0xfafafa))
-            .border(1., Color::srgb(0xd8dad8))
-            .radius(8.);
-    }
+fn position(panel: El, spec: &OverlaySpec, anchor: Option<String>) -> El {
     if let Some(anchor) = anchor {
         if matches!(
             spec.scope,
@@ -219,10 +225,7 @@ fn position(mut panel: El, node: &SceneNode, spec: &OverlaySpec, anchor: Option<
             } else {
                 Side::Bottom
             };
-            return panel
-                .anchored_fit(anchor, side, Align::Start, 4.)
-                .min_h(0.)
-                .scroll(ScrollSpec::default());
+            return panel.anchored_fit(anchor, side, Align::Start, 4.).min_h(0.);
         }
     }
     let layer = col().absolute(0., 0.).w_full().h_full();
@@ -231,11 +234,7 @@ fn position(mut panel: El, node: &SceneNode, spec: &OverlaySpec, anchor: Option<
     } else {
         layer
     };
-    let panel = panel
-        .max_w_frac(1.)
-        .max_h_frac(1.)
-        .min_h(0.)
-        .scroll(ScrollSpec::default());
+    let panel = panel.max_w_frac(1.).max_h_frac(1.).min_h(0.);
     match spec.scope {
         OverlayIntent::Drawer => layer.items_start().child(panel.h_full()),
         OverlayIntent::Sheet => layer.items_center().justify_end().child(panel.w_full()),
@@ -308,6 +307,7 @@ fn behavior(
     mut el: El,
     spec: &OverlaySpec,
     anchor: Option<u64>,
+    clip: Option<[f32; 4]>,
 ) -> El {
     // A fading popover can outlive its last visible frame. Retire its Tab
     // stops and Escape handler together, but keep a modal's background trap.
@@ -385,7 +385,10 @@ fn behavior(
             if let Some(record) = &click {
                 record(view, button, p, tx);
             }
-            if (0.0..p.w).contains(&p.x) && (0.0..p.h).contains(&p.y) {
+            if (0.0..p.w).contains(&p.x)
+                && (0.0..p.h).contains(&p.y)
+                && clip.is_none_or(|bounds| crate::renderer::inside_rect([p.x, p.y], bounds))
+            {
                 return;
             }
             let Some((opener_id, key)) =

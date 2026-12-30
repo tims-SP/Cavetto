@@ -3,6 +3,7 @@ use super::{
     activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp,
     PositionProp, RuneView, Scene, SceneNode, Tx,
 };
+use cavetto_scene_mutation::contract::{OverlayIntent, OverlaySpec};
 use std::{cell::Cell, rc::Rc};
 
 fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
@@ -36,6 +37,7 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
 pub(crate) enum ClipPlacement {
     Element,
     Viewport,
+    Panel,
     Editor,
     IntrinsicEditor,
 }
@@ -47,12 +49,40 @@ pub(crate) fn clip_placement(
     node: &SceneNode,
     kind: NodeCategory,
     layout: &LayoutProps,
+    overlay: Option<&OverlaySpec>,
 ) -> Option<ClipPlacement> {
     if node.is_text_field() {
         if editor_size(layout).is_some() {
             return Some(ClipPlacement::Editor);
         }
         return measured_editor(scene, node, layout);
+    }
+    if kind == NodeCategory::OverlayScope {
+        let spec = overlay?;
+        // An anchored menu's modal and anchor must stay on the same Rune
+        // element for the trigger to remain visible to assistive technology.
+        if (spec.scope == OverlayIntent::Menu
+            && (spec.anchor_ref.is_some() || spec.anchor_node_id.is_some()))
+            || (spec.scope == OverlayIntent::Drawer
+                && spec.modal
+                && node
+                    .attrs
+                    .get("data-drawer-drag")
+                    .is_some_and(|v| v == true))
+        {
+            return None;
+        }
+        // The root layer, not the zero-size portal placeholder, supplies
+        // the containing block. A fitted panel can shrink from this size.
+        let assigned = |v| {
+            matches!(
+                v,
+                Some(LengthValue::Px(_) | LengthValue::Full | LengthValue::Percent(_))
+            )
+        };
+        let width = spec.scope == OverlayIntent::Sheet || assigned(layout.width);
+        let height = spec.scope == OverlayIntent::Drawer || assigned(layout.height);
+        return (width && height).then_some(ClipPlacement::Panel);
     }
     if kind == NodeCategory::VirtualList {
         return crate::virtual_list::has_viewport(node).then_some(ClipPlacement::Viewport);
@@ -254,11 +284,43 @@ pub(super) fn editor(
             .child(rune::col().contents().child(field));
     };
     let clip = motion_clip(Some(ClipPlacement::Editor), rect);
-    let size = editor_size(layout).or_else(|| clip.and_then(|_| rune::memo::layout_size(&key)));
+    native_window(frame, field, key, editor_size(layout), clip)
+}
+
+// Portal placement and any fit-to-screen constraints belong to the outer
+// frame. The real panel keeps its own key, scroll offset and modal handlers.
+pub(crate) struct PanelClip {
+    frame: El,
+    key: String,
+    pub(crate) rect: Option<[f32; 4]>,
+}
+
+impl PanelClip {
+    pub(super) fn new(frame: El, generation: u64, id: u64, rect: Option<[f32; 4]>) -> Self {
+        Self {
+            frame,
+            key: viewport_key(generation, id),
+            rect: motion_clip(Some(ClipPlacement::Panel), rect),
+        }
+    }
+
+    pub(crate) fn wrap(self, panel: El) -> El {
+        native_window(self.frame, panel, self.key, None, self.rect)
+    }
+}
+
+fn native_window(
+    frame: El,
+    content: El,
+    key: String,
+    size: Option<[f32; 2]>,
+    clip: Option<[f32; 4]>,
+) -> El {
+    let size = size.or_else(|| clip.and_then(|_| rune::memo::layout_size(&key)));
     let frame = frame.key(key);
     if clip.is_none() && size.is_none() {
         let window = rune::col().absolute(0., 0.).w_full().h_full();
-        return frame.child(window.child(field.absolute(0., 0.).w_full().h_full()));
+        return frame.child(window.child(content.absolute(0., 0.).w_full().h_full()));
     }
     // Rune registers missing reads too, then settles the keyed outer box
     // in this commit. The empty first pass cannot reveal an unmasked field
@@ -279,7 +341,7 @@ pub(super) fn editor(
         // Even an empty rectangle leaves keyboard ownership intact.
         window = window.clip_rounded(0.);
     }
-    frame.child(window.child(field.absolute(-left, -top).w(width).h(height)))
+    frame.child(window.child(content.absolute(-left, -top).w(width).h(height)))
 }
 
 pub(super) fn apply(
@@ -319,7 +381,7 @@ fn motion_clip(placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> Opti
     }
 }
 
-fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
+pub(crate) fn inside_rect([x, y]: [f32; 2], [left, top, w, h]: [f32; 4]) -> bool {
     (left..left + w).contains(&x) && (top..top + h).contains(&y)
 }
 
@@ -351,8 +413,9 @@ fn clip_masks(
         if !has_clip && !view.stream.has_clip_rect(&view.scene, node) {
             return None;
         }
-        let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
-        let placement = clip_placement(&view.scene, node, kind, &layout);
+        let (mut layout, mut visual, overlay, _) =
+            view.scene.parse_node_layout(node, &mut Vec::new());
+        let placement = clip_placement(&view.scene, node, kind, &layout, overlay.as_ref());
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
         // A stationary held press can survive an ancestor shrinking.

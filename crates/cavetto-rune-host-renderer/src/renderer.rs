@@ -17,6 +17,7 @@ mod rounded_clip;
 mod transform_tests;
 use rounded_clip::ClipPlacement;
 pub(super) use rounded_clip::{check_rounded_clips, clip_placement, if_inside_rounded_clips};
+pub(super) use rounded_clip::{inside_rect, PanelClip};
 
 // Motion and layout must agree about anonymous fragments. A joined run
 // has a single Rune element, owned by its parent.
@@ -171,7 +172,7 @@ fn element(
     if projecting && node.is_text_field() {
         return None;
     }
-    let placement = clip_placement(&view.scene, node, category, &layout);
+    let placement = clip_placement(&view.scene, node, category, &layout, overlay.as_ref());
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
@@ -337,7 +338,13 @@ fn element(
     let needs_measure =
         placement == Some(ClipPlacement::IntrinsicEditor) && visual.clip_rect.is_some();
     let viewport = placement == Some(ClipPlacement::Viewport);
-    let frame = if viewport || placement == Some(ClipPlacement::Editor) || needs_measure {
+    let frame = if viewport
+        || matches!(
+            placement,
+            Some(ClipPlacement::Editor | ClipPlacement::Panel)
+        )
+        || needs_measure
+    {
         // Keep the clip outside the original keyed element. Its scroll,
         // input and focus owners must survive starting and cancelling a mask.
         let frame = col().items_stretch().min_w(0.);
@@ -434,7 +441,9 @@ fn element(
         el = pointer(view, node, el, category);
         el = input::interactive(view, node, el);
         if let (NodeCategory::OverlayScope, Some(spec)) = (category, overlay) {
-            el = input::overlay(view, node, el, &spec);
+            let clip =
+                frame.map(|frame| PanelClip::new(frame, view.generation, id, visual.clip_rect));
+            return Some(input::overlay(view, node, el, &spec, clip));
         }
     }
     if matches!(
