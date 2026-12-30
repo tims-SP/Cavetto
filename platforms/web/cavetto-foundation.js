@@ -3957,10 +3957,16 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           if (!(error instanceof SyntaxError)) throw error;
         }
         if (await checkedBooks(current)) throw Error("Books already repaired");
+        // Restoring a quotation must never reauthorize a pending deletion
+        // of its identical predecessor in another tab.
+        const restored = copy.index.excerpts.length ? {...copy.index, indexRevision:crypto.randomUUID()} : copy.index;
+        if (new TextEncoder().encode(JSON.stringify(restored)).byteLength > BOOK_INDEX_LIMIT) {
+          throw Error("Recovered Books index would exceed its size limit");
+        }
         await library[archiveBooks]();
-        await library.store(indexes.books, copy.index, BOOK_INDEX_LIMIT);
-        mediaSnapshots.set(indexes.books, structuredClone(copy.index));
-        books = copy.index;
+        await library.store(indexes.books, restored, BOOK_INDEX_LIMIT);
+        mediaSnapshots.set(indexes.books, structuredClone(restored));
+        books = restored;
         unavailable.delete(indexes.books);
         offeredBooks = undefined;
         recoveryError = "";
@@ -5187,6 +5193,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       books.status = "Book removed";
     } else {
       throw new Error("Operation denied for this provider");
+    }
+    // Existing unstamped indexes are valid comparison targets. Change the
+    // private revision only when the excerpt collection itself changes.
+    if (action === "books_excerpt" || action === "books_remove_excerpt") {
+      books.indexRevision = crypto.randomUUID();
     }
     return bookLock(async () => {
       if (action === "books_export" && unchangedExportConflict(indexes.books, previous, books) &&
