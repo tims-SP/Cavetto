@@ -346,7 +346,7 @@ function tapField(indent: string, name: string, value: unknown, seen = new Set<o
   if (typeof value === "object") {
     if (seen.has(value)) return key + " <Circular>\n";
     const date = value instanceof Date ? " " + value.toISOString() : "";
-    return key + date + "\n" + tapFields(indent + "  ", value, seen);
+    return key + date + "\n" + tapFields(indent + "  ", value, seen, indent);
   }
   if (typeof value === "string" && value.includes("\n")) {
     return key + " |-\n" + value.split(/\r?\n/).map(line => indent + "  " + line + "\n").join("");
@@ -355,13 +355,13 @@ function tapField(indent: string, name: string, value: unknown, seen = new Set<o
 }
 
 const wrappedFailures = new Set(["testCodeFailure", "hookFailed", "uncaughtException", "unhandledRejection"]);
-function tapFields(indent: string, value: object, seen: Set<object>): string {
+function tapFields(propsIndent: string, value: object, seen: Set<object>, indent = propsIndent): string {
   seen.add(value);
   let output = "";
   for (const key of Object.keys(value)) {
     if (value instanceof Error && (key === "cause" || key === "code")) continue;
     const field = Object.getOwnPropertyDescriptor(value, key);
-    if (field && "value" in field) output += tapField(indent, key, field.value, seen);
+    if (field && "value" in field) output += tapField(propsIndent, key, field.value, seen);
   }
   if (!(value instanceof Error)) return output;
 
