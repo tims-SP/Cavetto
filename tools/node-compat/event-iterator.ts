@@ -173,6 +173,7 @@ function privateQueue<T>(
   let closed = false;
   let failure: unknown;
   let paused = false;
+  let pauseGeneration = 0;
   const done: Result = {done: true, value: undefined};
   function finish(...reason: [] | [unknown]) {
     if (closed) return;
@@ -232,6 +233,7 @@ function privateQueue<T>(
       else {
         queue.push(value);
         if (!paused && queue.length > high) {
+          pauseGeneration++;
           paused = true;
           (target as Emitter & {pause(): void}).pause();
         }
@@ -264,26 +266,36 @@ function privateQueue<T>(
   }
   const iterator: AsyncIterableIterator<T> = {
     [Symbol.asyncIterator]() { return this; },
-    async next(): Promise<Result> {
+    next(): Promise<Result> {
       if (queue.length) {
         const value = queue.shift()!;
         if (paused && queue.length < low) {
+          const current = pauseGeneration;
           paused = false;
           // Already queued events survive close. Draining them must not
           // resume a closed source (readline rejects that operation).
-          if (!closed) (target as Emitter & {resume(): void}).resume();
+          if (!closed) {
+            try {
+              const resume = (target as Emitter & {resume(): void}).resume;
+              if (!closed && current === pauseGeneration) Reflect.apply(resume, target, []);
+            } catch (error) {
+              // A getter or callback can synchronously close or pause again.
+              if (!closed && current === pauseGeneration) paused = true;
+              throw error;
+            }
+          }
         }
-        return {done: false, value};
+        return Promise.resolve<Result>({done: false, value});
       }
       // A queued error is replayed only when truthy. A pending next()
       // instead rejects immediately with the exact payload, even undefined.
       if (failure) {
         const error = failure;
         failure = undefined;
-        throw error;
+        return Promise.reject(error);
       }
-      if (closed) return done;
-      return new Promise((resolve, reject) => waiters.push({resolve, reject}));
+      if (closed) return Promise.resolve<Result>(done);
+      return new Promise<Result>((resolve, reject) => waiters.push({resolve, reject}));
     },
     async return(): Promise<Result> {
       finish();
