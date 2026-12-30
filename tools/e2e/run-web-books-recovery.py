@@ -182,8 +182,16 @@ def exercise(browser, site, storage, out):
             node("book-restore", "Restore previous version")
             assert index("inspect") == record["damaged"]
             page.screenshot(path=out / "damaged.png")
-            record["aggregate"] = index("aggregate")
-            assert record["aggregate"]["bytes"] > 8 * 1024 * 1024
+            # A repaired index can exceed the mailbox while an earlier offer
+            # is still visible. Neither archiving nor restoring is appropriate.
+            record["oversized"] = index("aggregate")
+            assert record["oversized"]["bytes"] > 8 * 1024 * 1024
+            click("book-restore", "book-recovery-status", "Could not restore Books")
+            assert index("inspect") == record["oversized"]
+            assert page.evaluate(ARCHIVES) == []
+            # Keep the large archive and retry checks on a genuinely invalid index.
+            record["aggregate"] = index("damage")
+            assert record["aggregate"]["bytes"] > record["oversized"]["bytes"]
             click("nav-books", "book-recovery-status", "last verified copy")
             node("nav-books", "Retry Books")
             assert index("inspect") == record["aggregate"]

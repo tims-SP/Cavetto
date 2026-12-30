@@ -4228,7 +4228,9 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         } catch (error) {
           if (!(error instanceof SyntaxError)) throw error;
         }
-        if (await checkedBooks(current)) throw Error("Books already repaired");
+        // A valid shelf can exceed this view's mailbox or Home listing budget.
+        // A stale recovery offer must never replace it with an older copy.
+        if (validMediaIndex(indexes.books, current)) throw Error("Books already repaired");
         // Restoring a quotation must never reauthorize a pending deletion
         // of its identical predecessor in another tab.
         const restored = copy.index.excerpts.length ? {...copy.index, indexRevision:crypto.randomUUID()} : copy.index;
