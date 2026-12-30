@@ -203,25 +203,29 @@ export class TracingChannel {
     }, context);
   }
 
-  tracePromise(fn: Callback, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+  tracePromise(fn: Callback, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     const settle = () => {
       this.asyncStart.publish(context);
       this.asyncEnd.publish(context);
     };
-    return this.#call(() => Promise.resolve(Reflect.apply(fn, receiver, args)).then(result => {
-      context.result = result;
-      settle();
-      return result;
-    }, error => {
-      context.error = error;
-      this.error.publish(context);
-      settle();
-      throw error;
-    }), context);
+    return this.#call(() => {
+      const value = Reflect.apply(fn, receiver, args);
+      const promise = value instanceof Promise ? value : Promise.resolve(value);
+      return Promise.prototype.then.call(promise, (result: unknown) => {
+        context.result = result;
+        settle();
+        return result;
+      }, (error: unknown) => {
+        context.error = error;
+        this.error.publish(context);
+        settle();
+        throw error;
+      });
+    }, context);
   }
 
-  traceCallback(fn: Callback, position = -1, context: Context = {}, receiver?: unknown, ...args: unknown[]) {
+  traceCallback(fn: Callback, position = -1, context: Context = Object.create(null), receiver?: unknown, ...args: unknown[]) {
     if (!this.hasSubscribers) return Reflect.apply(fn, receiver, args);
     const index = position < 0 ? args.length + position : position;
     const callback = args[index];
@@ -236,7 +240,7 @@ export class TracingChannel {
       } else {
         context.result = received[1];
       }
-      return trace.asyncStart.runStores(context, () => {
+      trace.asyncStart.runStores(context, () => {
         try { return Reflect.apply(callback, this, received); }
         finally { trace.asyncEnd.publish(context); }
       });
