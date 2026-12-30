@@ -153,9 +153,10 @@ impl RuneView {
         }
     }
 
-    /// Connect asynchronous image work to the Rune event loop. Offscreen
-    /// snapshots use a private cache and do not request native window wakes.
+    /// Connect image completions and range feedback retries to the event loop.
+    /// Offscreen snapshots do not request native window wakes.
     pub fn setup(&mut self, wake: rune::Waker) {
+        self.lists.wake = Some(wake.clone());
         self.images = images::Images::new(wake);
     }
 
@@ -171,7 +172,9 @@ impl RuneView {
         if motion.clock.mode != ClockMode::DeterministicTest && motion.needs_frame() {
             tx.wake_after(std::time::Duration::from_micros(16_667));
         }
-        changed
+        // A feedback retry needs paint, not an instant Motion transition.
+        let retry_ranges = self.lists.retry_frame.take();
+        changed || retry_ranges
     }
 
     /// Motion and tooling use the same timeline on all platforms.

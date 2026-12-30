@@ -26,12 +26,16 @@ pub(super) struct Windows {
     lists: BTreeMap<u64, Window>,
     // Only changed requests participate in the next draw, never all logical rows.
     pending: std::cell::RefCell<BTreeMap<u64, Rows>>,
+    pub(super) wake: Option<rune::Waker>,
+    pub(super) retry_frame: std::cell::Cell<bool>,
 }
 
 #[derive(Default)]
 struct Window {
     visible: Range<usize>,
     requested: std::cell::RefCell<Range<usize>>,
+    // A rejected delivery must not count as a delivered subscription.
+    failed: std::cell::Cell<bool>,
     measured: bool,
     bound: usize,
     backwards: bool,
@@ -57,6 +61,7 @@ impl Window {
             self.subscription = self.subscription.wrapping_add(1);
         }
         self.measured = false;
+        self.failed.set(false);
         self.owner = Some(owner.producer());
         self.listener = next.cloned();
         // Multiple publications can detach and restore the same listener
@@ -71,6 +76,7 @@ impl Windows {
         pending.clear();
         if self.generation != generation || !self.producer.as_ref().is_some_and(|p| p.owns(scene)) {
             self.lists.clear();
+            self.retry_frame.set(false);
             self.generation = generation;
             self.producer = Some(scene.producer());
             return;
@@ -89,7 +95,7 @@ impl Windows {
                 window.measured
                     && !window.visible.is_empty()
                     && window.visible.end <= rows.count
-                    && rows.requested(window) != *window.requested.borrow()
+                    && (window.failed.get() || rows.requested(window) != *window.requested.borrow())
             });
             if let Some(rows) = pending {
                 self.pending.get_mut().insert(*id, rows);
@@ -295,8 +301,12 @@ impl Rows {
         };
         let visible = &window.visible;
         let requested = self.requested(window);
-        if !notify && *window.requested.borrow() == requested {
+        let same = *window.requested.borrow() == requested;
+        if !notify && same && !window.failed.get() {
             return;
+        }
+        if !same || notify {
+            window.failed.set(false);
         }
         window.requested.replace(requested.clone());
         if window.listener.is_none() {
@@ -318,6 +328,21 @@ impl Rows {
             .is_err()
         {
             view.shared.0.lock().failed_dispatches += 1;
+            if visible.is_empty() || visible.end > self.count {
+                window.failed.set(false);
+                return;
+            }
+            // A saturated sink can recover while the viewport stays still.
+            // Nudge the loop once per rejected range. Continued backpressure
+            // retries only on a real draw covering this subscription.
+            view.lists.pending.borrow_mut().insert(self.id, self);
+            if !window.failed.replace(true) && !view.lists.retry_frame.replace(true) {
+                if let Some(wake) = &view.lists.wake {
+                    wake();
+                }
+            }
+        } else {
+            window.failed.set(false);
         }
     }
 }
