@@ -1,7 +1,9 @@
 //! Instance-owned, memory-only SQLite. No filenames reach the SQLite VFS.
 mod callbacks;
+mod cursor;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use callbacks::{Callbacks, Frame, Reply, CURRENT};
+use cursor::Cursor;
 use rusqlite::{
     backup::{Backup, StepResult},
     config::DbConfig,
@@ -63,12 +65,16 @@ struct Owner {
 
 // Sessions borrow SQLite's pre-update hook from creation until close. Drop
 // them before their connection, including on application teardown.
-type Sessions<'a> = HashMap<u32, Session<'a>>;
+#[derive(Default)]
+struct BorrowedState<'db> {
+    cursors: HashMap<u32, Cursor<'db>>,
+    sessions: HashMap<u32, Session<'db>>,
+}
 self_cell::self_cell! {
     struct Database {
         owner: Owner,
         #[not_covariant]
-        dependent: Sessions,
+        dependent: BorrowedState,
     }
 }
 
@@ -150,7 +156,13 @@ impl Databases {
         } else {
             worker.active_id = if matches!(
                 op.as_str(),
-                "sqlite.run" | "sqlite.get" | "sqlite.all" | "sqlite.exec"
+                "sqlite.run"
+                    | "sqlite.get"
+                    | "sqlite.all"
+                    | "sqlite.exec"
+                    | "sqlite.iterate"
+                    | "sqlite.next"
+                    | "sqlite.return"
             ) {
                 handle(&args[0]).ok()
             } else {
@@ -333,7 +345,7 @@ fn open(image: Option<&[u8]>, options: &Value, callbacks: Callbacks) -> rusqlite
             page_size,
             bytes: std::cell::Cell::new(image.map_or(page_size, <[u8]>::len)),
         },
-        |_| HashMap::new(),
+        |_| BorrowedState::default(),
     ))
 }
 
@@ -372,11 +384,42 @@ fn sql_value(value: ValueRef<'_>) -> Value {
     }
 }
 
-fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
-    let sql = args[1]
+fn query_sql(args: &Value) -> rusqlite::Result<&str> {
+    args[1]
         .as_str()
         .filter(|s| s.len() <= MAX_SQL && !s.contains('\0'))
-        .ok_or(rusqlite::Error::InvalidQuery)?;
+        .ok_or(InvalidQuery)
+}
+
+fn bind_query(stmt: &mut rusqlite::Statement<'_>, args: &Value) -> rusqlite::Result<()> {
+    let params = args[2].as_array().ok_or(InvalidQuery)?;
+    if params.len() != stmt.parameter_count() || args[2].to_string().len() > MAX_RESULT {
+        return Err(InvalidQuery);
+    }
+    for (index, v) in params.iter().enumerate() {
+        stmt.raw_bind_parameter(index + 1, parameter(v)?)?;
+    }
+    Ok(())
+}
+
+fn encode_row(
+    row: &rusqlite::Row<'_>,
+    columns: usize,
+    budget: &mut usize,
+) -> rusqlite::Result<Vec<Value>> {
+    let mut values = Vec::with_capacity(columns);
+    for i in 0..columns {
+        let v = sql_value(row.get_ref(i)?);
+        *budget = budget
+            .checked_sub(v.to_string().len() + 1)
+            .ok_or(InvalidQuery)?;
+        values.push(v);
+    }
+    Ok(values)
+}
+
+fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
+    let sql = query_sql(args)?;
 
     if op == "sqlite.exec" {
         db.execute_batch(sql)?;
@@ -396,13 +439,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
             .collect();
         return Ok(json!(names));
     }
-    let params = args[2].as_array().ok_or(rusqlite::Error::InvalidQuery)?;
-    if params.len() != stmt.parameter_count() || args[2].to_string().len() > MAX_RESULT {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    for (index, v) in params.iter().enumerate() {
-        stmt.raw_bind_parameter(index + 1, parameter(v)?)?;
-    }
+    bind_query(&mut stmt, args)?;
     if op == "sqlite.expanded" {
         return Ok(json!(stmt.expanded_sql()));
     }
@@ -417,14 +454,7 @@ fn execute(db: &Connection, op: &str, args: &Value) -> rusqlite::Result<Value> {
     let mut results = Vec::new();
     let mut budget = MAX_RESULT;
     while let Some(row) = rows.next()? {
-        let mut values = Vec::new();
-        for i in 0..names.len() {
-            let v = sql_value(row.get_ref(i)?);
-            budget = budget
-                .checked_sub(v.to_string().len() + 1)
-                .ok_or(rusqlite::Error::InvalidQuery)?;
-            values.push(v);
-        }
+        let values = encode_row(row, names.len(), &mut budget)?;
         if results.len() >= MAX_ROWS {
             return Err(rusqlite::Error::InvalidQuery);
         }
@@ -676,7 +706,14 @@ impl State {
         }
         let writes = matches!(
             op,
-            "sqlite.exec" | "sqlite.run" | "sqlite.all" | "sqlite.get" | "sqlite.apply"
+            "sqlite.exec"
+                | "sqlite.run"
+                | "sqlite.all"
+                | "sqlite.get"
+                | "sqlite.apply"
+                | "sqlite.iterate"
+                | "sqlite.next"
+                | "sqlite.return"
         );
         if writes {
             if let Some(base) = id.and_then(|key| self.open.get(&key)) {
@@ -751,8 +788,23 @@ impl State {
         }
         let id = handle(&args[0])?;
         if op == "sqlite.close" {
-            self.open.remove(&id).ok_or(InvalidQuery)?;
+            let mut base = self.open.remove(&id).ok_or(InvalidQuery)?;
+            base.with_dependent_mut(|owner, state| {
+                CURRENT.set(&owner.db, || state.cursors.clear());
+            });
             return Ok(Value::Null);
+        }
+        if op == "sqlite.iterate" {
+            // Bound all retained statements across this instance, including queries
+            // that applications abandon without explicitly returning the iterator.
+            let active: usize = self
+                .open
+                .values()
+                .map(|db| db.with_dependent(|_, state| state.cursors.len()))
+                .sum();
+            if active >= MAX_CONNECTIONS {
+                return Err(InvalidQuery);
+            }
         }
         let base = self.open.get_mut(&id).ok_or(InvalidQuery)?;
         let owner = base.borrow_owner();
@@ -771,10 +823,48 @@ impl State {
                 }
                 Ok(json!(db.limit(*limit)?))
             }
-            "sqlite.authorizer" => {
-                db.flush_prepared_statement_cache();
+            "sqlite.authorizer" => base.with_dependent_mut(|owner, state| {
+                CURRENT.set(&owner.db, || state.cursors.clear());
+                owner.db.flush_prepared_statement_cache();
                 owner.authorizing.store(args[1] == true, Ordering::Relaxed);
                 Ok(Value::Null)
+            }),
+            "sqlite.iterate" => {
+                self.next = self.next.checked_add(1).ok_or(InvalidQuery)?;
+                let key = self.next;
+                base.with_dependent_mut(|owner, state| {
+                    CURRENT.set(&owner.db, || {
+                        if owner.authorizing.load(Ordering::Relaxed) {
+                            owner.db.flush_prepared_statement_cache();
+                        }
+                        let (mut cursor, names) = Cursor::new(owner, args)?;
+                        let row = cursor.next()?;
+                        if row.is_some() {
+                            state.cursors.insert(key, cursor);
+                        }
+                        Ok(json!({"cursor": key, "names": names, "row": row}))
+                    })
+                })
+            }
+            "sqlite.next" | "sqlite.return" => {
+                let key = handle(&args[1])?;
+                base.with_dependent_mut(|owner, state| {
+                    CURRENT.set(&owner.db, || {
+                        if op == "sqlite.return" {
+                            // Closing or replacing the authorizer may already have released it.
+                            state.cursors.remove(&key);
+                            return Ok(Value::Null);
+                        }
+                        let mut cursor = state.cursors.remove(&key).ok_or(InvalidQuery)?;
+                        match cursor.next()? {
+                            Some(row) => {
+                                state.cursors.insert(key, cursor);
+                                Ok(row)
+                            }
+                            None => Ok(Value::Null),
+                        }
+                    })
+                })
             }
             "sqlite.register" => {
                 self.callbacks.register(db, args)?;
@@ -800,7 +890,11 @@ impl State {
                 Ok(Value::Null)
             }
             "sqlite.deserialize" => {
-                if !db.is_autocommit() || !base.with_dependent(|_, sessions| sessions.is_empty()) {
+                if !db.is_autocommit()
+                    || !base.with_dependent(|_, state| {
+                        state.sessions.is_empty() && state.cursors.is_empty()
+                    })
+                {
                     return Err(InvalidQuery);
                 }
                 let restored = open(Some(input), &args[1], self.callbacks.clone())?;
@@ -816,19 +910,21 @@ impl State {
             }
             "sqlite.session" => {
                 self.next = self.next.checked_add(1).ok_or(InvalidQuery)?;
-                base.with_dependent_mut(|owner, sessions| {
+                base.with_dependent_mut(|owner, state| {
+                    let sessions = &mut state.sessions;
                     if sessions.len() >= 64 {
                         return Err(InvalidQuery);
                     }
                     let mut session =
                         Session::new_with_name(&owner.db, args[1].as_str().unwrap_or("main"))?;
-                    session.attach(args[2].as_str())?;
+                    session.attach(args[2].as_str().filter(|table| !table.is_empty()))?;
                     sessions.insert(self.next, session);
                     Ok(json!(self.next))
                 })
             }
             "sqlite.changeset" | "sqlite.patchset" | "sqlite.endSession" => base
-                .with_dependent_mut(|_, sessions| {
+                .with_dependent_mut(|_, state| {
+                    let sessions = &mut state.sessions;
                     let key = handle(&args[1])?;
                     if op == "sqlite.endSession" {
                         sessions.remove(&key).ok_or(InvalidQuery)?;
