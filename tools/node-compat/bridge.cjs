@@ -55,8 +55,9 @@ function* dispatchBatch(standalone){
  // Materialize native clones before callbacks or timer yields can start
  // another poll. This includes final messages batched with worker exit.
  for(let i=0;i<events.length;i++){
-   const [kind,id,frame]=events[i];
-   if(kind!=='worker'||frame[0]!=='clone')continue;
+   const event=events[i];
+   if(event[0]!=='worker'||event[2][0]!=='clone')continue;
+   const id=event[1],frame=event[2];
    try{
      frame[1]=control('["worker_take_clone",[]]',id,frame[1]);
      frame[0]='message';
@@ -84,7 +85,12 @@ function* dispatchBatch(standalone){
  try {
  if(kind==='cluster'){clusterEvents.get(id)?.(value);continue}
  if(kind==='child'){const finish=childEvents.get(id);childEvents.delete(id);finish?.(value);continue}
- if(kind==='worker'){workerEvents.get(id)?.(value[0],value[1]);continue}
+ if(kind==='worker'){
+   // A later timer may suspend the batch. Release the pump's reference to
+   // the delivered graph immediately, even when the listener throws.
+   try{workerEvents.get(id)?.(value[0],value[1])}finally{value[1]=undefined}
+   continue;
+ }
  if(kind==='task'){const t=tasks.get(id);if(t){tasks.delete(id);try{t.resolve(decodeTask(id,value))}catch(e){t.reject(e)}finally{if(t.op?.startsWith("fs."))fileQueue.complete(id)}}continue}
  if(kind==='timer'){
    // Freeze the cutoff once per poll. Nested timers belong to the next turn.

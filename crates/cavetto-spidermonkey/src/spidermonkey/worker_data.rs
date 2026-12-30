@@ -263,11 +263,8 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 .try_send(Outgoing::Message(packet))
                 .map_err(|_| "ENOBUFS: worker outbox")?;
             child.wake.notify();
-            // SAFETY: The rooted native call owns this return slot, and
-            // the packet size is bounded by MESSAGE_LIMIT.
-            unsafe {
-                args.rval().set(mozjs::jsval::Int32Value(size as i32));
-            }
+            // Charge only successfully enqueued messages to this turn.
+            args.rval().set(mozjs::jsval::Int32Value(size as i32));
         }
         "post" | "service" => {
             let kind = if op == "service" {

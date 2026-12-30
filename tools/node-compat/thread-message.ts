@@ -30,6 +30,9 @@ export function encodeMessage(value: unknown, transfer: readonly unknown[] = [])
 
 // Ordinary Worker ⇄ parentPort messages use SpiderMonkey's structured clone.
 // The service and loader protocols above deliberately remain bounded JSON.
+const nativeDate = Date;
+const dateTime = Date.prototype.getTime;
+const maxBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,"maxByteLength")?.get;
 const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
 const viewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
 const typedBuffer = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "buffer")!.get!;
@@ -51,7 +54,13 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     if (seen.has(buffer)) return;
     if (!(buffer instanceof ArrayBuffer)) unsupported();
     // Charge the complete backing buffer once, not each view's visible slice.
-    charge(bufferSize.call(buffer));
+    let size:number;
+    try {
+      size = (maxBufferSize ?? bufferSize).call(buffer);
+      // A detached zero-length buffer and a live empty buffer are distinct.
+      new Uint8Array(buffer,0,0);
+    } catch { return unsupported(); }
+    charge(size);
     seen.set(buffer,buffer);
   }
   function visit(value:unknown, depth:number):unknown {
@@ -83,9 +92,14 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
       seen.set(value,value);
       return value;
     }
-    if (value instanceof Date) {
-      seen.set(value,value);
-      return value;
+    if (value instanceof nativeDate) {
+      // Validate the internal slot instead of handing a prototype lookalike
+      // with unchecked enumerable getters to the native clone writer.
+      let date:Date;
+      try { date = new nativeDate(dateTime.call(value)); }
+      catch { return unsupported(); }
+      seen.set(value,date);
+      return date;
     }
     if (value instanceof Map) {
       const copy = new Map<unknown,unknown>();
@@ -110,7 +124,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     } else {
       const prototype = Object.getPrototypeOf(value);
       if (prototype !== null && prototype !== Object.prototype) unsupported();
-      copy = Object.create(null);
+      copy = {};
     }
     seen.set(value,copy);
     for (const key of Object.keys(value)) {
