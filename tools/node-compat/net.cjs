@@ -858,6 +858,9 @@ class Server extends EventEmitter{
   else if(port!==null&&typeof port==='object'){
    handle=port.handle;
    if(handle!=null&&!(handle instanceof BoundSocket))throw optionType('handle','an instance of net.BoundSocket',handle);
+   if(handle==null&&(port.fd!==undefined||port._handle!==undefined)){
+    throw error('Listening on an external handle is unavailable','ENOTSUP');
+   }
   }
   const signal=handle==null?checkSignal(port?.signal):undefined;
   const binding=handle==null?undefined:bound.transfer(handle,this);
