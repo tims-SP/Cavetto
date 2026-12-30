@@ -13,6 +13,7 @@ type CreateReadStreamOptions = {
   encoding?: FileEncoding;
   fd?: FileHandle | null;
   autoClose?: boolean;
+  signal?: AbortSignal;
   start?: number;
   end?: number;
   highWaterMark?: number;
@@ -171,7 +172,9 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
      (end!==Infinity && !Number.isSafeInteger(end))) throw makeError("ERR_OUT_OF_RANGE");
   const lease=leases.get(handle);
   if (!lease) throw makeError("EBADF");
+  let inFlight: Promise<void> | undefined;
   const stream = new Readable({
+    signal: options.signal,
     highWaterMark: options.highWaterMark ?? fileChunk,
     encoding: encoding === undefined || encoding === "buffer" ? undefined : encoding,
     autoDestroy: true,
@@ -183,7 +186,7 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
       }
       const length = Math.min(size, remaining, fileChunk);
       const buffer = Buffer.allocUnsafe(length);
-      void handle.read(buffer, 0, length, start===undefined ? null : position).then(
+      inFlight = handle.read(buffer, 0, length, start===undefined ? null : position).then(
         (result) => {
           if (this.destroyed) return;
           if (result.bytesRead === 0) {
@@ -199,15 +202,18 @@ export function createReadStream(_path: unknown, options: CreateReadStreamOption
       );
     },
     destroy(error: Error | null, callback: (error: Error | null) => void) {
-      lease.busy--;
-      if (options.autoClose === false) {
-        callback(error);
-        return;
-      }
-      handle.close().then(
-        () => callback(error),
-        (e:Error) => callback(error ?? e),
-      );
+      const finish = () => {
+        lease.busy--;
+        if (options.autoClose === false) {
+          callback(error);
+          return;
+        }
+        handle.close().then(
+          () => callback(error),
+          (e:Error) => callback(error ?? e),
+        );
+      };
+      void Promise.resolve(inFlight).then(finish, finish);
     },
   });
   lease.busy++;
