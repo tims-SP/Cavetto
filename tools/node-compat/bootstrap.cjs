@@ -206,7 +206,7 @@ if (!__CAVETTO_WEB__) {
     });
   }
   const {MessageChannel,MessagePort}=modules.worker_threads;
-  const fetch=require("node-fetch/lib/index.js");
+  const fetch=require("./fetch-timing.ts").observe(require("node-fetch/lib/index.js"),perf.performance);
   Object.assign(globalThis,{MessageChannel,MessagePort,fetch,Headers:fetch.Headers,Request:fetch.Request,Response:fetch.Response});
 }
 if (Object.keys(modules).length !== modules.module.builtinModules.length ||

@@ -7,6 +7,7 @@ const onClientRequestStartChannel=dc.channel('http.client.request.start');
 const onClientRequestErrorChannel=dc.channel('http.client.request.error');
 const onClientResponseFinishChannel=dc.channel('http.client.response.finish');
 const context=require('./async-context.cjs');
+const fetchTiming=require('./fetch-timing.ts');
 const {route,validateEnv,proxyConfig}=require('./http-proxy.ts');
 const {rpc}=require('./bridge.cjs');
 const {HTTPParser}=require('http-parser-js');
@@ -123,6 +124,7 @@ function parseOptions(input,options,protocol){
  else if(input&&typeof input==='object')o={...input};
  o={...o,...options};o.protocol=o.protocol||protocol;
  if(o.protocol!==protocol)throw error('ERR_INVALID_PROTOCOL','Protocol mismatch');
+ fetchTiming.normalized(input,o);
  return o;
 }
 const {validationFlags,checkField}=require('./http-validation.ts');
@@ -219,6 +221,7 @@ class OutgoingMessage extends Writable {
  }
 }
 class ClientRequest extends OutgoingMessage {
+ #fetchTiming;
  #closeEmitted=false;
  #socketClosePending=false;
  #requestError;
@@ -231,6 +234,7 @@ class ClientRequest extends OutgoingMessage {
  #emitClose(){
   if(this.#closeEmitted)return;
   this.#closeEmitted=true;
+  this.#fetchTiming?.finish();
   this.destroyed=true;
   this.emit('close');
  }
@@ -239,6 +243,7 @@ class ClientRequest extends OutgoingMessage {
   super(false,false);
   if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
   o??={};
+  this.#fetchTiming=fetchTiming.take(o);
   this._validation=validationFlags(o);
   for (const key of ['hostname','host']) {
    const value=o[key];
@@ -373,6 +378,7 @@ class ClientRequest extends OutgoingMessage {
  abort(){
   if(this.aborted)return;
   this.aborted=true;
+  this.#fetchTiming?.finish();
   process.nextTick(()=>this.emit('abort'));
   this.destroy();
  }
@@ -519,6 +525,7 @@ class ClientRequest extends OutgoingMessage {
       if(info.upgrade||info.statusCode===101)throw error('ENOTSUP','protocol upgrade not installed');
       if(info.statusCode>=100&&info.statusCode<200){
         interim=true;
+        this.#fetchTiming?.interim();
         if(info.statusCode===100)this.emit('continue');
         this.emit('information',{statusCode:info.statusCode,statusMessage:info.statusMessage,
           httpVersion:info.versionMajor+'.'+info.versionMinor,httpVersionMajor:info.versionMajor,httpVersionMinor:info.versionMinor,
@@ -528,6 +535,7 @@ class ClientRequest extends OutgoingMessage {
       if(res)throw error('HPE_INVALID_CONSTANT','duplicate response');
       const lengths=[],transfers=[];
       for(let i=0;i<info.headers.length;i+=2){const k=info.headers[i].toLowerCase(),v=info.headers[i+1];validateHeaderName(k);checkField(this._validation,k,v);
+        this.#fetchTiming?.header(k,v);
         if(k==='content-length')lengths.push(v);if(k==='transfer-encoding')transfers.push(v);
       }
       if(lengths.length>1||transfers.length>1||(lengths.length&&transfers.length)||lengths.some(v=>!/^\d+$/.test(v)))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous HTTP framing');
@@ -535,6 +543,7 @@ class ClientRequest extends OutgoingMessage {
       if(lengths.length&&Number(lengths[0])>MAX_BODY)throw error('EFBIG','response body limit');
       res=new IncomingMessage(socket);res.joinDuplicateHeaders=!!this.options.joinDuplicateHeaders;this.res=res;res.statusCode=info.statusCode;res.statusMessage=info.statusMessage;res.httpVersionMajor=info.versionMajor;res.httpVersionMinor=info.versionMinor;res.httpVersion=info.versionMajor+'.'+info.versionMinor;res.rawHeaders=info.headers.slice();
       res.req=this;
+      this.#fetchTiming?.headersReceived(info.statusCode);
       const release=()=>{
         if(!done||!parser||!res.complete||socket._httpMessage!==this)return;
         socket.removeListener('timeout',timeout);
@@ -567,7 +576,9 @@ class ClientRequest extends OutgoingMessage {
       };
       res.once('end',release);
       if(onClientResponseFinishChannel.hasSubscribers)onClientResponseFinishChannel.publish({request:this,response:res});
-      if(this.aborted||!this.emit('response',res))res.resume();
+      if(this.aborted||!(this.#fetchTiming
+        ?this.#fetchTiming.response(()=>this.emit('response',res))
+        :this.emit('response',res)))res.resume();
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
    parser[HTTPParser.kOnHeaders]=fields=>res?._receiveTrailers(fields.slice());
@@ -577,6 +588,7 @@ class ClientRequest extends OutgoingMessage {
      if(done||!res)return;
      done=true;
      res.complete=true;
+     this.#fetchTiming?.finish(bodyBytes);
      res.push(null);
    };
    const onData=chunk=>{
@@ -644,6 +656,7 @@ class ClientRequest extends OutgoingMessage {
        try{rpc('http.authorize',method,protocol,host,port,target,hosts[0],changed,socket._id)}
        catch(e){fail(e);reject(e);return}
      }
+     this.#fetchTiming?.sent();
      this.headersSent=true;
      if(this.#framed){
        const head=Buffer.from(raw+this.#framed.length.toString(16)+'\r\n','latin1');

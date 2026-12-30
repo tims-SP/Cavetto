@@ -97,8 +97,13 @@ function makeBoot(web) {
       } else {
         build.onResolve({filter: /^(http|https|zlib)$/}, args => {
           if (!args.importer.endsWith("/node-fetch/lib/index.js")) return;
-          return {path:path.join(here,args.path==="zlib"?"zlib-native.cjs":args.path+".cjs")};
+          if (args.path === "zlib") return {path: path.join(here, "zlib-native.cjs")};
+          return {path: args.path, namespace: "fetch-transport"};
         });
+        build.onLoad({filter: /^https?$/, namespace: "fetch-transport"}, args => ({
+          contents: 'module.exports = require("./fetch-timing.ts").transport(require("./' + args.path + '.cjs"));',
+          loader: "js", resolveDir: here,
+        }));
         // Only the pinned Node stream module sees these internal bindings.
         const utf8=path.join(here,"vendor/node/fast-utf8-stream.js");
         build.onLoad({filter:/fast-utf8-stream[.]js$/}, args => {

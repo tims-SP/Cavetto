@@ -1,0 +1,153 @@
+// Spec: docs/specs/node-compat.md
+// Only node-fetch's private HTTP imports use this adapter. No Promise handlers,
+// body listeners, signal subscriptions or additional network work are needed.
+import type {Performance} from "./performance.ts";
+
+type TimingInfo = Parameters<Performance["markResourceTiming"]>[0];
+type Trace = {info: Omit<TimingInfo, "endTime">; name?: string; current?: Exchange};
+type Transport = {request: Function; STATUS_CODES?: object};
+const {parseURL, serializeURL} = require("whatwg-url");
+const apply = Reflect.apply;
+const descriptor = Object.getOwnPropertyDescriptor;
+const lower = String.prototype.toLowerCase;
+const defer = queueMicrotask;
+let now: Performance["now"];
+let mark: Performance["markResourceTiming"];
+let current: Trace | undefined;
+let dispatch: {trace: Trace; options: object} | undefined;
+
+function stamp() {
+  try { return now(); }
+  catch { return undefined; }
+}
+
+// node-fetch 2 starts each redirect synchronously inside its response
+// listener. A nested *public* fetch enters a fresh scope instead.
+function within<T>(trace: Trace, call: () => T): T {
+  const previous = current;
+  current = trace;
+  try { return call(); }
+  finally { current = previous; }
+}
+
+export function observe(fetch: Function & {default: Function}, performance: Performance) {
+  now = performance.now.bind(performance);
+  mark = performance.markResourceTiming.bind(performance);
+  const measured = new Proxy(fetch, {
+    apply(target, receiver, args) {
+      const startTime = stamp();
+      const call = () => apply(target, receiver, args);
+      return startTime === undefined ? call() : within({info:{startTime}}, call);
+    },
+  });
+  fetch.default = measured;
+  return measured;
+}
+
+export function transport(source: Transport) {
+  const original = source.request;
+  return {
+    STATUS_CODES: source.STATUS_CODES,
+    get request() {
+      const send = source.request;
+      const trace = current;
+      if (!trace || send !== original) return send;
+      return function(this: unknown, options: object) {
+        const prior = dispatch;
+        dispatch = {trace, options};
+        try { return apply(send, this, arguments); }
+        finally { dispatch = prior; }
+      };
+    },
+  };
+}
+
+// Match the parser's options copy by identity. Neither user getters nor a
+// second coercion of the fetch input are required to get the original URL.
+export function normalized(input: unknown, options: object) {
+  if (dispatch && dispatch.options === input) dispatch.options = options;
+}
+
+export function take(options: {href?: unknown}) {
+  if (!dispatch || dispatch.options !== options) return;
+  const {trace} = dispatch;
+  dispatch = undefined;
+  try {
+    if (!trace.name) {
+      const href = descriptor(options, "href")?.value;
+      if (typeof href !== "string") return;
+      const url = parseURL(href);
+      if (!url || (url.scheme !== "http" && url.scheme !== "https")) return;
+      url.username = url.password = "";
+      trace.name = serializeURL(url, true); // exclude fragments
+      trace.info.postRedirectStartTime = trace.info.startTime;
+    } else {
+      const next = stamp();
+      if (next === undefined) return;
+      trace.info.redirectStartTime ??= trace.info.startTime;
+      trace.info.redirectEndTime = next;
+      trace.info.postRedirectStartTime = next;
+      delete trace.info.finalNetworkRequestStartTime;
+      delete trace.info.firstInterimNetworkResponseStartTime;
+      delete trace.info.finalNetworkResponseStartTime;
+    }
+    return trace.current = new Exchange(trace);
+  } catch { return undefined; }
+}
+
+class Exchange {
+  readonly #trace: Trace;
+  #status: number | undefined;
+  #contentType = "";
+  #encoding = "";
+  constructor(trace: Trace) { this.#trace = trace; }
+
+  sent() {
+    const time = stamp();
+    if (time !== undefined) this.#trace.info.finalNetworkRequestStartTime = time;
+  }
+
+  interim() {
+    const time = stamp();
+    if (time !== undefined) this.#trace.info.firstInterimNetworkResponseStartTime ??= time;
+  }
+
+  header(key: string, value: string) {
+    if (key === "content-type") this.#contentType = value;
+    if (key === "content-encoding") this.#encoding = value;
+  }
+
+  headersReceived(status: number) {
+    this.#status = status;
+    const time = stamp();
+    if (time !== undefined) this.#trace.info.finalNetworkResponseStartTime = time;
+  }
+
+  response(emit: () => boolean) {
+    return within(this.#trace, emit);
+  }
+
+  finish(bytes?: number) {
+    const trace = this.#trace;
+    if (trace.current !== this) return; // superseded redirect or already reported
+    delete trace.current;
+    const name = trace.name;
+    const status = this.#status;
+    const endTime = stamp();
+    if (!name || status === undefined || endTime === undefined) return;
+    const info: TimingInfo = {...trace.info, endTime};
+    if (bytes !== undefined) {
+      info.encodedBodySize = bytes;
+      if (!this.#encoding || apply(lower, this.#encoding, []) === "identity") info.decodedBodySize = bytes;
+    }
+    const body = {contentType: this.#contentType, contentEncoding: this.#encoding};
+    // Keep observer hooks out of the parser. Capture completion now, without
+    // waiting for an application to drain the response or keeping a timer.
+    try {
+      defer(() => {
+        try { mark(info, name, "fetch", globalThis, "", body, status); }
+        catch { /* A full observer queue must not fail the request. */ }
+      });
+    } catch { /* The runtime may already be shutting down. */ }
+  }
+}
