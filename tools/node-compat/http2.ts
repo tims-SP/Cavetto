@@ -304,13 +304,17 @@ class ClientSession extends EventEmitter {
     else this.destroy(reason && !this.closed ? new Error(reason) : undefined);
   }
   request(input: Input = {}, options: {endStream?: boolean;waitForTrailers?:boolean;signal?:AbortSignal} = {}) {
-    if (this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
-    if (this.closed) throw Object.assign(new Error("New streams cannot be created after receiving a GOAWAY"),{code:"ERR_HTTP2_GOAWAY_SESSION"});
-    if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
+    const checkRequest=()=>{
+      if (this.destroyed) throw failure("ERR_HTTP2_INVALID_SESSION");
+      if (this.closed) throw Object.assign(new Error("New streams cannot be created after receiving a GOAWAY"),{code:"ERR_HTTP2_GOAWAY_SESSION"});
+      if (this.#pending.size >= 16) throw failure("ERR_HTTP2_OUT_OF_STREAMS");
+    };
+    checkRequest();
     const {signal}=options;
-    if(signal && (typeof signal!=="object" || typeof signal.addEventListener!=="function" ||
-      typeof signal.removeEventListener!=="function" || typeof signal.aborted!=="boolean")) throw Object.assign(
+    const invalidSignal=()=>Object.assign(
       new TypeError('The "options.signal" property must be an instance of AbortSignal. Received '+received(signal)),{code:"ERR_INVALID_ARG_TYPE"});
+    if(signal && (typeof signal!=="object" || typeof signal.addEventListener!=="function" ||
+      typeof signal.removeEventListener!=="function" || typeof signal.aborted!=="boolean")) throw invalidSignal();
     const headers=requestFields(input,this.origin);
     validateFields(headers,"request",this.strict);
     const method=String(pseudoValue(headers,":method") ?? "GET");
@@ -318,10 +322,47 @@ class ClientSession extends EventEmitter {
     if(protocol!==undefined && (method!=="CONNECT" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(String(protocol)))) {
       throw failure("ERR_HTTP2_INVALID_PSEUDOHEADER");
     }
-    const stream = new ClientStream(this, headers,!!options.waitForTrailers,false,this.#streamId);
-    this.#streamId+=2;
-    this.#pending.set(stream.id, stream);
+    const {waitForTrailers,endStream}=options;
+    const end=endStream ?? ["GET", "HEAD", "DELETE"].includes(method);
+    const defer=!end && (protocol!==undefined || expectsContinue(headers));
+    checkRequest();
     this[kTimeout]?.refresh();
+    let removeAbort:(()=>void)|undefined;
+    let abortStream:(()=>void)|undefined;
+    let aborted=false;
+    let abortError:Error|undefined;
+    let candidate:ClientStream | undefined;
+    try {
+      if(signal) {
+        const initial=signal.aborted;
+        if(typeof initial!=="boolean") throw invalidSignal();
+        aborted=initial;
+        if(!aborted) removeAbort=resistAbort(signal,()=>{
+          aborted=true;
+          abortStream?.();
+        });
+        if(!aborted) {
+          const cancelled=signal.aborted;
+          if(typeof cancelled!=="boolean") throw invalidSignal();
+          aborted=aborted || cancelled;
+        }
+        if(aborted) abortError=Object.assign(new Error("The operation was aborted",{cause:signal.reason}),
+          {code:"ABORT_ERR",name:"AbortError"});
+      }
+      checkRequest();
+      const id=this.#streamId;
+      this.#streamId+=2;
+      candidate=new ClientStream(this,headers,!!waitForTrailers,false,id);
+      if(signal && aborted && !abortError) abortError=Object.assign(new Error("The operation was aborted",{cause:signal.reason}),
+        {code:"ABORT_ERR",name:"AbortError"});
+      checkRequest();
+      this.#pending.set(candidate.id,candidate);
+    } catch(error) {
+      try { removeAbort?.(); } catch { /* Preserve the setup error. */ }
+      candidate?.destroy();
+      throw error;
+    }
+    const stream=candidate;
     stream.once("close", () => {
       // After a remote half-close, normal Duplex auto-destruction can
       // precede the native write acknowledgement. Let it finish draining.
@@ -341,21 +382,23 @@ class ClientSession extends EventEmitter {
       this.#finish();
     });
     if(signal) {
-      const abort=()=>{
+      abortStream=()=>{
         if(stream.destroyed) return;
         stream.rstCode=constants.NGHTTP2_CANCEL;
-        stream.destroy(Object.assign(new Error("The operation was aborted",{cause:signal.reason}),
+        stream.destroy(abortError ?? Object.assign(new Error("The operation was aborted",{cause:signal.reason}),
           {code:"ABORT_ERR",name:"AbortError"}));
       };
-      if(signal.aborted) abort();
-      else stream.once("close",resistAbort(signal,abort));
+      if(removeAbort) stream.once("close",()=>{
+        try { removeAbort?.(); } catch { /* A custom remover cannot prevent close. */ }
+      });
+      if(aborted) abortStream();
     }
     if(onClientStreamCreatedChannel.hasSubscribers) onClientStreamCreatedChannel.publish({stream,headers});
     if(stream.destroyed) return stream;
-    if (options.endStream ?? ["GET", "HEAD", "DELETE"].includes(method)) {
+    if (end) {
       stream.endStream=true;
       stream.end();
-    } else if(protocol!==undefined || expectsContinue(headers)) {
+    } else if(defer) {
       // Extended CONNECT can wait for a 2xx before providing its body.
       this.submit(stream,undefined);
     }
