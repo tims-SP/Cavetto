@@ -19,8 +19,8 @@ class AsyncLocalStorage{
  getStore(){const m=snapshot();return m.has(this)?m.get(this):this.#default}
  enterWith(store){const m=new Map(snapshot());m.set(this,store);swap(m)}
  #restore(had,old){const m=new Map(snapshot());if(had)m.set(this,old);else m.delete(this);swap(m)}
- run(store,fn,...args){if(typeof fn!=='function')throw Object.assign(TypeError('callback'),{code:'ERR_INVALID_ARG_TYPE'});const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.enterWith(store);try{return fn(...args)}finally{this.#restore(had,old)}}
- exit(fn,...args){const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.disable();try{return fn(...args)}finally{this.#restore(had,old)}}
+ run(store,fn,...args){if(typeof fn!=='function')throw Object.assign(TypeError('callback'),{code:'ERR_INVALID_ARG_TYPE'});const prev=snapshot(),had=prev.has(this),old=prev.get(this);if(Object.is(had?old:this.#default,store))return Reflect.apply(fn,null,args);this.enterWith(store);try{return Reflect.apply(fn,null,args)}finally{this.#restore(had,old)}}
+ exit(fn,...args){return this.run(undefined,fn,...args)}
  disable(){const m=new Map(snapshot());m.delete(this);swap(m)}
  withScope(store){const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.enterWith(store);let disposed=false;const dispose=()=>{if(!disposed){disposed=true;this.#restore(had,old)}};return {dispose,[Symbol.dispose]:dispose}}
  static bind(fn){return AsyncResource.bind(fn)}
