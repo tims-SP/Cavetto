@@ -2320,6 +2320,8 @@ impl Workspace {
                 {
                     return Err(format!("skin '{want_app}' failed surface contract probe"));
                 }
+                // The probe itself may have been the worker's final turn.
+                runtime.subject(cand_target)?;
                 let cand_sub = activate_core_app(&mut self.core, want_app)?;
                 self.core
                     .presentation()

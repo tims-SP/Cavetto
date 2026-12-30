@@ -256,23 +256,23 @@ impl Staged {
                 candidate.targets[&READER],
                 &reader_state(&candidate.articles, None),
             )?;
-            let shell = candidate.targets[&SHELL];
-            candidate.initial =
-                super::workspace::initial_app(runtime, shell, candidate.targets[&HOME])?;
-            runtime.message(
-                shell,
-                &json!({"type":"state","value":{
-                    "selected": SELECTED[candidate.initial],"rail":candidate.skin == Skin::rows(),
-                    "skin":candidate.skin.as_str(),"status":"Ready",
-                }}),
-            )?;
-            let scene = runtime.scene(shell)?;
-            if scene.find_by_public_id("app-surface").is_none()
-                || ((candidate.skin == Skin::deck() || candidate.initial == HOME)
-                    && scene.find_by_public_id("aux-surface").is_none())
-            {
-                return Err("invalid workspace shell surface contract".to_owned());
-            }
+            candidate.initial = match candidate.prime_shell(runtime) {
+                Ok(initial) => initial,
+                Err(_) if candidate.shell == "shell-deck" => {
+                    // Boot can render both slots before the first state
+                    // removes one or terminates the optional worker. Retry
+                    // only the shell, before any providers are committed.
+                    let target = candidate.targets.remove(&SHELL).ok_or("missing deck")?;
+                    runtime.close(target)?;
+                    let standard = candidate.bundles.get("shell").cloned().ok_or("missing shell")?;
+                    candidate.shell = "shell";
+                    candidate.skin = Skin::columns();
+                    let target = start_vm(core, runtime, candidate.shell, standard)?;
+                    candidate.targets.insert(SHELL, target);
+                    candidate.prime_shell(runtime)?
+                }
+                Err(error) => return Err(error),
+            };
             candidate.validate_live(runtime)
         })();
         if let Err(error) = prepared {
@@ -289,6 +289,27 @@ impl Staged {
             runtime.subject(*target)?;
         }
         Ok(())
+    }
+
+    fn prime_shell(&self, runtime: &mut Runtime) -> Result<usize, String> {
+        let shell = self.targets[&SHELL];
+        let initial = super::workspace::initial_app(runtime, shell, self.targets[&HOME])?;
+        runtime.message(
+            shell,
+            &json!({"type":"state","value":{
+                "selected": SELECTED[initial],"rail":self.skin == Skin::rows(),
+                "skin":self.skin.as_str(),"status":"Ready",
+            }}),
+        )?;
+        runtime.subject(shell)?;
+        let scene = runtime.scene(shell)?;
+        if scene.find_by_public_id("app-surface").is_none()
+            || ((self.skin == Skin::deck() || initial == HOME)
+                && scene.find_by_public_id("aux-surface").is_none())
+        {
+            return Err("invalid workspace shell surface contract".to_owned());
+        }
+        Ok(initial)
     }
 
     fn prepare_shell(
