@@ -87,7 +87,7 @@ const proc = Object.assign(events, {
     if(typeof fn==='function')Reflect.apply(fn,value,[]);
   },
   loadEnvFile(file='.env'){
-    const values=require('./parse-env.ts').parseEnv(require('./fs.cjs').readFileSync(file,'utf8'));
+    const values=require('./parse-env.ts').parseEnv(require('./fs.cjs').readFileSync(file??'.env','utf8'));
     for(const [key,value] of Object.entries(values)){
       if(!Object.hasOwn(proc.env,key))proc.env[key]=value;
     }
