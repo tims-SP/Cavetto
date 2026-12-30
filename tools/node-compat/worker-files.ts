@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
-import { addAbortSignal, Readable, Writable } from "node:stream";
+import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { readArgs } from "./fs-read-args.cjs";
 import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
@@ -26,6 +26,8 @@ type CreateWriteStreamOptions = {
 };
 type CreateReadStreamOptions = {
   encoding?: FileEncoding;
+  emitClose?: boolean;
+  fs?: unknown;
   fd?: FileHandle | null;
   autoClose?: boolean;
   signal?: AbortSignal;
@@ -265,65 +267,95 @@ export function adoptFile(ticket: FileTicket): FileHandle {
   return new FileHandle(transferred,ticket);
 }
 
-export function createReadStream(_path: unknown, options: CreateReadStreamOptions={}): Readable {
-  const handle = options.fd;
-  if (!(handle instanceof FileHandle) || handle.fd === -1) {
-    throw makeError("EACCES", "EACCES: invalid file descriptor");
+// The worker can read only through a transferred lease. An omitted
+// start keeps the descriptor's own cursor, including after a prior read.
+export class ReadStream extends Readable {
+  readonly #handle: FileHandle;
+  readonly #lease: Lease;
+  readonly #retire = () => this.destroy();
+  #pending: Promise<unknown> | undefined;
+  fd: number | null;
+  readonly start: number | undefined;
+  readonly end: number;
+  pos: number | undefined;
+  bytesRead = 0;
+
+  constructor(_path:unknown, options:CreateReadStreamOptions={}) {
+    const {fd,encoding,start,end=Infinity,highWaterMark,emitClose,autoClose,signal,fs} = options;
+    if (!(fd instanceof FileHandle) || !leases.has(fd)) throw makeError("EACCES","Transferred FileHandle required");
+    if (fs != null) throw makeError("ERR_METHOD_NOT_IMPLEMENTED","Cannot replace a FileHandle provider");
+    if ((start !== undefined && (!Number.isSafeInteger(start) || start < 0)) ||
+        (end !== Infinity && (!Number.isSafeInteger(end) || end < (start ?? 0)))) throw makeError("ERR_OUT_OF_RANGE");
+    super({highWaterMark:highWaterMark ?? 65536, encoding:encoding === "buffer" ? undefined : encoding,
+      autoDestroy:autoClose !== false, emitClose:emitClose !== false});
+    const lease = leases.get(fd);
+    if (!lease) throw makeError("EBADF");
+    this.#handle = fd;
+    this.#lease = lease;
+    this.fd = lease.ticket.fd;
+    this.start = this.pos = start;
+    this.end = end;
+    lease.streams++;
+    try {
+      fd.once(closing,this.#retire);
+      if (signal !== undefined) addAbortSignal(signal,this);
+    } catch (error) {
+      fd.off(closing,this.#retire);
+      lease.streams--;
+      throw error;
+    }
   }
-  const encoding = options.encoding;
-  const start = options.start;
-  const end = options.end ?? Infinity;
-  let position = start ?? 0;
-  if(!Number.isSafeInteger(position) || position<0 || end<position ||
-     (end!==Infinity && !Number.isSafeInteger(end))) throw makeError("ERR_OUT_OF_RANGE");
-  const lease=leases.get(handle);
-  if (!lease) throw makeError("EBADF");
-  let inFlight: Promise<void> | undefined;
-  const stream = new Readable({
-    signal: options.signal,
-    highWaterMark: options.highWaterMark ?? fileChunk,
-    encoding: encoding === undefined || encoding === "buffer" ? undefined : encoding,
-    autoDestroy: true,
-    read(size: number) {
-      const remaining = end - position + 1;
-      if (remaining <= 0) {
-        this.push(null);
-        return;
-      }
-      const length = Math.min(size, remaining, fileChunk);
-      const buffer = Buffer.allocUnsafe(length);
-      inFlight = handle.read(buffer, 0, length, start===undefined ? null : position).then(
-        (result) => {
-          if (this.destroyed) return;
-          if (result.bytesRead === 0) {
-            this.push(null);
-            return;
-          }
-          position += result.bytesRead;
-          this.push(buffer.subarray(0, result.bytesRead));
-        },
-        (error: unknown) => {
-          this.destroy(error instanceof Error ? error : makeError(String(error)));
-        },
-      );
-    },
-    destroy(error: Error | null, callback: (error: Error | null) => void) {
-      const finish = () => {
-        lease.streams--;
-        if (options.autoClose === false) {
-          callback(error);
-          return;
-        }
-        handle.close().then(
-          () => callback(error),
-          (e:Error) => callback(error ?? e),
-        );
-      };
-      void Promise.resolve(inFlight).then(finish, finish);
-    },
-  });
-  lease.streams++;
-  return stream;
+
+  get pending() { return this.fd === null; }
+  declare readonly _readableState: {autoDestroy:boolean};
+  get autoClose() { return this._readableState.autoDestroy; }
+  set autoClose(value:boolean) { this._readableState.autoDestroy = !!value; }
+
+  #fail(error:unknown) {
+    const reason = error instanceof Error ? error : makeError(String(error));
+    if (this.autoClose) this.destroy(reason);
+    else this.emit("error",reason);
+  }
+  override _read(size:number) {
+    if (this.destroyed || this.#pending) return;
+    const length = Math.min(size,fileChunk,this.end - (this.pos ?? this.bytesRead) + 1);
+    if (length <= 0) { this.push(null); return; }
+    const buffer = Buffer.allocUnsafe(length);
+    const pending = this.#handle.read(buffer,0,length,this.pos);
+    this.#pending = pending;
+    pending.then(({bytesRead}) => {
+      this.#pending = undefined;
+      if (this.destroyed) return;
+      try {
+        if (!bytesRead) { this.push(null); return; }
+        this.bytesRead += bytesRead;
+        if (this.pos !== undefined) this.pos += bytesRead;
+        this.push(bytesRead === length ? buffer : Buffer.from(buffer.subarray(0,bytesRead)));
+      } catch (error) { this.#fail(error); }
+    }, error => {
+      this.#pending = undefined;
+      if (!this.destroyed) this.#fail(error);
+    });
+  }
+
+  override _destroy(error:Error|null,done:(error?:Error|null)=>void) {
+    // A paused reader also observes FileHandle.close(). Let any active
+    // operation settle before releasing this stream's transfer reservation.
+    Promise.resolve(this.#pending).catch(failure=>{error ??= failure;}).then(() => {
+      this.#handle.off(closing,this.#retire);
+      this.#lease.streams--;
+      this.fd = null;
+      return this.#handle.close();
+    }).then(()=>done(error),failure=>done(error ?? failure));
+  }
+  close(callback?:(error?:Error|null)=>void) {
+    if (typeof callback === "function") finished(this,callback);
+    this.destroy();
+  }
+}
+
+export function createReadStream(path:unknown, options?:CreateReadStreamOptions) {
+  return new ReadStream(path,options);
 }
 
 // Writable supplies backpressure and serializes chunks. Neither a pathname

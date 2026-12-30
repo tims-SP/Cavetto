@@ -1,2 +1,2 @@
 // Spec: docs/specs/node-compat.md
-export {createReadStream,createWriteStream,WriteStream} from "./worker-files.ts";
+export {createReadStream,createWriteStream,ReadStream,WriteStream} from "./worker-files.ts";
