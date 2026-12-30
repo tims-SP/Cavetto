@@ -122,10 +122,8 @@ const readline = require("./readline.ts");
 
 const util = Object.assign(require("util"),require("./handled-promise.ts"),{getCallSites:require("./call-sites.ts").getCallSites});
 const formatting = require("./util-format.ts");
-if (!__CAVETTO_WEB__) {
-  const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
-  Object.assign(util,{transferableAbortController,transferableAbortSignal});
-}
+const {transferableAbortController,transferableAbortSignal} = require("./signal-transfer.ts");
+Object.assign(util,{transferableAbortController,transferableAbortSignal});
 Object.assign(util,{aborted:abort.aborted, ...require("./util-diff.ts"),inspect:formatting.inspectValue,format:formatting.format,formatWithOptions:formatting.formatWithOptions});
 Object.assign(util, {TextEncoder, TextDecoder, debug:util.debuglog, ...require("./util-functions.ts"), ...require("./util-text.ts"), ...require("./rate-limit.ts"), ...require("./mime.cjs"), ...require("./parse-env.ts"), ...require("@pkgjs/parseargs")});
 util.types=require("./util-types.ts").installTypes(util.types);
@@ -157,7 +155,11 @@ const modules = {
   module: Object.assign(require("./module.ts").Module,require("./module.ts")),
 };
 globalThis.URLPattern = modules.url.URLPattern;
-if (!__CAVETTO_WEB__) {
+if (__CAVETTO_WEB__) {
+  // Web uses the same in-memory Blob, File and signal transfer adapter.
+  // Only the native bootstrap provides a histogram clone operation.
+  require("./blob-storage.ts").installBlobClone();
+} else {
   Object.assign(globalThis.process,require("./stdio.ts").stdio());
   const {Console} = require("./console.ts");
   modules.console = globalThis.console = Object.assign(new Console(process.stdout,process.stderr),{Console});
