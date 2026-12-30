@@ -38,14 +38,14 @@ module.exports=exportsWithBudgets;
 
 const constants=Object.fromEntries(Object.entries(zlib).filter(([name])=>name.startsWith('Z_')));
 if(typeof __CAVETTO_WEB__!=='undefined'&&__CAVETTO_WEB__){
- const {hasBrotli,WebBrotliStream}=require('./web-brotli.ts');
- if(hasBrotli){
+ const {hasWebCodecs,WebCodecStream}=require('./web-codec-stream.ts');
+ if(hasWebCodecs){
   // Node exposes Brotli parameters only on zlib.constants. Keep the portable
   // surface unchanged when the application has no WASI codec binding.
   for(const [name,value] of Object.entries(require('./linux-constants.json').zlib)){
    if(name.startsWith('BROTLI_'))constants[name]=value;
   }
-  require('./zlib-codecs.cjs').installCodecs(exportsWithBudgets,WebBrotliStream);
+  require('./zlib-codecs.cjs').installCodecs(exportsWithBudgets,WebCodecStream);
  }
 }
 exportsWithBudgets.constants=Object.freeze(constants);

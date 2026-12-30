@@ -8,10 +8,10 @@ type Open = ["open", boolean, number, number, boolean, Record<string, number> | 
 type Request = Open | ["write", number, number, boolean, boolean] | ["consumed" | "close", number];
 
 // Only the Node-enabled WASI bootstrap installs this realm-local codec.
-const host = globalThis as {__cavettoBrotli?: (meta: string, input: Uint8Array) => Reply};
-const binding = Object.hasOwn(host, "__cavettoBrotli") ? host.__cavettoBrotli : undefined;
-delete host.__cavettoBrotli;
-export const hasBrotli = typeof binding === "function";
+const host = globalThis as {__cavettoWebCodec?: (meta: string, input: Uint8Array) => Reply};
+const binding = Object.hasOwn(host, "__cavettoWebCodec") ? host.__cavettoWebCodec : undefined;
+delete host.__cavettoWebCodec;
+export const hasWebCodecs = typeof binding === "function";
 
 const limit = codecOutputLimit(undefined);
 const empty = new Uint8Array();
@@ -52,7 +52,7 @@ function openRequest(options: boolean | Options): Open {
 }
 
 function call(request: Request, input: Uint8Array = empty) {
-  if (!binding) throw Object.assign(new Error("Web Brotli unavailable"), {code: "ERR_INVALID_STATE"});
+  if (!binding) throw Object.assign(new Error("Web codec unavailable"), {code: "ERR_INVALID_STATE"});
   // User-defined Array.prototype.toJSON must not see or redirect a slot.
   const reply = binding(stringify(setPrototypeOf(request, null)), input);
   if (isView(reply)) return reply;
@@ -61,7 +61,7 @@ function call(request: Request, input: Uint8Array = empty) {
     const code = /^([A-Z0-9_]+):/.exec(reply.error)?.[1] || "EIO";
     throw Object.assign(new Error(reply.error), {code});
   }
-  throw new Error("Invalid Brotli response");
+  throw new Error("Invalid Web codec response");
 }
 
 function closeSlot(id: number) {
@@ -77,7 +77,7 @@ const untrack = collected?.unregister.bind(collected);
 
 // A reader or writer can outlive the public CompressionStream wrapper.
 // Keep ownership with the transformer and allocate only on its first write.
-export class WebBrotliStream {
+export class WebCodecStream {
   #id: number | undefined;
   #closed = false;
   #restart = false;
@@ -106,7 +106,7 @@ export class WebBrotliStream {
     if (this.#id === undefined) {
       const id = call(this.#open, this.#dictionary);
       this.#dictionary = undefined;
-      if (typeof id !== "number") throw new Error("Invalid Brotli slot");
+      if (typeof id !== "number") throw new Error("Invalid Web codec slot");
       this.#id = id;
       track?.(this, id, this);
     }
@@ -123,11 +123,11 @@ export class WebBrotliStream {
         this.#release(true);
         throw Object.assign(new Error(output.error), {code: "ERR_TRAILING_JUNK_AFTER_STREAM_END"});
       }
-      throw new Error("Invalid Brotli output");
+      throw new Error("Invalid Web codec output");
     }
     if (this.#count) {
       const status = call(["consumed", this.#id]);
-      if (!status || typeof status !== "object" || isView(status)) throw new Error("Invalid Brotli count");
+      if (!status || typeof status !== "object" || isView(status)) throw new Error("Invalid Web codec count");
       this.#consumed = status.consumed;
     }
     if (finish && !keepMember) this.#release(!retain);

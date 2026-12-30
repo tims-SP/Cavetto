@@ -51,6 +51,25 @@ function brotliSettings(params,encode){
   return {level,settings};
 }
 const brotli={__proto__:null,name:'brotli',settings:brotliSettings,highest:11,maxFlush:3};
+function zstdSettings(params,encode){
+  const settings=Object.create(null);
+  let level;
+  for(const [n,v] of codecParameters(params,encode?2000:1000,'zstd','ERR_ZSTD_INVALID_PARAM')){
+    if(encode&&n===100){level=v;continue}
+    const window=n===(encode?101:100);
+    let valid;
+    if(window)valid=v===0||v>=10&&v<=31;
+    else if(encode&&n===105)valid=v===0||v>=3&&v<=7;
+    else if(encode&&n===106)valid=v>=0&&v<=131072;
+    else if(encode&&n===107)valid=v>=0&&v<=9;
+    else if(encode&&n>=200&&n<=202)valid=v===0||v===1;
+    else throw coded(Error('unsupported zstd parameter'),'ENOTSUP');
+    if(!valid||!Number.isInteger(v))throw coded(Error('Setting parameter failed'),'ERR_ZLIB_INITIALIZATION_FAILED');
+    if(window&&v>23)throw coded(Error('zstd window exceeds codec budget'),'ENOTSUP');
+    settings[n]=v;
+  }
+  return {level,settings};
+}
 function codecOptions(family,method,options={}) {
   const encode=method.endsWith('Compress');
   const params=options.params??{};
@@ -284,4 +303,15 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
     out['create'+name]=options=>new Codec(options);
   }
 }
-module.exports={installCodecs,opts,buffer,coded,limit,codecParameters};
+function installZstd(out,CodecStream,fast) {
+  installCodecs(out,CodecStream,fast,{
+    __proto__:null,
+    name:'zstd',settings:zstdSettings,highest:22,maxFlush:2,pledge:true,
+    error(error){
+      if(error?.code==='ERR_ZSTD_SRC_SIZE')return Object.assign(Error('Src size is incorrect'),{
+        code:'ZSTD_error_srcSize_wrong',errno:out.constants.ZSTD_error_srcSize_wrong
+      });
+    },
+  });
+}
+module.exports={installCodecs,installZstd,opts,buffer,coded,limit};

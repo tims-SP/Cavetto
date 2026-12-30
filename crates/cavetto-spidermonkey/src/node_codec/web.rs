@@ -8,7 +8,7 @@ use std::sync::Arc;
 const FULL: &str = "ENOBUFS: codec stream limit";
 
 #[derive(Default)]
-pub(crate) struct WebBrotli {
+pub(crate) struct WebCodecs {
     next: u32,
     slots: [Option<Slot>; 2],
 }
@@ -66,7 +66,7 @@ fn stream_id(args: &[Value]) -> Result<u32, &'static str> {
         .ok_or(INVALID)
 }
 
-impl WebBrotli {
+impl WebCodecs {
     fn slot(&mut self, id: u32) -> Option<&mut Option<Slot>> {
         self.slots
             .iter_mut()

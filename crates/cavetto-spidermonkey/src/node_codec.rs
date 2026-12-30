@@ -7,7 +7,7 @@ pub(crate) use zstd_stream::Zstd;
 #[cfg(target_os = "wasi")]
 mod web;
 #[cfg(target_os = "wasi")]
-pub(crate) use web::WebBrotli;
+pub(crate) use web::WebCodecs;
 
 use crate::node_binary::MAX_BINARY;
 pub(crate) use brotli_stream::Brotli;

@@ -1,4 +1,4 @@
-//! Synchronous, realm-local Brotli for Node-enabled Web previews.
+//! Synchronous, realm-local codec for Node-enabled Web previews.
 use super::{
     callback, return_task_result, string_arg, CallArgs, JSContext, RawJSContext, State, Value,
 };
@@ -6,32 +6,32 @@ use crate::node_binary::{TaskResult, MAX_BINARY};
 use mozjs::typedarray::Uint8Array;
 
 fn dispatch(state: &State, cx: &JSContext, args: &CallArgs) -> TaskResult {
-    let meta = string_arg(cx, args, 0).map_err(|_| "ERR_INVALID_ARG_TYPE: Brotli metadata")?;
+    let meta = string_arg(cx, args, 0).map_err(|_| "ERR_INVALID_ARG_TYPE: codec metadata")?;
     let request =
-        serde_json::from_str(&meta).map_err(|_| "ERR_INVALID_ARG_VALUE: Brotli request")?;
+        serde_json::from_str(&meta).map_err(|_| "ERR_INVALID_ARG_VALUE: codec request")?;
     let value = args.get(1).get();
     if !value.is_object() {
-        return Err("ERR_INVALID_ARG_TYPE: expected Brotli Uint8Array".into());
+        return Err("ERR_INVALID_ARG_TYPE: expected codec Uint8Array".into());
     }
     let view = Uint8Array::from(value.to_object())
-        .map_err(|_| "ERR_INVALID_ARG_TYPE: expected Brotli Uint8Array")?;
+        .map_err(|_| "ERR_INVALID_ARG_TYPE: expected codec Uint8Array")?;
     if view.is_shared() {
-        return Err("ERR_INVALID_ARG_VALUE: shared Brotli input".into());
+        return Err("ERR_INVALID_ARG_VALUE: shared codec input".into());
     }
     // The argument vector roots the view. No JS runs while the codec
     // borrows its bytes or holds the application instance's stream table.
     let input = view
         .as_slice_safe(cx.no_gc())
-        .ok_or("ERR_INVALID_ARG_VALUE: detached Brotli input")?;
+        .ok_or("ERR_INVALID_ARG_VALUE: detached codec input")?;
     if input.len() > MAX_BINARY {
-        return Err("ERR_BUFFER_TOO_LARGE: bounded Brotli input".into());
+        return Err("ERR_BUFFER_TOO_LARGE: bounded codec input".into());
     }
     state
-        .web_brotli
+        .web_codec
         .as_ref()
-        .ok_or("ERR_INVALID_STATE: Web Brotli disabled")?
+        .ok_or("ERR_INVALID_STATE: Web codec disabled")?
         .try_borrow_mut()
-        .map_err(|_| "ERR_INVALID_STATE: Web Brotli busy")?
+        .map_err(|_| "ERR_INVALID_STATE: Web codec busy")?
         .call(&request, input)
 }
 
@@ -47,7 +47,7 @@ pub(super) unsafe extern "C" fn call(cx: *mut RawJSContext, argc: u32, vp: *mut 
             .and_then(|data| data.value.as_u64())
             .and_then(|id| u32::try_from(id).ok());
         return_task_result(cx, args, result, metrics).inspect_err(|_| {
-            if let (Some(id), Some(table)) = (opened, &state.web_brotli) {
+            if let (Some(id), Some(table)) = (opened, &state.web_codec) {
                 table.borrow_mut().close(id);
             }
         })
