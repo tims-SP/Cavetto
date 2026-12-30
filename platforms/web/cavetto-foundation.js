@@ -3947,46 +3947,20 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     homeNotice = "";
     return true;
   }
-  // Only an already opened optional Deck can fail this local first turn.
-  // Bundle loading, integrity, application access and host state projection
-  // stay outside this boundary. A failed sibling still fails the whole boot.
-  async function firstDeckState(value) {
+  // The optional shell and every mounted provider have delivered their
+  // first state. Only Rune can identify a missing or occupied layout slot.
+  async function restoreDeck(packet, mounted, value) {
     const deck = vms[0];
-    if (deck.signal?.aborted) return false;
-    const message = stateMessage(value);
-    let result;
+    deck.signal?.throwIfAborted();
     try {
-      result = await deck.dispatch({message});
+      validate([packet], true);
+      return;
     } catch (error) {
-      // A rejected host post, timeout or permission check is not a local
-      // application reply, even when both arrive as ordinary Errors.
-      if (error?.code !== "APPLICATION_TURN_FAILED") throw error;
-      return false;
+      if (error !== "invalid candidate scene: missing surface slot" &&
+          error !== "invalid candidate scene: surface slot is occupied" &&
+          error !== "invalid candidate scene: missing shell root") throw error;
     }
-    collect(0, result);
-    return true;
-  }
-
-  async function restoreDeck(packet, mounted, value, delivered) {
-    const deck = vms[0];
-    const checkDeckFailure = () => {
-      const reason = deck.signal?.reason;
-      if (deck.signal?.aborted && reason && reason.name !== "AbortError" &&
-          reason.code !== "APPLICATION_TURN_FAILED") throw reason;
-    };
-    checkDeckFailure();
-    if (delivered && !deck.signal?.aborted) {
-      try {
-        // The actual Rune composer knows whether both slots survived the
-        // first state. Provider and host validation errors must propagate.
-        validate([packet], true);
-        return;
-      } catch (error) {
-        if (error !== "invalid candidate scene: missing surface slot" &&
-            error !== "invalid candidate scene: surface slot is occupied" &&
-            error !== "invalid candidate scene: missing shell root") throw error;
-      }
-    }
+    deck.signal?.throwIfAborted();
     const bundle = await loadShellBundle("shell");
     const manifest = JSON.parse(bundle.manifest);
     if (manifest.artifact_id !== "shell:" + profile || (builtinAccess && !builtinIdentity("shell", bundle))) {
@@ -3995,7 +3969,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // Both shells support two slots. Keep the user's layout and the exact
     // batches already produced by each provider. This is still preparation,
     // so the active workspace and persistent preference have not changed.
-    checkDeckFailure();
+    deck.signal?.throwIfAborted();
+    resources.providerSignal?.()?.throwIfAborted();
     deck.close();
     const standard = await open(bundle);
     vms[0] = standard;
@@ -4117,9 +4092,10 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         delete boardState.fileSnapshotRemovalStatus;
         retireRemoval();
       }
+      if (initialDeck) vms[0].signal?.throwIfAborted();
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
-        : initialDeck ? firstDeckState(shellState) : state(0, shellState)];
+        : state(0, shellState)];
       let nextOfferFrame = null, nextBookFrame;
       for (const [i, payload] of providerStates.entries()) {
         if (mounted[i] === 6 && mounted.length === 1 && draftEcho && !stopped(6) &&
@@ -4147,7 +4123,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (failure) throw failure.reason;
       const surfaces = changes.map(batches => [...batches]);
       const packet = shellOnly ? {shellOnly:true, active:0, mounts, surfaces} : {active, mounts, surfaces};
-      if (initialDeck) await restoreDeck(packet, mounted, shellState, results[0].value);
+      if (initialDeck) await restoreDeck(packet, mounted, shellState);
       if (candidate) {
         // The new VM starts local node numbering from one. Both its initial
         // render and the first host state must reach a fresh private root.

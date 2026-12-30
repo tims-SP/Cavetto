@@ -112,15 +112,21 @@ async function checkShellRejection(status) {
   }
 }
 
-// The saved optional Shell may reject its first state after the remaining
-// providers have opened. Exercise publication and capture what would be
-// committed, including the provider batches that must never be replayed.
+// Recovery is possible only after every provider delivered its first state.
+// A stopped Worker, even one with an old error label, is not a slot failure.
 async function checkSavedDeck(base) {
-  for (const fault of ["healthy", "stopped", "throw", "no-slot", "denied", "transport", "sibling", "provider-root", "base"]) {
+  const slots = new Map([
+    ["no-slot", "missing surface slot"], ["occupied", "surface slot is occupied"],
+    ["no-root", "missing shell root"], ["base", "missing surface slot"],
+    ["cancel-load", "missing surface slot"], ["cancel-page", "missing surface slot"],
+  ]);
+  for (const fault of ["healthy", "stopped", "cancel-turn", "throw", "legacy-code",
+                       "denied", "transport", "sibling", "provider-root", ...slots.keys()]) {
     const delivered = [], closed = [], opened = [];
+    const deck = new AbortController(), page = new AbortController();
+    if (fault === "stopped") deck.abort();
     function actor(name) {
-      const life = new AbortController();
-      if (name === "shell-deck" && fault === "stopped") life.abort();
+      const life = name === "shell-deck" ? deck : new AbortController();
       return {
         signal:life.signal, initial:{batches:[[name + "-initial"]], engine:"engine"}, nodes:1,
         close() { closed.push(name); life.abort(); },
@@ -129,8 +135,10 @@ async function checkSavedDeck(base) {
           if (name === "shell-deck") {
             if (fault === "denied") throw Object.assign(Error("Access denied"), {name:"NotAllowedError"});
             if (fault === "transport") throw Error("Host write failed");
-            if (["throw", "sibling", "base"].includes(fault)) {
-              throw Object.assign(Error("Deck unavailable"), {code:"APPLICATION_TURN_FAILED"});
+            if (fault === "cancel-turn") life.abort();
+            if (fault === "throw") throw Error("Deck unavailable");
+            if (fault === "legacy-code") {
+              throw Object.assign(Error("Unclassified Worker failure"), {code:"APPLICATION_TURN_FAILED"});
             }
           }
           if (name === "home" && fault === "sibling") throw Error("Home state failed");
@@ -151,21 +159,32 @@ async function checkSavedDeck(base) {
       builtinAccess:null, builtinBundles:[{}], manifests:[{}], changes:vms.map(actor => [...actor.initial.batches]),
       companionFor:() => 2, providerPayload:index => ({index}), projection:(_, shell) => ({shell}),
       hasButton:() => true,
-      loadShellBundle(name) { assert.equal(name, "shell"); return standard; },
+      resources:{providerSignal:() => page.signal},
+      loadShellBundle(name) {
+        assert.equal(name, "shell");
+        if (fault === "cancel-load") deck.abort();
+        if (fault === "cancel-page") page.abort();
+        return standard;
+      },
       open(bundle) { assert.equal(bundle, standard); opened.push(bundle); return actor("shell"); },
       validate([packet], reset) {
         assert.equal(reset, true);
         if (fault === "provider-root") throw "invalid candidate scene: missing provider root";
-        if (fault === "no-slot" && packet.surfaces[0][0][0] === "shell-deck-initial") {
-          throw "invalid candidate scene: missing surface slot";
+        if (slots.has(fault) && packet.surfaces[0][0][0] === "shell-deck-initial") {
+          throw "invalid candidate scene: " + slots.get(fault);
         }
       },
     };
     vm.runInNewContext(functions("function collect(", "const boardVmGenerations=") +
       functions("const stateMessage =", "let readerSaveBusy") +
-      functions("async function firstDeckState(", "function cancel("), host);
+      functions("async function restoreDeck(", "function cancel("), host);
     const initial = host.publish("deck", {initialDeck:true});
-    if (fault === "sibling") await assert.rejects(initial, /Home state failed/);
+    if (["stopped", "cancel-turn", "cancel-load"].includes(fault)) {
+      await assert.rejects(initial, error => error === deck.signal.reason);
+    } else if (fault === "cancel-page") await assert.rejects(initial, error => error === page.signal.reason);
+    else if (fault === "throw") await assert.rejects(initial, /Deck unavailable/);
+    else if (fault === "legacy-code") await assert.rejects(initial, /Unclassified Worker failure/);
+    else if (fault === "sibling") await assert.rejects(initial, /Home state failed/);
     else if (fault === "denied") await assert.rejects(initial, /Access denied/);
     else if (fault === "transport") await assert.rejects(initial, /Host write failed/);
     else if (fault === "provider-root") await assert.rejects(initial, reason =>
@@ -180,11 +199,12 @@ async function checkSavedDeck(base) {
       assert.equal(packet.replaceShell, undefined);
       if (shell === "shell") assert.equal(host.builtinBundles[0], standard);
     }
-    const fallback = ["stopped", "throw", "no-slot", "base"].includes(fault);
+    const fallback = ["no-slot", "occupied", "no-root", "base"].includes(fault);
     assert.equal(opened.length, Number(fallback));
     assert.deepEqual(closed, fallback ? ["shell-deck"] : []);
-    assert.equal(delivered.filter(name => name === "home").length, 1);
-    assert.equal(delivered.filter(name => name === "board").length, 1);
+    for (const actor of ["shell-deck", "home", "board"]) {
+      assert.equal(delivered.filter(name => name === actor).length, fault === "stopped" ? 0 : 1);
+    }
     assert.equal(host.skin, "deck");
   }
 }
