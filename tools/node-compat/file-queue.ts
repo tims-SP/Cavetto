@@ -1,6 +1,8 @@
 // Spec: docs/specs/node-compat.md
 // Queue bursts of file operations per application, without raising the Rust
 // host's ceiling for native jobs or unread binary results.
+import {typedBytes} from "./byte-view.ts";
+
 interface Request {
   id:number;
   op:string;
@@ -94,12 +96,15 @@ export class FileQueue {
       this.#start(request);
       return;
     }
-    const {header,bytes}=request;
+    // Account the actual view and copy exactly that range. A subclass can
+    // shadow byteLength or its iterator and re-enter during a public read.
+    const {header}=request;
+    const bytes=typedBytes(request.bytes);
     if(request.release && request.op==="fs.fd.close" && bytes.byteLength===0){
       if(this.#releases>=maxReleases){
         throw Object.assign(new Error("File request queue full"),{code:"ENOBUFS"});
       }
-      this.#pending.push({...request,bytes:new Uint8Array()});
+      this.#pending.push({...request,bytes});
       this.#releases++;
       return;
     }
