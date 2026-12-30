@@ -128,7 +128,7 @@ export class SocketHub {
       const err=error as NodeJS.ErrnoException;
       send({kind:"net",id,event:"error",message:err.message??String(error),code:err.code??"EIO"});
     };
-    const listen=()=>{
+    const listen=(referenced:boolean)=>{
       const handle=owner.held.get(id);
       if(!handle) return;
       owner.held.delete(id);
@@ -159,7 +159,13 @@ export class SocketHub {
         server.listen(handle as unknown as import("node:net").ListenOptions,()=>{
           send({kind:"net",id,event:"listening"});
         });
+        if(!referenced) server.unref();
       } catch(error) {
+        if(server.listening) {
+          server.close();
+          fail(id,error);
+          return;
+        }
         owner.servers.delete(id);
         release(handle);
         fail(id,error);
@@ -174,7 +180,14 @@ export class SocketHub {
         if(handle) {owner.held.delete(id); release(handle);}
         break;
       }
-      case "listen": return listen();
+      case "listen": {
+        // Only the optional false flag can change the default reference.
+        // The reservation still belongs to the sending thread's held table.
+        if(request.referenced!==undefined && request.referenced!==false) {
+          return fail(id,Object.assign(new TypeError("Invalid server reference"),{code:"EINVAL"}));
+        }
+        return listen(request.referenced!==false);
+      }
       case "close": server?.close();break;
       case "ref": (server??socket)?.ref();break;
       case "unref": (server??socket)?.unref();break;

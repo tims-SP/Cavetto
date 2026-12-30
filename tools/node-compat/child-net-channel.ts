@@ -39,8 +39,8 @@ export function stopNet(id:number, op:NetStop["op"]) {
     retire(frame);
   }
 }
-export function route(id:number,receive:(frame:NetReply)=>void) {
-  receivers.set(id,{receive,referenced:true});
+export function route(id:number,receive:(frame:NetReply)=>void,referenced=true) {
+  receivers.set(id,{receive,referenced});
 }
 export function forget(id:number) {receivers.delete(id);}
 export function reference(id:number,referenced:boolean) {
@@ -129,11 +129,14 @@ function consume(handle:BoundSocket) {
   held.delete(handle);
   return ticket;
 }
-export function listenBound(handle:BoundSocket) {
+export function listenBound(handle:BoundSocket,referenced:boolean) {
   // Reserve against reentrant adoption, then commit only after admission.
   // No service reply can run until this synchronous send returns.
   const ticket=consume(handle);
-  try { send({kind:"net",id:ticket.id,op:"listen"}); }
+  try {
+    send(referenced ? {kind:"net",id:ticket.id,op:"listen"} :
+      {kind:"net",id:ticket.id,op:"listen",referenced:false});
+  }
   catch (error) {
     held.set(handle,ticket);
     cleanup.register(handle,ticket,handle);

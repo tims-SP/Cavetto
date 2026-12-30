@@ -120,9 +120,11 @@ export class Server extends EventEmitter {
     const pauseOnConnect=!!this.#options.pauseOnConnect;
     this.#starting=true;
     let ticket: Ticket;
+    let referenced: boolean;
     try {
       if(listener) this.once("listening",listener);
-      try { ticket=listenBound(handle); }
+      referenced=this.#ref;
+      try { ticket=listenBound(handle,referenced); }
       catch (error) {
         if(listener) this.off("listening",listener);
         throw error;
@@ -155,11 +157,7 @@ export class Server extends EventEmitter {
           this.emit("close");
           break;
       }
-    });
-    if(!this.#ref) {
-      try { reference(ticket.id,false); }
-      catch (error) { this.#ref=true; throw error; }
-    }
+    },referenced);
     return this;
   }
   get listening(){return this.#listening;}
