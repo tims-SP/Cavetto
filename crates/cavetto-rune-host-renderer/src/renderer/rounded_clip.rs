@@ -97,9 +97,10 @@ fn editor_size(layout: &LayoutProps) -> Option<[f32; 2]> {
         let limit = px(max, Some(f32::INFINITY))?;
         Some(size.min(limit).max(px(min, Some(0.))?))
     };
+    let [top, right, bottom, left] = layout.padding.unwrap_or_default().map(|v| v.max(0.));
     Some([
-        extent(layout.width, layout.min_width, layout.max_width)?,
-        extent(layout.height, layout.min_height, layout.max_height)?,
+        extent(layout.width, layout.min_width, layout.max_width)?.max(left + right),
+        extent(layout.height, layout.min_height, layout.max_height)?.max(top + bottom),
     ])
 }
 
@@ -170,6 +171,23 @@ fn measured_editor(scene: &Scene, node: &SceneNode, layout: &LayoutProps) -> boo
         }
         let row = super::row_layout(kind, &outer);
         main = (outer.flex_wrap != Some(true)).then_some(if row { 0 } else { 1 });
+    }
+    // Rune grow() sets a zero basis for both flex and flexGrow. Only
+    // Cavetto's flex shorthand also supplies an explicit zero minimum.
+    // A shrinkable column input with an automatic minimum can still depend
+    // on shaped text. An omitted height has our own default minimum.
+    let auto_min = layout.min_height == Some(LengthValue::Auto)
+        || (layout.min_height.is_none() && layout.flex.is_none());
+    if main == Some(1)
+        && node.name == "input"
+        && node.attrs.contains_key("height")
+        && layout.position != Some(PositionProp::Absolute)
+        && auto_min
+        && (layout.flex_grow.is_some()
+            || layout.flex.is_some()
+            || layout.flex_shrink.unwrap_or_default() > 0.)
+    {
+        return false;
     }
     independent_axes(layout, axes, main) == [true; 2]
 }

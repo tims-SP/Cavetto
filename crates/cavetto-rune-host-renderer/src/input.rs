@@ -15,7 +15,7 @@ mod slider;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use fields::field;
+pub(crate) use fields::{field, FIELD_PADDING};
 #[cfg(any(test, not(target_family = "wasm")))]
 pub(crate) use fields::type_text;
 #[cfg(not(target_family = "wasm"))]

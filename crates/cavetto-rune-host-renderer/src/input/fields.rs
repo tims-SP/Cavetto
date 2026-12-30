@@ -264,6 +264,8 @@ pub(super) fn placeholder_color(ink: Color, fill: Option<Color>) -> Color {
     }
 }
 
+pub(crate) const FIELD_PADDING: f32 = 8.;
+
 pub(crate) fn field(
     view: &RuneView,
     node: &SceneNode,
@@ -301,7 +303,6 @@ pub(crate) fn field(
     let mut editor = text_input(&field.edit, style)
         .color(ink)
         .min_w(0.)
-        .padding(8.)
         .line_home_end(true)
         .indent_with_tab(false)
         .read_only(read_only(node))
@@ -334,6 +335,7 @@ pub(crate) fn field(
         let editor = super::focus_target(view, node, editor)
             .key(super::focus_key(view, node.id))
             .no_focus_ring()
+            .padding(FIELD_PADDING)
             .w_full()
             .min_h_frac(1.)
             .shrink_by(0.)

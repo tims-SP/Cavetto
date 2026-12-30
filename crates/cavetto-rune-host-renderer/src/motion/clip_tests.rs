@@ -96,6 +96,21 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
             .unwrap();
         assert!(accepted(&scene));
         scene
+            .apply_batch(&[
+                json!(["attr", 2, "flex", null]),
+                json!(["attr", 2, "flexGrow", 1]),
+            ])
+            .unwrap();
+        assert!(accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 2, "height", "auto"])])
+            .unwrap();
+        assert_eq!(accepted(&scene), kind == "textarea");
+        scene
+            .apply_batch(&[json!(["attr", 2, "minHeight", 0])])
+            .unwrap();
+        assert!(accepted(&scene));
+        scene
             .apply_batch(&[json!(["attr", 1, "height", "auto"])])
             .unwrap();
         assert!(!accepted(&scene));
@@ -121,7 +136,7 @@ fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
                 json!(["insert", 1, 4, null]),
                 json!(["insert", 4, 2, null]),
                 json!(["attr", 2, "height", 32]),
-                json!(["attr", 2, "flex", null]),
+                json!(["attr", 2, "flexGrow", null]),
             ])
             .unwrap();
         assert!(!accepted(&scene));

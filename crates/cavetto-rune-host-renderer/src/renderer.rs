@@ -313,6 +313,11 @@ fn element(
     if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
         el = el.grow(1.);
     }
+    // A textarea pads its inner document. A single-line editor pads the
+    // actual layout box, which contributes to the parent's flex basis.
+    if category == NodeCategory::Input {
+        layout.padding.get_or_insert([input::FIELD_PADDING; 4]);
+    }
     el = layout_children(el, &layout);
     // The laid-out owner, not its full-size editor child, supplies the
     // default minimum. Explicit flex and min/max can override it as before.
@@ -337,6 +342,11 @@ fn element(
         let mut frame = col().items_stretch().min_w(0.).min_h(0.);
         if category == NodeCategory::VirtualList {
             frame = super::virtual_list::viewport(frame);
+        } else if placement == Some(ClipPlacement::Editor) {
+            // Rune floors even a zero flex basis at the padding sum. An
+            // absolute child pins to the padding box, so the window still
+            // starts at (0, 0) and text receives its inset only once.
+            frame = layout_padding(frame, &layout);
         }
         frame = place_node(frame);
         if !projecting && placement == Some(ClipPlacement::Viewport) {
@@ -495,10 +505,15 @@ fn place(mut el: El, l: &LayoutProps) -> El {
     el
 }
 
-fn layout_children(mut el: El, l: &LayoutProps) -> El {
+fn layout_padding(mut el: El, l: &LayoutProps) -> El {
     if let Some([t, r, b, left]) = l.padding {
         el = el.pt(t).pr(r).pb(b).pl(left);
     }
+    el
+}
+
+fn layout_children(mut el: El, l: &LayoutProps) -> El {
+    el = layout_padding(el, l);
     if let Some(gap) = l.gap {
         el = el.gap(gap);
     }

@@ -144,13 +144,26 @@ fn relative_clip_tracks_the_current_allocation_without_replacing_the_editor() {
         );
         // The 100-point sibling owns the rest of the row.
         assert_eq!(bounds(&rt), [0., 0., 180., 42.]);
+        update(
+            &mut rt,
+            &[
+                json!(["attr", 2, "flex", null]),
+                json!(["attr", 2, "flexGrow", 1]),
+                json!(["attr", 3, "flexGrow", 1]),
+                json!(["attr", 3, "minWidth", 0]),
+            ],
+        );
+        // Each receives half the remaining width. Only a single-line
+        // input has 16 points of padding on the layout box itself.
+        let width = if kind == "input" { 148. } else { 140. };
+        assert_eq!(bounds(&rt), [0., 0., width, 42.]);
         assert_eq!(rt.state.inputs.focused, Some(2));
         assert!(rt.state.inputs.fields[&2].edit.preedit().is_some());
         update(
             &mut rt,
             &[json!(["motion",2,{"op":"control_track","track_id":"field-mask","action":"cancel"}])],
         );
-        assert_eq!(bounds(&rt), [0., 0., 180., 42.]);
+        assert_eq!(bounds(&rt), [0., 0., width, 42.]);
         rt.ime(Ime::Commit("你".into()));
         rt.frame(0.);
         assert_eq!(rt.state.inputs.fields[&2].edit.text, "你");
