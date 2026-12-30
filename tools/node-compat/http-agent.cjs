@@ -93,6 +93,7 @@ class Agent extends EventEmitter {
     this[route]=proxyConfig(options.proxyEnv,protocol);
     this.on('free',(socket,options)=>this._free(socket,options));
   }
+  #keys=new WeakMap();
   #queued=new WeakMap();
   #opening=new Map();
   #hasCapacity(name){
@@ -148,6 +149,7 @@ class Agent extends EventEmitter {
     const o={host:req.host,port:req.port,...this.options,...options};
     if(o.path===null)delete o.path;
     const name=this.getName(o);
+    this.#keys.set(o,name);
     const pool=this.freeSockets[name];
     while(pool?.length){
       const socket=this.scheduling==='fifo'?pool.shift():pool.pop();
@@ -174,7 +176,8 @@ class Agent extends EventEmitter {
     }
   }
   createSocket(req,options,cb){
-    const key=this.getName(options);
+    const key=this.#keys.get(options)??this.getName(options);
+    this.#keys.set(options,key);
     // Custom agents can finish a dial asynchronously. Reserve the slot
     // until completion so further requests obey both socket limits.
     this.totalSocketCount++;
@@ -223,10 +226,13 @@ class Agent extends EventEmitter {
   }
   _free(socket,options){
     const name=this.getName(options);
-    if(!socket.writable||socket.destroyed)return socket.destroy();
+    // Default roots or mutable credential buffers may have changed since
+    // dispatch. Retire the socket under its original bookkeeping key.
+    if(this.#keys.get(options)!==name||!socket.writable||socket.destroyed)return socket.destroy();
     remove(this.sockets,name,socket);
     const waiting=this.#waiting(name);
     if(waiting){
+      if(this.getName(this.#queued.get(waiting).options)!==name)return socket.destroy();
       this.#dequeue(name,waiting);
       socket._httpMessage=null;
       if(socket.timeout||this.options.timeout)socket.setTimeout(this.options.timeout||0);
@@ -251,7 +257,7 @@ class Agent extends EventEmitter {
     (this.freeSockets[name]??=[]).push(socket);
   }
   removeSocket(socket,options){
-    const name=this.getName(options);
+    const name=this.#keys.get(options)??this.getName(options);
     remove(this.sockets,name,socket);
     remove(this.freeSockets,name,socket);
     this.#replace(name);
@@ -263,6 +269,11 @@ class Agent extends EventEmitter {
     if(key===undefined)return;
     const next=this.#waiting(key);
     const {options:o}=this.#queued.get(next);
+    if(this.getName(o)!==key){
+      this.#dequeue(key,next);
+      this.addRequest(next,o);
+      return;
+    }
     // A replacement connection goes through the same free event as an
     // existing socket. If the request is cancelled, use the next waiter.
     this.createSocket(next,o,(err,replacement)=>{
