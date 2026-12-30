@@ -25,6 +25,13 @@ interface Installed {
   access?: { capability: "storage.app" | "file.picker"; state: InstalledAccessState };
 }
 
+export type InstalledRelease = Pick<Installed, "id" | "version" | "publisher" | "digest">;
+
+export function sameRelease(before: InstalledRelease | undefined, current: InstalledRelease | undefined) {
+  return before === current || !!(before && current && before.id === current.id && before.version === current.version
+    && before.publisher === current.publisher && before.digest === current.digest);
+}
+
 export interface Mounted {
   name: string;
   version: number;

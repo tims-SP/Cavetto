@@ -31,9 +31,9 @@ function checkSettings(bundle: "shell" | "shell-deck") {
     } });
     scene.__cavettoTick();
   };
-  function click(publicId: string, expected: Record<string, string> | null) {
+  function click(publicId: string, expected: Record<string, string> | null, targetNodeId?: number) {
     operations.length = 0;
-    scene.__cavettoDispatchEvent({ publicId, eventType: "click" });
+    scene.__cavettoDispatchEvent({ publicId, eventType: "click", targetNodeId });
     scene.__cavettoTick();
     assert.deepEqual(JSON.parse(scene.__cavettoReceive({ type: "drain" })), expected, publicId);
   }
@@ -181,6 +181,13 @@ function checkSettings(bundle: "shell" | "shell-deck") {
   click("settings-feed-requests", { action: "workspace", section: "apps" });
   desktop("apps");
   checkText("org.storage.app · v1", "Declared · file.picker");
+  const held = operations.find(op => op[0] === "attr" && op[2] === "id" && op[3] === "access-feed-0")?.[1];
+  assert.ok(typeof held === "number");
+  desktop("apps", { installed: [{ ...picker }, { ...journal }] });
+  assert.ok(!created("access-feed-0"), "the same release keeps its focused review control");
+  desktop("apps", { installed: [{ ...picker, digest: "d".repeat(64) }] });
+  assert.ok(created("access-feed-0"), "a replacement digest takes a new control");
+  click("access-feed-0", null, held);
   desktop("apps", { platform: "web" });
   checkText("Feed requests for installed apps are unavailable on the web.");
   desktop("apps");

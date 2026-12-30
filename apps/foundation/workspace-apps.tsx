@@ -2,7 +2,7 @@
 import { createMemo, createSignal, flush, For, onCleanup, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkspaceAction as Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
-import { Box, canOpenApplication, connectionStatus, providerVersion, runtimeIdentity, saveChoice, type Connection, type PaneProps } from "./workspace-ui.tsx";
+import { Box, canOpenApplication, connectionStatus, providerVersion, runtimeIdentity, sameRelease, saveChoice, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
   installedSearch: { term: string } | null;
@@ -10,11 +10,6 @@ export interface AppsProps extends PaneProps {
 }
 
 type Installed = NonNullable<PaneProps["state"]["workspace"]>["installed"][number];
-
-function sameRelease(selected: Installed, current: Installed) {
-  return selected.id === current.id && selected.version === current.version
-    && selected.publisher === current.publisher && selected.digest === current.digest;
-}
 
 function releaseChanges(selected: Installed, current: Installed) {
   const lines: string[] = [];
@@ -141,9 +136,7 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
           {(index: number) => {
             const app = () => installed()[index];
             // Keep the public slot, but retire its listeners when a different release takes it.
-            const release = createMemo(app, {
-              equals: (before, current) => before === current || !!(before && current && sameRelease(before, current)),
-            });
+            const release = createMemo(app, { equals: sameRelease });
             // An input or catalog update may precede this queued click by
             // one tick. Recheck the rendered slot without remounting it.
             let live = true;

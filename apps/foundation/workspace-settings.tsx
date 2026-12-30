@@ -3,7 +3,8 @@ import { createMemo, createSignal, For, Show } from "solid-js";
 import { WorkspaceAction as Action, applications, Heading, theme, type Theme } from "./app.tsx";
 import { DataTable, Resizable } from "../../packages/ui-kit/solid/index.js";
 import {
-  Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, type InstalledAccessState, type PaneProps, type ShellState,
+  Box, canOpenApplication, providerVersion, runningSummary, runtimeLabel, sameRelease,
+  type InstalledAccessState, type InstalledRelease, type PaneProps, type ShellState,
 } from "./workspace-ui.tsx";
 
 const layouts = [["columns", "Tabs"], ["rows", "Sidebar"], ["deck", "Split deck"]] as const;
@@ -128,28 +129,31 @@ function policyLabel(state: InstalledAccessState, storage: boolean) {
 // catalog index when filtering, so the gesture identifies the exact live row.
 export function AccessReview(props: PaneProps & { capability: ReviewCapability; close: () => void }) {
   const session = () => props.state.workspace;
-  const matches = () => session()?.installed.flatMap((app, index) => {
-    if (!app.publisher || !app.digest || !app.capabilities?.includes(props.capability)) return [];
-    const state = app.access?.capability === props.capability ? app.access.state : undefined;
-    return [{ app, index, state }];
-  }) ?? [];
+  const appAt = (index: number) => session()?.installed[index];
+  const matches = createMemo(() => session()?.installed.flatMap((app, index) =>
+    app.publisher && app.digest && app.capabilities?.includes(props.capability) ? [index] : []) ?? []);
+  const accessAt = (index: number) => {
+    const access = appAt(index)?.access;
+    return access?.capability === props.capability ? access.state : undefined;
+  };
   const storage = () => props.capability === "storage.app";
   const incomplete = () => session()?.catalogIncomplete
     || session()?.installed.some(app => !app.publisher || !app.digest || !app.capabilities);
-  const checking = () => matches().some(row => row.state === "checking");
+  const checking = createMemo(() => matches().some(index => accessAt(index) === "checking"));
   // Remember only the release the user checked. Access always comes from the live row.
-  type Installed = NonNullable<ReturnType<typeof session>>["installed"][number];
-  const [checked, setChecked] = createSignal<Pick<Installed, "id" | "version" | "publisher" | "digest">>();
-  function check({ id, version, publisher, digest }: Installed) {
-    if (!publisher || !digest) return;
+  const [checked, setChecked] = createSignal<InstalledRelease>();
+  function check(index: number, release: InstalledRelease) {
+    const app = appAt(index);
+    if (!app?.enabled || app.running || !app.publisher || !app.digest || !app.capabilities?.includes(props.capability) ||
+        session()?.managerOpen || checking() || !sameRelease(release, app)) return;
+    const { id, version, publisher, digest } = app;
     setChecked({ id, version, publisher, digest });
     props.request("review_installed_access", { id, capability: props.capability });
   }
   const changed = () => {
     const previous = checked();
     if (!previous || session()?.managerOpen || incomplete()) return false;
-    return !matches().some(({ app }) => app.id === previous.id && app.version === previous.version
-      && app.publisher === previous.publisher && app.digest === previous.digest);
+    return !matches().some(index => sameRelease(previous, appAt(index)));
   };
   return (
     <Box title={storage() ? "Private storage" : "Feed requests"}>
@@ -162,7 +166,7 @@ export function AccessReview(props: PaneProps & { capability: ReviewCapability; 
           {session()?.platform === "web"
             ? storage()
               ? "Match the app ID and version. Choose Check access or Refresh access on that row to block or restore private storage."
-              : matches().some(row => row.app.canPickFeed)
+              : matches().some(index => appAt(index)?.canPickFeed)
                 ? "Check the app ID and version. Choose Check access or Refresh access to allow or block feed requests."
                 : "Feed requests for installed apps are unavailable on the web."
             : (session()?.managerOpen ? "In the open manager, " : "Choose Manage packages, then ")
@@ -184,33 +188,43 @@ export function AccessReview(props: PaneProps & { capability: ReviewCapability; 
             <label id="access-empty" color={theme().muted}>No installed apps requested this access.</label>
           </Show>
           <For each={matches()}>
-            {({ app, index, state }) => (
-              <column gap={4} minWidth={0} padding={10} radius={10} background={theme().group}>
-                <Heading level={3}>{app.label}</Heading>
-                <label width="full" color={theme().ink}>{app.id + " · v" + app.version}</label>
-                <label width="full" color={theme().muted}>{"Declared · " + props.capability}</label>
-                <Show when={app.running || !app.enabled || session()?.managerOpen} fallback={
-                  <column gap={4}>
-                    <Show when={state}>
-                      {value => <label width="full" role="status" color={theme().ink}>
-                        {policyLabel(value(), storage())}
-                      </label>}
-                    </Show>
-                    <row>
-                      <Action id={"access-" + (storage() ? "storage-" : "feed-") + index} compact
-                        disabled={checking()} onClick={() => check(app)}>
-                        {state ? "Refresh access" : "Check access"}
-                      </Action>
-                    </row>
-                  </column>
-                }>
-                  <label width="full" role="status" color={theme().warn}>
-                    {app.running ? "Close the app before reviewing access."
-                      : !app.enabled ? "App disabled." : "Check again when the manager closes."}
-                  </label>
+            {index => {
+              // A status tick must not replace a focused control. A different
+              // signed release in the same slot must retire the old listener.
+              const current = () => appAt(index);
+              const release = createMemo(current, { equals: sameRelease });
+              return (
+                <Show when={release()} keyed>
+                  {app => (
+                    <column gap={4} minWidth={0} padding={10} radius={10} background={theme().group}>
+                      <Heading level={3}>{current()?.label}</Heading>
+                      <label width="full" color={theme().ink}>{app.id + " · v" + app.version}</label>
+                      <label width="full" color={theme().muted}>{"Declared · " + props.capability}</label>
+                      <Show when={current()?.running || !current()?.enabled || session()?.managerOpen} fallback={
+                        <column gap={4}>
+                          <Show when={accessAt(index)}>
+                            {value => <label width="full" role="status" color={theme().ink}>
+                              {policyLabel(value(), storage())}
+                            </label>}
+                          </Show>
+                          <row>
+                            <Action id={"access-" + (storage() ? "storage-" : "feed-") + index} compact
+                              disabled={checking()} onClick={() => check(index, app)}>
+                              {accessAt(index) ? "Refresh access" : "Check access"}
+                            </Action>
+                          </row>
+                        </column>
+                      }>
+                        <label width="full" role="status" color={theme().warn}>
+                          {current()?.running ? "Close the app before reviewing access."
+                            : !current()?.enabled ? "App disabled." : "Check again when the manager closes."}
+                        </label>
+                      </Show>
+                    </column>
+                  )}
                 </Show>
-              </column>
-            )}
+              );
+            }}
           </For>
         </Show>
         <row>
