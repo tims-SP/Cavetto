@@ -58,8 +58,8 @@ export function installPathCompat(path:typeof import("node:path")) {
       return relative(from,to);
     };
     api.basename=(input,suffix)=>{
-      if(typeof input!=="string")invalid("path","string",input);
       if(suffix!==undefined&&typeof suffix!=="string")invalid("suffix","string",suffix);
+      if(typeof input!=="string")invalid("path","string",input);
       return basename(input,suffix);
     };
     api.dirname=input=>{
