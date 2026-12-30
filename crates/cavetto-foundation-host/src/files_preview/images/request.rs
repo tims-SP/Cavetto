@@ -94,6 +94,25 @@ impl ImageIntent {
 }
 
 impl Workspace {
+    // A stale file is rejected before a desktop request is created. Publish
+    // its retirement so the user can close a changed preview or retry.
+    pub(crate) fn image_action_changed(&self, owner: usize, action: &Action) -> bool {
+        match (owner, action) {
+            (IMAGES, Action::ImagesConfirmShare { .. } | Action::ImagesCancelShare { .. }) => {
+                self.image_approval_expired()
+            }
+            (IMAGES, Action::ImagesOpenShared { id }) => self.shortcut_changed(id),
+            (
+                BOARD,
+                Action::BoardCloseSnapshot {}
+                | Action::ReviewBoardItemRemoval { .. }
+                | Action::ConfirmBoardItemRemoval { .. }
+                | Action::CancelBoardItemRemoval { .. },
+            ) => self.image_removal_expired() || self.open_preview_changed(),
+            _ => false,
+        }
+    }
+
     pub(in crate::files_preview) fn image_epoch(&self, intent: &ImageIntent) -> Option<&str> {
         if !self.image_controls_ready(intent.role()) {
             return None;

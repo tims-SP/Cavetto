@@ -151,7 +151,10 @@ impl Workspace {
             sharing["approval"] = json!(review.token);
         }
         if let Some(copy) = &selected.delivered {
-            if copy.shortcut.current() && copy.image.current() {
+            if !copy.image.current() {
+                selected.delivered = None;
+                selected.notice = Some("changed");
+            } else if copy.shortcut.current() {
                 sharing["openId"] = json!(copy.shortcut.token);
             } else {
                 selected.delivered = None;
@@ -273,6 +276,17 @@ impl Workspace {
             snapshot: id,
             image,
         }))
+    }
+
+    pub(super) fn shortcut_changed(&self, id: &str) -> bool {
+        self.home_files
+            .sender
+            .selection
+            .as_ref()
+            .and_then(|selected| selected.delivered.as_ref())
+            .is_some_and(|copy| {
+                copy.shortcut.token == id && (!copy.shortcut.current() || !copy.image.current())
+            })
     }
 
     pub(super) fn image_shortcut_epoch(&self, id: &str) -> Option<&str> {

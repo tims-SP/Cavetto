@@ -115,6 +115,15 @@ impl Workspace {
         Ok(())
     }
 
+    pub(super) fn open_preview_changed(&self) -> bool {
+        self.home_files
+            .gallery
+            .view
+            .as_ref()
+            .and_then(|view| view.opened.as_ref())
+            .is_some_and(|open| !open.image.current())
+    }
+
     pub(crate) fn image_removal_expired(&self) -> bool {
         self.home_files
             .gallery

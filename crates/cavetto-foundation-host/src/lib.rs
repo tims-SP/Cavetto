@@ -2139,11 +2139,7 @@ impl Workspace {
             }
             let action: Action = serde_json::from_value(request).map_err(|e| e.to_string())?;
             #[cfg(target_os = "linux")]
-            if (owner == IMAGES && matches!(&action, Action::ImagesConfirmShare { .. } | Action::ImagesCancelShare { .. } | Action::ImagesOpenShared { .. })
-                && self.image_approval_expired())
-                || (owner == BOARD && matches!(&action, Action::ConfirmBoardItemRemoval { .. } | Action::CancelBoardItemRemoval { .. })
-                    && self.image_removal_expired())
-            {
+            if self.image_action_changed(owner, &action) {
                 return self.publish(runtime);
             }
             self.check_library_gesture(owner, first, &action)?;
