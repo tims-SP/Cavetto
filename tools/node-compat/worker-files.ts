@@ -265,7 +265,9 @@ class FileHandle extends EventEmitter {
 }
 
 export function discardFile(ticket: FileTicket): void {
-  void send(ticket,{op:"close"}).catch(() => undefined);
+  // No caller owns this handle or awaits an ACK. Admission still needs
+  // to fail synchronously so the cleanup queue can retain an unsent ticket.
+  transmit({kind:"file",id:ticket.id,op:"close",request:nextRequestId++});
 }
 
 export function adoptFile(ticket: FileTicket): FileHandle {

@@ -14,7 +14,7 @@ import {connect,deliver,busy,type CpuReply,type Reply} from "./thread-services.t
 export {BroadcastChannel} from "./broadcast.ts";
 export {locks} from "./web-locks.ts";
 export {postMessageToThread} from "./thread-services.ts";
-import {netBusy,receiveNet,unpackTransfer,discardTransfer,setupNet,sendBack} from "./child-net-channel.ts";
+import {netBusy,receiveNet,unpackTransfer,discardTicket,setupNet,sendBack} from "./child-net-channel.ts";
 import {filesBusy,receiveFile,setupFiles} from "./worker-files.ts";
 import type {DescendantReply} from "./thread-replies.ts";
 import type {FileReply} from "./thread-file-protocol.ts";
@@ -62,6 +62,9 @@ const inboxLimit = 16;
 // Startup can own unused tickets before the service providers are installed.
 const retiring: Transfer["tickets"] = [];
 let retirementFailure:Error|undefined;
+const uptime = process.uptime;
+const retryLimit = 10;
+let retryAt = 0, retries = 0;
 let count = 0;
 let size = 0;
 let exiting = false;
@@ -217,7 +220,10 @@ const waiting: Incoming[] = [];
 function drop(entry:Incoming) {
   if (entry.kind === "ports") return entry.offer.discard();
   if (entry.kind === "message") return;
-  if (!timers) return discardTransfer(entry);
+  if (!timers) {
+    for (const ticket of entry.tickets) discardTicket(ticket);
+    return;
+  }
   retire(entry.tickets);
 }
 function retire(tickets:Transfer["tickets"]) {
@@ -229,6 +235,32 @@ function retire(tickets:Transfer["tickets"]) {
     throw retirementFailure;
   }
   retiring.push(...tickets);
+}
+function retirementDelay() {
+  if (!retiring.length || retries > retryLimit) return -1;
+  return retryAt ? Math.max(0,Math.ceil(retryAt - uptime()*1000)) : 0;
+}
+function drainTickets() {
+  // The native outbox can still hold an older turn. Retire only the
+  // admitted prefix, preserving the remaining tickets in their FIFO.
+  if (!retiring.length || count || exiting || retirementDelay() > 0) return;
+  let sent = 0;
+  try {
+    while (sent < outboxLimit && sent < retiring.length) {
+      discardTicket(retiring[sent]!);
+      sent++;
+    }
+    retries = retryAt = 0;
+  } catch (error) {
+    if (!timers || (error as {code?:string})?.code !== "ENOBUFS") throw error;
+    if (sent) retries = 0;
+    // Reuse the worker's next deadline. Once the backoff is exhausted,
+    // only a normal turn with room in its outbox will retry the release.
+    if (retries <= retryLimit) retries++;
+    retryAt = retries > retryLimit ? 0 : uptime()*1000 + (1 << (retries-1));
+  } finally {
+    if (sent) retiring.splice(0,sent);
+  }
 }
 function unpack(entry:Exclude<Incoming,{kind:"message"}>) {
   return entry.kind === "ports" ? entry.offer : unpackTransfer(entry,retire);
@@ -268,7 +300,7 @@ if (timers) {
     if (exiting || firing) return;
     // Reserve at most every other wake for a fresh release budget. More
     // tickets can arrive between wakes, even with an overdue timer.
-    reservedForCleanup = retiring.length > 0 && !reservedForCleanup;
+    reservedForCleanup = retirementDelay() === 0 && !reservedForCleanup;
     if (reservedForCleanup) return;
     firing = true;
     try {
@@ -297,17 +329,15 @@ host.__cavettoThreadTake = () => {
   if (closed || exiting) {
     while (waiting.length) drop(waiting.shift()!);
   }
-  if (retiring.length && !count) {
-    // Use an otherwise empty turn. A busy outbox requests an immediate
-    // cleanup turn below, without taking slots from the next user callback.
-    discardTransfer({kind:"bindings",tickets:retiring.splice(0,outboxLimit),data:null});
-  }
+  drainTickets();
   if (!exiting && !count) links.drainReleases();
   count = 0;
   size = 0;
   if (!exiting) descendants?.poll();
   const receiving = !closed && portStarted(parentPort);
-  const idle = !exiting && !portsBusy() && !retiring.length
+  // A blocked release never keeps the realm alive. Disconnect returns
+  // any remaining leases directly through their original owner tables.
+  const idle = !exiting && !portsBusy() && (!retiring.length || retries > 0 || !timers)
     && !timers?.hasRef() && !descendants?.hasRef() && !busy() && !netBusy() && !filesBusy()
     && !stdinStream.waiting && !outputPending();
   if (idle && !checkingExit) {
@@ -326,8 +356,10 @@ host.__cavettoThreadTake = () => {
   }
   // Unreferenced timers can run while another operation keeps the Worker
   // alive. Exit listeners and final stdio acknowledgements cannot restart it.
-  const ready = retiring.length > 0 || (receiving && waiting.length > 0) || descendants?.ready();
-  const delay = !exiting && timers ? (ready ? 0 : timers.delay()) : -1;
+  const ready = (receiving && waiting.length > 0) || descendants?.ready();
+  let delay = !exiting && timers ? (ready ? 0 : timers.delay()) : -1;
+  const cleanup = retirementDelay();
+  if (!exiting && timers && cleanup >= 0 && (delay < 0 || cleanup < delay)) delay = cleanup;
   return JSON.stringify({done: exiting && !outputPending(), exitCode: exitCode(), messages: [],
     timerDelayMs: delay >= 0 ? delay : undefined});
 };

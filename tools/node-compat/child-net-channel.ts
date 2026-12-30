@@ -28,11 +28,9 @@ export function netBusy() {
   return false;
 }
 export function receiveNet(frame:NetReply) { receivers.get(frame.id)?.receive(frame); }
-export function discardTransfer(frame:Transfer):void {
-  for(const ticket of frame.tickets) {
-    if("file" in ticket) discardFile(ticket);
-    else send({kind:"net",op:"release",id:ticket.id});
-  }
+export function discardTicket(ticket:Transfer["tickets"][number]):void {
+  if ("file" in ticket) discardFile(ticket);
+  else send({kind:"net",op:"release",id:ticket.id});
 }
 export function unpackTransfer(frame:Transfer,retire:(tickets:Transfer["tickets"])=>void,buffers:unknown[]=[],keys:unknown[]=[]) {
   const handles=frame.tickets.map(ticket=>{
