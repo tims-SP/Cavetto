@@ -11,7 +11,7 @@ export function uuidGenerator(randomBytes:(n:number)=>Uint8Array) {
     if(opts!==undefined && (typeof opts!=="object"||opts===null||Array.isArray(opts))) {
       throw Object.assign(new TypeError('The "options" argument must be of type object. Received '+received(opts)),{code:"ERR_INVALID_ARG_TYPE"});
     }
-    const {disableEntropyCache=false}=(opts??{}) as {disableEntropyCache?:unknown};
+    const {disableEntropyCache=false}=(opts??{__proto__:null}) as {disableEntropyCache?:unknown};
     if(typeof disableEntropyCache!=="boolean") {
       throw Object.assign(new TypeError('The "options.disableEntropyCache" property must be of type boolean. Received '+received(disableEntropyCache)),{code:"ERR_INVALID_ARG_TYPE"});
     }
