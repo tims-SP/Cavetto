@@ -2,7 +2,7 @@
 //! A deferred subtree removal must never evict a newer owner of the same name.
 
 use super::{surface, MotionOp, SceneData};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // A panel owns one current declaration. Keep both directions so renaming
 // a panel and replacing a panel in a large list need no full-group scans.
@@ -48,7 +48,7 @@ impl SceneData {
             if old != id {
                 // Retire old geometry and fills before the new registration,
                 // including when a replacement happens within one batch.
-                self.remove_tracks(name);
+                self.remove_tracks(name, Some(old));
                 self.push_motion_log(
                     Some(old),
                     MotionOp::EvictElement {
@@ -60,11 +60,14 @@ impl SceneData {
         }
     }
 
-    fn remove_tracks(&mut self, name: &str) {
-        self.clip_requests
-            .retain(|_, element| element.as_str() != name);
-        self.motion_tracks
-            .retain(|_, (_, track)| track.identity.element_id != name);
+    fn remove_tracks(&mut self, name: &str, retired: Option<u64>) {
+        self.clip_requests.retain(|(node, _), element| {
+            element.as_str() != name || retired.is_some_and(|owner| owner != *node)
+        });
+        self.motion_tracks.retain(|_, (node, track)| {
+            track.identity.element_id != name
+                || retired.zip(*node).is_some_and(|(owner, id)| owner != id)
+        });
     }
 
     pub(super) fn apply_motion(
@@ -100,22 +103,31 @@ impl SceneData {
                     self.push_motion_log(id, MotionOp::RetireGroup { group_id });
                 }
             }
-            MotionOp::RetireGroup { .. } | MotionOp::ControlAcceptedClip { .. } => {
+            MotionOp::RetireGroup { .. }
+            | MotionOp::ControlAcceptedClip { .. }
+            | MotionOp::EvictAcceptedClip { .. } => {
                 return Err("internal motion command".into());
             }
             MotionOp::RegisterIdentity { identity, .. } => {
                 self.bind_motion(id, &identity.element_id);
             }
-            MotionOp::SubmitTrack { track } => {
-                self.bind_motion(id, &track.identity.element_id);
-                if let Some(node) =
-                    id.filter(|_| track.channel == cavetto_motion::MotionPropertyChannel::ClipRect)
-                {
+            MotionOp::SubmitTrack { track }
+                if track.channel == cavetto_motion::MotionPropertyChannel::ClipRect =>
+            {
+                // Admission depends on the final tree and renderer. A request
+                // must not unbind another node or overwrite its control key.
+                if let Some(node) = id {
                     self.clip_requests.insert(
                         (node, track.track_id.clone()),
                         track.identity.element_id.clone(),
                     );
                 }
+                self.motion_tracks
+                    .entry(track.track_id.clone())
+                    .or_insert_with(|| (id, track.clone()));
+            }
+            MotionOp::SubmitTrack { track } => {
+                self.bind_motion(id, &track.identity.element_id);
                 self.motion_tracks
                     .insert(track.track_id.clone(), (id, track.clone()));
             }
@@ -127,38 +139,48 @@ impl SceneData {
                 self.reference_motion(source_element_id);
                 self.reference_motion(target_element_id);
             }
-            MotionOp::EvictElement { element_id, .. } => {
-                if let (Some(node), Some(Some(owner))) = (id, self.motion_elements.get(element_id))
-                {
-                    if node != *owner {
+            MotionOp::EvictElement { element_id, reason } => {
+                if let Some(node) = id {
+                    let owner = self.motion_elements.get(element_id).copied().flatten();
+                    if owner != id {
+                        if self
+                            .clip_requests
+                            .iter()
+                            .any(|((candidate, _), name)| *candidate == node && name == element_id)
+                        {
+                            self.clip_requests.retain(|(candidate, _), name| {
+                                *candidate != node || name != element_id
+                            });
+                            self.motion_tracks.retain(|_, (owner, track)| {
+                                *owner != id || track.identity.element_id != *element_id
+                            });
+                            self.push_motion_log(
+                                id,
+                                MotionOp::EvictAcceptedClip {
+                                    element_id: element_id.clone(),
+                                    reason: reason.clone(),
+                                },
+                            );
+                            return Ok(());
+                        }
                         // Cleanup from a retired owner can arrive after its replacement.
-                        return Ok(());
+                        if owner.is_some() {
+                            return Ok(());
+                        }
                     }
                 }
                 self.motion_elements.remove(element_id);
-                self.remove_tracks(element_id);
+                self.remove_tracks(element_id, id);
             }
             MotionOp::ControlTrack { track_id, action } => {
                 let cancel = *action == cavetto_motion::TrackControlOp::Cancel;
                 if let Some(node) = id {
-                    let conditional = self
-                        .motion_tracks
-                        .get(track_id)
-                        .and_then(|t| t.0)
-                        .is_some_and(|owner| owner != node);
-                    // The last request may have failed. Keep normal stale controls
-                    // out of the journal and never let a conditional cancel erase
-                    // the newer declaration.
-                    if conditional || cancel {
-                        let key = (node, track_id.clone());
-                        if conditional && !self.clip_requests.contains_key(&key) {
-                            return Ok(());
-                        }
-                        if cancel {
-                            self.clip_requests.remove(&key);
-                        }
-                    }
-                    if conditional {
+                    let owner = self.motion_tracks.get(track_id).and_then(|t| t.0);
+                    let candidate = self.clip_requests.contains_key(&(node, track_id.clone()));
+                    if owner != id && candidate {
+                        // A conditional cancel cannot erase another declaration.
+                        // Retain the request for owner-checked teardown: a
+                        // completed fill survives even a successful cancel.
                         self.push_motion_log(
                             id,
                             MotionOp::ControlAcceptedClip {
@@ -168,12 +190,12 @@ impl SceneData {
                         );
                         return Ok(());
                     }
+                    if owner.is_some() && owner != id {
+                        return Ok(());
+                    }
                 }
                 if cancel {
                     self.motion_tracks.remove(track_id);
-                    if id.is_none() {
-                        self.clip_requests.retain(|(_, key), _| key != track_id);
-                    }
                 }
             }
             _ => {}
@@ -196,18 +218,35 @@ impl SceneData {
             evicted.push((node, name.clone()));
             false
         });
-        self.clip_requests
-            .retain(|(node, _), _| self.nodes.contains_key(node));
+        let mut candidates = BTreeSet::new();
+        self.clip_requests.retain(|(node, _), name| {
+            let keep = self.nodes.contains_key(node);
+            if !keep {
+                candidates.insert((*node, name.clone()));
+            }
+            keep
+        });
         self.motion_tracks.retain(|_, (owner, track)| {
             owner.is_none_or(|id| self.nodes.contains_key(&id))
-                && self
-                    .motion_elements
-                    .contains_key(&track.identity.element_id)
+                && (track.channel == cavetto_motion::MotionPropertyChannel::ClipRect
+                    || self
+                        .motion_elements
+                        .contains_key(&track.identity.element_id))
         });
         for (node, element_id) in evicted {
+            candidates.remove(&(node, element_id.clone()));
             self.push_motion_log(
                 Some(node),
                 MotionOp::EvictElement {
+                    element_id,
+                    reason: "node detached from scene".into(),
+                },
+            );
+        }
+        for (node, element_id) in candidates {
+            self.push_motion_log(
+                Some(node),
+                MotionOp::EvictAcceptedClip {
                     element_id,
                     reason: "node detached from scene".into(),
                 },

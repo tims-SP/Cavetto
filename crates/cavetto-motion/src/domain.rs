@@ -554,6 +554,9 @@ pub struct MotionDomain {
     pub environment_revision: u64,
     pub display_scale_factor: f64,
     pub identities: BTreeMap<String, MotionIdentity>,
+    // Element names are reusable. Scene tracks transfer numeric ownership
+    // only after the renderer and solver have both admitted the request.
+    scene_owners: BTreeMap<String, u64>,
     pub tracks: BTreeMap<String, RuntimeTrack>,
     pub groups: BTreeMap<String, CompositionNode>,
     pub state_machines: BTreeMap<String, StateMachineSpec>,
@@ -590,6 +593,7 @@ impl MotionDomain {
             environment_revision: 0,
             display_scale_factor: 1.0,
             identities: BTreeMap::new(),
+            scene_owners: BTreeMap::new(),
             tracks: BTreeMap::new(),
             groups: BTreeMap::new(),
             state_machines: BTreeMap::new(),
@@ -689,6 +693,31 @@ impl MotionDomain {
             .insert(identity.element_id.clone(), identity);
     }
 
+    pub fn scene_owner(&self, element_id: &str) -> Option<u64> {
+        self.scene_owners.get(element_id).copied()
+    }
+
+    fn bind_scene_owner(&mut self, element_id: &str, node: u64) -> bool {
+        let previous = self.scene_owner(element_id);
+        if previous == Some(node) {
+            return false;
+        }
+        if previous.is_some() {
+            self.evict_motion(Some(element_id), "motion owner replaced");
+        }
+        self.scene_owners.insert(element_id.to_owned(), node);
+        previous.is_some()
+    }
+
+    /// Unlike a conditional track submission, an explicit registration
+    /// transfers its element immediately, even without a follow-up track.
+    pub fn register_scene_identity(&mut self, node: Option<u64>, identity: MotionIdentity) {
+        if node.is_some_and(|id| self.bind_scene_owner(&identity.element_id, id)) {
+            self.resolve_frame_channels();
+        }
+        self.register_identity(identity);
+    }
+
     pub fn register_group(&mut self, group: CompositionNode) {
         self.groups.insert(group.group_id.clone(), group);
     }
@@ -753,6 +782,7 @@ impl MotionDomain {
 
     fn retain_motion(&mut self, keep: impl Fn(&str) -> bool) {
         self.identities.retain(|id, _| keep(id));
+        self.scene_owners.retain(|id, _| keep(id));
         self.layout_snapshots.retain(|id, _| keep(id));
         self.tracks.retain(|id, _| keep(id));
         self.detached_tracks.retain(|id| keep(id));
@@ -773,6 +803,7 @@ impl MotionDomain {
     pub fn cancel_discontinuous_motion(&mut self, reason: String) {
         self.evict_motion(None, &reason);
         self.identities.clear();
+        self.scene_owners.clear();
         self.tracks.clear();
         self.detached_tracks.clear();
         self.groups.clear();
@@ -800,6 +831,7 @@ impl MotionDomain {
         if let Some(element_id) = element_id {
             self.layout_snapshots.remove(element_id);
             self.identities.remove(element_id);
+            self.scene_owners.remove(element_id);
         }
 
         for track in self.tracks.values_mut() {
@@ -882,9 +914,9 @@ impl MotionDomain {
         tracks: impl IntoIterator<Item = (MotionTrackDescriptor, Option<u64>)>,
         owners: &mut BTreeMap<String, u64>,
     ) {
-        for (track, target) in tracks {
-            let target = target.filter(|_| track.channel == MotionPropertyChannel::ClipRect);
-            if let Ok(key) = self.stage_track(track, target, Some(&*owners)) {
+        for (track, node) in tracks {
+            let target = node.filter(|_| track.channel == MotionPropertyChannel::ClipRect);
+            if let Ok(key) = self.stage_track(track, node, Some(&*owners)) {
                 if let Some(owner) = target {
                     owners.insert(key, owner);
                 } else {
@@ -928,9 +960,10 @@ impl MotionDomain {
     fn stage_track(
         &mut self,
         mut desc: MotionTrackDescriptor,
-        clip_target: Option<u64>,
+        node: Option<u64>,
         clip_owners: Option<&BTreeMap<String, u64>>,
     ) -> Result<String, MotionError> {
+        let clip_target = node.filter(|_| desc.channel == MotionPropertyChannel::ClipRect);
         let now_us = self.clock.now_us;
         // Capability negotiation (H13/H14)
         let capability = if clip_target.is_some()
@@ -972,15 +1005,14 @@ impl MotionDomain {
                 capability: Some(capability.clone()),
                 message: Some(msg.clone()),
             });
-            // Keep a live, approved clip and its controls when a different
-            // request reuses the key. The rejection still has a trace and
-            // diagnostic. Unoccupied keys retain the usual Unsupported state.
-            if clip_owners.is_some_and(|owners| owners.contains_key(&desc.track_id))
-                && self.tracks.get(&desc.track_id).is_some_and(|old| {
-                    old.descriptor.channel == MotionPropertyChannel::ClipRect
-                        && (old.state.is_active() || old.state == TrackState::Completed)
-                })
-            {
+            // A rejected clip may reuse a non-clip key. Preserve its current
+            // contributor or completed fill, just as for an approved clip.
+            // Unoccupied keys retain the usual Unsupported state.
+            if clip_owners.is_some_and(|owners| {
+                desc.channel == MotionPropertyChannel::ClipRect || owners.contains_key(&desc.track_id)
+            }) && self.tracks.get(&desc.track_id).is_some_and(|old| {
+                old.state.is_active() || old.state == TrackState::Completed
+            }) {
                 self.record_track_failure(diag);
                 return Err(MotionError::UnsupportedCapability { reason: msg });
             }
@@ -1028,6 +1060,12 @@ impl MotionDomain {
                 self.record_track_failure(diag);
                 return Err(err);
             }
+        }
+
+        // Admission is complete. Retire a prior owner before inheriting any
+        // state or writing the new track, including when its key is reused.
+        if let Some(node) = node {
+            self.bind_scene_owner(&desc.identity.element_id, node);
         }
 
         // A shared track id only transfers state between compatible channels.
@@ -1940,6 +1978,7 @@ impl MotionDomain {
     pub fn reset_all(&mut self) {
         self.set_scene_reduce_motion(None);
         self.identities.clear();
+        self.scene_owners.clear();
         self.tracks.clear();
         self.detached_tracks.clear();
         self.groups.clear();

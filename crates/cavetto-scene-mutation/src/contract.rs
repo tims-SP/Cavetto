@@ -551,6 +551,12 @@ pub enum MotionOp {
         track_id: String,
         action: cavetto_motion::TrackControlOp,
     },
+    // A detached candidate may never have acquired the element.
+    #[serde(skip)]
+    EvictAcceptedClip {
+        element_id: String,
+        reason: String,
+    },
     RegisterGroup {
         group: cavetto_motion::CompositionNode,
     },

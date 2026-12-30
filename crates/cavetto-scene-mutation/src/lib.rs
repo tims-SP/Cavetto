@@ -484,6 +484,7 @@ impl SceneData {
             MotionOp::SubmitTrack { track } => track.group_id.is_some() || track.identity.shared_id.is_some(),
             MotionOp::ControlTrack { .. }
             | MotionOp::ControlAcceptedClip { .. }
+            | MotionOp::EvictAcceptedClip { .. }
             | MotionOp::EvictElement { .. } => false,
             _ => true,
         };

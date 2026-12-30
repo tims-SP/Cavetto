@@ -17,6 +17,18 @@ struct ClipTargets {
 }
 
 impl ClipTargets {
+    fn owner(
+        &self,
+        scene: &Scene,
+        node: Option<u64>,
+        track: &cavetto_motion::MotionTrackDescriptor,
+    ) -> Option<u64> {
+        node.filter(|_| {
+            track.channel != MotionPropertyChannel::ClipRect
+                || self.supports(scene, node, &track.identity.element_id)
+        })
+    }
+
     fn supports(&self, scene: &Scene, node_id: Option<u64>, element: &str) -> bool {
         let Some(id) = node_id else {
             return false;
@@ -241,10 +253,7 @@ impl Stream {
                     let (_, id, MotionOp::SubmitTrack { track }) = events.peek()? else {
                         return None;
                     };
-                    let owner = (*id).filter(|_| {
-                        track.channel == MotionPropertyChannel::ClipRect
-                            && clip_targets.supports(scene, *id, &track.identity.element_id)
-                    });
+                    let owner = clip_targets.owner(scene, *id, track);
                     let track = track.clone();
                     events.next();
                     Some((track, owner))
@@ -308,11 +317,8 @@ impl Stream {
                 let mut op = command.clone();
                 match op {
                     MotionOp::SubmitTrack { mut track } => {
-                        let owner = id
-                            .filter(|_| {
-                                track.channel == MotionPropertyChannel::ClipRect
-                                    && clip_targets.supports(source, id, &track.identity.element_id)
-                            })
+                        let owner = clip_targets
+                            .owner(source, id, &track)
                             .map(|local| (u64::from(ns) << 32) | local);
                         track.track_id.insert_str(0, &prefix);
                         track.identity.element_id.insert_str(0, &prefix);
@@ -333,6 +339,9 @@ impl Stream {
                     } => track_id.insert_str(0, &prefix),
                     MotionOp::EvictElement {
                         ref mut element_id, ..
+                    }
+                    | MotionOp::EvictAcceptedClip {
+                        ref mut element_id, ..
                     } => element_id.insert_str(0, &prefix),
                     _ => continue, // rejected before publication
                 }
@@ -344,7 +353,7 @@ impl Stream {
     fn apply(&self, domain: &mut MotionDomain, node: Option<u64>, op: MotionOp) {
         match op {
             MotionOp::RegisterIdentity { identity, .. } => {
-                domain.register_identity(identity);
+                domain.register_scene_identity(node, identity);
             }
             MotionOp::SubmitTrack { .. } => {
                 unreachable!("track submissions are handled at Scene ingestion")
@@ -401,8 +410,20 @@ impl Stream {
                     preset,
                 );
             }
+            MotionOp::EvictAcceptedClip { element_id, reason } => {
+                if node.is_some() && domain.scene_owner(&element_id) == node {
+                    domain.evict_virtualized_element(&element_id, &reason);
+                }
+            }
             MotionOp::EvictElement { element_id, reason } => {
-                domain.evict_virtualized_element(&element_id, &reason);
+                // The Scene can still name the old owner after a track-only
+                // handoff. A late cleanup must leave the admitted owner live.
+                if node
+                    .zip(domain.scene_owner(&element_id))
+                    .is_none_or(|(id, owner)| id == owner)
+                {
+                    domain.evict_virtualized_element(&element_id, &reason);
+                }
             }
             MotionOp::UpdateEnvironment { reduce_motion } => {
                 domain.set_scene_reduce_motion(reduce_motion);
@@ -562,6 +583,9 @@ fn apply_motion_overrides(
         }
     }
 }
+
+#[cfg(test)]
+mod clip_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,158 @@
+//! Clip admission belongs to the final published tree, including provider-local IDs.
+use super::*;
+use cavetto_motion::TrackState;
+use serde_json::{json, Value};
+
+fn panels() -> Scene {
+    let mut scene = Scene::default();
+    scene
+        .apply_batch(&[
+            json!(["create", 1, "fragment", "", ""]),
+            json!(["create", 2, "element", "panel", ""]),
+            json!(["attr", 2, "id", "hero"]),
+            json!(["insert", 1, 2, null]),
+            json!(["create", 3, "element", "panel", ""]),
+            json!(["attr", 3, "id", "other"]),
+            json!(["insert", 1, 3, null]),
+        ])
+        .unwrap();
+    scene
+}
+
+fn domain() -> MotionDomain {
+    let mut domain = MotionDomain::new(crate::capabilities::renderer());
+    domain.clock.set_mode(ClockMode::DeterministicTest);
+    domain
+}
+
+fn submit(node: u64, key: &str, channel: &str) -> Value {
+    let value = |width: f32| match channel {
+        "clip_rect" => json!({"kind":"clip_rect","x":0,"y":0,"width":width,"height":40}),
+        _ => json!({"kind":"scalar","value":width}),
+    };
+    json!(["motion",node,{"op":"submit_track","track":{
+        "track_id":key,"identity":{"scene_id":"main","element_id":"hero"},
+        "channel":channel,"driver":{"kind":"tween","duration_ms":500},
+        "from":value(16.),"to":value(96.)
+    }}])
+}
+
+fn control(node: u64, action: &str) -> Value {
+    json!(["motion",node,{"op":"control_track","track_id":"grow","action":action}])
+}
+
+#[test]
+fn rejected_clip_cannot_displace_a_live_track_or_completed_fill() {
+    for channel in ["clip_rect", "width"] {
+        let mut scene = panels();
+        let mut domain = domain();
+        let mut stream = Stream::default();
+        let epoch = Instant::now();
+        scene.apply_batch(&[submit(2, "grow", channel)]).unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        scene
+            .apply_batch(&[
+                submit(3, "grow", "clip_rect"),
+                submit(3, "other-key", "clip_rect"),
+                control(3, "cancel"),
+                control(2, "pause"),
+            ])
+            .unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        assert_eq!(domain.scene_owner("hero"), Some(2));
+        assert_eq!(scene.motion_tracks()["grow"].0, Some(2));
+        assert_eq!(domain.tracks["grow"].state, TrackState::Paused);
+        assert_eq!(domain.tracks["other-key"].state, TrackState::Unsupported);
+        assert!(domain
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "MOTION_UNSUPPORTED_CAPABILITY" && d.track_ids == ["grow"]));
+        scene
+            .apply_batch(&[
+                control(2, "finish"),
+                submit(3, "grow", "clip_rect"),
+                json!(["motion",3,{"op":"evict_element","element_id":"hero","reason":"cleanup"}]),
+                json!(["remove", 1, 3]),
+            ])
+            .unwrap();
+        stream.sample(&mut domain, &scene, epoch, true);
+        assert_eq!(domain.tracks["grow"].state, TrackState::Completed);
+        assert_eq!(domain.scene_owner("hero"), Some(2));
+        assert!(!domain.resolved_channels.is_empty());
+    }
+}
+
+#[test]
+fn admitted_track_replaces_the_old_element_before_reusing_its_key() {
+    let mut scene = panels();
+    let mut domain = domain();
+    let mut stream = Stream::default();
+    let epoch = Instant::now();
+    scene
+        .apply_batch(&[submit(2, "width", "width"), submit(2, "grow", "clip_rect")])
+        .unwrap();
+    stream.sample(&mut domain, &scene, epoch, true);
+    domain.advance_ms(100.);
+    let stale = scene.clone();
+    scene
+        .apply_batch(&[
+            submit(3, "grow", "clip_rect"),
+            json!(["attr", 2, "id", "retired"]),
+            json!(["attr", 3, "id", "hero"]),
+            control(2, "cancel"),
+            control(3, "pause"),
+            json!(["remove", 1, 2]),
+        ])
+        .unwrap();
+    stream.sample(&mut domain, &scene, epoch, true);
+    stream.sample(&mut domain, &stale, epoch, true);
+    assert_eq!(domain.scene_owner("hero"), Some(3));
+    assert_eq!(domain.tracks["width"].state, TrackState::Cancelled);
+    let current = &domain.tracks["grow"];
+    assert_eq!(current.state, TrackState::Paused);
+    assert_eq!(current.current_value, current.descriptor.from);
+    scene.apply_batch(&[json!(["remove", 1, 3])]).unwrap();
+    stream.sample(&mut domain, &scene, epoch, true);
+    assert_eq!(domain.scene_owner("hero"), None);
+    assert!(domain.resolved_channels.is_empty());
+}
+
+#[test]
+fn provider_rejection_and_retirement_never_target_the_shell() {
+    let mut shell = panels();
+    let mut provider = panels();
+    let mut domain = domain();
+    let mut stream = Stream::default();
+    let epoch = Instant::now();
+    shell
+        .apply_batch(&[submit(2, "grow", "clip_rect")])
+        .unwrap();
+    provider
+        .apply_batch(&[submit(2, "grow", "clip_rect")])
+        .unwrap();
+    let mount = |scene: &Scene, rev| shell.mount_surfaces(&[("other", scene, 7)], rev).unwrap();
+    stream.sample(&mut domain, &mount(&provider, 10), epoch, true);
+    provider
+        .apply_batch(&[
+            submit(3, "grow", "clip_rect"),
+            control(3, "cancel"),
+            control(2, "pause"),
+        ])
+        .unwrap();
+    stream.sample(&mut domain, &mount(&provider, 11), epoch, true);
+    assert_eq!(
+        domain.scene_owner("@surface/7/hero"),
+        Some((7_u64 << 32) | 2)
+    );
+    assert_eq!(domain.tracks["@surface/7/grow"].state, TrackState::Paused);
+    assert_eq!(domain.tracks["grow"].state, TrackState::Running);
+    stream.sample(
+        &mut domain,
+        &shell.mount_surfaces(&[], 12).unwrap(),
+        epoch,
+        true,
+    );
+    assert_eq!(domain.scene_owner("@surface/7/hero"), None);
+    assert_eq!(domain.scene_owner("hero"), Some(2));
+    assert_eq!(domain.tracks["grow"].state, TrackState::Running);
+}
