@@ -320,6 +320,10 @@ impl NodeHost {
             self.server.write(id, cb, data)
         }
     }
+    pub fn take_worker_packet(&mut self, id: u64, slot: usize) -> Option<super::spidermonkey::worker_data::ClonePacket> {
+        self.threads.take_packet(id, slot)
+    }
+
     pub fn take_read(&mut self, id: u64, n: usize) -> Option<Vec<u8>> {
         if self.io.contains(id) || id < super::node_server::SERVER_ID_BASE {
             self.io.take_read(id, n)

@@ -126,6 +126,13 @@ impl ClonePacket {
     }
 }
 
+// The variant, never any field inside a user message, selects the private
+// control protocol. Both kinds share a single bounded FIFO.
+pub(crate) enum Outgoing {
+    Frame(Json),
+    Message(ClonePacket),
+}
+
 pub(crate) struct Init {
     #[cfg(feature = "node-compat")]
     pub stack_size: Option<usize>,
@@ -136,7 +143,7 @@ pub(crate) struct Init {
     pub environment: Option<Arc<SharedEnvironment>>,
     pub packet: Option<ClonePacket>,
     pub keys: Vec<AsymEntry>,
-    pub sender: SyncSender<Json>,
+    pub sender: SyncSender<Outgoing>,
     pub wake: Arc<Wake>,
 }
 
@@ -151,7 +158,7 @@ pub(super) struct Child {
     pub(super) crypto: RefCell<CryptoTable>,
     pub(super) databases: RefCell<Databases>,
     pub(super) metrics: Arc<BinaryMetrics>,
-    sender: SyncSender<Json>,
+    sender: SyncSender<Outgoing>,
     wake: Arc<Wake>,
 }
 impl Child {
@@ -246,6 +253,22 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
                 return Err("cannot decode worker key metadata".into());
             }
         }
+        "post_clone" => {
+            let remaining = node_id(args, 2)
+                .filter(|&size| size <= 262_144)
+                .ok_or("EINVAL: worker outbox budget")?;
+            let (packet, size) = ClonePacket::message(cx, args, remaining as usize)?;
+            child
+                .sender
+                .try_send(Outgoing::Message(packet))
+                .map_err(|_| "ENOBUFS: worker outbox")?;
+            child.wake.notify();
+            // SAFETY: The rooted native call owns this return slot, and
+            // the packet size is bounded by MESSAGE_LIMIT.
+            unsafe {
+                args.rval().set(mozjs::jsval::Int32Value(size as i32));
+            }
+        }
         "post" | "service" => {
             let kind = if op == "service" {
                 "service"
@@ -259,7 +282,7 @@ fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), Stri
             let value: Json = serde_json::from_str(&msg).map_err(|e| e.to_string())?;
             child
                 .sender
-                .try_send(json!([kind, value]))
+                .try_send(Outgoing::Frame(json!([kind, value])))
                 .map_err(|_| "ENOBUFS: worker outbox")?;
             child.wake.notify();
         }

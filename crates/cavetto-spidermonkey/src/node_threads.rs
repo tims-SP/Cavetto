@@ -28,18 +28,18 @@ enum Inbox {
 
 struct Child {
     loader: bool,
-    deferred: VecDeque<Value>,
+    deferred: VecDeque<Outgoing>,
     reference: TaskReference,
     tx: Option<SyncSender<Inbox>>,
-    rx: Option<Receiver<Value>>,
+    rx: Option<Receiver<Outgoing>>,
     stop: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
     owner: Option<JoinHandle<Result<u8>>>,
 }
 
 fn wait_for_registration(
-    rx: &Receiver<Value>,
-    deferred: &mut VecDeque<Value>,
+    rx: &Receiver<Outgoing>,
+    deferred: &mut VecDeque<Outgoing>,
     key: u64,
 ) -> Result<Value> {
     let deadline = std::time::Instant::now() + Duration::from_millis(750);
@@ -53,8 +53,10 @@ fn wait_for_registration(
                 anyhow!("ERR_WORKER_INIT_FAILED: loader closed")
             }
         })?;
-        if frame[0] == "message" && frame[1]["id"] == key {
-            return Ok(frame[1].clone());
+        if let Outgoing::Frame(value) = &frame {
+            if value[0] == "message" && value[1]["id"] == key {
+                return Ok(value[1].clone());
+            }
         }
         deferred.push_back(frame);
     }
@@ -130,12 +132,15 @@ pub(super) struct Threads {
     engine: JSEngineHandle,
     entries: BTreeMap<String, String>,
     children: BTreeMap<u64, Child>,
+    // At most 4 workers × 16 events. Packets outlive an exit collected
+    // in the same poll, but never the owning application generation.
+    packets: Vec<Option<(u64, ClonePacket)>>,
     environment: Option<Arc<SharedEnvironment>>,
     broadcast_ref: Option<TaskReference>,
     wake: Arc<Wake>,
 }
 
-use super::spidermonkey::worker_data::{ClonePacket, Init};
+use super::spidermonkey::worker_data::{ClonePacket, Init, Outgoing};
 
 impl Threads {
     pub fn new(
@@ -162,6 +167,7 @@ impl Threads {
             entry: None,
             metrics,
             children: BTreeMap::new(),
+            packets: Vec::new(),
             environment: None,
             broadcast_ref: None,
             wake,
@@ -329,13 +335,29 @@ impl Threads {
         Ok(Value::Null)
     }
 
+    pub fn take_packet(&mut self, id: u64, slot: usize) -> Option<ClonePacket> {
+        let item = self.packets.get_mut(slot)?;
+        if item.as_ref()?.0 != id {
+            return None;
+        }
+        item.take().map(|(_, packet)| packet)
+    }
+
     pub fn poll(&mut self, out: &mut Vec<Value>) {
+        // The bridge materializes the complete batch before calling any
+        // application listener. Drop residues of an interrupted prior poll.
+        self.packets.clear();
         self.children.retain(|&id, child| {
             if let Some(rx) = &child.rx {
                 for index in 0..16 {
                     let next = child.deferred.pop_front().map_or_else(|| rx.try_recv(), Ok);
                     match next {
-                        Ok(message) => out.push(json!(["worker", id, message])),
+                        Ok(Outgoing::Frame(frame)) => out.push(json!(["worker", id, frame])),
+                        Ok(Outgoing::Message(packet)) => {
+                            let slot = self.packets.len();
+                            self.packets.push(Some((id, packet)));
+                            out.push(json!(["worker", id, ["clone", slot]]));
+                        }
                         Err(TryRecvError::Disconnected) => break,
                         Err(TryRecvError::Empty) => return true,
                     }
@@ -399,7 +421,7 @@ fn run_child(
     source: String,
     data: String,
     incoming: Receiver<Inbox>,
-    outgoing: &SyncSender<Value>,
+    outgoing: &SyncSender<Outgoing>,
     stopped: &AtomicBool,
     wake: &Wake,
 ) -> Result<u8> {
@@ -408,7 +430,9 @@ fn run_child(
     let worker = Worker::node_child(init, engine, source, Duration::from_secs(1))
         .map_err(anyhow::Error::msg)?;
     let send = |value| {
-        outgoing.send(value).context("worker owner closed")?;
+        outgoing
+            .send(Outgoing::Frame(value))
+            .map_err(|_| anyhow!("worker owner closed"))?;
         wake.notify();
         Ok::<_, anyhow::Error>(())
     };
@@ -430,10 +454,16 @@ fn run_child(
         if let Some(code) = completed.exit_code {
             return Ok(Turn::Exited(code as u8));
         }
-        completed.value.map(Turn::Returned).map_err(anyhow::Error::msg)
+        completed
+            .value
+            .map(Turn::Returned)
+            .map_err(anyhow::Error::msg)
     };
     send(json!(["online", null]))?;
-    let mut pending = Some(Input::Call { name:c"__cavettoThreadStart", argument:data });
+    let mut pending = Some(Input::Call {
+        name: c"__cavettoThreadStart",
+        argument: data,
+    });
     let mut checkpoint = None;
     while !stopped.load(Ordering::Acquire) {
         if let Some(input) = pending.take() {
@@ -441,7 +471,10 @@ fn run_child(
                 return Ok(code);
             }
         }
-        let result = match call(Input::Call { name:c"__cavettoThreadTake", argument:"null".into() })? {
+        let result = match call(Input::Call {
+            name: c"__cavettoThreadTake",
+            argument: "null".into(),
+        })? {
             Turn::Returned(result) => result,
             Turn::Exited(code) => return Ok(code),
         };
@@ -475,8 +508,14 @@ fn run_child(
         let Ok(message) = incoming.recv() else { break };
         pending = Some(match message {
             Inbox::Packet(packet) => Input::WorkerMessage(packet),
-            Inbox::Message(argument) => Input::Call { name:c"__cavettoThreadReceive", argument },
-            Inbox::Service(argument) => Input::Call { name:c"__cavettoThreadService", argument },
+            Inbox::Message(argument) => Input::Call {
+                name: c"__cavettoThreadReceive",
+                argument,
+            },
+            Inbox::Service(argument) => Input::Call {
+                name: c"__cavettoThreadService",
+                argument,
+            },
         });
     }
     Ok(0)
@@ -529,17 +568,23 @@ mod loader_tests {
             json!(["service",{"id":2}]),
         ];
         for frame in &frames {
-            tx.send(frame.clone())?;
+            tx.send(Outgoing::Frame(frame.clone())).unwrap();
         }
-        tx.send(json!(["message",{"id":2,"ok":false}]))?;
-        tx.send(json!(["message",{"id":3}]))?;
+        tx.send(Outgoing::Frame(json!(["message",{"id":2,"ok":false}])))
+            .unwrap();
+        tx.send(Outgoing::Frame(json!(["message",{"id":3}])))
+            .unwrap();
         drop(tx);
         assert_eq!(
             wait_for_registration(&rx, &mut deferred, 2)?,
             json!({"id":2,"ok":false})
         );
-        assert_eq!(deferred, frames);
-        assert_eq!(rx.try_recv()?, json!(["message",{"id":3}]));
+        let frame = |event: Outgoing| match event {
+            Outgoing::Frame(value) => value,
+            Outgoing::Message(_) => panic!("unexpected clone packet"),
+        };
+        assert_eq!(deferred.drain(..).map(frame).collect::<Vec<_>>(), frames);
+        assert_eq!(frame(rx.try_recv()?), json!(["message",{"id":3}]));
         assert!(wait_for_registration(&rx, &mut deferred, 4).is_err());
         Ok(())
     }

@@ -1579,6 +1579,17 @@ unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -
             .as_ref()
             .and_then(|h| h.node.as_ref())
             .ok_or("Node compatibility disabled")?;
+        if req[0] == "worker_take_clone" {
+            let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
+            let slot = node_id(args, 2).and_then(|n| usize::try_from(n).ok())
+                .ok_or("EINVAL: worker packet slot")?;
+            // Release the NodeHost borrow before re-entering SpiderMonkey.
+            let packet = node.borrow_mut().take_worker_packet(id, slot)
+                .ok_or("EINVAL: unavailable worker packet")?;
+            // SAFETY: JSAPI keeps the return slot rooted during this call.
+            let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+            return packet.read(cx, rval);
+        }
         let r = if req[0] == "process_memory_usage" {
             let rss = node
                 .borrow_mut()
