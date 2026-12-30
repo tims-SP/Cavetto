@@ -391,3 +391,10 @@ export CAVETTO_HIVE_PROVIDER=codex
 `cf557229` 的 [Linux 自动作业](https://github.com/tims-SP/Cavetto/actions/runs/52856681588/job/163627795052)中，Activity 与远端日志锁用例均通过，所在组 172 项通过、34 项忽略。Rune 再次通过 270/270。新推送后作业取消，锁故障根因仍待确认。
 
 Linux 和启用 Node 的 Web Preview 共用的文本编码层已推送三笔，对照 Node 24.24.0。`08c0fe53` 让 `encodeInto` 按目标视图的实际字节范围写入。`f5803548` 和 [`125019ea`](https://github.com/tims-SP/Cavetto/commit/125019ea398108af9d4f002d29a9a9321e16ea9c) 让单字节解码跳过 `stream` 读取，按序读取构造选项并保留取值异常。
+
+### 23:16 UTC Linux 核心作业与 Node 复核
+
+已推送的 [`cd39554d`](https://github.com/tims-SP/Cavetto/commit/cd39554d4e726f7c45b97faf71ba5ede395a8239) 通过 [Linux 核心作业](https://github.com/tims-SP/Cavetto/actions/runs/52858482207/job/163633718543)。Rune 270/270，含图库滚动和稀疏跳转。远端日志锁、Activity 重启和宿主回放的 17 次点击均通过。23:15 UTC 记录中，安装版桌面、Web 和基线作业仍在运行。
+
+- **源码与构建**。`5c3a8d89` 按入缓冲区时的类型回放和清除性能条目。`f207d3fd` 将测试结束时的清理与公开的 mock 重置分开。`cd39554d` 校验 `util.promisify` 自定义函数，原函数返回 Promise 时发出 DEP0174。两套 TypeScript 检查通过，Linux 桌面和启用 Node 的 Web Preview Worker 重新链接。Web 渲染器输入未变，复用 `c413bc1f` 产物并重新核对 16 个 ABI 符号。
+- **未决项**。自 `c864ee9d` 起仍有 1 项 GOV 治理分离错误。33 条复核提示分成 20 组，对照 Node 24.24.0 复判 9 项质疑，6 项保留现状。表格单元格换行、HTTP 头数组校验和流监听注册期间的首个错误仍在独立分支修订，未计入上述版本。`console.table` 预览 Map 和 Set 迭代器仍会推进游标。
