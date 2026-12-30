@@ -693,6 +693,7 @@ class ClientRequest extends OutgoingMessage {
    const method=this.#expectRequest?.method??String(this.method),target=String(path);
    let raw=method+' '+target+' HTTP/1.1\r\n';
    const hosts=[];
+   let connectionClose=false;
    for(const {name,value,cookies} of (frozen??this.headers).values()){
      const values=Array.isArray(value)?value:[value];
      if(name.toLowerCase()==='cookie'){
@@ -706,6 +707,7 @@ class ClientRequest extends OutgoingMessage {
      for(const x of values){
        const text=String(x);
        if(snapshot&&name.toLowerCase()==='host')hosts.push(text);
+       if(name.toLowerCase()==='connection'&&/(?:^|,)\s*close\s*(?:,|$)/i.test(text))connectionClose=true;
        raw+=name+': '+text+'\r\n';
      }
    }
@@ -758,7 +760,7 @@ class ClientRequest extends OutgoingMessage {
         socket.removeListener('timeout',timeout);
         socket.removeListener('timeout',responseTimeout);
         const keepAlive=canPool&&!this.#earlyResponse&&info.shouldKeepAlive&&!socket.destroyed&&!res.aborted&&
-          !/(?:^|,)\s*close\s*(?:,|$)/i.test(String(getHeader('connection')))&&
+          !connectionClose&&
           parser.state==='RESPONSE_LINE'&&!parser.line;
         if(keepAlive&&!this.writableFinished&&!this.destroyed){
           this.once('finish',release);
