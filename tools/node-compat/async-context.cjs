@@ -31,27 +31,69 @@ class AsyncLocalStorage{
 const currentResource = Symbol("executionResource");
 const root = {};
 let next = 2;
-const hooks = new Set();
+let hooks = new Set();
+let pendingHooks;
+let emitting = 0;
+const hookCallbacks = new WeakMap();
 function invalid(message) {
   return Object.assign(new TypeError(message), {code: "ERR_INVALID_ARG_TYPE"});
 }
-function createHook(callbacks) {
-  if (!callbacks || typeof callbacks !== "object") throw invalid("expected hook callbacks");
-  const registered = {};
-  for (const key of ["init", "before", "after", "destroy", "promiseResolve"]) {
-    if (callbacks[key] === undefined) continue;
-    if (typeof callbacks[key] !== "function") {
-      throw Object.assign(new TypeError("hook." + key + " must be a function"), {code: "ERR_ASYNC_CALLBACK"});
+function editableHooks() {
+  if (emitting === 0) return hooks;
+  return pendingHooks ??= new Set(hooks);
+}
+class AsyncHook {
+  constructor(callbacks) {
+    const {init, before, after, destroy, promiseResolve, trackPromises} = callbacks;
+    const registered = {init, before, after, destroy, promiseResolve};
+    for (const key of ["init", "before", "after", "destroy", "promiseResolve"]) {
+      const callback = registered[key];
+      if (callback !== undefined && typeof callback !== "function") {
+        throw Object.assign(new TypeError("hook." + key + " must be a function"), {code: "ERR_ASYNC_CALLBACK"});
+      }
     }
-    registered[key] = callbacks[key];
+    if (trackPromises !== undefined && typeof trackPromises !== "boolean") {
+      throw invalid("trackPromises must be a boolean");
+    }
+    if (trackPromises === false && promiseResolve !== undefined) {
+      throw Object.assign(new TypeError("trackPromises must not be false when promiseResolve is enabled"), {code: "ERR_INVALID_ARG_VALUE"});
+    }
+    hookCallbacks.set(this, registered);
   }
-  return {
-    enable() { hooks.add(registered); return this; },
-    disable() { hooks.delete(registered); return this; },
-  };
+  enable() {
+    const registered = hookCallbacks.get(this);
+    if (registered && (registered.init || registered.before || registered.after || registered.destroy || registered.promiseResolve)) {
+      editableHooks().add(this);
+    }
+    return this;
+  }
+  disable() {
+    editableHooks().delete(this);
+    return this;
+  }
+}
+function createHook(callbacks) {
+  return new AsyncHook(callbacks);
+}
+function hasInitHook() {
+  for (const hook of hooks) {
+    if (hookCallbacks.get(hook).init !== undefined) return true;
+  }
+  return false;
 }
 function emit(key, ...args) {
-  for (const hook of [...hooks]) hook[key]?.(...args);
+  emitting++;
+  try {
+    for (const hook of hooks) {
+      const callback = hookCallbacks.get(hook)[key];
+      if (callback !== undefined) Reflect.apply(callback, hook, args);
+    }
+  } finally {
+    if (--emitting === 0 && pendingHooks !== undefined) {
+      hooks = pendingHooks;
+      pendingHooks = undefined;
+    }
+  }
 }
 function executionAsyncResource() { return snapshot().get(currentResource) ?? root; }
 function executionAsyncId() { return snapshot().get(currentResource)?.asyncId() ?? 1; }
@@ -64,15 +106,17 @@ class AsyncResource {
   #destroyed = false;
   constructor(type, options = {}) {
     if (typeof type !== "string") throw invalid("type must be a string");
-    if (type === "" && hooks.size > 0) {
-      throw Object.assign(new TypeError("type must not be empty"), {code: "ERR_ASYNC_TYPE"});
-    }
     this.#trigger = typeof options === "number" ? options : options.triggerAsyncId ?? executionAsyncId();
     if (!Number.isSafeInteger(this.#trigger) || this.#trigger < -1) {
       throw Object.assign(new RangeError("invalid triggerAsyncId"), {code: "ERR_INVALID_ASYNC_ID"});
     }
     this.#scope.set(currentResource, this);
-    emit("init", this.#id, type, this.#trigger, this);
+    if (hasInitHook()) {
+      if (type === "") {
+        throw Object.assign(new TypeError("type must not be empty"), {code: "ERR_ASYNC_TYPE"});
+      }
+      emit("init", this.#id, type, this.#trigger, this);
+    }
   }
   static bind(fn, type, receiver) {
     return new this(type || fn.name || "bound-anonymous-fn").bind(fn, receiver);
