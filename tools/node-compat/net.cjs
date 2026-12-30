@@ -164,6 +164,12 @@ class Socket extends Duplex{
  #attempt;
  #pendingWrite;
  #signal;
+ #onread;
+ #readFrame;
+ #readRequested=false;
+ #readBusy=false;
+ #readGeneration=0;
+ #readPaused=false;
  constructor(opts={}){
   super({allowHalfOpen:!!opts.allowHalfOpen,autoDestroy:true,highWaterMark:opts.highWaterMark,readableHighWaterMark:opts.readableHighWaterMark,writableHighWaterMark:opts.writableHighWaterMark});
   if(b.clusterEvents.has(0) && Number.isInteger(opts.fd) && opts.fd>=4){
@@ -171,6 +177,14 @@ class Socket extends Duplex{
   }
   this.#signal=checkSignal(opts.signal);
   if(opts.blockList!=null)this.blockList=checkList(opts.blockList);
+  const onread=opts.onread;
+  if(onread!==null&&typeof onread==='object'){
+   const {buffer,callback}=onread;
+   if((buffer instanceof Uint8Array||typeof buffer==='function')&&typeof callback==='function'){
+    const generate=typeof buffer==='function'?buffer:null;
+    this.#onread={buffer:generate?null:buffer,generate,callback};
+   }
+  }
   this._scope=context.snapshot();
   this._id=null;
   this.connecting=false;
@@ -395,7 +409,84 @@ class Socket extends Duplex{
   if(this.destroyed||this._id!==id)return;
   if(this._wantRead)this._read();else if(!this.isPaused())this.read(0);
  }
- hostData(bytes){if(this[idle])return this.destroy();this._bytesRead+=bytes.byteLength;this._touch();this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength))}
+ hostData(bytes){
+  if(this[idle])return this.destroy();
+  if(!this.#onread){
+   this._bytesRead+=bytes.byteLength;
+   this._touch();
+   this.push(Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength));
+   return;
+  }
+  if(this.destroyed||this._id===null)return;
+  // A native read credit delivers one frame. Never overwrite a paused tail.
+  if(this.#readFrame)return this.destroy(error('Unexpected overlapping read','ENOBUFS'));
+  this.#readRequested=false;
+  this._touch();
+  this.#readFrame={bytes,offset:0};
+  this.#deliverRead();
+ }
+ #deliverRead(){
+  if(this.#readBusy||this.#readPaused||this.#readRequested||this.connecting||
+     this.destroyed||this._id===null||this.readableEnded)return;
+  const id=this._id,generation=this.#readGeneration;
+  const current=()=>!this.destroyed&&this._id===id&&this.#readGeneration===generation;
+  const state=this.#onread;
+  const {generate,callback}=state;
+  this.#readBusy=true;
+  try{
+   if(state.buffer===null){
+    const first=generate();
+    if(!current())return;
+    if(!(first instanceof Uint8Array))return this.destroy(error('Invalid onread buffer','ERR_INVALID_ARG_TYPE'));
+    state.buffer=first;
+   }
+   while(current()&&!this.#readPaused){
+    const buffer=state.buffer;
+    if(!buffer.byteLength)return this.destroy(error('Empty onread buffer','ERR_OUT_OF_RANGE'));
+    const frame=this.#readFrame;
+    if(!frame){
+     this.#readRequested=b.rpc('command',id,'resume');
+     if(!this.#readRequested)this.destroy(error('Socket read rejected','ENOBUFS'));
+     return;
+    }
+    const n=Math.min(buffer.byteLength,frame.bytes.byteLength-frame.offset);
+    if(!n){this.#readFrame=undefined;continue}
+    Uint8Array.prototype.set.call(buffer,frame.bytes.subarray(frame.offset,frame.offset+n));
+    frame.offset+=n;
+    if(frame.offset===frame.bytes.byteLength)this.#readFrame=undefined;
+    this._bytesRead+=n;
+    const proceed=callback.call(this,n,buffer)!==false;
+    if(!current())return;
+    if(generate){
+     const next=generate();
+     if(!current())return;
+     if(next instanceof Uint8Array)state.buffer=next;
+    }
+    // A pause listener can resume synchronously. The outer loop then
+    // consumes the saved tail before asking the host for another frame.
+    if(!proceed)this.pause();
+   }
+  }finally{
+   if(this.#readGeneration===generation)this.#readBusy=false;
+  }
+ }
+ pause(){
+  if(this.#onread)this.#readPaused=true;
+  return super.pause();
+ }
+ #restartRead(){
+  this.#readPaused=false;
+  this._wantRead=true;
+  this.#deliverRead();
+ }
+ resume(){
+  if(this.#onread)this.#restartRead();
+  return super.resume();
+ }
+ read(n){
+  if(this.#onread)this.#restartRead();
+  return super.read(n);
+ }
  hostWritten(cb){const f=this._writes.get(cb);if(f){this._writes.delete(cb);this._touch();f()}}
  hostClosed(reason){
   const attempt=this.#attempt;
@@ -432,7 +523,11 @@ class Socket extends Duplex{
   this.#pendingWrite=undefined;
   if(err)write.cb(err);else write.retry();
  }
- _read(){this._wantRead=true;if(this._id!==null)b.rpc('command',this._id,'resume')}
+ _read(){
+  this._wantRead=true;
+  if(this.#onread){if(!this.connecting)this.#deliverRead();return}
+  if(this._id!==null)b.rpc('command',this._id,'resume');
+ }
  _write(chunk,enc,cb){
   if(this._resolving)return this.#awaitSocket(()=>this._write(chunk,enc,cb),cb);
   if(this._id===null){cb(error('socket not connected'));return}
@@ -480,6 +575,12 @@ class Socket extends Duplex{
   cb();
  }
  _cleanup(err,cb){
+  this.#readGeneration++;
+  this.#readFrame=undefined;
+  this.#readRequested=false;
+  this.#readBusy=false;
+  this.#readPaused=false;
+  if(this.#onread?.generate)this.#onread.buffer=null;
   const attempt=this.#attempt;
   const waiting=this.#pendingWrite;
   this.#pendingWrite=this.#attempt=undefined;
