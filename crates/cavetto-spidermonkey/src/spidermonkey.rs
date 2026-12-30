@@ -1621,131 +1621,169 @@ fn node_memory_usage(cx: &JSContext, rss: serde_json::Value) -> serde_json::Valu
 unsafe extern "C" fn node_op(cx: *mut RawJSContext, argc: u32, vp: *mut Value) -> bool {
     let handler = |state: &State, cx: &mut JSContext, args: &CallArgs| -> Result<(), String> {
         let input = string_arg(cx, args, 0)?;
-        if input.len() > 4 * 1024 * 1024 {
-            return Err("control budget".into());
-        }
-        let req: serde_json::Value = serde_json::from_str(&input).map_err(|e| e.to_string())?;
-        let packet = if req[0] == "worker_start" && !args.get(1).get().is_undefined() {
-            worker_data::ClonePacket::capture(cx, args).map(Some)
-        } else if req[0] == "worker_post_clone" {
-            // An explicitly undefined value is a valid structured message.
-            worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT).map(
-                |(mut packet, _)| {
-                    packet.port = if req[1][1] == true {
-                        Some(i64::MIN)
-                    } else {
-                        req[1][1].as_i64().filter(|&id| id != 0)
-                    };
-                    Some(packet)
-                },
-            )
-        } else {
-            Ok(None)
-        };
-        let packet = match packet {
-            Ok(packet) => packet,
-            Err(error) if error.starts_with("ENOBUFS:") => {
-                // Refusing a large packet is recoverable. No queue or
-                // transfer has been touched at this point.
-                args.rval().set(mozjs::jsval::Int32Value(-2));
-                return Ok(());
-            }
-            Err(error) => return Err(error),
-        };
-        let starting = req[0] == "worker_start";
-        let transfers = if packet.is_some() && args.argc_ > 3 {
-            let limit = if starting { 262_144 } else { worker_data::MESSAGE_LIMIT };
-            let Some(list) = worker_data::BufferTransfers::check(cx, args, limit, 3) else {
-                // The private wrapper maps false to a catchable DataCloneError.
-                args.rval().set(mozjs::jsval::BooleanValue(false));
-                return Ok(());
-            };
-            Some(list)
-        } else {
-            None
-        };
-        let node = state
-            .host
-            .as_ref()
-            .and_then(|h| h.node.as_ref())
-            .ok_or("Node compatibility disabled")?;
-        if req[0] == "worker_receive_port" {
-            let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
-            let port = worker_data::port_id(args, 2).ok_or("EINVAL: port ticket")?;
-            let packet = node.borrow().take_worker_port(id, port);
-            let Some(packet) = packet else {
-                args.rval().set(UndefinedValue());
-                return Ok(());
-            };
-            // SAFETY: JSAPI roots the return slot. Neither the host nor the
-            // mailbox is borrowed across deserialization.
-            let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-            return packet.read(cx, rval);
-        }
-        if req[0] == "worker_take_clone" {
-            let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
-            let slot = node_id(args, 2).and_then(|n| usize::try_from(n).ok())
-                .ok_or("EINVAL: worker packet slot")?;
-            // Release the NodeHost borrow before re-entering SpiderMonkey.
-            let packet = node.borrow_mut().take_worker_packet(id, slot)
-                .ok_or("EINVAL: unavailable worker packet")?;
-            // SAFETY: JSAPI keeps the return slot rooted during this call.
-            let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-            return packet.read(cx, rval);
-        }
-        let r = if req[0] == "process_memory_usage" {
-            let rss = node
-                .borrow_mut()
-                .op(serde_json::json!(["process_rss", []]), None);
-            rss.map(|rss| node_memory_usage(cx, rss))
-        } else if req[0] == "wasi_clock_wait" {
-            #[cfg(target_os = "linux")]
-            let waited = req
-                .as_array()
-                .filter(|request| request.len() == 2)
-                .and_then(|request| request[1].as_array())
-                .filter(|args| args.len() == 1)
-                .and_then(|args| args[0].as_u64())
-                .filter(|&nanos| nanos <= 9_007_199_254_740_991)
-                .is_some_and(|nanos| state.interrupt.wait_wasi_clock(nanos));
-            #[cfg(not(target_os = "linux"))]
-            let waited = false;
-            Ok(serde_json::Value::Bool(waited))
-        } else if req[0] == "wasi_sched_yield" {
-            #[cfg(target_os = "linux")]
-            let yielded = req.as_array().is_some_and(|request| {
-                request.len() == 2 && request[1].as_array().is_some_and(Vec::is_empty)
-            }) && state.interrupt.wait_wasi_clock(0)
-                && {
-                    // A zero-duration budget check releases the interrupt
-                    // lock before relinquishing the VM thread's time slice.
-                    std::thread::yield_now();
-                    state.interrupt.wait_wasi_clock(0)
-                };
-            #[cfg(not(target_os = "linux"))]
-            let yielded = false;
-            Ok(serde_json::Value::Bool(yielded))
-        } else {
-            node.borrow_mut().op(req, packet)
-        };
-        if let Some(list) = transfers {
-            if r.as_ref().is_ok_and(|value| starting || value.as_bool() == Some(true)) {
-                list.detach(cx)?;
-            }
-        }
-        let out = match r {
-            Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
-            Err(e) => serde_json::json!({"error":e}),
-        };
-        // SAFETY: `args.rval()` is a live output slot for this native call.
-        let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
-        if !parse_json(cx, &out.to_string(), rval) {
-            return Err("cannot encode control result".into());
-        }
-        Ok(())
+        node_request(state, cx, args, &input)
     };
     // SAFETY: JSAPI calls this native function with a live context/argv pair.
     unsafe { callback(cx, argc, vp, handler) }
+}
+
+// Both providers use the same clone admission and detach path. Only the
+// application realm can reach non-worker controls.
+#[cfg(all(feature = "node-compat", not(target_os = "wasi")))]
+fn node_request(
+    state: &State,
+    cx: &mut JSContext,
+    args: &CallArgs,
+    input: &str,
+) -> Result<(), String> {
+    if input.len() > 4 * 1024 * 1024 {
+        return Err("control budget".into());
+    }
+    let req: serde_json::Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let packet = if req[0] == "worker_start" && !args.get(1).get().is_undefined() {
+        worker_data::ClonePacket::capture(cx, args).map(Some)
+    } else if req[0] == "worker_post_clone" {
+        // An explicitly undefined value is a valid structured message.
+        worker_data::ClonePacket::message(cx, args, worker_data::MESSAGE_LIMIT).map(
+            |(mut packet, _)| {
+                packet.port = if req[1][1] == true {
+                    Some(i64::MIN)
+                } else {
+                    req[1][1].as_i64().filter(|&id| id != 0)
+                };
+                Some(packet)
+            },
+        )
+    } else {
+        Ok(None)
+    };
+    let packet = match packet {
+        Ok(packet) => packet,
+        Err(error) if error.starts_with("ENOBUFS:") => {
+            // Refusing a large packet is recoverable. No queue or
+            // transfer has been touched at this point.
+            args.rval().set(mozjs::jsval::Int32Value(-2));
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let starting = req[0] == "worker_start";
+    let transfers = if packet.is_some() && args.argc_ > 3 {
+        let limit = if starting {
+            262_144
+        } else {
+            worker_data::MESSAGE_LIMIT
+        };
+        let Some(list) = worker_data::BufferTransfers::check(cx, args, limit, 3) else {
+            // The private wrapper maps false to a catchable DataCloneError.
+            args.rval().set(mozjs::jsval::BooleanValue(false));
+            return Ok(());
+        };
+        Some(list)
+    } else {
+        None
+    };
+    let parent = || {
+        state
+            .host
+            .as_ref()
+            .and_then(|h| h.node.as_ref())
+            .ok_or("Node compatibility disabled")
+    };
+    if req[0] == "worker_receive_port" {
+        let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
+        let port = worker_data::port_id(args, 2).ok_or("EINVAL: port ticket")?;
+        let packet = if let Some(child) = &state.child {
+            child.descendants()?.borrow().take_port(id, port)
+        } else {
+            parent()?.borrow().take_worker_port(id, port)
+        };
+        let Some(packet) = packet else {
+            args.rval().set(UndefinedValue());
+            return Ok(());
+        };
+        // SAFETY: JSAPI roots the return slot. Neither the host nor the
+        // mailbox is borrowed across deserialization.
+        let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+        return packet.read(cx, rval);
+    }
+    if req[0] == "worker_take_clone" {
+        let id = node_id(args, 1).ok_or("EINVAL: worker id")?;
+        let slot = node_id(args, 2)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or("EINVAL: worker packet slot")?;
+        // Release the NodeHost borrow before re-entering SpiderMonkey.
+        let packet = if let Some(child) = &state.child {
+            child.descendants()?.borrow_mut().take_packet(id, slot)
+        } else {
+            parent()?.borrow_mut().take_worker_packet(id, slot)
+        }
+        .ok_or("EINVAL: unavailable worker packet")?;
+        // SAFETY: JSAPI keeps the return slot rooted during this call.
+        let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+        return packet.read(cx, rval);
+    }
+    // A child can address only its own immediate descendants. It has
+    // no NodeHost and never reaches the application's control provider.
+    let r = if let Some(child) = &state.child {
+        child.descendants().and_then(|threads| {
+            threads
+                .borrow_mut()
+                .descendant_op(&req, packet, &child.crypto.borrow())
+                .map_err(|error| error.to_string())
+        })
+    } else if req[0] == "process_memory_usage" {
+        let rss = parent()?
+            .borrow_mut()
+            .op(serde_json::json!(["process_rss", []]), None);
+        rss.map(|rss| node_memory_usage(cx, rss))
+    } else if req[0] == "wasi_clock_wait" {
+        #[cfg(target_os = "linux")]
+        let waited = req
+            .as_array()
+            .filter(|request| request.len() == 2)
+            .and_then(|request| request[1].as_array())
+            .filter(|args| args.len() == 1)
+            .and_then(|args| args[0].as_u64())
+            .filter(|&nanos| nanos <= 9_007_199_254_740_991)
+            .is_some_and(|nanos| state.interrupt.wait_wasi_clock(nanos));
+        #[cfg(not(target_os = "linux"))]
+        let waited = false;
+        Ok(serde_json::Value::Bool(waited))
+    } else if req[0] == "wasi_sched_yield" {
+        #[cfg(target_os = "linux")]
+        let yielded = req.as_array().is_some_and(|request| {
+            request.len() == 2 && request[1].as_array().is_some_and(Vec::is_empty)
+        }) && state.interrupt.wait_wasi_clock(0)
+            && {
+                // A zero-duration budget check releases the interrupt
+                // lock before relinquishing the VM thread's time slice.
+                std::thread::yield_now();
+                state.interrupt.wait_wasi_clock(0)
+            };
+        #[cfg(not(target_os = "linux"))]
+        let yielded = false;
+        Ok(serde_json::Value::Bool(yielded))
+    } else {
+        parent()?.borrow_mut().op(req, packet)
+    };
+    if let Some(list) = transfers {
+        if r.as_ref()
+            .is_ok_and(|value| starting || value.as_bool() == Some(true))
+        {
+            list.detach(cx)?;
+        }
+    }
+    let out = match r {
+        Ok(v) => serde_json::Value::Object(serde_json::Map::from_iter([("ok".into(), v)])),
+        Err(e) => serde_json::json!({"error":e}),
+    };
+    // SAFETY: `args.rval()` is a live output slot for this native call.
+    let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
+    if !parse_json(cx, &out.to_string(), rval) {
+        return Err("cannot encode control result".into());
+    }
+    Ok(())
 }
 // SAFETY: Registered as a JS native function in the application realm;
 // SpiderMonkey passes a live context/argument vector and `callback` seals

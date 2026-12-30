@@ -27,6 +27,7 @@ pub(crate) enum Inbox {
     Message(String),
     Packet(ClonePacket),
     Service(String),
+    Descendants,
 }
 
 // Every descendant of one application generation uses the same immutable
@@ -219,6 +220,68 @@ impl Threads {
         })
     }
 
+    fn descendants(
+        &self,
+        inbox: &Arc<Sender<Inbox>>,
+        environment: Option<Arc<SharedEnvironment>>,
+    ) -> Self {
+        // A descendant wakes only its direct owner. The callback cannot keep
+        // the owner's receiver alive after its parent drops the last sender.
+        let wake = Arc::new(Wake::default());
+        let target = Arc::downgrade(inbox);
+        wake.attach(move || {
+            if let Some(target) = target.upgrade() {
+                // A full FIFO already wakes the owner. The pending Wake bit
+                // stays set until the owner polls it, including if JS drains
+                // all of those packets synchronously in its current turn.
+                let _ = target.try_send(Inbox::Descendants);
+            }
+        });
+        Self {
+            engine: self.engine.clone(),
+            family: self.family.clone(),
+            #[cfg(target_os = "linux")]
+            entry: None,
+            metrics: Arc::default(),
+            children: BTreeMap::new(),
+            packets: Vec::new(),
+            environment,
+            broadcast_ref: None,
+            wake,
+        }
+    }
+
+    pub(crate) fn descendant_op(
+        &mut self,
+        request: &Value,
+        packet: Option<ClonePacket>,
+        crypto: &super::node_crypto::CryptoTable,
+    ) -> Result<Value> {
+        let op = request[0].as_str().context("EINVAL: worker operation")?;
+        let args = &request[1];
+        match op {
+            "worker_poll" => {
+                if !self.wake.take() {
+                    return Ok(Value::Null);
+                }
+                let mut events = Vec::new();
+                self.poll(&mut events);
+                return Ok(Value::Array(events));
+            }
+            "worker_start" => {
+                if args[1] == "cavetto:module-hooks"
+                    || !args[3].as_array().is_some_and(Vec::is_empty)
+                {
+                    bail!("ERR_WORKER_UNSUPPORTED_OPERATION: nested loader or key transfer");
+                }
+            }
+            "worker_next_id" | "worker_env" | "worker_service" | "worker_post_clone"
+            | "worker_stop" | "worker_ref" => {}
+            _ => bail!("ERR_WORKER_UNSUPPORTED_OPERATION: nested worker operation"),
+        }
+        self.op(op, args[0].as_u64().unwrap_or(0), args, packet, crypto)
+    }
+
     pub fn op(
         &mut self,
         op: &str,
@@ -271,24 +334,27 @@ impl Threads {
                 let (outgoing, rx) = mailbox::channel(128);
                 let loader = path == "cavetto:module-hooks";
                 let stop = Arc::new(AtomicBool::new(false));
+                let ordinary = cfg!(target_os = "linux") && !loader;
+                let environment = if args[4] == true {
+                    Some(
+                        self.environment
+                            .clone()
+                            .context("EINVAL: worker environment")?,
+                    )
+                } else {
+                    None
+                };
                 let init = Init {
                     stopped: stop.clone(),
-                    timer_origin: (cfg!(target_os = "linux") && !loader).then(Instant::now),
+                    descendants: ordinary.then(|| self.descendants(&tx, environment.clone())),
+                    timer_origin: ordinary.then(Instant::now),
                     #[cfg(feature = "node-compat")]
                     stack_size,
                     #[cfg(target_os = "linux")]
                     entry: self.entry.clone(),
                     #[cfg(target_os = "linux")]
                     wait: Arc::default(),
-                    environment: if args[4] == true {
-                        Some(
-                            self.environment
-                                .clone()
-                                .context("EINVAL: worker environment")?,
-                        )
-                    } else {
-                        None
-                    },
+                    environment,
                     packet,
                     keys: crypto.worker_keys(&args[3]).map_err(anyhow::Error::msg)?,
                     sender: outgoing.clone(),
@@ -501,7 +567,7 @@ fn next_input(
     incoming: &Receiver<Inbox>,
     delay: Option<Duration>,
     last_timer: &mut bool,
-) -> Option<Input> {
+) -> Option<Option<Input>> {
     // A busy inbox must not starve an overdue timer. After firing one,
     // give queued messages first refusal, even for chained immediates.
     let message = match delay {
@@ -514,12 +580,15 @@ fn next_input(
         },
     };
     *last_timer = message.is_none();
-    Some(match message {
+    Some(Some(match message {
         None => Input::Call {
             name: c"__cavettoThreadTimer",
             argument: "null".into(),
         },
         Some(Inbox::Packet(packet)) => Input::WorkerMessage(packet),
+        // No public callback for a wake hint. The next ThreadTake checks
+        // readiness and applies the usual one-callback-per-turn scheduling.
+        Some(Inbox::Descendants) => return Some(None),
         Some(Inbox::Message(argument)) => Input::Call {
             name: c"__cavettoThreadReceive",
             argument,
@@ -528,7 +597,7 @@ fn next_input(
             name: c"__cavettoThreadService",
             argument,
         },
-    })
+    }))
 }
 
 fn run_child(
@@ -648,7 +717,7 @@ fn run_child(
         let Some(input) = next_input(&incoming, delay, &mut last_timer) else {
             break;
         };
-        pending = Some(input);
+        pending = input;
     }
     Ok(0)
 }

@@ -7,7 +7,7 @@ use crate::{
     node_crypto::{AsymEntry, CryptoTable},
     node_io::Wake,
     node_tasks::sqlite::Databases,
-    node_threads::{Inbox, Receiver, Sender, SharedEnvironment},
+    node_threads::{Inbox, Receiver, Sender, SharedEnvironment, Threads},
 };
 use mozjs::rust::JSAutoStructuredCloneBufferWrapper;
 use serde_json::{json, Value as Json};
@@ -234,6 +234,7 @@ pub(crate) enum Outgoing {
 
 pub(crate) struct Init {
     pub stopped: Arc<std::sync::atomic::AtomicBool>,
+    pub descendants: Option<Threads>,
     pub timer_origin: Option<std::time::Instant>,
     #[cfg(feature = "node-compat")]
     pub stack_size: Option<usize>,
@@ -251,6 +252,7 @@ pub(crate) struct Init {
 
 pub(super) struct Child {
     stopped: Arc<std::sync::atomic::AtomicBool>,
+    descendants: Option<RefCell<Threads>>,
     pub(super) timer_origin: Option<std::time::Instant>,
     #[cfg(target_os = "linux")]
     wait: Arc<crate::node_io::CommandWait>,
@@ -267,6 +269,15 @@ pub(super) struct Child {
     wake: Arc<Wake>,
 }
 impl Child {
+    pub(super) fn descendants(&self) -> Result<&RefCell<Threads>, String> {
+        if self.stopped.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("ECANCELED: worker stopped".into());
+        }
+        self.descendants
+            .as_ref()
+            .ok_or_else(|| "ERR_WORKER_UNSUPPORTED_OPERATION: no nested Worker provider".into())
+    }
+
     pub(super) fn new(init: Init) -> Result<Self, String> {
         let metrics = Arc::new(BinaryMetrics::default());
         let mut table = CryptoTable::new(metrics.clone());
@@ -284,6 +295,7 @@ impl Child {
             databases: RefCell::default(),
             metrics,
             stopped: init.stopped,
+            descendants: init.descendants.map(RefCell::new),
             sender: init.sender,
             inbox: init.inbox,
             wake: init.wake,
@@ -314,6 +326,9 @@ pub(super) unsafe extern "C" fn control(cx: *mut RawJSContext, argc: u32, vp: *m
 fn handle(state: &State, cx: &mut JSContext, args: &CallArgs) -> Result<(), String> {
     let child = state.child.as_ref().ok_or("not a worker")?;
     let op = string_arg(cx, args, 0)?;
+    if op.starts_with('[') {
+        return super::node_request(state, cx, args, &op);
+    }
     // SAFETY: The output slot remains rooted throughout the native call.
     let rval = unsafe { mozjs::rust::MutableHandle::from_raw(args.rval()) };
     match op.as_str() {
