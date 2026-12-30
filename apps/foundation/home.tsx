@@ -48,28 +48,33 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
     const { visit, primary, next_id, placements } = state();
     return JSON.stringify([visit, primary, next_id, placements]);
   });
-  const [pendingReset, setPendingReset] = createSignal<boolean>(() => {
+  const [pendingReset, setPendingReset] = createSignal<{ scope: string } | undefined>(() => {
     resetScope();
-    return false;
+    return undefined;
   });
   const request: typeof send = (...args) => {
     // An earlier edit cancels the prompt. Once confirmed, keep the reset
     // in the host's single request slot until it is drained.
     if (hasPending("home_reset")) return;
-    setPendingReset(false);
+    setPendingReset(undefined);
     send(...args);
   };
   // The first widget becomes an actual selection when editing starts.
   // Reordering the host projection must not silently change the edit target.
-  const [selection, setSelection] = createSignal<number | undefined>(previous => {
-    const items = state().placements;
-    if (state().storageDenied) return undefined;
-    if (items.some(item => item.id === previous)) return previous;
-    return editing() ? items[0]?.id : undefined;
+  // IDs can be reused when a new visit mounts the same Home VM.
+  type Selection = { visit: HomeState["visit"]; id: number };
+  const [selection, setSelection] = createSignal<Selection | undefined>(previous => {
+    const { placements, visit, storageDenied } = state();
+    if (storageDenied) return undefined;
+    if (previous && previous.visit === visit && placements.some(item => item.id === previous.id)) {
+      return previous;
+    }
+    const first = placements[0];
+    return editing() && first ? { visit, id: first.id } : undefined;
   });
   createEffect(() => state().storageDenied, denied => {
     if (denied) {
-      setPendingReset(false);
+      setPendingReset(undefined);
       setSelection(undefined);
       setEditing(false);
     }
@@ -78,19 +83,22 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
   const full = () => count() >= MAX_WIDGETS;
   const visible = createMemo(() => state().placements.filter(entry => !entry.hidden));
   const incompatible = createMemo(() => state().placements.filter(item => item.contract !== 1));
-  const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection())));
+  const position = createMemo(() => Math.max(0, state().placements.findIndex(item => item.id === selection()?.id)));
   const selected = () => state().placements[position()];
   const primary = () => state().primary !== false;
   const picker = createMemo(() => editing() && !state().storageDenied
-    ? { scope: resetScope(), selected: selection() }
+    ? { scope: resetScope(), selected: selection()?.id }
     : undefined);
   const move = (step: number) => {
-    setPendingReset(false);
+    setPendingReset(undefined);
     const next = state().placements[(position() + step + count()) % count()];
-    if (next) setSelection(next.id);
+    if (next) setSelection({ visit: state().visit, id: next.id });
   };
-  const edit = (id: number, edit: string) => {
-    if (selection() === id && editing() && !state().storageDenied) request("home_edit", { edit, id });
+  const edit = (selected: Selection, edit: string) => {
+    flush();
+    if (selection() === selected && editing() && !state().storageDenied) {
+      request("home_edit", { edit, id: selected.id });
+    }
   };
   const open = (app: string | undefined) => {
     if (app && primary()) request("open_workspace_app", { app });
@@ -115,7 +123,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
     }
   };
   const toggle = () => {
-    setPendingReset(false);
+    setPendingReset(undefined);
     setEditing(!editing());
   };
   return (
@@ -201,29 +209,34 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
               <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
               <Action id="home-next" compact disabled={count() < 2} onClick={() => move(1)}>Next</Action>
               <Show when={selection()} keyed>
-                {id => <>
-                  <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(id, "earlier")}>Earlier</Action>
-                  <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit(id, "later")}>Later</Action>
-                  <Action id="home-resize" compact onClick={() => edit(id, "resize")}>Resize</Action>
-                  <Action id="home-hide" compact onClick={() => edit(id, "hide")}>{selected()?.hidden ? "Show" : "Hide"}</Action>
-                  <Action id="home-duplicate" compact disabled={full()} onClick={() => edit(id, "duplicate")}>Duplicate</Action>
-                  <Action id="home-remove" compact danger onClick={() => edit(id, "remove")}>Remove</Action>
+                {current => <>
+                  <Action id="home-earlier" compact disabled={position() === 0} onClick={() => edit(current, "earlier")}>Earlier</Action>
+                  <Action id="home-later" compact disabled={position() === count() - 1} onClick={() => edit(current, "later")}>Later</Action>
+                  <Action id="home-resize" compact onClick={() => edit(current, "resize")}>Resize</Action>
+                  <Action id="home-hide" compact onClick={() => edit(current, "hide")}>{selected()?.hidden ? "Show" : "Hide"}</Action>
+                  <Action id="home-duplicate" compact disabled={full()} onClick={() => edit(current, "duplicate")}>Duplicate</Action>
+                  <Action id="home-remove" compact danger onClick={() => edit(current, "remove")}>Remove</Action>
                 </>}
               </Show>
             </row>
           </Show>
           <row gap={6} flexWrap={true}>
-            <Show when={pendingReset()} fallback={
-              <Action id="home-reset" quiet compact onClick={() => setPendingReset(true)}>Reset layout</Action>
+            <Show when={pendingReset()} keyed fallback={
+              <Action id="home-reset" quiet compact onClick={() => setPendingReset({ scope: resetScope() })}>Reset layout</Action>
             }>
-              <Action id="home-reset-cancel" compact onClick={() => setPendingReset(false)}>Cancel</Action>
-              <Action id="home-reset-confirm" compact danger onClick={() => {
-                // An edit, cancel or new layout earlier in this batch invalidates the prompt.
-                flush();
-                if (!pendingReset()) return;
-                // A failed save republishes the same layout. Let the returned IDs decide selection.
-                request("home_reset");
-              }}>Restore default widgets</Action>
+              {prompt => <>
+                <Action id="home-reset-cancel" compact onClick={() => {
+                  flush();
+                  if (pendingReset() === prompt) setPendingReset(undefined);
+                }}>Cancel</Action>
+                <Action id="home-reset-confirm" compact danger onClick={() => {
+                  flush();
+                  if (pendingReset() !== prompt || resetScope() !== prompt.scope
+                    || !editing() || state().storageDenied) return;
+                  // A failed save republishes the same layout. Let the returned IDs decide selection.
+                  request("home_reset");
+                }}>Restore default widgets</Action>
+              </>}
             </Show>
           </row>
         </column>
@@ -258,8 +271,8 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, send, hasPending) => {
                             flush();
                             if (picker() !== current || resetScope() !== current.scope || !editing()
                               || state().storageDenied || !visible().some(entry => entry.id === item.id) || hasPending("home_reset")) return;
-                            setPendingReset(false);
-                            setSelection(item.id);
+                            setPendingReset(undefined);
+                            setSelection({ visit: state().visit, id: item.id });
                           }}>{"Edit " + number()}</Action>;
                       }}
                     </Show>
