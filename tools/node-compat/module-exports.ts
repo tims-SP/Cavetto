@@ -48,7 +48,9 @@ function matchPackage(map: unknown, subpath: string, manifest: string, importer?
       return best;
     }
   }
-  if (subpath === ".") return {key: ".", value: map, importer};
+  if (subpath === "." && (typeof map === "string" || (map !== null && typeof map === "object"))) {
+    return {key: ".", value: map, importer};
+  }
 }
 
 function reservedPart(part: string) {
