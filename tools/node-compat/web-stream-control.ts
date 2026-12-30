@@ -33,9 +33,21 @@ export class WebControl {
       if (dispose) this.#listeners?.delete(dispose);
       this.#stop?.(abortError(signal.reason));
     };
-    dispose = resistAbort(signal, onAbort);
-    if (fired || this.#done) dispose();
-    else (this.#listeners ??= new Set()).add(dispose);
+    try {
+      dispose = resistAbort(signal, onAbort);
+      // An overridden addEventListener can abort before delegating to
+      // the real signal or synchronously close the stream during the add.
+      if (!fired && !this.#done && signal.aborted) onAbort();
+      if (!fired && !this.#done) {
+        (this.#listeners ??= new Set()).add(dispose);
+        return;
+      }
+    } catch (error) {
+      fired = true;
+      try { dispose?.(); } catch { /* Preserve the registration error. */ }
+      throw error;
+    }
+    dispose();
   }
 
   complete() {
