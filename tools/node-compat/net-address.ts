@@ -107,9 +107,10 @@ export class SocketAddress {
     const type = familyOf(family);
     const {address = type === "ipv4" ? "127.0.0.1" : "::"} = options;
     expectString(address,"options.address");
+    if (typeof port !== "number" && (typeof port !== "string" || !String(port).trim()))
+      throw invalid("invalid port","ERR_SOCKET_BAD_PORT");
     const num = Number(port);
-    if ((typeof port !== "number" && (typeof port !== "string" || !String(port).trim())) ||
-        !Number.isInteger(num) || num < 0 || num > 65535) throw invalid("invalid port","ERR_SOCKET_BAD_PORT");
+    if (!Number.isInteger(num) || num < 0 || num > 65535) throw invalid("invalid port","ERR_SOCKET_BAD_PORT");
     integer(flowlabel,"options.flowlabel",type === "ipv4" ? 0x7fffffff : 0xfffff);
     this.#ip = parse(address,type);
     this.#port = num;
