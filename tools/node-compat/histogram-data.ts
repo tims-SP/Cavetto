@@ -1,7 +1,13 @@
 // Spec: docs/specs/node-compat.md
 // Sparse HDR layout. Keep the populated cells in the realm, so an empty
 // high-precision histogram has constant space and no external lifetime.
-import {taskSync} from "./bridge.cjs";
+declare const __CAVETTO_WEB__: boolean;
+declare const __CAVETTO_CHILD__: boolean;
+const native: typeof import("./bridge.cjs") | undefined = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : require("./bridge.cjs");
+export function histogramHost() {
+  if (!native) throw Object.assign(new Error("Histogram operation is not supported"),{code:"ENOTSUP"});
+  return native;
+}
 
 export type Options = {
   lowest?: number|bigint; highest?: number|bigint; figures?: number;
@@ -188,6 +194,7 @@ export class Data {
   }
   // Wire layout shared with node_histogram.rs. All counts remain integers.
   export():Uint8Array {
+    const {taskSync}=histogramHost();
     const cells=this.buckets();
     const data=new BigUint64Array(15+2*cells.length);
     const floats=new Float64Array(data.buffer);
@@ -211,6 +218,7 @@ export class Data {
 }
 export function decode(bytes:Uint8Array) {
   if (!(bytes instanceof Uint8Array)) fail("ERR_INVALID_ARG_TYPE","data");
+  const {taskSync}=histogramHost();
   const raw:Uint8Array=taskSync("histogram.import",[],bytes);
   const data=new BigUint64Array(raw.buffer,raw.byteOffset,raw.byteLength/8);
   const floats=new Float64Array(raw.buffer,raw.byteOffset,data.length);

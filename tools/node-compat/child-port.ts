@@ -45,7 +45,7 @@ const timers: typeof import("./thread-timers.ts") | undefined =
 if (timers) {
   // The engine only accepts a value. Reuse the public transfer and mark
   // checks before enabling local MessageChannels in the ordinary realm.
-  require("./blob-storage.ts").installBlobClone();
+  require("./blob-storage.ts").installBlobClone(__CAVETTO_INTERNAL_LOADER__ ? undefined : require("./histogram.ts").cloneHistogram);
   Object.assign(globalThis,{MessageChannel,MessagePort});
 }
 export const threadName = input.name ?? "WorkerThread";

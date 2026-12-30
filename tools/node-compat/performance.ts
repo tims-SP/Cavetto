@@ -9,11 +9,11 @@ declare const __CAVETTO_CHILD__: boolean;
 // its existing scheduler clock, with no native app or async_hooks bridge.
 const trace: typeof import("./trace-events.ts") | undefined = __CAVETTO_CHILD__ ? undefined : require("./trace-events.ts");
 const native: typeof import("./bridge.cjs") | undefined = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : require("./bridge.cjs");
-const histograms: typeof import("./histogram.ts") | undefined = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : require("./histogram.ts");
-export const createHistogram = histograms?.createHistogram;
-export const importHistogram = histograms?.importHistogram;
-export const createSlidingWindowHistogram = histograms?.createSlidingWindowHistogram;
-export const monitorEventLoopDelay = histograms?.monitorEventLoopDelay;
+const histograms: typeof import("./histogram.ts") = require("./histogram.ts");
+export const createHistogram = histograms.createHistogram;
+export const importHistogram = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : histograms.importHistogram;
+export const createSlidingWindowHistogram = histograms.createSlidingWindowHistogram;
+export const monitorEventLoopDelay = __CAVETTO_WEB__ || __CAVETTO_CHILD__ ? undefined : histograms.monitorEventLoopDelay;
 export const constants = Object.freeze(require("./linux-constants.json").performance as Record<string,number>);
 
 type Kind = "mark" | "measure" | "function" | "resource";
@@ -379,7 +379,7 @@ export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options:
     throw Object.assign(new TypeError('The "options" argument must be of type object'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   const {histogram} = options;
-  if (histogram !== undefined && (!histograms || !histograms.isRecordable(histogram) || typeof histogram.record !== "function")) {
+  if (histogram !== undefined && (!histograms.isRecordable(histogram) || typeof histogram.record !== "function")) {
     throw Object.assign(new TypeError('The "options.histogram" property must be an instance of RecordableHistogram'),{code:"ERR_INVALID_ARG_TYPE"});
   }
   const wrapped = function(this: unknown, ...args: T) {

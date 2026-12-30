@@ -1,7 +1,10 @@
 // Spec: docs/specs/node-compat.md
 import {Data,decode,fail,integer,maxInt,numeric,object,positive,type Options} from "./histogram-data.ts";
 import {markAsUncloneable,markAsUntransferable} from "./clone-policy.ts";
-import {taskSync,taskAsync,iterations} from "./bridge.cjs";
+import {histogramHost} from "./histogram-data.ts";
+
+declare const __CAVETTO_WEB__: boolean;
+declare const __CAVETTO_CHILD__: boolean;
 import {received} from "./argument-errors.ts";
 import {inspect} from "node:util";
 
@@ -67,6 +70,7 @@ function confidence(options:{confidence?:number}) {
   return confidence;
 }
 function stats(c:number, x=0, df?:number):[number,number] {
+  const {taskSync}=histogramHost();
   return taskSync("histogram.stats",[String(c),x,df]);
 }
 function dict<T extends object>(data:T):T { return Object.assign(Object.create(null),data); }
@@ -123,6 +127,8 @@ function distribution(data:Data,options:DensityOptions) {
   }
   if (!["none","hdr","all"].includes(dequantize)) fail("ERR_INVALID_ARG_VALUE","dequantize");
   if (typeof cache!=="boolean") fail("ERR_INVALID_ARG_TYPE","cache");
+  if (__CAVETTO_WEB__ || __CAVETTO_CHILD__) return Promise.reject<never>(Object.assign(new Error("Histogram operation is not supported"),{code:"ENOTSUP"}));
+  const {taskAsync}=histogramHost();
   const count=data.count,cells=data.buckets();
   let bytes=cache ? cached.get(cells) : undefined;
   if (!bytes) {
@@ -190,6 +196,7 @@ class Histogram {
     const d=state(this);
     const value=Number(d.quantile(percent(p)));
     const c=confidence(options);
+    const {taskSync}=histogramHost();
     const count=Number(d.count);
     if (count<2) return dict({value,lower:value,upper:value});
     const [lo,hi]:[number,number]=taskSync("histogram.ranks",[count,p/100,c]);
@@ -233,6 +240,7 @@ class Histogram {
   }
   mannWhitneyTest(other:Histogram) {
     const a=state(this),b=state(other,true);
+    histogramHost();
     const n=Number(a.count),m=Number(b.count),total=n+m;
     if (a===b || !n || !m) return dict({uStatistic:0,zScore:0,pValue:1});
     const {u,ties}=compare(a,b);
@@ -242,6 +250,7 @@ class Histogram {
   }
   meanCI(options:{confidence?:number}={}) {
     const d=state(this), c=confidence(options);
+    histogramHost();
     const {mean,stddev}=d.moments(),df=Number(d.count)-1;
     const margin=df>0 ? stats(c,0,df)[0]*stddev/Math.sqrt(df) : NaN;
     return dict({mean,lower:mean-margin,upper:mean+margin});
@@ -256,6 +265,7 @@ class Histogram {
   }
   welchTest(other:Histogram,options:{confidence?:number}={}) {
     const a=state(this),b=state(other,true),c=confidence(options);
+    histogramHost();
     const n=Number(a.count),m=Number(b.count);
     const x=a.moments(),y=b.moments();
     const left=x.stddev**2/(n-1),right=y.stddev**2/(m-1);
@@ -367,7 +377,7 @@ class SlidingWindowHistogram {
     const w=windowState(this);
     w.queue.length=0;
     rotate(w,1);
-    w.time=process.hrtime.bigint();
+    w.time=w.duration ? process.hrtime.bigint() : 0n;
   }
 }
 export function createSlidingWindowHistogram(options:WindowOptions) {
@@ -379,7 +389,7 @@ export function createSlidingWindowHistogram(options:WindowOptions) {
   if (chunkDuration!==undefined) integer(chunkDuration,"chunkDuration",18446744073709);
   if (recordsPerChunk!==undefined) integer(recordsPerChunk,"recordsPerChunk");
   return new SlidingWindowHistogram(key,{layout,chunks,records:recordsPerChunk??0,
-    duration:BigInt(chunkDuration??0)*1000000n,time:process.hrtime.bigint(),current:0,queue:[layout.blank()]});
+    duration:BigInt(chunkDuration??0)*1000000n,time:chunkDuration ? process.hrtime.bigint() : 0n,current:0,queue:[layout.blank()]});
 }
 
 class ELDHistogram extends Histogram {
@@ -397,6 +407,7 @@ class ELDHistogram extends Histogram {
       last=time;
     };
     if (this.perIteration) {
+      const {iterations}=histogramHost();
       iterations.add(sample);
       this.#stop=()=>iterations.delete(sample);
     } else {
@@ -419,6 +430,7 @@ export function monitorEventLoopDelay(options:{samplePerIteration?:boolean;resol
   const {samplePerIteration=false,resolution=10}=options;
   if (typeof samplePerIteration!=="boolean") fail("ERR_INVALID_ARG_TYPE","samplePerIteration");
   integer(resolution,"resolution");
+  histogramHost();
   return new ELDHistogram(key,resolution,samplePerIteration);
 }
 

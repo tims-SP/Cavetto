@@ -76,9 +76,8 @@ if (__CAVETTO_WEB__) {
     const fn = optional.os[name];
     fn[Symbol.toPrimitive] = () => fn();
   }
-  // Web uses the same in-memory Blob, File and signal transfer adapter.
-  // Only the native bootstrap provides a histogram clone operation.
-  require("./blob-storage.ts").installBlobClone();
+  // Web also clones histograms within the same realm.
+  require("./blob-storage.ts").installBlobClone(require("./histogram.ts").cloneHistogram);
   const local = {
     worker_threads: {
       ...require("./thread-main.ts"), ...require("./message-port.ts"), ...require("./clone-policy.ts"),

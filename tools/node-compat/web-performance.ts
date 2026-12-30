@@ -1,7 +1,9 @@
 // Spec: docs/specs/node-compat.md
-// Web Preview and ordinary Workers share a realm-local timeline. No event-loop
-// statistics, histograms or operating system counters can be inferred from it.
+// Web Preview and ordinary Workers provide realm-local timelines and histograms.
+// Event-loop statistics and operating system counters remain unavailable.
 export {
+  createHistogram,
+  createSlidingWindowHistogram,
   Performance,
   PerformanceEntry,
   PerformanceMark,
