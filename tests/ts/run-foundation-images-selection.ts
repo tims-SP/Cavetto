@@ -274,6 +274,77 @@ assert.equal(nodes.has(activeButton), false, "a projection for another displayed
 loadSharing(a.id, { ...first, selectionGeneration: nextGeneration });
 click(activeButton, { action: "images_share_item", selectionId: first.selectionId, selectionGeneration: nextGeneration });
 
+// Desktop approval belongs to one visible selection and one pending request.
+{
+  const binding = { selectionId: first.selectionId, selectionGeneration: nextGeneration };
+  const current = { id: a.id, ...binding };
+  const pending = { ...current, requestId: "desktop-one" };
+  const key = nextGeneration + "-" + binding.selectionId;
+  const confirmId = (requestId: string) => "image-share-board-confirm-" + key + "-" + requestId;
+  const cancelId = (requestId: string) => "image-share-board-cancel-" + key + "-" + requestId;
+  const project = (selection: ShareSelection, approval: string) => {
+    receive({ type: "state", value: { items: [a, b], selected: a.id,
+      imageSharing: { selection, approval } } });
+    tick();
+    assert.equal(JSON.parse(receive({ type: "drain" })), null);
+  };
+  // The fixture retains historical IDs. Check absence before the first valid approval.
+  const noReviewYet = () => {
+    assert.equal(nodes.has("image-share-review"), false);
+    assert.ok([...nodes.keys()].every(id => !id.startsWith("image-share-board-confirm-")));
+  };
+  noReviewYet();
+  project(current, pending.requestId);
+  noReviewYet();
+  project({ ...pending, id: b.id }, pending.requestId);
+  noReviewYet();
+  project({ ...pending, selectionGeneration: firstGeneration }, pending.requestId);
+  noReviewYet();
+  project({ ...pending, selectionId: "bad token" }, pending.requestId);
+  noReviewYet();
+  project({ ...pending, requestId: "bad request" }, "bad request");
+  noReviewYet();
+  project(pending, "desktop-other");
+  noReviewYet();
+  // Web supplies a pending request without a native approval.
+  loadSharing(a.id, pending);
+  noReviewYet();
+  const cancel = cancelId(pending.requestId);
+  click(cancel, { action: "images_cancel_share", ...binding, requestId: pending.requestId });
+  loadSharing(a.id, current);
+  click(activeButton, { action: "images_share_item", ...binding });
+  project(pending, pending.requestId);
+  node("image-share-review");
+  const confirm = confirmId(pending.requestId);
+  const revoked = node(confirm);
+  project(pending, "desktop-other");
+  click(confirm, null, revoked);
+  project(pending, pending.requestId);
+  const oldApproval = node(confirm);
+  const oldCancel = node(cancel);
+  const replacement = { ...current, requestId: "desktop-two" };
+  project(replacement, replacement.requestId);
+  click(confirm, null, oldApproval);
+  click(cancel, null, oldCancel);
+  const replacementConfirm = confirmId(replacement.requestId);
+  const cancelledApproval = node(replacementConfirm);
+  const replacementCancel = cancelId(replacement.requestId);
+  const cancelledButton = node(replacementCancel);
+  click(replacementCancel, { action: "images_cancel_share", ...binding, requestId: replacement.requestId });
+  loadSharing(a.id, current);
+  click(replacementConfirm, null, cancelledApproval);
+  click(replacementCancel, null, cancelledButton);
+  click(activeButton, { action: "images_share_item", ...binding });
+  const approved = { ...current, requestId: "desktop-three" };
+  project(approved, approved.requestId);
+  const approvedButton = confirmId(approved.requestId);
+  const approvedNode = node(approvedButton);
+  click(approvedButton, { action: "images_confirm_share", ...binding, requestId: approved.requestId });
+  loadSharing(a.id, current);
+  click(approvedButton, null, approvedNode);
+  assert.deepEqual(warnings, []);
+}
+
 const hidden = { ...b, hidden: true };
 loadSharing(a.id, { ...first, selectionGeneration: nextGeneration }, [a, hidden]);
 const hiddenGeneration = select("image-hidden-library", b.id, nextGeneration);
