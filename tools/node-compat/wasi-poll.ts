@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 // Node 24 uvwasi uses the same preview1 subscription and event layout in
 // both import namespaces. Do not retain guest memory or host status across calls.
-import {taskSync} from "./bridge.cjs";
+import {rpc, taskSync} from "./bridge.cjs";
 
 const BADF = 8, INVAL = 28, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
 const CLOCK = 0, READ = 1, WRITE = 2, ABSTIME = 1;
@@ -72,13 +72,30 @@ export function pollOneoff(
   }
 
   // Match uvwasi's preference for descriptor events, then the earliest timer.
-  // There is no bounded synchronous sleep on the embedded JS thread.
   if (!ready.length) {
     let due: Alarm | undefined;
+    let wait: bigint | undefined;
+    let pendingCpu = false;
     for (const [id, alarm] of alarms) {
-      if (clockNow(id) - alarm.start >= alarm.delay && (!due || alarm.delay < due.delay)) due = alarm;
+      const remaining = alarm.delay - (clockNow(id) - alarm.start);
+      if (remaining <= 0n) {
+        if (!due || alarm.delay < due.delay) due = alarm;
+      } else if (id >= 2) {
+        pendingCpu = true;
+      } else if (wait === undefined || remaining < wait) {
+        wait = remaining;
+      }
     }
-    if (!due) return NOSYS;
+    if (!due) {
+      if (pendingCpu || wait === undefined || wait > BigInt(Number.MAX_SAFE_INTEGER)) return NOSYS;
+      // Wait at most once. A cancelled or out-of-budget wait cannot
+      // publish an event. Recheck the original clocks after waking.
+      if (rpc("wasi_clock_wait", Number(wait)) !== true) return NOSYS;
+      for (const [id, alarm] of alarms) {
+        if (clockNow(id) - alarm.start >= alarm.delay && (!due || alarm.delay < due.delay)) due = alarm;
+      }
+      if (!due) return NOSYS;
+    }
     ready.push({user: due.user, type: CLOCK, error: 0});
   }
   view.setUint32(result, ready.length, true);
