@@ -37,7 +37,12 @@ function options(host,o){
  if(typeof o==='number')o={family:o};
  if(o==null)o={};
  if(typeof o!=='object')throw invalid('Invalid lookup options');
- let {family=0,hints=0,all=false,verbatim,order:chosen}=o;
+ let {family,hints,all,verbatim,order:chosen}=o;
+ family??=0;
+ hints??=0;
+ all??=false;
+ verbatim??=undefined;
+ chosen??=undefined;
  if(family==='IPv4')family=4;
  if(family==='IPv6')family=6;
  if(![0,4,6].includes(family))throw invalid("The property 'options.family' must be one of: 0, 4, 6. Received "+inspect(family),'ERR_INVALID_ARG_VALUE');
