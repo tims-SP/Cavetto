@@ -12,6 +12,27 @@ const probe=join(dir,"entry.cjs");
 const script=String.raw`'use strict';
 const payload={};
 const u=process.getBuiltinModule("util");
+{
+  const mime = u.MIMEType.parse("Text/HTML;Charset=UTF-8");
+  const params = mime.params;
+  const token = Symbol("arg");
+  const errors = [
+    () => new u.MIMEType(token), () => u.MIMEType.parse(token), () => {mime.type=token;},
+    () => {mime.subtype=token;}, () => params.set(token,"x"), () => params.set("x",token),
+    () => params.has(token), () => params.get(token), () => params.delete(token),
+    () => new u.MIMEType("  te xt/html"), () => new u.MIMEType("text/bad type"),
+    () => {mime.type="bad/type";}, () => {mime.subtype="";},
+    () => params.set("Bad Name","x"), () => params.set("a","a\nb"),
+  ].map(run=>{
+    try { run(); return null; }
+    catch (err) { return [err.name,err.code,err.code ? err.message : null]; }
+  });
+  params.set("FoO","two words");
+  const before = [params.has("foo"),params.get("FOO"),String(mime)];
+  params.delete("Foo");
+  payload.mime = {errors,before,after:[...params],invalid:u.MIMEType.parse("bad type"),
+    identity:[params.entries===params[Symbol.iterator],params.toJSON===params.toString,mime.toJSON===mime.toString]};
+}
 function fn(a,b){}
 function child(){}
 u.inherits(child,fn);

@@ -1,46 +1,103 @@
-// Spec: docs/specs/node-compat.md. Use the WHATWG parser and serializer;
-// expose Node's live parameter view and coded syntax errors.
-const Mime=require('whatwg-mimetype');
-const backing=new WeakMap();
-function syntax(e){
- const error=Object.assign(TypeError(e.message),{code:'ERR_INVALID_MIME_SYNTAX'});
- Object.defineProperty(error,'toString',{value(){return this.name+' ['+this.code+']: '+this.message}});
- throw error;
+// Spec: docs/specs/node-compat.md
+// Keep the WHATWG parser and serializer, exposing Node's live parameter view.
+const Mime = require("whatwg-mimetype");
+const backing = new WeakMap();
+const parsed = Symbol("parsed MIME");
+const invalidToken = /[^!#$%&'*+.^_\x60|~A-Za-z0-9-]/;
+const invalidQuoted = /[^\t\x20-\x7e\x80-\xff]/;
+
+function syntax(production, text, index) {
+  const suffix = index === -1 ? "" : " at " + index;
+  const error = new TypeError('The MIME syntax for a ' + production + ' in "' + text + '" is invalid' + suffix);
+  error.code = "ERR_INVALID_MIME_SYNTAX";
+  Object.defineProperty(error, "toString", {
+    value() { return this.name + " [" + this.code + "]: " + this.message; },
+    configurable: true, writable: true,
+  });
+  throw error;
 }
+
+function checkToken(production, text) {
+  const index = text.search(invalidToken);
+  if (!text || index !== -1) syntax(production, text, index);
+}
+
+// Only diagnose rejected input. Offsets are relative to the failed production,
+// while the error retains the original input including leading whitespace.
+function invalidEssence(text) {
+  const value = text.replace(/^[\t\n\r ]+/, "");
+  const slash = value.indexOf("/");
+  const type = slash === -1 ? value : value.slice(0, slash);
+  const index = type.search(invalidToken);
+  if (slash <= 0 || index !== -1) syntax("type", text, index);
+  const subtype = value.slice(slash + 1).split(";", 1)[0].replace(/[\t\n\r ]+$/, "");
+  syntax("subtype", text, subtype.search(invalidToken));
+}
+
 class MIMEParams {
- constructor(){backing.set(this,new Mime('text/plain'))}
- get(key){return backing.get(this).parameters.get(key)??null}
- has(key){return backing.get(this).parameters.has(key)}
- set(key,value){
-  const name=String(key),text=String(value);
-  if(!name)syntax(TypeError('Invalid MIME parameter name'));
-  try{backing.get(this).parameters.set(name,text)}catch(e){syntax(e)}
- }
- delete(key){backing.get(this).parameters.delete(key)}
- entries(){return backing.get(this).parameters.entries()}
- keys(){return backing.get(this).parameters.keys()}
- values(){return backing.get(this).parameters.values()}
- [Symbol.iterator](){return this.entries()}
- toString(){const m=backing.get(this);return m.toString().slice(m.essence.length+1)}
- toJSON(){return this.toString()}
+  constructor() { backing.set(this, new Mime("text/plain")); }
+  get(key) { return backing.get(this).parameters.get(`${key}`) ?? null; }
+  has(key) { return backing.get(this).parameters.has(`${key}`); }
+  delete(key) { backing.get(this).parameters.delete(`${key}`); }
+  set(key, value) {
+    const name = `${key}`.replace(/[A-Z]/g, c => c.toLowerCase());
+    const text = `${value}`;
+    checkToken("parameter name", name);
+    const index = text.search(invalidQuoted);
+    if (index !== -1) syntax("parameter value", text, index);
+    backing.get(this).parameters.set(name, text);
+  }
+  *entries() { yield* backing.get(this).parameters.entries(); }
+  *keys() { yield* backing.get(this).parameters.keys(); }
+  *values() { yield* backing.get(this).parameters.values(); }
+  toString() {
+    const mime = backing.get(this);
+    return mime.toString().slice(mime.essence.length + 1);
+  }
 }
+
 class MIMEType {
- #mime;
- #params;
- constructor(input){
-  const text=String(input);
-  try{this.#mime=new Mime(text)}catch(e){syntax(e)}
-  this.#params=new MIMEParams();
-  backing.set(this.#params,this.#mime);
- }
- static parse(input){const text=String(input);return Mime.parse(text)?new MIMEType(text):null}
- get type(){return this.#mime.type}
- set type(value){const text=String(value);try{this.#mime.type=text}catch(e){syntax(e)}}
- get subtype(){return this.#mime.subtype}
- set subtype(value){const text=String(value);try{this.#mime.subtype=text}catch(e){syntax(e)}}
- get essence(){return this.#mime.essence}
- get params(){return this.#params}
- toString(){return this.#mime.toString()}
- toJSON(){return this.toString()}
+  #mime;
+  #params;
+  constructor(input, token = null) {
+    if (token === parsed) {
+      this.#mime = input;
+    } else {
+      const text = `${input}`;
+      if (token != null) {
+        throw Object.assign(new TypeError("Illegal constructor"), {code: "ERR_ILLEGAL_CONSTRUCTOR"});
+      }
+      this.#mime = Mime.parse(text);
+      if (!this.#mime) invalidEssence(text);
+    }
+    this.#params = new MIMEParams();
+    backing.set(this.#params, this.#mime);
+  }
+  static parse(input) {
+    const mime = Mime.parse(`${input}`);
+    return mime ? new MIMEType(mime, parsed) : null;
+  }
+  get type() { return this.#mime.type; }
+  set type(value) {
+    const text = `${value}`;
+    checkToken("type", text);
+    this.#mime.type = text;
+  }
+  get subtype() { return this.#mime.subtype; }
+  set subtype(value) {
+    const text = `${value}`;
+    checkToken("subtype", text);
+    this.#mime.subtype = text;
+  }
+  get essence() { return this.#mime.essence; }
+  get params() { return this.#params; }
+  toString() { return this.#mime.toString(); }
 }
-module.exports={MIMEType,MIMEParams};
+
+for (const proto of [MIMEType.prototype, MIMEParams.prototype]) {
+  Object.defineProperty(proto, "toJSON", {value: proto.toString, configurable: true, writable: true});
+}
+Object.defineProperty(MIMEParams.prototype, Symbol.iterator, {
+  value: MIMEParams.prototype.entries, configurable: true, writable: true,
+});
+module.exports = {MIMEType, MIMEParams};
