@@ -14,7 +14,7 @@ import {Duplex} from "node:stream";
 import {bindDuplex, type Transport} from "./http2-duplex.ts";
 import {rpc, sockets, servers} from "./bridge.cjs";
 import {Server,validateHeaderName,validateHeaderValue} from "node:http";
-import {dispatch, priority, disconnected, sessionFor, receiveControl, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
+import {dispatch, priority, validateStreamClose, disconnected, sessionFor, receiveControl, Http2ServerRequest, Http2ServerResponse} from "./http2-compat.ts";
 export {Http2ServerRequest, Http2ServerResponse};
 import {isIP} from "./net.cjs";
 import {promises as dns} from "./dns.cjs";
@@ -34,11 +34,17 @@ const onClientStreamBodySentChannel = channel("http2.client.stream.bodySent");
 const onClientStreamFinishChannel = channel("http2.client.stream.finish");
 
 const reportBody=Symbol("reportBody");
+// Explicit NO_ERROR (0) is different from an implicit destroy/CANCEL.
+const resetCodes=new WeakMap<ClientStream,number>();
+const resetNames=["NO_ERROR","PROTOCOL_ERROR","INTERNAL_ERROR","FLOW_CONTROL_ERROR","SETTINGS_TIMEOUT",
+  "STREAM_CLOSED","FRAME_SIZE_ERROR","REFUSED_STREAM","CANCEL","COMPRESSION_ERROR","CONNECT_ERROR",
+  "ENHANCE_YOUR_CALM","INADEQUATE_SECURITY","HTTP_1_1_REQUIRED"];
 class ClientStream extends Duplex {
   readonly id:number;
   #chunks: Buffer[] = [];
   #writes: {chunk:Buffer|string,encoding:string}[] = [];
   #size = 0;
+  #aborted=false;
   #trailers: ((pairs:Pair[])=>void)|undefined;
   deferred=false;
   rstCode=0;
@@ -49,6 +55,36 @@ class ClientStream extends Duplex {
   }
   priority() { priority(); }
   get sentHeaders() { return this.pushed ? undefined : this.headers; }
+  get aborted() { return this.#aborted; }
+  close(code=0, callback?:()=>void) {
+    validateStreamClose(code,callback);
+    if(this.closed || resetCodes.has(this)) return;
+    if(callback) this.once("close",callback);
+    resetCodes.set(this,code);
+    this.rstCode=code;
+    if(!this.writableEnded) {
+      this.#aborted=true;
+      this.emit("aborted");
+      this.end();
+    }
+    if(code===constants.NGHTTP2_NO_ERROR || code===constants.NGHTTP2_CANCEL) {
+      this.destroy();
+    } else {
+      const name=resetNames[code];
+      this.destroy(Object.assign(new Error("Stream closed with error code "+(name ? "NGHTTP2_"+name : code)),
+        {code:"ERR_HTTP2_STREAM_ERROR"}));
+    }
+  }
+  override _destroy(err:Error|null,done:(error:Error|null)=>void) {
+    this.#chunks=[];
+    this.#writes=[];
+    this.#trailers=undefined;
+    if(!this.writableEnded && !this.#aborted) {
+      this.#aborted=true;
+      this.emit("aborted");
+    }
+    done(err);
+  }
   sentTrailers?:Headers;
   endAfterHeaders=false;
   endStream=false;
@@ -94,7 +130,7 @@ class ClientStream extends Duplex {
     if(onClientStreamBodySentChannel.hasSubscribers) onClientStreamBodySentChannel.publish({stream:this});
   }
   override _final(done: (error?: Error) => void) {
-    if(this.pushed) return done();
+    if(this.pushed || resetCodes.has(this)) return done();
     const body = Buffer.concat(this.#chunks).toString("base64");
     this.#chunks = [];
     if (this.waitForTrailers && this.listenerCount("wantTrailers")) {
@@ -260,12 +296,16 @@ class ClientSession extends EventEmitter {
     stream.once("close", () => {
       // After a remote half-close, normal Duplex auto-destruction can
       // precede the native write acknowledgement. Let it finish draining.
-      if(this.#responseEnded.has(stream) && stream.readableEnded && stream.writableFinished) return;
+      if(!resetCodes.has(stream) && this.#responseEnded.has(stream) && stream.readableEnded && stream.writableFinished) return;
       if(this.#admitted.delete(stream) && this.#pending.has(stream.id) && !this.destroyed && this.#id!==undefined) {
         // A stream can close before SETTINGS or before its deferred body.
         // Only an admitted stream can receive this terminal continuation.
-        try { rpc("h2_request",this.#id,{id:stream.id,finish:true,cancel:true}); }
-        catch { /* An already revoked or closed transport owns teardown. */ }
+        try {
+          rpc("h2_request",this.#id,{id:stream.id,finish:true,cancel:true,rstCode:resetCodes.get(stream)});
+          // Keep the permit in the drain set until the native actor has
+          // submitted the reset. Session.close() must not preempt it.
+          return;
+        } catch { /* An already revoked or closed transport owns teardown. */ }
       }
       this.#pending.delete(stream.id);
       this.#queue.delete(stream);
@@ -353,6 +393,7 @@ class ClientSession extends EventEmitter {
       rpc("command", this.#id, "close");
     }
     for (const stream of this.#pending.values()) {
+      if(stream.destroyed) continue;
       if (error) stream.destroy(error);
       else {
         stream.push(null);

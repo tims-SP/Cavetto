@@ -57,6 +57,16 @@ function string(name:string, value:unknown): asserts value is string {
   if (typeof value !== "string") throw error("ERR_INVALID_ARG_TYPE",
     'The "' + name + '" argument must be of type string. Received ' + received(value),TypeError);
 }
+export function validateStreamClose(code:number, callback:unknown) {
+  if(typeof code!=="number") throw error("ERR_INVALID_ARG_TYPE",
+    'The "code" argument must be of type number. Received '+received(code),TypeError);
+  if(!Number.isInteger(code) || code<0 || code>0xffffffff) {
+    const range=Number.isInteger(code) ? ">= 0 && <= 4294967295" : "an integer";
+    throw error("ERR_OUT_OF_RANGE",'The value of "code" is out of range. It must be '+range+'. Received '+code,RangeError);
+  }
+  if(callback!==undefined && typeof callback!=="function") throw error("ERR_INVALID_ARG_TYPE",
+    'The "callback" argument must be of type function. Received '+received(callback),TypeError);
+}
 function field(name:string, value:Value) {
   string("name",name);
   name=name.trim();
@@ -571,6 +581,8 @@ export function dispatch(this:Server & {strictSingleValueFields?:boolean}, input
     return stream;
   };
   stream.close=(code=0,cb)=>{
+    validateStreamClose(code,cb);
+    if(stream.closed || stream.closedByUser) return;
     if(cb) stream.once("close",cb);
     stream.closedByUser=true;
     finishTrailers?.();
