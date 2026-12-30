@@ -270,6 +270,24 @@ for (const id of ["save-1", 1]) {
   assert.equal(files.node("save-stop")[0], stop);
 }
 
+{
+  const viewed = {...saved, filePreviewEpoch: "preview", fileDownload: "download-a",
+    filePreview: {file: selectedPath, text: "Selected text"},
+    fileSharing: {generation: 1, blocked: false, selection: "share-a"}};
+  await files.load(viewed);
+  const body = files.node("file-preview-text")[0];
+  const share = files.node("files-share-board-share-a")[0];
+  await files.load({...viewed, fileSharing: {...viewed.fileSharing, status: "Shared with Board."}});
+  assert.equal(files.node("file-preview-text")[0], body, "a sharing receipt preserves the selected text");
+  files.queue({...viewed, fileSharing: {generation: 2, blocked: true}});
+  await files.click("files-share-board-share-a", null, share);
+  assert.equal(files.has(share), false);
+  const close = files.node("file-preview-close")[0];
+  files.queue({...viewed, fileDownload: "download-b", fileSharing: {generation: 2, blocked: true}});
+  await files.click("file-preview-close", null, close);
+  assert.equal(files.has(close), false, "a new approval owns its preview despite matching text and path");
+}
+
 const preview = "file-preview-epoch:1";
 const library = {...saved, filePreviewEpoch: "epoch"};
 await files.load(library);

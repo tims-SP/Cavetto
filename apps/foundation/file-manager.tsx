@@ -378,6 +378,19 @@ start<FileState>({ files: [] }, (state, request) => {
     setFilter(value => typeof value !== "string" && value.from.list !== list ? "" : value);
   });
   function PreviewResult() {
+    // Download and sharing progress round-trip the same approved preview.
+    // A path alone cannot identify a selection, even within one directory.
+    type Preview = NonNullable<FileState["filePreview"]> & { owner?: string };
+    const selected = createMemo<Preview | undefined>(previous => {
+      const { filePreview, filePreviewEpoch, fileDownload, fileSharing } = state();
+      if (!filePreview) return;
+      const { file, text } = filePreview;
+      if (!filePreviewEpoch || !(fileDownload || fileSharing?.selection)) return { file, text };
+      const owner = JSON.stringify([filePreviewEpoch, fileDownload, fileSharing?.generation,
+        fileSharing?.blocked, fileSharing?.selection]);
+      return previous?.owner === owner && previous.file === file && previous.text === text
+        ? previous : { file, text, owner };
+    });
     return (
       <>
         <Show when={state().filePreviewStatus}>
@@ -396,13 +409,12 @@ start<FileState>({ files: [] }, (state, request) => {
             }}>{sharing.blocked ? "Enable Board sharing prompts" : "Block Files sharing with Board"}</Action>
           </column>
         )}</Show>
-        <Show when={state().filePreview} keyed>{preview => {
+        <Show when={selected()} keyed>{preview => {
           let mounted = true;
           onCleanup(() => { mounted = false; });
           function currentPreview() {
             flush();
-            const frame = state();
-            if (mounted && frame.filePreview === preview) return frame;
+            if (mounted && selected() === preview) return state();
           }
           return <column id="file-preview" gap={8} minWidth={0}>
             <Heading level={3}>Read-only preview</Heading>
