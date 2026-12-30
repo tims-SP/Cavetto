@@ -9,7 +9,7 @@ import {
 import {abortError,addAbortListener} from "./events.ts";
 import {AsyncLocalStorage, AsyncResource} from "./async-hooks.cjs";
 import {tracingChannel} from "./diagnostics.ts";
-import {tapMessage} from "./test-output.ts";
+import {tapEscape, tapMessage} from "./test-output.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 
@@ -293,14 +293,19 @@ class TestContext {
   readonly children: Subtests;
   readonly suite: boolean;
   readonly ancestors: (TestContext | undefined)[];
-  skipped = false;
-  todoMode = false;
+  skipped: boolean;
+  todoMode: boolean;
+  #reason: string | undefined;
   constructor(name: string, suite: boolean, parent?: TestContext, options: Options = {},
               readonly expected?: Expectation) {
     this.children = new Subtests(suite, options.concurrency, parent?.children.limit);
     this.ancestors = parent ? [...parent.ancestors, parent] : [undefined];
     this.name = name;
     this.#tags = options.tags ?? noTags;
+    this.skipped = options.skip !== undefined && options.skip !== false;
+    this.todoMode = options.todo !== undefined && options.todo !== false;
+    this.#reason = typeof options.skip === "string" ? options.skip :
+      typeof options.todo === "string" ? options.todo : undefined;
     this.suite = suite;
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
@@ -310,8 +315,12 @@ class TestContext {
   beforeEach = register("beforeEach", this);
   afterEach = register("afterEach", this);
   runOnly(enabled: boolean) { this.onlyChildren = !!enabled; }
-  skip() { this.skipped = true; }
-  todo() { this.todoMode = true; }
+  skip(message?: string) { this.skipped = true; this.#reason = message; }
+  todo(message?: string) { this.todoMode = true; this.#reason = message; }
+  reportDirective(status: "SKIP" | "TODO") {
+    const detail = typeof this.#reason === "string" && this.#reason ? " # " + tapEscape(this.#reason) : "";
+    console.log(status + " " + this.fullName + detail);
+  }
   diagnostic(message: unknown) {
     console.log(tapMessage({nesting: this.ancestors.length - 1, message}));
   }
@@ -443,7 +452,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
   const {callback, name, options} = description;
   const context = new TestContext(name, suite, parent, options, expected);
   if (options.skip || ((parent?.onlyChildren ?? onlyTopLevel) && !options.only)) {
-    console.log("SKIP " + context.fullName);
+    context.reportDirective("SKIP");
     return;
   }
   if (options.plan!==undefined) context.plan(options.plan);
@@ -459,8 +468,9 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       };
       const dispose = watch(options, parent?.signal, cancel);
       const started = !context.signal.aborted;
+      const each = started && !suite && !context.skipped;
       try {
-        if (started && !suite) await runEach(context, "beforeEach");
+        if (each) await runEach(context, "beforeEach");
         if (callback || testChannel.start.hasSubscribers) {
           await limited(() => trace.run(callback), {signal: context.signal});
         }
@@ -493,7 +503,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
           children.failure = {error};
           context.recordResult(children.failure);
         };
-        if (started && !suite) {
+        if (each) {
           try {
             await runEach(context, "afterEach");
           } catch (error) {
@@ -510,19 +520,17 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       }
       if (children.failure) throw children.failure.error;
     });
+    if (context.skipped) return context.reportDirective("SKIP");
+    if (context.todoMode) return context.reportDirective("TODO");
     if (matched) {
-      const label = typeof expected?.label === "string" && expected.label ? " " + expected.label : "";
+      const label = typeof expected?.label === "string" && expected.label ? " " + tapEscape(expected.label) : "";
       console.log("PASS " + context.fullName + " # EXPECTED FAILURE" + label);
       return;
     }
-    const status = context.skipped ? "SKIP" : context.todoMode || options.todo ? "TODO" : "PASS";
-    console.log(status + " " + context.fullName);
+    console.log("PASS " + context.fullName);
   } catch (error) {
     if (context.passed || !context.error) context.recordResult({error});
-    if (context.todoMode || options.todo) {
-      console.log("TODO " + context.fullName);
-      return;
-    }
+    if (context.todoMode) return context.reportDirective("TODO");
     console.error("FAIL " + context.fullName, String(error));
     throw error;
   } finally {
@@ -534,6 +542,9 @@ let rootContext:TestContext|undefined;
 function schedule(description: Description, suite: boolean, parent?: TestContext): Promise<void> {
   // Snapshot declarations before a queued test can observe later mutations.
   description.options.tags = testTags(description.options.tags, parent?.tags);
+  if (parent?.todoMode && (description.options.todo === undefined || description.options.todo === false)) {
+    description.options.todo = true;
+  }
   if (description.options.only) {
     if (parent) parent.onlyChildren=true;
     else onlyTopLevel=true;
