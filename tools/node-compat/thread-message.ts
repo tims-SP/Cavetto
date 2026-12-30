@@ -40,6 +40,12 @@ const eachMap = Map.prototype.forEach;
 const eachSet = Set.prototype.forEach;
 const nativeDate = Date;
 const dateTime = Date.prototype.getTime;
+const nativeRegExp = RegExp;
+const patternSource = Object.getOwnPropertyDescriptor(nativeRegExp.prototype, "source")!.get!;
+const patternFlags = Object.entries({
+  hasIndices:"d", global:"g", ignoreCase:"i", multiline:"m",
+  dotAll:"s", unicode:"u", unicodeSets:"v", sticky:"y",
+}).map(([property,flag]) => ({flag,read:Object.getOwnPropertyDescriptor(nativeRegExp.prototype,property)?.get}));
 const maxBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype,"maxByteLength")?.get;
 const bufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!;
 const viewBuffer = Object.getOwnPropertyDescriptor(DataView.prototype, "buffer")!.get!;
@@ -177,6 +183,10 @@ export function prepareWorkerMessage(
     if (size > left) unsupported();
     left -= size;
   }
+  function chargeString(value:string) {
+    if (value.length > left) unsupported();
+    charge(startup ? JSON.stringify(value).length : value.length);
+  }
   function collection(value:object, size:() => number, bytesPerEntry:number) {
     // Intrinsic size checks only the internal slot. Iteration must stay
     // outside this catch so exceptions from nested user getters propagate.
@@ -209,8 +219,7 @@ export function prepareWorkerMessage(
     charge(8);
     if (value == null || typeof value === "boolean" || typeof value === "number") return value;
     if (typeof value === "string") {
-      if (value.length > left) unsupported();
-      charge(startup ? JSON.stringify(value).length : value.length);
+      chargeString(value);
       return value;
     }
     if (typeof value === "bigint") {
@@ -252,6 +261,20 @@ export function prepareWorkerMessage(
       catch { return unsupported(); }
       seen.set(value,date);
       return date;
+    }
+    if (value instanceof nativeRegExp) {
+      // Read internal slots only. A later getter in the graph can recompile
+      // the original pattern after this entry has consumed its budget.
+      let source:string;
+      try { source = patternSource.call(value); }
+      catch { return unsupported(); }
+      chargeString(source);
+      let flags = "";
+      for (const {read,flag} of patternFlags) if (read?.call(value)) flags += flag;
+      charge(flags.length);
+      const copy = new nativeRegExp(source,flags);
+      seen.set(value,copy);
+      return copy;
     }
     if (value instanceof nativeMap) {
       collection(value,mapSize,16);
