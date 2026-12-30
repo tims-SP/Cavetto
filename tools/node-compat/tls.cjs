@@ -339,19 +339,20 @@ function dial(s,o,override){
   if(!(old instanceof Socket)||old.encrypted||old.destroyed||old._pipe)throw invalid();
   s._scope=context.snapshot();
   s.connecting=true;
-  const upgrade=()=>{
-   const id=old._id;
+  const pending=()=>old.writableLength>0||old._writes.size>0;
+  const upgrade=id=>{
    s._adoptEndpoints(old);
-   if(id==null||id!==old._id||old.destroyed||s.destroyed||b.sockets.get(id)!==old)throw invalid();
+   if(id==null||id!==old._id||old.destroyed||old.writableEnded||s.destroyed||
+      b.sockets.get(id)!==old||pending())throw invalid();
    // Until the bounded native queue accepts the handshake, all events
    // (including close) still belong to the original TCP socket.
    if(!b.rpc('command',id,'upgrade',name,protocols))throw Error('TLS upgrade rejected');
    s._id=id;
    old._id=null;
    b.sockets.set(id,s);
-   s.once('close',()=>{if(old._id===null)old.destroy()});
+   s.once('close',()=>{if(old._id===null&&!old.connecting&&!old.destroyed)old.destroy()});
   };
-  if(!old.connecting)upgrade();
+  if(!old.connecting&&!pending())upgrade(old._id);
   else{
    // A lookup or a connection race may not have selected a socket yet.
    // Hold writes behind the dial, preserving any identity-check barrier.
@@ -366,16 +367,25 @@ function dial(s,o,override){
    const failed=err=>{cleanup();s.destroy(err);ready.resolve()};
    const closed=()=>failed(invalid());
    const connected=()=>{
-    cleanup();
-    if(s.destroyed)return;
-    try{upgrade()}catch(err){failed(err);return}
-    if(s._resolving===ready.promise)s._resolving=null;
-    ready.resolve();
+    const id=old._id;
+    const handoff=err=>{
+     cleanup();
+     if(s.destroyed){ready.resolve();return}
+     if(err){failed(err);return}
+     try{upgrade(id)}catch(error){failed(error);return}
+     if(s._resolving===ready.promise)s._resolving=null;
+     ready.resolve();
+    };
+    // Writable serializes the zero-length write after every queued slice.
+    // No bytes are sent, and ACKs still belong to the TCP writer until then.
+    if(!pending()||old.writableEnded){handoff();return}
+    try{old.write(Buffer.alloc(0),handoff)}catch(err){failed(err)}
    };
    old.once('error',failed);
    old.once('close',closed);
-   old.once('connect',connected);
    s.once('close',cleanup);
+   if(old.connecting)old.once('connect',connected);
+   else connected();
   }
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;
