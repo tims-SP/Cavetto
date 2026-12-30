@@ -11,37 +11,6 @@ pub(crate) enum PngExport {
 }
 
 impl ImagesState {
-    // This read is independent of the original write. Only the two exact
-    // Images export naming schemes are eligible, even with a damaged index.
-    pub(crate) fn check_last_export(&mut self, core: &Core) {
-        let Some(receipt) = self.receipt.as_ref().filter(|r| r["status"] == "saved") else {
-            return;
-        };
-        let matches = || -> Option<bool> {
-            let hash = receipt["sha256"].as_str()?;
-            if hash.len() != 64
-                || !hash
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-            {
-                return None;
-            }
-            let file = receipt["file"].as_str()?;
-            let name = |id: &str| format!("Documents/images/image-{id}.png");
-            let valid = match receipt.get("copyOf") {
-                Some(id) => self.find(id.as_str()?).is_ok() && file == name(&hash[..16]),
-                None => self.items.iter().any(|item| file == name(&item.id)),
-            };
-            if !valid {
-                return None;
-            }
-            let size = receipt["bytes"].as_u64()?;
-            let bytes = core.read_home_file(file).ok()?;
-            Some(size > 0 && bytes.len() as u64 == size && digest(&bytes) == hash)
-        };
-        self.prior_export_unverified = matches() != Some(true);
-    }
-
     pub(crate) fn retire_copy_offer(&mut self) {
         if let Some(Value::Object(receipt)) = &mut self.receipt {
             receipt.remove("copyFor");
@@ -109,19 +78,12 @@ impl ImagesState {
         let mut add_offer = false;
         let (status, receipt) = match publication {
             Ok((entry, sync)) => {
-                if sync.is_ok() && core.read_home_file(file).is_ok_and(|bytes| bytes == png) {
-                    let message = if copy {
-                        "Copy exported.".into()
-                    } else {
-                        format!("Exported · {}", record.name)
-                    };
-                    export_result(file, message, Ok(entry))
+                let message = if copy {
+                    "Copy exported.".into()
                 } else {
-                    (
-                        "Export unconfirmed. Check Files before retrying.".into(),
-                        Some(json!({"status":"unknown"})),
-                    )
-                }
+                    format!("Exported · {}", record.name)
+                };
+                media_export::published(core, &png, message, entry, sync)
             }
             Err(error) if error.starts_with("conflict:") => {
                 // Core checks existence before staging. A retry reads the

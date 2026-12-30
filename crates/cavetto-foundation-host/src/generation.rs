@@ -98,6 +98,14 @@ impl MediaState {
                 return Err(super::provider_storage::DENIED.into());
             }
             self.books = books;
+            #[cfg(target_os = "linux")]
+            {
+                self.books.check_last_export(core);
+                if !lease.permits(owner) {
+                    self.defer_books();
+                    return Err(super::provider_storage::DENIED.into());
+                }
+            }
             self.books_deferred = false;
         }
         Ok(())

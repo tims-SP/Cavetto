@@ -30,6 +30,8 @@ use std::{
 #[cfg(target_os = "linux")]
 mod image_export;
 #[cfg(target_os = "linux")]
+mod media_export;
+#[cfg(target_os = "linux")]
 pub(crate) use image_export::PngExport;
 
 const MAX_IMAGES: usize = 200;
@@ -787,15 +789,11 @@ impl ImagesState {
             })
             .collect();
         let mut payload = json!({"items":items, "available":available, "selected":self.selected, "status":self.status, "receipt":self.receipt});
-        #[cfg(target_os = "linux")]
-        if self.prior_export_unverified && payload["receipt"]["status"] == "saved" {
-            // Keep the historical result on disk and its original metadata.
-            payload["receipt"]["status"] = json!("unknown");
-            payload["receipt"]["reason"] = json!("prior_export_unverified");
-        }
         if cfg!(target_os = "linux") {
             payload["canOrganizeCollections"] = json!(true);
         }
+        #[cfg(target_os = "linux")]
+        let payload = media_export::project(payload, self.prior_export_unverified);
         payload
     }
 }
@@ -838,6 +836,9 @@ pub struct BooksState {
     receipt: Option<Value>,
     #[serde(skip)]
     reading: OnceLock<Reading>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    prior_export_unverified: bool,
 }
 
 // Hash the actual parser projection without copying a whole publication into
@@ -1267,8 +1268,22 @@ impl BooksState {
         if let Some(error) = rejection {
             return Err(error);
         }
-        let published = published.and_then(|(entry, sync)| sync.map(|()| entry).map_err(err_msg));
-        (self.status, self.receipt) = export_result(&name, "Excerpt exported".into(), published);
+        #[cfg(target_os = "linux")]
+        {
+            self.prior_export_unverified = false;
+            (self.status, self.receipt) = match published {
+                Ok((entry, sync)) if check(self).is_ok() => {
+                    media_export::published(core, bytes, "Excerpt exported".into(), entry, sync)
+                }
+                Ok(_) => media_export::unconfirmed(),
+                Err(error) => export_result(&name, String::new(), Err(error)),
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let published = published.and_then(|(entry, sync)| sync.map(|()| entry).map_err(err_msg));
+            (self.status, self.receipt) = export_result(&name, "Excerpt exported".into(), published);
+        }
         finish_export(
             check(self).and_then(|()| self.save(business)),
             &mut self.status,
@@ -1375,7 +1390,7 @@ impl BooksState {
                 row
             })
             .collect();
-        json!({
+        let payload = json!({
             "shelf":shelf,
             "available":available,
             "current":current,
@@ -1390,7 +1405,10 @@ impl BooksState {
                 &self.status
             },
             "receipt":self.receipt,
-        })
+        });
+        #[cfg(target_os = "linux")]
+        let payload = media_export::project(payload, self.prior_export_unverified);
+        payload
     }
 }
 
