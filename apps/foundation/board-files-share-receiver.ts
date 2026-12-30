@@ -60,6 +60,13 @@ export function sharedTextRows(deliveries: readonly unknown[]) {
   return [...received.values()];
 }
 
+/** Recheck a prior receipt after another copy was removed or replaced. */
+export function sharedTextOrdinal(rows: readonly FilesTextSnapshot[], id: string, text: string): number | undefined {
+  const matches = rows.filter(row => row.snapshotId === id);
+  if (matches.length !== 1 || matches[0]?.text !== text) return;
+  return sharedTextRows(rows).findIndex(row => row.snapshotId === id) + 1 || undefined;
+}
+
 export const SHARED_TEXT_COUNT = 32;
 export const SHARED_TEXT_BYTES = 256 * 1024;
 

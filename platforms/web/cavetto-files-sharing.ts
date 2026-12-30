@@ -2,6 +2,7 @@
 // The page runs the same Board rules as the application. A confirmation
 // callback must not dispatch into a provider outside the Worker turn queue.
 import { boardFileText } from "../../apps/foundation/board-files-share-receiver.ts";
+export { sharedTextOrdinal } from "../../apps/foundation/board-files-share-receiver.ts";
 export { filesBoardMessage } from "../../apps/foundation/files-board-share.ts";
 
 export function readBoardFiles(previous: unknown) {
@@ -12,13 +13,15 @@ export function readBoardFiles(previous: unknown) {
 
 /** The host accepts only the exact removal the user reviewed on Board. */
 export function prepareBoardRemoval(previous: unknown, snapshotId: string) {
-  const rows = readBoardFiles(previous);
+  const checked = boardFileText({ previous });
+  if (checked.status !== "ready") return { status: "invalid" } as const;
+  const rows = checked.rows;
   const remaining = rows.filter(row => row.snapshotId !== snapshotId);
   if (remaining.length !== rows.length - 1) return { status: "invalid" } as const;
   const before = JSON.stringify(previous);
   const expected = JSON.stringify(remaining);
   const result = boardFileText({ previous, remove: { snapshotId } });
-  if (result.status !== "removed") throw Error("Missing Board removal");
+  if (result.status !== "removed" || Object.keys(result).length !== 2) throw Error("Missing Board removal");
   const { next } = result;
   if (JSON.stringify(previous) !== before || next.version !== 1 || Object.keys(next).length !== 2 ||
       JSON.stringify(next.snapshots) !== expected) throw Error("Unexpected Board file removal");
