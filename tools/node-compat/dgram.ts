@@ -4,6 +4,7 @@ import {watchAbort} from "./event-abort-listener.ts";
 import {EventEmitter} from "node:events";
 import {Buffer} from "node:buffer";
 import {received} from "./argument-errors.ts";
+import {rawBytes} from "./buffer-read.ts";
 import {BlockList,SocketAddress,isIP} from "./net-address.ts";
 import {rpc, sockets, write, nextId} from "./bridge.cjs";
 import {snapshot, bind} from "./async-context.cjs";
@@ -43,11 +44,56 @@ function bufferError(op:string,invalid:boolean) {
     {name:"SystemError",code:"ERR_SOCKET_BUFFER_SIZE",info:{errno,code,message,syscall},errno,syscall});
 }
 
+function bufferSizeOption(key: string, value: number | undefined) {
+  if (!value) return undefined;
+  const name = "options." + key;
+  if (typeof value !== "number") throw Object.assign(
+    new TypeError('The "'+name+'" property must be of type number. Received '+received(value)),
+    {code:"ERR_INVALID_ARG_TYPE"});
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
+    const constraint = Number.isInteger(value) ? ">= 0 && <= 4294967295" : "an integer";
+    throw Object.assign(new RangeError('The value of "'+name+'" is out of range. It must be '+constraint+'. Received '+value),
+      {code:"ERR_OUT_OF_RANGE"});
+  }
+  return value;
+}
+function blockListOption(key: string, value: BlockList | undefined) {
+  if (!value) return undefined;
+  if (!BlockList.isBlockList(value)) throw Object.assign(
+    new TypeError('The "options.'+key+'" property must be an net.BlockList. Received '+received(value)),
+    {code:"ERR_INVALID_ARG_TYPE"});
+  return value;
+}
+
 function bytes(value: unknown, list?: Message[]) {
   if (typeof value === "string") return Buffer.from(value);
   if (!ArrayBuffer.isView(value)) argument(list ? "buffer list arguments" : "buffer",
     "string or an instance of Buffer, TypedArray, or DataView", list ?? value);
-  return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  const view = rawBytes(value);
+  return Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+}
+
+function payload(message: Message | Message[]) {
+  if (!Array.isArray(message)) {
+    if (typeof message === "string" && message.length > maxPayload) return;
+    const data = bytes(message);
+    return data.length <= maxPayload ? data : undefined;
+  }
+  // Validate sparse entries in order. Keep only nonempty views within
+  // budget, even for very large arrays of strings or zero-length views.
+  const views: Buffer[] = [];
+  let size = 0;
+  for (let i = 0, n = message.length; i < n; i++) {
+    const value = message[i];
+    if (typeof value === "string" && value.length > maxPayload-size) {
+      size = maxPayload+1;
+      continue;
+    }
+    const part = bytes(value,message);
+    size += part.length;
+    if (part.length && size <= maxPayload) views.push(part);
+  }
+  if (size <= maxPayload) return Buffer.concat(views);
 }
 
 export class Socket extends EventEmitter {
@@ -78,19 +124,11 @@ export class Socket extends EventEmitter {
     this.type = settings?.type;
     if (this.type !== "udp4" && this.type !== "udp6") throw Object.assign(
       new TypeError("Bad socket type specified. Valid types are: udp4, udp6"),{code:"ERR_SOCKET_BAD_TYPE"});
-    for (const key of ["recvBufferSize","sendBufferSize"] as const) {
-      if (settings[key] !== undefined && typeof settings[key] !== "number") argument(key,"number",settings[key]);
-    }
-    this.#recvSize = settings.recvBufferSize;
-    this.#sendSize = settings.sendBufferSize;
-    for (const key of ["sendBlockList","receiveBlockList"] as const) {
-      const list = settings[key];
-      if (list != null && !BlockList.isBlockList(list))
-        throw Object.assign(new TypeError('The "options.'+key+'" property must be an net.BlockList. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
-    }
-    this.#sendBlockList = settings.sendBlockList;
-    this.#receiveBlockList = settings.receiveBlockList;
-    if (listener) this.on("message", listener);
+    this.#recvSize = bufferSizeOption("recvBufferSize", settings.recvBufferSize);
+    this.#sendSize = bufferSizeOption("sendBufferSize", settings.sendBufferSize);
+    this.#receiveBlockList = blockListOption("receiveBlockList", settings.receiveBlockList);
+    this.#sendBlockList = blockListOption("sendBlockList", settings.sendBlockList);
+    if (typeof listener === "function") this.on("message", listener);
     const signal = settings.signal;
     if (signal !== undefined) {
       if (!signal || typeof signal !== "object" || !("aborted" in signal)) {
@@ -446,14 +484,7 @@ export class Socket extends EventEmitter {
     }
     if (connected && ((args[2] && !(sliced && typeof args[2] === "function")) || args[3]))
       throw fail("ERR_SOCKET_DGRAM_IS_CONNECTED", "unexpected destination");
-    const views: Buffer[] = [];
-    if (Array.isArray(message)) {
-      // Sparse arrays have invalid entries too. Report the original list,
-      // without letting map() skip holes or select a custom species.
-      for (let i = 0, n = message.length; i < n; i++) views.push(bytes(message[i],message));
-    } else {
-      views.push(bytes(message));
-    }
+    const data = payload(message);
     const port = connected ? peer.port : portNumber(args[sliced ? 2 : 0],1);
     let address = connected ? peer.address : args[sliced ? 3 : 1];
     let candidate = connected ? args[sliced ? 2 : 0] : args[sliced ? 4 : 2];
@@ -463,8 +494,7 @@ export class Socket extends EventEmitter {
     if (address != null && typeof address !== "string") argument("address","string",address);
     address = address || this.#loopback();
     this.#active();
-    if (views.reduce((n, v) => n + v.length, 0) > maxPayload) throw fail("EMSGSIZE", "datagram too large");
-    const data = Array.isArray(message) ? Buffer.concat(views) : views[0]!;
+    if (!data) throw fail("EMSGSIZE", "datagram too large");
     if (this.#blocked(address,callback)) return;
     const entry = {size: data.length, ...(callback && {callback: bind(callback)})};
     const implicit = !this.#local;
