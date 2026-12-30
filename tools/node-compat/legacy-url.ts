@@ -24,7 +24,7 @@ type UrlLike = {
 
 type UrlModule = {
   Url: { new (): UrlLike; prototype: UrlLike };
-  parse(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
+  parse(url: string | UrlLike, parseQueryString?: boolean, slashesDenoteHost?: boolean): UrlLike;
   format(obj: UrlLike | string): string;
   resolve(source: string, relative: string): string;
   resolveObject(source: string | null, relative: UrlLike | string): UrlLike | string | null;
@@ -109,6 +109,7 @@ export function installLegacyUrl(mod: UrlModule, querystring: QueryString) {
   };
   mod.parse = function(input, parseQueryString, slashesDenoteHost) {
     warnParse();
+    if (input instanceof mod.Url) return input;
     return new mod.Url().parse(input, parseQueryString, slashesDenoteHost);
   };
   const resolve = mod.resolve;
