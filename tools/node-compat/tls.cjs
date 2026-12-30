@@ -335,14 +335,48 @@ function dial(s,o,override){
   }
   if(!o.socket)return s._connect(o,name,undefined,protocols,sessionToken);
   const old=o.socket;
+  const invalid=()=>Object.assign(Error('TLS upgrade requires a live TCP socket'),{code:'ERR_TLS_INVALID_STATE'});
+  if(!(old instanceof Socket)||old.encrypted||old.destroyed||old._pipe)throw invalid();
   s._scope=context.snapshot();
   s.connecting=true;
-  s._adoptEndpoints(old);
-  s._id=old._id;
-  old._id=null;
-  b.sockets.set(s._id,s);
-  if(!b.rpc('command',s._id,'upgrade',name,protocols))throw Error('TLS upgrade rejected');
-  s.once('close',()=>old.emit('close'));
+  const upgrade=()=>{
+   const id=old._id;
+   s._adoptEndpoints(old);
+   if(id==null||id!==old._id||old.destroyed||s.destroyed||b.sockets.get(id)!==old)throw invalid();
+   // Until the bounded native queue accepts the handshake, all events
+   // (including close) still belong to the original TCP socket.
+   if(!b.rpc('command',id,'upgrade',name,protocols))throw Error('TLS upgrade rejected');
+   s._id=id;
+   old._id=null;
+   b.sockets.set(id,s);
+   s.once('close',()=>{if(old._id===null)old.destroy()});
+  };
+  if(!old.connecting)upgrade();
+  else{
+   // A lookup or a connection race may not have selected a socket yet.
+   // Hold writes behind the dial, preserving any identity-check barrier.
+   const ready=Promise.withResolvers();
+   s._resolving??=ready.promise;
+   const cleanup=()=>{
+    old.removeListener('connect',connected);
+    old.removeListener('error',failed);
+    old.removeListener('close',closed);
+    s.removeListener('close',cleanup);
+   };
+   const failed=err=>{cleanup();s.destroy(err);ready.resolve()};
+   const closed=()=>failed(invalid());
+   const connected=()=>{
+    cleanup();
+    if(s.destroyed)return;
+    try{upgrade()}catch(err){failed(err);return}
+    if(s._resolving===ready.promise)s._resolving=null;
+    ready.resolve();
+   };
+   old.once('error',failed);
+   old.once('close',closed);
+   old.once('connect',connected);
+   s.once('close',cleanup);
+  }
  }catch(e){queueMicrotask(()=>s.destroy(e))}
  return s;
 }
