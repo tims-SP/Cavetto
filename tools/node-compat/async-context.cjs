@@ -23,8 +23,8 @@ class AsyncLocalStorage{
  exit(fn,...args){const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.disable();try{return fn(...args)}finally{this.#restore(had,old)}}
  disable(){const m=new Map(snapshot());m.delete(this);swap(m)}
  withScope(store){const prev=snapshot(),had=prev.has(this),old=prev.get(this);this.enterWith(store);let disposed=false;const dispose=()=>{if(!disposed){disposed=true;this.#restore(had,old)}};return {dispose,[Symbol.dispose]:dispose}}
- static bind(fn){return bind(fn)}
- static snapshot(){const s=snapshot();return (fn,...args)=>scope(s,fn,undefined,args)}
+ static bind(fn){return AsyncResource.bind(fn)}
+ static snapshot(){return AsyncLocalStorage.bind((fn,...args)=>fn(...args))}
 }
 // Only resources explicitly created by the adapter participate in hook events.
 // Promise context itself is carried by SpiderMonkey's native job queue.
