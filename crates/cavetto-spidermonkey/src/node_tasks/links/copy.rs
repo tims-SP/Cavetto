@@ -69,13 +69,17 @@ fn copy_text(
         return Err("EACCES: absolute host link".into());
     }
     let text = decode_target(raw);
+    // A virtual absolute link moved across directory depths can still carry
+    // the old depth marker. Do not reinterpret that stale physical path.
+    if encode_target(&text, source_parent.components().count())? != raw {
+        return Err(CHANGED.into());
+    }
     let depth = target_parent.components().count();
     if text.starts_with('/') {
         return encode_target(&text, depth);
     }
     // Relative text must be valid both where it was read and where it is
     // installed. Resolve lexically against the source for Node's default mode.
-    encode_target(&text, source_parent.components().count())?;
     if verbatim {
         return encode_target(&text, depth);
     }
