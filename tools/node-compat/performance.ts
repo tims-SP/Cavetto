@@ -258,14 +258,22 @@ export class PerformanceObserver {
     pendingObservers.add(this);
     if (PerformanceObserver.#scheduled) return;
     PerformanceObserver.#scheduled = true;
-    schedule(() => {
+    try {
+      schedule(() => {
+        PerformanceObserver.#scheduled = false;
+        const batch = [...pendingObservers];
+        pendingObservers.clear();
+        for (const observer of batch) {
+          observer.#callback(new PerformanceObserverEntryList(observer.takeRecords()), observer);
+        }
+      });
+    } catch (error) {
+      // Admission can fail at the realm's timer limit. Leave records available
+      // to takeRecords(), and allow a later publish to request another turn.
       PerformanceObserver.#scheduled = false;
-      const batch = [...pendingObservers];
       pendingObservers.clear();
-      for (const observer of batch) {
-        observer.#callback(new PerformanceObserverEntryList(observer.takeRecords()), observer);
-      }
-    });
+      throw error;
+    }
   }
   takeRecords() { return this.#pending.splice(0); }
   disconnect() {
@@ -425,7 +433,13 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
       this.#waiting.push(entry);
       if (!this.#pending) {
         this.#pending = true;
-        schedule(() => this.#flushResources());
+        try {
+          schedule(() => this.#flushResources());
+        } catch (error) {
+          this.#waiting.length = 0;
+          this.#pending = false;
+          throw error;
+        }
       }
     }
     return entry;
