@@ -624,7 +624,8 @@ module.exports=function install(http){
   }
   closeAllConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,false)}
   closeIdleConnections(){if(this._id!==null)b.rpc('http_close_connections',this._id,true)}
-  close(cb){
+  close(cb){return this.#close(cb)}
+  #close(cb){
    const generation=this.#closeGeneration;
    const running=this._id!==null&&!generation.closing;
    if(running){
@@ -643,10 +644,13 @@ module.exports=function install(http){
    return this;
   }
   async [Symbol.asyncDispose](){
-   if(this._id===null)return;
+   // Secure HTTP/2 inherits net.Server disposal. Plain HTTP/2 calls the
+   // base close directly, while HTTP and HTTPS dispatch to this.close.
+   if(this._http2&&this._tls&&(this._id===null||this.#closeGeneration.closing))return;
    await new Promise((resolve,reject)=>{
-    if(!this.listening||this.#closeGeneration.closing){this.#onClose(this.#closeGeneration,resolve,true);return}
-    this.close(err=>err?reject(err):resolve());
+    const done=err=>err?reject(err):resolve();
+    if(this._http2&&!this._tls)this.#close(done);
+    else this.close(done);
    });
   }
   _watchTimeout(req,res,socket=req.socket){
