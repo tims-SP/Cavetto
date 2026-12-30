@@ -181,19 +181,51 @@ for (const name of fieldNames) {
   });
 }
 
+const createEntryList = Symbol("createEntryList");
 export class PerformanceObserverEntryList {
   readonly #entries: PerformanceEntry[];
-  constructor(entries: PerformanceEntry[]) { this.#entries = entries; }
+  constructor(token: symbol | undefined = undefined, entries: PerformanceEntry[] = []) {
+    if (token !== createEntryList) illegal();
+    // Observer batches are stable snapshots. The live timeline must
+    // remain in insertion order as new marks arrive and old ones clear.
+    this.#entries = entries === timeline ? entries : entries.sort((a, b) => a.startTime - b.startTime);
+  }
+  static #validate(list: PerformanceObserverEntryList) {
+    if (list === null || (typeof list !== "object" && typeof list !== "function") || !(#entries in list)) {
+      throw Object.assign(new TypeError("Expected a PerformanceObserverEntryList"), {code:"ERR_INVALID_THIS"});
+    }
+  }
+  #sorted() {
+    const entries = this.#entries.slice();
+    return this.#entries === timeline ? entries.sort((a, b) => a.startTime - b.startTime) : entries;
+  }
   getEntries() {
-    return [...this.#entries].sort((a, b) => a.startTime - b.startTime);
+    PerformanceObserverEntryList.#validate(this);
+    return this.#sorted();
   }
   getEntriesByType(type: string) {
-    return this.getEntries().filter(entry => entry.entryType === type);
+    PerformanceObserverEntryList.#validate(this);
+    if (arguments.length === 0) {
+      throw Object.assign(new TypeError('The "type" argument must be specified'), {code:"ERR_MISSING_ARGS"});
+    }
+    type = `${type}`;
+    return this.#sorted().filter(entry => entry.entryType === type);
   }
-  getEntriesByName(name: string, type?: string) {
-    return this.getEntries().filter(entry => entry.name === name && (!type || type === entry.entryType));
+  getEntriesByName(name: string, type: string | undefined = undefined) {
+    PerformanceObserverEntryList.#validate(this);
+    if (arguments.length === 0) {
+      throw Object.assign(new TypeError('The "name" argument must be specified'), {code:"ERR_MISSING_ARGS"});
+    }
+    name = `${name}`;
+    return this.#sorted().filter(entry => entry.name === name && (type == null || type === entry.entryType));
   }
 }
+Object.defineProperties(PerformanceObserverEntryList.prototype, {
+  getEntries:{enumerable:true},
+  getEntriesByType:{enumerable:true},
+  getEntriesByName:{enumerable:true},
+  [Symbol.toStringTag]:{value:"PerformanceObserverEntryList",configurable:true},
+});
 
 const timeline: PerformanceEntry[] = [];
 const observers = new Set<PerformanceObserver>();
@@ -278,7 +310,7 @@ export class PerformanceObserver {
         const batch = [...pendingObservers];
         pendingObservers.clear();
         for (const observer of batch) {
-          observer.#callback(new PerformanceObserverEntryList(observer.takeRecords()), observer);
+          observer.#callback(new PerformanceObserverEntryList(createEntryList, observer.takeRecords()), observer);
         }
       });
     } catch (error) {
@@ -353,7 +385,7 @@ export function timerify<T extends unknown[], R>(fn: (...args: T) => R, options:
     const name = fn.name;
     const finish = () => {
       const elapsed = now()-start;
-      if (histogram) histogram.record(Math.max(1,Math.floor(elapsed*1e6)));
+      if (histogram) histogram.record(Math.max(1,Math.ceil(elapsed*1e6)));
       const entry = new FunctionEntry(createEntry,"function",name,start,elapsed,args);
       record(Object.assign(entry,args));
     };
@@ -417,14 +449,22 @@ export class Performance extends EventTarget("resourcetimingbufferfull") {
     super();
     performanceInstances.add(this);
   }
-  readonly #list = new PerformanceObserverEntryList(timeline);
+  readonly #list = new PerformanceObserverEntryList(createEntryList, timeline);
   #capacity = 250;
   #resourceCount = 0;
   #waiting: PerformanceResourceTiming[] = [];
   #pending = false;
   getEntries() { validatePerformance(this); return this.#list.getEntries(); }
-  getEntriesByType(type: string) { validatePerformance(this); return this.#list.getEntriesByType(type); }
-  getEntriesByName(name: string,type?:string) { validatePerformance(this); return this.#list.getEntriesByName(name,type); }
+  getEntriesByType(type: string) {
+    validatePerformance(this);
+    if (!arguments.length) throw Object.assign(new TypeError('The "type" argument must be specified'), {code:"ERR_MISSING_ARGS"});
+    return this.#list.getEntriesByType(type);
+  }
+  getEntriesByName(name: string, type: string | undefined = undefined) {
+    validatePerformance(this);
+    if (!arguments.length) throw Object.assign(new TypeError('The "name" argument must be specified'), {code:"ERR_MISSING_ARGS"});
+    return this.#list.getEntriesByName(name,type);
+  }
   setResourceTimingBufferSize(maxSize: number) {
     validatePerformance(this);
     if (!arguments.length) throw Object.assign(new TypeError('The "maxSize" argument must be specified'),
