@@ -53,6 +53,16 @@ export class PortLinks {
     };
   }
 
+  // Paused queues on all endpoints share the native link's inbox budget.
+  #available() {
+    let remaining = this.side === 1 ? capacity : portInboxLimit;
+    for (const endpoint of this.#links.values()) {
+      remaining -= queuedMessages(endpoint);
+      if (remaining <= 0) break;
+    }
+    return remaining;
+  }
+
   prepare(value:unknown, handles:readonly unknown[], environment?:Map<unknown,unknown>) {
     if (!handles.some(item => item instanceof MessagePort)) return;
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
@@ -72,7 +82,14 @@ export class PortLinks {
       let used = 0;
       for (const id of this.#links.keys()) if (id*this.side > 0) used++;
       if (this.#closed || used + ports.length > capacity) invalid();
-      for (const plan of plans) if (!plan.valid()) invalid();
+      // The retained half may also have unread local messages. It becomes
+      // part of this link at commit and must fit alongside existing queues.
+      let remaining = this.#available();
+      for (const plan of plans) {
+        const queued = queuedMessages(plan.peer);
+        if (!plan.valid() || queued > portInboxLimit || queued > remaining) invalid();
+        remaining -= queued;
+      }
     };
     validate();
     const queues = environment && available < portInboxLimit ? plans.map(plan => plan.messages) : undefined;
@@ -136,15 +153,7 @@ export class PortLinks {
     if (!Array.isArray(packet) || packet.length !== 2 || !Number.isSafeInteger(packet[0])) invalid();
     const port = this.#links.get(packet[0]);
     if (!port) return;
-    // Keep the aggregate paused queue within the native link's own bound,
-    // even if the application creates many channels without listeners.
-    const limit = this.side === 1 ? 128 : portInboxLimit;
-    let queued = 0;
-    for (const endpoint of this.#links.values()) {
-      queued += queuedMessages(endpoint);
-      if (queued >= limit) break;
-    }
-    enqueuePort(port,packet[1],queued >= limit);
+    enqueuePort(port,packet[1],this.#available() <= 0);
   }
 
   discard(ids:number[]) {
