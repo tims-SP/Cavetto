@@ -195,8 +195,13 @@ host.__cavettoThreadMessageError = () => { if (!closed && !exiting) parentPort.e
 let lastPortTurn = false;
 if (timers) {
   let firing = false;
+  let reservedForCleanup = false;
   Object.defineProperty(host, "__cavettoThreadTimer", {value() {
-    if (exiting || firing || retiring.length) return;
+    if (exiting || firing) return;
+    // Reserve at most every other wake for a fresh release budget. More
+    // tickets can arrive between wakes, even with an overdue timer.
+    reservedForCleanup = retiring.length > 0 && !reservedForCleanup;
+    if (reservedForCleanup) return;
     firing = true;
     try {
       // One listener call per owner turn. Alternate with already due timers
