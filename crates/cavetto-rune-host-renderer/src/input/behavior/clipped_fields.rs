@@ -29,6 +29,15 @@ fn click(rt: &mut Runtime<RuneView>, x: f32) {
     rt.frame(0.);
 }
 
+fn bounds(rt: &Runtime<RuneView>) -> [f32; 4] {
+    let key = node_key(1, 2);
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key.as_str()))
+        .unwrap()
+        .rect
+}
+
 #[test]
 fn clipped_editor_picks_use_the_visible_slice_and_preserve_composition() {
     for kind in ["input", "textarea"] {
@@ -41,13 +50,7 @@ fn clipped_editor_picks_use_the_visible_slice_and_preserve_composition() {
         rt.set_renderer_kind(rune::RendererKind::Cpu);
         update(&mut rt, &[json!(["attr", 2, "background", "#ff0000"])]);
         start(&mut rt, 96);
-        let key = node_key(1, 2);
-        let item = rt
-            .elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key.as_str()))
-            .unwrap();
-        assert_eq!(item.rect, [0., 0., 216., 42.]);
+        assert_eq!(bounds(&rt), [0., 0., 216., 42.]);
         let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
         let pixels = frame.rgba();
         let color = |x: usize| {
@@ -98,5 +101,58 @@ fn empty_clip_does_not_turn_the_editor_into_a_disabled_control() {
         assert_eq!(rt.state.inputs.focused, None);
         click(&mut rt, 80.);
         assert_eq!(rt.state.inputs.focused, None);
+    }
+}
+
+#[test]
+fn relative_clip_tracks_the_current_allocation_without_replacing_the_editor() {
+    for kind in ["input", "textarea"] {
+        let (mut rt, _) = runtime_with_entry(kind);
+        rt.state
+            .motion()
+            .lock()
+            .clock
+            .set_mode(ClockMode::DeterministicTest);
+        update(
+            &mut rt,
+            &[
+                json!(["attr", 1, "width", 320]),
+                json!(["attr", 2, "width", "50%"]),
+            ],
+        );
+        assert_eq!(bounds(&rt), [0., 0., 160., 42.]);
+        start(&mut rt, 96);
+        // No extra frame to pick up the first layout read or a changed width.
+        assert_eq!(bounds(&rt), [0., 0., 160., 42.]);
+        click(&mut rt, 24.);
+        assert_eq!(rt.state.inputs.focused, None);
+        click(&mut rt, 72.);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        rt.ime(Ime::Preedit("ni".into(), None, Vec::new()));
+        rt.frame(0.);
+        update(&mut rt, &[json!(["attr", 1, "width", 280])]);
+        assert_eq!(bounds(&rt), [0., 0., 140., 42.]);
+        update(&mut rt, &[json!(["attr", 2, "width", "full"])]);
+        assert_eq!(bounds(&rt), [0., 0., 280., 42.]);
+        update(
+            &mut rt,
+            &[
+                json!(["attr", 1, "direction", "row"]),
+                json!(["attr", 2, "width", "auto"]),
+                json!(["attr", 2, "flex", 1]),
+            ],
+        );
+        // The 100-point sibling owns the rest of the row.
+        assert_eq!(bounds(&rt), [0., 0., 180., 42.]);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        assert!(rt.state.inputs.fields[&2].edit.preedit().is_some());
+        update(
+            &mut rt,
+            &[json!(["motion",2,{"op":"control_track","track_id":"field-mask","action":"cancel"}])],
+        );
+        assert_eq!(bounds(&rt), [0., 0., 180., 42.]);
+        rt.ime(Ime::Commit("你".into()));
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, "你");
     }
 }

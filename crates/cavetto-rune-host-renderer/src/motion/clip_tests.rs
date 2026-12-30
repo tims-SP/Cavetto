@@ -83,6 +83,56 @@ fn text_clip_follows_the_owner_of_the_shaped_run() {
 }
 
 #[test]
+fn editor_clip_requires_two_axes_resolved_without_measuring_the_field() {
+    for kind in ["input", "textarea"] {
+        let mut scene = owners(kind);
+        let accepted = |scene: &Scene| ClipTargets::default().supports(scene, Some(2), "hero");
+        assert!(!accepted(&scene));
+        scene
+            .apply_batch(&[
+                json!(["attr", 2, "width", "full"]),
+                json!(["attr", 2, "flex", 1]),
+            ])
+            .unwrap();
+        assert!(accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 1, "height", "auto"])])
+            .unwrap();
+        assert!(!accepted(&scene));
+        scene
+            .apply_batch(&[
+                json!(["attr", 1, "height", 180]),
+                json!(["attr", 2, "height", "50%"]),
+            ])
+            .unwrap();
+        assert!(accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 1, "overflow", "scroll"])])
+            .unwrap();
+        assert!(!accepted(&scene));
+
+        // The row builder is outside the root view's measurement scope.
+        scene
+            .apply_batch(&[
+                json!(["remove", 1, 2]),
+                json!(["create", 4, "element", "virtual_list", ""]),
+                json!(["attr", 4, "width", 160]),
+                json!(["attr", 4, "height", 80]),
+                json!(["insert", 1, 4, null]),
+                json!(["insert", 4, 2, null]),
+                json!(["attr", 2, "height", 32]),
+                json!(["attr", 2, "flex", null]),
+            ])
+            .unwrap();
+        assert!(!accepted(&scene));
+        scene
+            .apply_batch(&[json!(["attr", 2, "width", 160])])
+            .unwrap();
+        assert!(accepted(&scene));
+    }
+}
+
+#[test]
 fn image_clip_requires_the_unique_owner() {
     let mut scene = Scene::default();
     scene
