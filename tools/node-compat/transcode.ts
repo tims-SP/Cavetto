@@ -1,5 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
+import {isByteArray} from "./buffer-read.ts";
 import {taskSync} from "./bridge.cjs";
 
 function encoding(name: string) {
@@ -13,7 +14,7 @@ function encoding(name: string) {
 }
 
 export function transcode(source: Uint8Array, from: string, to: string) {
-  if (!(source instanceof Uint8Array)) {
+  if (!isByteArray(source)) {
     const description = 'The "source" argument must be an instance of Buffer or Uint8Array. Received ';
     throw Object.assign(new TypeError(description + received(source)), {code:"ERR_INVALID_ARG_TYPE"});
   }
