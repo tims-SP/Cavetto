@@ -146,7 +146,11 @@ fn replacement_detachment_and_last_publisher_drop_erase_existing_pixels() {
     assert_eq!(pixel(&draw(&mut rt), 60, 80), RED);
     let old_texture = rt.state.media.0.as_ref().unwrap().texture.clone();
     assert!(next.publish(1, 1, BLUE.into()));
+    let previous_frame = rt.state.shared.0.lock().frame_seq;
     republish(&mut rt, &scene, Some(&next));
+    // An outstanding draw callback still sees the outgoing element tree.
+    frame_drawn(&rt);
+    assert_eq!(rt.state.shared.0.lock().frame_seq, previous_frame);
     assert!(first.publish(1, 1, RED.into()));
     assert_eq!(old_texture.pixels.size(), (0, 0));
     assert_eq!(pixel(&draw(&mut rt), 60, 80), BLUE);

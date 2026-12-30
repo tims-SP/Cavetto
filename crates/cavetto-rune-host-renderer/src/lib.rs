@@ -288,6 +288,9 @@ impl RuneView {
         let media_changed = self.media.sync(media);
         if changed || media_changed {
             self.filters.previous_size.set(None);
+            // A texture can attach or detach on the very same Scene.
+            // A pending draw from the old tree cannot acknowledge that view.
+            self.rendered.set(DrawState::AwaitingView);
         }
         #[cfg(target_os = "ios")]
         { if generation != self.generation { self.ios_anchor.retire(); } else { self.ios_anchor.revalidate(); } }
@@ -306,7 +309,6 @@ impl RuneView {
             self.generation = generation;
             self.scene = scene;
             self.filters.rejected.set(None);
-            self.rendered.set(DrawState::AwaitingView);
         }
         // Drain completions even when another change already requires a
         // frame. A live feed can otherwise retain failed raster reservations
