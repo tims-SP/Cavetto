@@ -9,7 +9,10 @@ export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: bo
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;
 type Registrations = Map<Handler, Map<boolean, EventListener>>;
-const registrations = new WeakMap<EventTarget, Registrations>();
+const registrations = new WeakMap<EventTarget, {
+  entries: Registrations;
+  rollback: (listener: EventListener, invoke: EventListener) => void;
+}>();
 type Attempt = {entries: Registrations; listener: EventListener; invoke?: EventListener};
 // Registration is synchronous. An override may copy the options, recursively
 // register another callback, or replace the slot before throwing.
@@ -18,7 +21,14 @@ function trackAbortListeners(signal: EventTarget) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   const entries: Registrations = new Map();
-  registrations.set(signal, entries);
+  registrations.set(signal, {
+    entries,
+    rollback(listener, invoke) {
+      if (entries.get(listener)?.get(false) !== invoke) return;
+      remove("abort", invoke, false);
+      forget(listener, false);
+    },
+  });
   const ordered = new Map<EventListener, Handler>();
   let sequence = 0;
   const frames = new WeakMap<Event, {limit: number; stopped: boolean}>();
@@ -159,16 +169,16 @@ export function resistAbort(signal: AbortSignal, listener: EventListener): () =>
   const opts = {__proto__: null, once: true, capture: false, [resistantOption]: true};
   const registered = registrations.get(signal);
   const previous = registering;
-  const attempt: Attempt | undefined = registered && !registered.get(listener)?.has(false)
-    ? {entries: registered, listener} : undefined;
+  const attempt: Attempt | undefined = registered && !registered.entries.get(listener)?.has(false)
+    ? {entries: registered.entries, listener} : undefined;
   registering = attempt;
   const remove = () => signal.removeEventListener("abort", listener, opts);
   try {
     signal.addEventListener("abort", listener, opts);
   } catch (error) {
     // Roll back only the invocation created by this registration attempt.
-    if (attempt?.invoke && registered?.get(listener)?.get(false) === attempt.invoke) {
-      try { remove(); } catch { /* Preserve the registration error. */ }
+    if (attempt?.invoke) {
+      try { registered?.rollback(listener, attempt.invoke); } catch { /* Preserve the registration error. */ }
     }
     throw error;
   } finally {
