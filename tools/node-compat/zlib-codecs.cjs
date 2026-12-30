@@ -13,7 +13,8 @@ function opts(o,highest=9){
 const buffer=v=>Buffer.from(v.buffer,v.byteOffset,v.byteLength);
 const coded=(error,code)=>Object.assign(error,{code});
 const limit=8*1024*1024;
-const codecKeys=new Set(['info','maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
+const streamKeys=new Set(['highWaterMark','readableHighWaterMark','writableHighWaterMark','signal']);
+const codecKeys=new Set(['info',...streamKeys,'maxOutputLength','params','dictionary','rejectGarbageAfterEnd','flush','finishFlush','chunkSize']);
 function* codecParameters(params,maximum,codec,code){
   for(const key of Object.keys(params)){
     const n=Number(key);
@@ -86,6 +87,9 @@ function submitEngine(engine,input,callback,info){
     callback(null,info?{buffer:bytes,engine}:bytes);
   }
   engine.once('error',fail);
+  // addAbortSignal can destroy the stream in its constructor. Its original
+  // error is already queued, so do not also write to a destroyed stream.
+  if(engine.errored)return;
   engine.once('end',done);
   engine.on('data',collect);
   engine.end(input);
@@ -113,21 +117,30 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
   for (const method of [family.name+'Compress', family.name+'Decompress']) {
     const op='zlib.'+method;
     function withEngine(data,options){
+      // Take each stream option once. A native convenience job has no
+      // watermarks or AbortSignal, so explicit stream options need a Transform.
+      options??={};
+      const {info,highWaterMark,readableHighWaterMark,writableHighWaterMark,signal}=options;
+      if(fast&&!info&&signal===undefined&&highWaterMark===undefined&&
+         readableHighWaterMark===undefined&&writableHighWaterMark===undefined){
+        return {engine:null,config:codecOptions(family,method,options)};
+      }
       const input=codecBytes(data);
+      const codec={__proto__:null,highWaterMark,readableHighWaterMark,writableHighWaterMark,signal};
+      for(const name of Object.keys(options)){
+        if(name!=='info'&&!streamKeys.has(name))codec[name]=options[name];
+      }
       // A one-shot encoder knows the source size unless explicitly pledged.
-      if(family.pledge&&method.endsWith('Compress')&&options?.pledgedSrcSize===undefined)
-        options={...options,pledgedSrcSize:input.byteLength};
-      return {engine:new Codec(options),input};
+      if(family.pledge&&method.endsWith('Compress')&&codec.pledgedSrcSize===undefined)
+        codec.pledgedSrcSize=input.byteLength;
+      return {engine:new Codec(codec),input,info};
     }
     out[method]=(data,options,callback)=>{
       if(typeof options==='function'){callback=options;options=undefined}
       validateCodecCallback(callback);
-      const info=!!options?.info;
-      if(!fast||info){
-        const {engine,input}=withEngine(data,options);
-        return submitEngine(engine,input,callback,info);
-      }
-      const {args,dict,flush}=codecOptions(family,method,options??{});
+      const {engine,input,info,config}=withEngine(data,options);
+      if(engine)return submitEngine(engine,input,callback,info);
+      const {args,dict,flush}=config;
       fast.run(op,[...args,flush],dict,data).then(v=>callback(null,buffer(v)),e=>callback(codecError(e,args[1])));
     };
     class Codec extends Transform{
@@ -137,9 +150,15 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
         // Keep synchronous access private to the convenience API. Calling it
         // on a live Transform would bypass queued writes and backpressure.
         out[method+'Sync']=(data,options)=>{
-          const info=!!options?.info;
-          if(!fast||info){
-            const {engine,input}=withEngine(data,options);
+          const {engine,input,info,config}=withEngine(data,options);
+          if(engine){
+            const initialError=engine.errored;
+            if(initialError){
+              // The synchronous caller receives the original AbortError.
+              // Consume the deferred stream error on this unreturned engine.
+              engine.once('error',()=>{});
+              throw initialError;
+            }
             if(input.length>engine.#remaining)throw coded(RangeError('codec input budget'),'EFBIG');
             try{
               const result=engine.#stream.finishSync(input,engine.#finishFlag);
@@ -150,7 +169,7 @@ function installCodecs(out,CodecStream,fast,family=brotli) {
             }catch(error){throw codecError(error,engine.#max)}
             finally{if(!info)engine.close()}
           }
-          const {args,dict}=codecOptions(family,method,options??{});
+          const {args,dict}=config;
           try{return buffer(fast.runSync(op,args,dict,data))}catch(e){throw codecError(e,args[1])}
         };
       }
