@@ -12,8 +12,13 @@ for(const [rawId,info] of Object.entries(reference.modules)){
 function exportName(key){
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)&&key!=='default'?key:undefined;
 }
-function esmWrapper(id){
-  const keys=referenceExports[id]??[];
+// The browser host has no socket provider. Keep these local interfaces explicit
+// so both CJS and named ESM imports expose only the implemented operations.
+const webExports={
+  net:["isIP","isIPv4","isIPv6","BlockList","SocketAddress"],
+};
+function esmWrapper(id, web){
+  const keys=web && Object.hasOwn(webExports,id) ? webExports[id] : referenceExports[id]??[];
   const lines=['const __cavettoModule = globalThis.__cavettoNodeModules['+JSON.stringify(id)+'];','export default __cavettoModule;'];
   const locals=[];
   for(const key of keys){
@@ -131,7 +136,7 @@ function makeBoot(web) {
     },
   };
 }
-const nativeOnly = new Set(["fs", "fs/promises", "net", "tls", "http", "https", "http2",
+const nativeOnly = new Set(["fs", "fs/promises", "tls", "http", "https", "http2",
   "dns", "dns/promises", "dgram", "node:sqlite", "worker_threads", "child_process", "cluster", "wasi"]);
 const names = new Set(registry.registered);
 const webNames = new Set(registry.registered.filter(id => !nativeOnly.has(id)));
@@ -155,7 +160,7 @@ function resolver(available, mainFile = "", recordInput) { return {
       if (id.startsWith("node:") || names.has(key)) return {errors: [{text: "Unsupported builtin " + id}]};
     });
     build.onLoad({filter: /.*/, namespace: "core"}, args => {
-      const contents = args.suffix === "?esm" ? esmWrapper(args.path)
+      const contents = args.suffix === "?esm" ? esmWrapper(args.path, available===webNames)
         : "module.exports = globalThis.__cavettoNodeModules[" + JSON.stringify(args.path) + "];";
       recordInput?.(args.namespace + ":" + args.path + args.suffix, contents);
       return {contents, loader: "js"};
@@ -173,7 +178,8 @@ async function buildBootstrap(web = false) {
     // completion value directly, without publishing a callable global.
     ...(web ? {globalName: "cavettoTimerDriver", banner: {js: "(() => {"},
       footer: {js: "return cavettoTimerDriver; })();"}} : {}),
-    define: {__CAVETTO_WEB__: String(web), __CAVETTO_CHILD__: "false", __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)])},
+    define: {__CAVETTO_WEB__: String(web), __CAVETTO_CHILD__: "false", __CAVETTO_BUILTINS__: JSON.stringify([...(web ? webNames : names)]),
+      __CAVETTO_WEB_EXPORTS__: JSON.stringify(web ? webExports : {})},
     plugins: [codecBudgets, makeBoot(web)], minify: true, legalComments:"eof"});
 }
 // The loader transform must run inside each factory build as well as the

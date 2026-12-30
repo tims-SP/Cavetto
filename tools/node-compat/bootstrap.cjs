@@ -168,6 +168,16 @@ if (__CAVETTO_WEB__) {
   // Web uses the same in-memory Blob, File and signal transfer adapter.
   // Only the native bootstrap provides a histogram clone operation.
   require("./blob-storage.ts").installBlobClone();
+  const local = {
+    net: require("./net-address.ts"),
+  };
+  for (const [id, keys] of Object.entries(__CAVETTO_WEB_EXPORTS__)) {
+    const source = local[id];
+    modules[id] = Object.fromEntries(keys.map(key => {
+      if (!Object.hasOwn(source,key)) throw new Error("Missing Web builtin export " + id + "." + key);
+      return [key,source[key]];
+    }));
+  }
 } else {
   Object.assign(globalThis.process,require("./stdio.ts").stdio());
   const {Console} = require("./console.ts");
