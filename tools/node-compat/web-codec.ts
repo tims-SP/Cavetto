@@ -14,10 +14,20 @@ const formats = new Map<string, readonly [string, string]>([
 ]);
 const limit = codecOutputLimit(undefined);
 
-function codec(format: string, decode: boolean) {
+function codec(value: unknown, decode: boolean) {
+  const name = decode ? "DecompressionStream" : "CompressionStream";
+  const prefix = "Failed to construct '" + name + "': 1st argument ";
+  if (typeof value === "symbol") {
+    throw Object.assign(new TypeError(prefix + "is a Symbol and cannot be converted to a string."),
+      {code: "ERR_INVALID_ARG_TYPE"});
+  }
+  // Web IDL enum conversion uses the string hint exactly once. Propagate
+  // exceptions from user-defined conversion without replacing the error.
+  const format = `${value}`;
   const names = formats.get(format);
   if (!names || (format === "brotli" && "portableCodec" in provider && !provider.hasWebCodecs)) {
-    throw Object.assign(new TypeError("Invalid compression format"), {code: "ERR_INVALID_ARG_VALUE"});
+    throw Object.assign(new TypeError(prefix + "'" + format + "' is not a valid enum value of type CompressionFormat."),
+      {code: "ERR_INVALID_ARG_VALUE"});
   }
   let size = 0;
   function input(value: unknown) {
@@ -70,23 +80,26 @@ function codec(format: string, decode: boolean) {
     },
   }, undefined, {highWaterMark: 1});
 }
-const streams = new WeakMap<object,ReturnType<typeof codec>>();
-function get(owner: object) {
-  const stream = streams.get(owner);
-  if (!stream) throw new TypeError("Cannot read private member from an unrelated object");
-  return stream;
-}
 export class CompressionStream {
-  constructor(format: string) {streams.set(this,codec(format,false));}
-  get readable() {return get(this).readable;}
-  get writable() {return get(this).writable;}
-  get [Symbol.toStringTag]() {return "CompressionStream";}
+  readonly #stream;
+  constructor(format: string) { this.#stream = codec(format, false); }
+  get readable() { return this.#stream.readable; }
+  get writable() { return this.#stream.writable; }
 }
 export class DecompressionStream {
-  constructor(format: string) {streams.set(this,codec(format,true));}
-  get readable() {return get(this).readable;}
-  get writable() {return get(this).writable;}
-  get [Symbol.toStringTag]() {return "DecompressionStream";}
+  readonly #stream;
+  constructor(format: string) { this.#stream = codec(format, true); }
+  get readable() { return this.#stream.readable; }
+  get writable() { return this.#stream.writable; }
+}
+for (const [type, name] of [
+  [CompressionStream, "CompressionStream"], [DecompressionStream, "DecompressionStream"],
+] as const) {
+  Object.defineProperties(type.prototype, {
+    readable: {enumerable: true},
+    writable: {enumerable: true},
+    [Symbol.toStringTag]: {configurable: true, value: name},
+  });
 }
 export function ReadableStreamTee<T>(stream: ReadableStream<T>) {
   return ReadableStream.prototype.tee.call(stream);
