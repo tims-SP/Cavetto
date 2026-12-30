@@ -626,23 +626,24 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
               </Show>
               <Show when={item()?.kind === "excerpt" && item()?.canRead === true}>
                 <label id="board-excerpt-source" color={theme().muted}>{item()?.chapter + " · passage " + item()?.passage + (item()?.metadataTruncated ? " · source label shortened" : "")}</label>
-                <Show when={excerptPart()?.id === item()?.id && excerptPart()} keyed fallback={
+                <Show when={excerptPart()?.id === item()?.id} fallback={
                   <Action id="board-excerpt-read" onClick={() => readExcerpt(key, "first")}>Read excerpt</Action>
                 }>
-                  {fragment => <>
+                  <Show when={excerptPart()} keyed>{fragment => (
                     <label id="board-excerpt-text" width="full" color={theme().ink} selectable>{fragment.text}</label>
-                    <Show when={fragment.offset > 0 || fragment.next < fragment.total}>
-                      <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
-                    </Show>
-                    <row gap={8} flexWrap={true}>
-                      <Show when={fragment.offset > 0}>
-                        <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev", fragment)}>Previous part</Action>
-                      </Show>
-                      <Show when={fragment.next < fragment.total}>
-                        <Action id="board-excerpt-next" onClick={() => readExcerpt(key, "next", fragment)}>Next part</Action>
-                      </Show>
-                    </row>
-                  </>}
+                  )}</Show>
+                  <Show when={(excerptPart()?.offset ?? 0) > 0 || (excerptPart()?.next ?? 0) < (excerptPart()?.total ?? 0)}>
+                    <label id="board-excerpt-range" color={theme().muted}>Showing part of the saved excerpt. Continue to read the complete text.</label>
+                  </Show>
+                  {/* Keep the row mounted so each retired button is removed from the host. */}
+                  <row gap={8} flexWrap={true}>
+                    <Show when={(excerptPart()?.offset ?? 0) > 0 && excerptPart()} keyed>{fragment => (
+                      <Action id="board-excerpt-prev" onClick={() => readExcerpt(key, "prev", fragment)}>Previous part</Action>
+                    )}</Show>
+                    <Show when={(excerptPart()?.next ?? 0) < (excerptPart()?.total ?? 0) && excerptPart()} keyed>{fragment => (
+                      <Action id="board-excerpt-next" onClick={() => readExcerpt(key, "next", fragment)}>Next part</Action>
+                    )}</Show>
+                  </row>
                 </Show>
                 <Show when={item()?.canSave === false}><label color={theme().muted}>Saving this source is unavailable.</label></Show>
               </Show>
