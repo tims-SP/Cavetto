@@ -203,15 +203,18 @@ export class WASI {
       }
       fs.closeSync(file);
     }
+    function checkDescriptor(fd: number) {
+      const file = files.get(fd);
+      if (file !== undefined && file >= 3) taskSync("fs.fd.stat",[file,false]);
+      const dir = dirs.get(fd);
+      if (dir) directoryMetadata(dir);
+    }
     function setRights(fd: number, base: unknown, inheriting: unknown): number {
       const current = rights(fd);
       if (!current) return BADF;
       if (!uint64(base) || !uint64(inheriting)) return INVAL;
       if ((base & ~current.base) !== 0n || (inheriting & ~current.inheriting) !== 0n) return NOTCAPABLE;
-      const file = files.get(fd);
-      if (file !== undefined && file >= 3) taskSync("fs.fd.stat",[file,false]);
-      const dir = dirs.get(fd);
-      if (dir) directoryMetadata(dir);
+      checkDescriptor(fd);
       reduced.set(fd, {base, inheriting});
       return 0;
     }
@@ -297,6 +300,7 @@ export class WASI {
         requested += bytes.byteLength;
         if (requested > fileByteLimit) return OVERFLOW;
       }
+      if (!vectors.length) checkDescriptor(fd);
       let total = 0;
       for (const bytes of vectors) {
         let count;
@@ -416,6 +420,9 @@ export class WASI {
         const file = files.get(from), dir = dirs.get(from);
         if (file === undefined && dir === undefined) return BADF;
         if (!files.has(to) && !dirs.has(to)) return BADF;
+        // A stale source must not close a live target. Check it even
+        // when the guest slot survived replacement or host revocation.
+        checkDescriptor(from);
         closeReplaced(to);
         paths.move(from,to);
         const limit = reduced.get(from);
