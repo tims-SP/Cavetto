@@ -3336,14 +3336,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (fitsBooks(notice)) return notice;
     throw Error("Books mailbox cannot receive a status message");
   }
-  async function bookStatePayload() {
+  function readBookView() {
+    return Promise.allSettled([
+      checkedBooks(books, shelfProjections), library.read("books.view.json", undefined, 4096),
+    ]);
+  }
+  async function bookStatePayload(reads) {
     epubOffers = new Map();
     if (!unavailable.has(indexes.books)) {
       // Home and the opaque view preference are independent reads. A
       // transient settings failure must not hide a healthy publication.
-      const [listing, preferences] = await Promise.allSettled([
-        checkedBooks(books, shelfProjections), library.read("books.view.json", undefined, 4096),
-      ]);
+      const [listing, preferences] = await (reads ?? readBookView());
       if (listing.status === "rejected") throw listing.reason;
       const payload = listing.value;
       if (payload) {
@@ -3475,7 +3478,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       subtitle_invalid:invalidTrack(videos, current), status:videos.status, receipt:videos.receipt,
     };
   }
-  async function providerPayload(index, layout, filesPreviewOnly) {
+  async function providerPayload(index, layout, filesPreviewOnly, bookReads) {
     if (index === 2) {
       if (boardUnavailable) return {items:[], unavailable:true};
       if (boardPagingVm !== vms[2]) {
@@ -3559,7 +3562,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return data;
     }
     if (index === 4) return homePayload(layout);
-    if (index === 6) return bookStatePayload();
+    if (index === 6) return bookStatePayload(bookReads);
     const media = index === 5 ? await imagePayload() : index === 7 ? await videoPayload() : null;
     // A verified copy is a hint only within this provider's own scan.
     if (recentImport && media && (media.available.includes(recentImport) ||
@@ -3590,7 +3593,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A controlled editor sends its own value and inputEpoch. An opted-in
   // Books VM does not need an identical second state round trip for that
   // edit. Keep every provider read, access check and Shell publication.
-  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit = false} = {}) {
+  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit} = {}) {
     const draftEcho = vms[6]?.bookDraftEcho;
     const priorBookFrame = draftEcho?.frame;
     if (draftEcho) draftEcho.frame = null;
@@ -3621,8 +3624,11 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     if (!imagesVisible()) imageSharing?.invalidate();
     const previousDownload = filesDownload;
+    const bookReads = !changed && bookEdit && bookEdit.frame === priorBookFrame &&
+      priorBookFrame.snapshot === books && mounted.length === 1 && !epubImport && !bookScan
+      ? bookEdit.reads : undefined;
     const providerStates = await Promise.all(mounted.map(async index => {
-      let payload = await providerPayload(index, layout, filesPreviewOnly);
+      let payload = await providerPayload(index, layout, filesPreviewOnly, bookReads);
       if (index !== 2) return payload;
       if (liveFilesBoard()) {
         try {
@@ -3661,7 +3667,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
         if (mounted[i] === 6 && mounted.length === 1 && draftEcho && !stopped(6) &&
             !candidate && payload?.current && !epubImport && !bookScan) {
           nextBookFrame = {snapshot:books, value:JSON.stringify(stateMessage(payload))};
-          if (bookEdit && !changed && priorBookFrame?.snapshot === books &&
+          if (bookReads && priorBookFrame.snapshot === books &&
               priorBookFrame.value === nextBookFrame.value) continue;
         }
         if (mounted[i] === 3 && payload?.remoteOffer) {
@@ -4657,14 +4663,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return saved;
   }
 
-  function echoesBookEdit(events, action) {
+  function bookDraftInput(events) {
     const [event] = events;
     if (events.length !== 1 || event.phase !== "target" || event.origin_node_id != null ||
         event.event_type !== "input" || typeof event.text !== "string" || event.value !== event.text ||
         !Number.isSafeInteger(event.input_epoch) || event.input_epoch < 1) return false;
+    return event.public_id === "book-text-search" || event.public_id === "book-note-draft";
+  }
+  function echoesBookEdit(event, action) {
     if (event.public_id === "book-text-search") {
       if (action?.action !== "books_cancel_search" || Object.keys(action).length !== 1) return false;
-    } else if (event.public_id !== "book-note-draft" || action != null) return false;
+    } else if (action != null) return false;
     let epoch, value;
     for (const batch of changes[6]) for (const op of batch) {
       if (!Array.isArray(op) || (op[0] === "remove" && op[2] === event.target_node_id)) return false;
@@ -4693,7 +4702,12 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       return {...event, target_node_id:event.target_node_id % NAMESPACE,
         origin_node_id:origin == null ? undefined : origin % NAMESPACE, scene_revision:vms[owner].revision};
     });
-    const cleanBookTurn = owner === 6 && vms[6].bookDraftEcho?.frame && !changes.some(batches => batches.length);
+    // Start this edit's independent reads while Books handles input and
+    // drains its action. Only the matching draft echo can consume them.
+    // A different action, frame or shelf gets fresh reads after dispatch.
+    const frame = owner === 6 && vms[6].bookDraftEcho?.frame;
+    const draft = frame && frame.snapshot === books && !stopped(6) && bookDraftInput(local) &&
+      !changes.some(batches => batches.length) ? {frame, reads:readBookView()} : undefined;
     collect(owner, await vms[owner].dispatch(local));
     const action = await message(owner, {type:"drain"});
     if (closed) throw Error("Retired workspace");
@@ -4905,7 +4919,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
     const opened = action && await apply(owner, action, gesture);
     if (epubImport && !booksVisible()) cancelEpubImport();
-    const bookEdit = cleanBookTurn && echoesBookEdit(local, action);
+    const bookEdit = draft && echoesBookEdit(local[0], action) ? draft : undefined;
     const turn = await publish(skin, {bookEdit});
     if (workspace && opened && !failedProviders().includes(opened)) {
       recent = [opened, ...recent.filter(name => name !== opened)].slice(0, 3);
