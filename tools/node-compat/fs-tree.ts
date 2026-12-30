@@ -300,11 +300,27 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
   // the normalized absolute path under the application's virtual root.
   const starts = new Map<string, GlobBranch[]>();
   for (const rule of include) {
-    for (const parts of rule.set) {
+    branches: for (const parts of rule.set) {
       let up = 0;
       while (parts[up] === "..") ++up;
       const prefix = parts[0] === "" ? "/" : parts.slice(0, up).join("/");
       const first = parts[0] === "" || parts[0] === "." ? 1 : up;
+      // Node queues the first parent as "../". Further parents are joined
+      // onto that spelling. Only the provider receives an absolute path.
+      if (up && typeof exclude === "function") {
+        let queued = "../";
+        for (let level = 1; level <= up; ++level) {
+          if (level > 1) queued = path.join(queued, "..");
+          if (!withFileTypes) {
+            if (exclude(queued)) continue branches;
+            continue;
+          }
+          const absolute = path.resolve(cwd, queued);
+          const stat = yield {read: globProbe(() => io.stat(absolute))};
+          if (!stat || Array.isArray(stat) ||
+              exclude(entryFrom(stat, path.dirname(absolute), path.basename(absolute)))) continue branches;
+        }
+      }
       let group = starts.get(prefix);
       if (!group) {
         group = [];
@@ -320,11 +336,11 @@ function *glob(io: IO,options: ReturnType<typeof normalizeGlob>,entryFrom: Entry
     const {prefix, ancestors, rules, root: starting} = todo.pop()!;
     const dir=path.resolve(cwd,prefix);
     if (ignore.some(rule=>rule.match(dir)||rule.match(dir+"/"))) continue;
-    if (starting && (rules.some(matchesDirectory) || (prefix && typeof exclude === "function"))) {
+    if (starting && (rules.some(matchesDirectory) || (prefix === "/" && typeof exclude === "function"))) {
       const stat = yield {read: globProbe(() => io.stat(dir))};
       if (!stat || Array.isArray(stat) || (!stat.isDirectory() && !stat.isSymbolicLink())) continue;
       const root = withFileTypes ? entryFrom(stat, path.dirname(dir), path.basename(dir)) : prefix || ".";
-      if (prefix && typeof exclude === "function" && exclude(root)) continue;
+      if (prefix === "/" && typeof exclude === "function" && exclude(root)) continue;
       if (rules.some(matchesDirectory)) yield {match: root};
     }
     let branch=ancestors;
