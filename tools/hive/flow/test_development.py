@@ -165,8 +165,12 @@ class RegisteredSources(TestCase):
                     self.assertEqual(set(parts), expected)
                     spans = sorted(span for chunks in parts.values() for span in chunks)
                     source = data.decode()
-                    if marks[-1][0] is None:
-                        source = source[:source.index(marks[-1][1])]
+                    for index in reversed(range(len(marks))):
+                        owner, mark = marks[index]
+                        if owner is None:
+                            start = source.index(mark)
+                            stop = source.index(marks[index+1][1], start) if index+1 < len(marks) else len(source)
+                            source = source[:start] + source[stop:]
                     self.assertEqual(''.join(text for _, _, text in spans), source)
                     for chunks in parts.values():
                         self.assertLessEqual(sum(len(text.encode()) for _, _, text in chunks), dev.SOURCE_BYTES)

@@ -9,8 +9,23 @@ from proposal_scopes import APP, BOARD, BUNDLED, BUILTIN_ACCESS, DESK, FOUNDATIO
 
 # Each exact line starts a region. A later occurrence of the same name gives
 # that owner another disjoint interval, e.g. its Solid handlers and their UI.
-# The unnamed Rust tail contains tests and is never editable.
+# Unnamed Rust test modules are never editable.
 REGIONS = {
+    'workspace.desktop': (DESK, (
+        ('scan', None),
+        ('resource', '/// An internal action whose IDs come from the Workspace\'s trusted request.'),
+        (None, '#[cfg(test)]\nmod resource_request_tests {'),
+        ('scan', '// A worker consumes the deadline when it starts. While it runs, another'),
+        ('resource', '    /// Use the verified native gesture, resource owner, and destination VM'),
+        ('scan', '    pub(super) fn project('),
+        ('resource', '    /// Disclosure for a trusted native confirmation control.'),
+        ('scan', "    /// Merge public verified rows with this host's own child handles. Nothing"),
+        (None, '#[cfg(test)]\nmod scan_schedule_tests {'),
+    )),
+    'profile.linux': ('tools/linux_desktop.py', (
+        ('verify', None),
+        ('package', 'def copy(source, target, mode=0o644):'),
+    )),
     'board.workspace': ('apps/foundation/staging-board.tsx', (
         ('shared', None),
         ('article', '  const [query,setQuery]=createSignal("");'),
@@ -43,6 +58,10 @@ PARENTS = {f'{key}.{name}': key for key, (_, marks) in REGIONS.items() for name,
 
 
 GOALS = {
+    'workspace.desktop.scan': '目录扫描、迟到结果和子进程关闭重开只更新当前可见工作空间，保留扫描失败退避',
+    'workspace.desktop.resource': '资源复核、确认、取消和轮询绑定当前挂载目标与请求，禁止跨代交付或复用许可',
+    'profile.linux.package': '构建、暂存和组装可移植包与 Debian 包时只发布本次核验的发行文件，隔离开发套件',
+    'profile.linux.verify': '核对构建来源、嵌入资源、媒体链接、ELF 和归档回执，拒绝不一致产物并保留初始失败',
     'board.workspace.shared': '打开、选择和再次确认移除共享副本时，只让当前身份和最新文档生效',
     'board.workspace.article': '反复切换收藏文章和摘录后，搜索、片段定位和晚到操作只属于当前选择',
     'files.manager.result': '核对本地和远程回执公开字段、失败恢复和定位结果，避免旧回执误指同名文件',
@@ -59,6 +78,15 @@ FILES = APP + 'file-manager.tsx'
 MOTION = RUNE + 'motion.rs'
 DOMAIN = 'crates/cavetto-motion/src/domain.rs'
 REFERENCES = {
+    'workspace.desktop.scan': ((DESK, 'fn resource_action('),
+                               (BUNDLED+'workspace.rs', 'fn take_desktop_request(')),
+    'workspace.desktop.resource': ((DESK, 'fn finish_dispatch('), (DESK, 'struct Desktop {'),
+                                   (BUNDLED+'workspace.rs', 'fn with_mounted_http_resource_context(')),
+    'profile.linux.verify': (('tools/linux_desktop.py', 'def package('),
+                             ('tools/linux_desktop.py', 'def _assemble(')),
+    'profile.linux.package': (('tools/linux_desktop.py', 'def build('),
+                              ('tools/linux_desktop.py', 'def verify_binary('),
+                              ('tools/linux_desktop.py', 'def deb_documents(')),
     'board.workspace.shared': ((FOUNDATION, 'function handleRemoval('), (FOUNDATION, 'function removalProjection('),
                                (APP + 'board-files-share-receiver.ts', 'function boardFileText(')),
     'board.workspace.article': ((BOARD, 'function beforeBoardAction('), (BOARD, 'function writePending(')),
@@ -100,12 +128,15 @@ def intervals(key, data):
             raise Halt('missing, ambiguous or reordered implementation boundary in ' + key)
         starts.append((name, hits[0]))
     parts = defaultdict(list)
+    hidden = 0
     for (name, start), (_, end) in zip(starts, starts[1:] + [(None, len(lines))]):
         body = ''.join(lines[start:end])
         if name:
             parts[f'{key}.{name}'].append((start + 1, end, body))
-        elif len(body.encode()) > SOURCE_BYTES:
-            raise Halt('oversized read-only region ' + key)
+        else:
+            hidden += len(body.encode())
+    if hidden > SOURCE_BYTES:
+        raise Halt('oversized read-only region ' + key)
     for child, spans in parts.items():
         if sum(len(body.encode()) for _, _, body in spans) > SOURCE_BYTES:
             raise Halt('oversized implementation region ' + child)
