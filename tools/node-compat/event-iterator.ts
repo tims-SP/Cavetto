@@ -19,6 +19,10 @@ type OnOptions = {
 };
 
 const WATERMARK_DATA = Symbol.for("nodejs.watermarkData");
+// Inherit the realm's async iterator operations, including disposal through
+// return(). Both events.on() and readline use this same queue.
+const setPrototypeOf = Object.setPrototypeOf;
+const asyncIteratorPrototype = Object.getPrototypeOf(Object.getPrototypeOf(async function* () {}).prototype);
 
 export function abortError(signal: AbortSignal) {
   return Object.assign(new Error("The operation was aborted", {cause: signal.reason}), {
@@ -316,6 +320,7 @@ function privateQueue<T>(
     }
     finish(error);
   }});
+  setPrototypeOf(iterator, asyncIteratorPrototype);
   return iterator;
 }
 
