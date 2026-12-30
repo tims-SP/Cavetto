@@ -114,6 +114,19 @@ impl PathSuffix {
         Ok(())
     }
 
+    // No link creation API can create a missing directory. Never drop a
+    // trailing slash and accidentally install a link at the parent name.
+    fn check_link_name(self, dir: &Dir, path: &Path) -> Result<(), String> {
+        if self == Self::None {
+            return Ok(());
+        }
+        let meta = dir.symlink_metadata(path).map_err(ioerr)?;
+        if self == Self::Dot && !meta.is_dir() {
+            return Err("ENOTDIR: directory required".into());
+        }
+        Err("EEXIST: link destination exists".into())
+    }
+
     pub(super) fn regular_error(self, dir: &Dir, path: &Path, create: bool) -> String {
         if create && self == Self::Slash {
             return "EISDIR: cannot create a file with a trailing slash".into();
@@ -693,8 +706,21 @@ impl Authority {
                     }
                     empty(stat_json(m, args[1].as_bool() == Some(true)))
                 }
+                "fs.link" | "fs.readlink" | "fs.copyLink" if suffix != PathSuffix::None => {
+                    if !dir.metadata(&p).map_err(ioerr)?.is_dir() {
+                        return Err("ENOTDIR: directory required".into());
+                    }
+                    if op == "fs.link" {
+                        Err("EPERM: directory hard link".into())
+                    } else {
+                        Err("EINVAL: expected a symbolic link".into())
+                    }
+                }
                 "fs.link" => links::hard_link(dir, &p, target_dir, args),
-                "fs.symlink" => links::symlink(dir, &p, args),
+                "fs.symlink" => {
+                    suffix.check_link_name(dir, &p)?;
+                    links::symlink(dir, &p, args)
+                }
                 "fs.readlink" => links::readlink(dir, &p),
                 #[cfg(target_os = "linux")]
                 "fs.copyLink" => links::copy_link(dir, &p, args, || self.allowed(scope)),

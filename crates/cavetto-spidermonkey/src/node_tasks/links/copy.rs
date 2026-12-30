@@ -1,6 +1,6 @@
 //! Copy an application link as a link. No part of this operation opens the
 //! referent, so a dangling link is a valid source.
-use super::super::{creation_mode, virtual_path};
+use super::super::{creation_mode, file_path};
 use super::{decode_target, empty, encode_target, ioerr, Dir, TaskResult};
 use cap_std::fs::{DirBuilder, DirBuilderExt, MetadataExt};
 use rustix::fs::{fstat, openat, readlinkat, Mode, OFlags};
@@ -102,7 +102,8 @@ pub(in super::super) fn copy_link(
     args: &Value,
     allowed: impl Fn() -> bool,
 ) -> TaskResult {
-    let dest = virtual_path(args[1].as_str().ok_or("EINVAL: link destination")?)?;
+    let (dest, suffix) = file_path(&args[1])?;
+    suffix.check_link_name(root, &dest)?;
     let verbatim = args[4].as_bool().ok_or("EINVAL: link copy mode")?;
     let mode = creation_mode(&args[5], 0o777)?;
     let source_leaf = source.file_name().ok_or("EACCES: protected root")?;
