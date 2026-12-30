@@ -402,7 +402,7 @@ export class Http2ServerResponse extends Stream {
     }
     return this;
   }
-  setTimeout(ms:number, cb?:()=>void) { if(!this.stream.closed) this.stream.setTimeout(ms,cb); return this; }
+  setTimeout(ms:number, cb?:()=>void) { if(!this.stream.closed) this.stream.setTimeout(ms,cb); }
   cork() { this.stream.cork(); }
   uncork() { this.stream.uncork(); }
 }
