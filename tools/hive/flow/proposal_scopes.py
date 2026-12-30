@@ -105,6 +105,8 @@ IMPLEMENTATION = (
      (WEB+'cavetto-local-file.js', WEB+'cavetto-file-drop.js',)),
     ('M1-SPACES', 'storage.grants', '内置授权绑定当前应用，端点停用或换版仍须允许撤销和重试，保留最小权限',
      (WEB+'cavetto-builtin-access.js',)),
+    ('M1-SECRETS', 'credentials.health', '仅处理 Linux 后端只读健康状态与故障恢复后的状态刷新。仅限源码，不接触真实凭据或服务，不改协议、权限或存储策略，不运行实测',
+     ('crates/cavetto-capability-gateway/src/linux_host/credentials.rs',)),
     ('M3-STORAGE', 'storage.site', '站点私有数据恢复、离线更新失败与清理，保留每个应用的存储边界',
      (WEB+'site/app-storage.js', WEB+'site/offline.js',)),
     ('M4-UX', 'ui.inputs', '标签、输入、键盘操作与选择的对应，区分受控值与未提交输入',
