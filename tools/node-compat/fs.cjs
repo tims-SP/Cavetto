@@ -139,9 +139,12 @@ function copyError(error,src,dest){
 function requireCopySupport(options){
  if(options.forced)throw Object.assign(Error('unsupported copy mode'),{code:'ENOTSUP'});
 }
-// Only cp supplies a replacement identity. Finish the bounded read and
-// mode checks before removing anything, then create exclusively to avoid
-// following a link installed between unlink and open.
+// Only cp supplies a replacement identity. Linux stages and publishes it
+// within one scoped job. The task chooses its own private staging name.
+function replacementArgs(src,dest,source,replace,preserve){
+ return [name(src),name(dest),String(source.dev),String(source.ino),String(replace.dev),
+  String(replace.ino),creationMode(Number(source.mode&0o777n),0o666),preserve];
+}
 function verifyReplacement(expected,current){
  if(current.dev!==expected.dev||current.ino!==expected.ino||
     !(current.isFile()||current.isSymbolicLink())){
@@ -150,9 +153,13 @@ function verifyReplacement(expected,current){
 }
 // Creation honors the application and host masks. A subsequent chmod
 // is owner-only, so avoid it when the destination mode already matches.
-function copySync(src,dest,options,replace){
+function copySync(src,dest,options,source,preserve,replace){
  try{
   requireCopySupport(options);
+  if(replace&&process.platform==='linux'){
+   taskSync('fs.copyReplace',replacementArgs(src,dest,source,replace,preserve));
+   return;
+  }
   const data=fs.readFileSync(src);
   const bits=fs.statSync(src).mode&0o777;
   if(replace){
@@ -166,9 +173,13 @@ function copySync(src,dest,options,replace){
   }finally{fs.closeSync(fd)}
  }catch(error){throw copyError(error,src,dest)}
 }
-async function copyAsync(src,dest,options,replace){
+async function copyAsync(src,dest,options,source,preserve,replace){
  try{
   requireCopySupport(options);
+  if(replace&&process.platform==='linux'){
+   await taskAsync('fs.copyReplace',replacementArgs(src,dest,source,replace,preserve));
+   return;
+  }
   const data=await promises.readFile(src);
   const mode=(await promises.stat(src)).mode&0o777;
   if(replace){
@@ -547,8 +558,8 @@ module.exports=fs;
 const tree=require('./fs-tree.ts').tree(fs,promises,name,{
  sync:(...args)=>s('copyLink',...args,creationMode(undefined,0o777)),
  async:(...args)=>a('copyLink',...args,creationMode(undefined,0o777)),
- syncFile:(src,dest,mode,replace)=>copySync(src,dest,copyOptions(mode),replace),
- asyncFile:(src,dest,mode,replace)=>copyAsync(src,dest,copyOptions(mode),replace),
+ syncFile:(src,dest,mode,source,preserve,replace)=>copySync(src,dest,copyOptions(mode),source,preserve,replace),
+ asyncFile:(src,dest,mode,source,preserve,replace)=>copyAsync(src,dest,copyOptions(mode),source,preserve,replace),
 },(stats,parent,leaf)=>new Dirent(stats,parent,leaf));
 fs.cpSync=tree.cpSync;
 fs.globSync=tree.globSync;

@@ -13,7 +13,8 @@ type Copy = {recursive?: boolean; force?: boolean; errorOnExist?: boolean; mode?
   filter?: (src: string, dest: string) => Maybe<boolean>};
 type Glob = {cwd?: string | URL; followSymlinks?: boolean; exclude?: string[] | ((entry: string | Dirent) => boolean); withFileTypes?: boolean};
 type CopyLink = (src: string, dest: string, dev: string, ino: string, verbatim: boolean) => Maybe<unknown>;
-type CopyFile = (src: string, dest: string, mode: number, replace?: BigIntStats) => Maybe<void>;
+type CopyFile = (src: string, dest: string, mode: number, source: BigIntStats,
+  preserve: boolean, replace?: BigIntStats) => Maybe<void>;
 type IO = {
   copyStat(file: string, follow: boolean): Maybe<BigIntStats | undefined>;
   follow(file: string): Maybe<BigIntStats | undefined>;
@@ -246,8 +247,11 @@ function *copy(
       const replace=destEntry?.isSymbolicLink() || (process.platform==="linux" && destEntry?.isFile())
         ? destEntry : undefined;
       const mode=(opt.mode ?? 0) | (!destEntry && process.platform==="linux" ? 1 : 0);
-      yield copyAt(file,()=>io.copy(input,outputPath,mode,replace),target);
-      if (opt.preserveTimestamps) yield copyAt(target,()=>io.times(outputPath,source));
+      const preserve=opt.preserveTimestamps===true;
+      yield copyAt(file,()=>io.copy(input,outputPath,mode,source,preserve,replace),target);
+      // Linux applies timestamps to the staged file before publishing it.
+      if (preserve && !(replace && process.platform==="linux"))
+        yield copyAt(target,()=>io.times(outputPath,source));
     }
   }
 }

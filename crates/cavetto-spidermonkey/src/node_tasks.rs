@@ -2,6 +2,8 @@
 //! host path or a raw directory descriptor. Admission and result delivery use
 //! the same generation Permission Engine as TCP.
 mod codec_stream;
+#[cfg(target_os = "linux")]
+mod copy_file;
 mod links;
 pub(crate) mod sqlite;
 mod transcode;
@@ -725,6 +727,16 @@ impl Authority {
                     links::symlink(dir, &p, args)
                 }
                 "fs.readlink" => links::readlink(dir, &p),
+                #[cfg(target_os = "linux")]
+                "fs.copyReplace" => {
+                    if suffix != PathSuffix::None {
+                        return Err(suffix.regular_error(dir, &p, false));
+                    }
+                    let count = copy_file::replace(dir, &p, args, || self.allowed(scope))?;
+                    self.metrics.file_read_bytes.fetch_add(count, Ordering::Relaxed);
+                    self.metrics.file_written_bytes.fetch_add(count, Ordering::Relaxed);
+                    empty(Value::Null)
+                }
                 #[cfg(target_os = "linux")]
                 "fs.copyLink" => links::copy_link(dir, &p, args, || self.allowed(scope)),
                 #[cfg(target_os = "linux")]
