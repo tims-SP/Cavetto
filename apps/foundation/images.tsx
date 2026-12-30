@@ -39,6 +39,10 @@ interface ImageState {
   cameraUpdate?: "available" | "confirm" | null;
   receipt?: Record<string, unknown> | null;
   readonly imageSharing?: {
+    // A native desktop approval is bound to the visible request. Web owns its
+    // own trusted dialog and never sets this field.
+    readonly approval?: string;
+    readonly notice?: "sent" | "full" | "cancelled" | "changed" | "unconfirmed";
     readonly selection?: {
       readonly id: string;
       readonly selectionId: string;
@@ -230,12 +234,30 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       </Show>
     );
   }
-  function dispatchImageShare(key: string, requestId?: string) {
+  const approval = () => {
+    const request = shareSelection()?.requestId;
+    return request && request === state().imageSharing?.approval ? request : undefined;
+  };
+  const shareNotice = () => {
+    if (!shareSelection()) return;
+    switch (state().imageSharing?.notice) {
+      case "sent": return "Preview shared. Open Shared images on Board to see the copy.";
+      case "full": return "Board already has 32 images. Remove a shared image there to make space.";
+      case "cancelled": return "Image sharing cancelled.";
+      case "changed": return "This selection changed or expired. Review the preview again.";
+      case "unconfirmed": return "Could not confirm sharing. Check Shared images on Board before retrying.";
+    }
+  };
+  function dispatchImageShare(key: string, requestId?: string, confirm = false) {
     flush();
     const selected = shareSelection();
     if (!selected || shareKey() !== key || selected.requestId !== requestId) return;
     const { selectionId, selectionGeneration } = selected;
-    if (requestId === undefined) request("images_share_item", { selectionId, selectionGeneration });
+    if (confirm) {
+      if (requestId && approval() === requestId) {
+        request("images_confirm_share", { selectionId, selectionGeneration, requestId });
+      }
+    } else if (requestId === undefined) request("images_share_item", { selectionId, selectionGeneration });
     else request("images_cancel_share", { selectionId, selectionGeneration, requestId });
   }
   const removal = createRemoval(item, id => editTarget(id) && request("images_remove", { id }), files.item);
@@ -440,6 +462,20 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                 </ImageAction>
               </Show>
             </row>
+            <Show when={shareKey()} keyed>{key => (
+              <Show when={approval()} keyed>{requestId => (
+                <column gap={6} minWidth={0}>
+                  <label id="image-share-review" width="full" color={theme().ink}>
+                    Share this preview once? Board keeps a private PNG copy up to 256 pixels on its longest side. The original and file name stay private.
+                  </label>
+                  <Action id={"image-share-board-confirm-" + key + "-" + requestId} compact primary
+                    onClick={() => dispatchImageShare(key, requestId, true)}>Share preview once</Action>
+                </column>
+              )}</Show>
+            )}</Show>
+            <Show when={shareNotice()}>
+              <label id="image-share-notice" width="full" role="status" color={theme().ink}>{shareNotice()}</label>
+            </Show>
             <column background="#08080A" radius={12} minWidth={0} width="full" minHeight={248}
               align="center" justify="center" overflow="hidden">
               <Show when={item()?.preview} fallback={
@@ -527,4 +563,4 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       </Show>
     </column>
   );
-});
+}, { images_share_protocol: () => ({ version: 1, review: true }) });
