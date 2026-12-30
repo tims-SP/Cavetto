@@ -8,6 +8,12 @@ import type {StdioFrame} from "./worker-stdio.ts";
 import {encodeMessage} from "./thread-message.ts";
 
 const schedule = globalThis.setTimeout, cancel = globalThis.clearTimeout;
+// A compact lock failure fits even with the descendant envelope and two
+// 16-digit request and thread IDs. Queue accounting uses encoded text length.
+const overflowSize=96;
+function full():never {
+  throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});
+}
 type Backlog={items:string[];size:number;wake:ReturnType<typeof setTimeout>|undefined};
 type Response=Reply|NetReply|FileReply|StdioFrame;
 export type DescendantRequest={kind:"descendant";id:number;action:"start"|"stop"}
@@ -134,19 +140,21 @@ export class ThreadReplies {
     this.#backlog.delete(to);
   }
 
-  #checkRoom(target:number,frames:number,size:number,incoming?:number) {
+  #remaining(target:number,incoming?:number) {
     const queue=this.#backlog.get(target);
     const reserve=incoming===undefined ? undefined : this.fileSpace?.(target,incoming);
-    if ((queue?.items.length ?? 0)+frames+(reserve?.frames ?? 0)>256 ||
-        (queue?.size ?? 0)+size+(reserve?.size ?? 0)>1048576) {
-      throw Object.assign(new Error("Worker service inbox full"),{code:"ENOBUFS"});
-    }
+    return {
+      frames:256-(queue?.items.length ?? 0)-(reserve?.frames ?? 0),
+      size:1048576-(queue?.size ?? 0)-(reserve?.size ?? 0),
+    };
   }
 
   // A later handoff can target a link already filled by other services.
   // Reject before detaching the sender's handle if its replies cannot fit.
   checkFileTransfer(to:number,count:number) {
-    if (count) this.#checkRoom(to,0,0,count);
+    if (!count) return;
+    const room=this.#remaining(to,count);
+    if (room.frames<0 || room.size<0) full();
   }
 
   // The native inbox has 16 slots. Bound overflow per physical link even
@@ -170,14 +178,23 @@ export class ThreadReplies {
     if (!queue) {
       const sent=this.#post(target,text);
       if (sent!==undefined) return sent;
-      this.#checkRoom(target,1,text.length,frame.kind==="file" ? undefined : 0);
+    }
+    const room=this.#remaining(target,frame.kind==="file" ? undefined : 0);
+    if (room.frames<1) full();
+    // A burst of tiny queries can repeatedly return the same large lock
+    // snapshot. Leave room for a rejection in each remaining slot instead
+    // of allowing the last successful snapshot to consume the byte budget.
+    if (frame.kind==="state" && room.size-text.length<(room.frames-1)*overflowSize) {
+      return this.reply(to,{kind:"overflow",id:frame.id});
+    }
+    if (room.size<text.length) full();
+    if (!queue) {
       // Publish the oldest frame before timer initialization can reenter.
       queue={items:[text],size:text.length,wake:undefined};
       this.#backlog.set(target,queue);
       this.#arm(target,queue);
       return queue===this.#backlog.get(target);
     }
-    this.#checkRoom(target,1,text.length,frame.kind==="file" ? undefined : 0);
     queue.items.push(text);
     queue.size+=text.length;
     return true;
