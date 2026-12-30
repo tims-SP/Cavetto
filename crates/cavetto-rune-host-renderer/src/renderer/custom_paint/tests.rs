@@ -254,6 +254,24 @@ fn update_paint(rt: &mut Runtime<RuneView>, batch: &[Value]) {
 }
 
 #[test]
+fn complex_label_clip_checks_child_pixels_both_press_points_and_cancel() {
+    let (mut rt, clicks) = build_named("label", json!([]));
+    update_paint(
+        &mut rt,
+        &[
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+            json!(["create", 4, "element", "panel", ""]),
+            json!(["attr", 4, "width", 160]),
+            json!(["attr", 4, "height", 40]),
+            json!(["attr", 4, "background", "#ff0000"]),
+            json!(["insert", 3, 4, null]),
+        ],
+    );
+    assert_element_clip(rt, clicks, true);
+}
+
+#[test]
 fn standalone_label_clip_checks_both_press_points_and_cancel() {
     let (mut rt, clicks) = build_named("label", json!([]));
     update_paint(
@@ -264,7 +282,7 @@ fn standalone_label_clip_checks_both_press_points_and_cancel() {
             json!(["attr", 3, "height", 40]),
         ],
     );
-    assert_standalone_clip(rt, clicks, false);
+    assert_element_clip(rt, clicks, false);
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -296,16 +314,16 @@ fn standalone_image_clip_checks_pixels_both_press_points_and_cancel() {
         rt.frame(0.);
         crate::frame_drawn(&rt);
     }
-    assert_standalone_clip(rt, clicks, true);
+    assert_element_clip(rt, clicks, true);
 }
 
-fn assert_standalone_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, image: bool) {
+fn assert_element_clip(mut rt: Runtime<RuneView>, clicks: Arc<Clicks>, red_fill: bool) {
     let outside = [8., 8.];
     let inside = [24., 8.];
     let left = [14., 8.];
     let right = [18., 8.];
     let check_pixels = |rt: &mut Runtime<RuneView>, clipped: bool| {
-        if image {
+        if red_fill {
             let frame = pixels(rt);
             for x in [8, 14, 18, 24, 78, 82] {
                 let expected = if clipped && !(16..80).contains(&x) {
