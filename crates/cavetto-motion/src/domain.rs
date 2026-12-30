@@ -292,6 +292,13 @@ impl PointerArbitrator {
 }
 
 #[derive(Debug, Default, Clone)]
+struct ScrollDrag {
+    participants: Vec<String>,
+    consumers: [Option<String>; 2],
+    invalidated: bool,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct ScrollCoordinator {
     pub scrolls: BTreeMap<String, ScrollState>,
 }
@@ -311,13 +318,33 @@ impl ScrollCoordinator {
 
     /// Applies pointer drag delta with nested scroll chaining and rubber-band overscroll.
     pub fn apply_drag(&mut self, scroll_id: &str, delta: [f32; 2], vel: [f32; 2]) {
+        self.apply_drag_inner(scroll_id, delta, vel, None);
+    }
+
+    fn apply_drag_inner(
+        &mut self,
+        scroll_id: &str,
+        delta: [f32; 2],
+        vel: [f32; 2],
+        mut drag: Option<&mut ScrollDrag>,
+    ) {
+        if let Some(drag) = drag.as_deref_mut() {
+            drag.consumers = [None, None];
+        }
         let mut remaining = delta;
         let mut current = Some(scroll_id.to_string());
         let mut guard = 0usize;
+        // A valid parent chain visits at most every registered scroll once.
+        // Bound cycles without truncating deep gestures or changing legacy apply_drag.
+        let limit = if drag.is_some() {
+            self.scrolls.len()
+        } else {
+            8
+        };
 
         while let Some(id) = current {
             guard += 1;
-            if guard > 8 {
+            if guard > limit {
                 break;
             }
             let Some(s) = self.scrolls.get_mut(&id) else {
@@ -325,6 +352,7 @@ impl ScrollCoordinator {
             };
             let max_off = s.max_offset();
             let parent = s.parent_scroll_id.clone();
+            let mut consumed_axes = [false; 2];
 
             for axis_idx in 0..2 {
                 let allowed = matches!(s.axis, ScrollAxis::Both)
@@ -358,6 +386,25 @@ impl ScrollCoordinator {
                 } else {
                     s.offset[axis_idx] = proposed;
                     remaining[axis_idx] = 0.0;
+                }
+                consumed_axes[axis_idx] = s.offset[axis_idx] != prev;
+            }
+
+            if let Some(drag) = drag.as_deref_mut() {
+                if !consumed_axes[0] && !consumed_axes[1] {
+                    if remaining[0].abs() < 1e-4 && remaining[1].abs() < 1e-4 {
+                        break;
+                    }
+                    current = parent;
+                    continue;
+                }
+                if !drag.participants.contains(&id) {
+                    drag.participants.push(id.clone());
+                }
+                for (axis_idx, consumed) in consumed_axes.iter().enumerate() {
+                    if *consumed {
+                        drag.consumers[axis_idx] = Some(id.clone());
+                    }
                 }
             }
 
@@ -572,6 +619,7 @@ pub struct MotionDomain {
     pub sessions: BTreeMap<String, TransitionSession>,
     pub scroll_coordinator: ScrollCoordinator,
     pub pointer_arbitrator: PointerArbitrator,
+    scroll_drag: ScrollDrag,
     pub resolved_channels: BTreeMap<(String, MotionPropertyChannel), ResolvedChannelView>,
     pub capability_reports: BTreeMap<String, CapabilityStatus>,
     pub diagnostics: Vec<MotionDiagnostic>,
@@ -609,6 +657,7 @@ impl MotionDomain {
             sessions: BTreeMap::new(),
             scroll_coordinator: ScrollCoordinator::default(),
             pointer_arbitrator: PointerArbitrator::default(),
+            scroll_drag: ScrollDrag::default(),
             resolved_channels: BTreeMap::new(),
             capability_reports: BTreeMap::new(),
             diagnostics: Vec::new(),
@@ -618,6 +667,66 @@ impl MotionDomain {
             trace: BoundedTraceBuffer::new(4096),
             next_order: 1,
         }
+    }
+
+    fn finish_scroll_drag(&mut self, velocity: [f32; 2]) {
+        let drag = std::mem::take(&mut self.scroll_drag);
+        for id in drag.participants {
+            let mut release_velocity = [0.0; 2];
+            for axis_idx in 0..2 {
+                if drag.consumers[axis_idx].as_deref() == Some(id.as_str()) {
+                    release_velocity[axis_idx] = velocity[axis_idx];
+                }
+            }
+            self.scroll_coordinator.release(&id, release_velocity);
+        }
+    }
+
+    pub fn register_scroll(&mut self, state: ScrollState) {
+        let id = state.scroll_id.as_str();
+        if self.pointer_arbitrator.pointer_down
+            && (self.pointer_arbitrator.active_owner_id.as_deref() == Some(id)
+                || self
+                    .scroll_drag
+                    .participants
+                    .iter()
+                    .any(|participant| participant == id))
+        {
+            // Finish the old participants before replacement and keep capture until up.
+            self.finish_scroll_drag([0.0; 2]);
+            self.scroll_drag.invalidated = true;
+            self.pointer_arbitrator.velocity = [0.0; 2];
+        }
+        self.scroll_coordinator.register(state);
+    }
+
+    pub fn begin_scroll_drag(&mut self, owner: &str, pos: [f32; 2]) {
+        self.finish_scroll_drag([0.0; 2]);
+        self.pointer_arbitrator
+            .begin_drag(owner, "scroll_drag", pos, self.clock.now_us);
+    }
+
+    pub fn move_scroll_drag(&mut self, owner: &str, pos: [f32; 2]) {
+        // Only the current live scroll gesture may update pointer position and velocity.
+        if self.scroll_drag.invalidated
+            || !self.pointer_arbitrator.pointer_down
+            || self.pointer_arbitrator.active_owner_id.as_deref() != Some(owner)
+            || self.pointer_arbitrator.active_gesture_kind.as_deref() != Some("scroll_drag")
+        {
+            return;
+        }
+        let delta = self.pointer_arbitrator.move_drag(pos, self.clock.now_us);
+        self.scroll_coordinator.apply_drag_inner(
+            owner,
+            delta,
+            self.pointer_arbitrator.velocity,
+            Some(&mut self.scroll_drag),
+        );
+    }
+
+    pub fn end_scroll_drag(&mut self) {
+        let velocity = self.pointer_arbitrator.end_drag(self.clock.now_us);
+        self.finish_scroll_drag(velocity);
     }
 
     fn host_policy_mut(&mut self) -> &mut ReduceMotionPolicy {
@@ -2010,6 +2119,7 @@ impl MotionDomain {
         self.clear_sessions();
         self.scroll_coordinator.scrolls.clear();
         self.pointer_arbitrator = PointerArbitrator::default();
+        self.scroll_drag = ScrollDrag::default();
         self.resolved_channels.clear();
         self.capability_reports.clear();
         self.diagnostics.clear();

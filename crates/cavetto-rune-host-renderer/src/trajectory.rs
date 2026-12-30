@@ -53,12 +53,10 @@ fn apply_step(domain: &mut MotionDomain, step: &Value, budget_ms: &mut f64) -> R
         *budget_ms -= delta;
         domain.advance_ms(delta);
     }
-    let now = domain.clock.now_us;
-    let pointer = &mut domain.pointer_arbitrator;
-    let scrolls = &mut domain.scroll_coordinator;
     match kind {
         "scroll_register" => {
             let name = id("scrollId")?;
+            let scrolls = &domain.scroll_coordinator;
             if scrolls.scrolls.len() >= 256 && !scrolls.scrolls.contains_key(name) {
                 return Err("too many scroll regions".into());
             }
@@ -89,19 +87,19 @@ fn apply_step(domain: &mut MotionDomain, step: &Value, budget_ms: &mut f64) -> R
                 }
                 state.parent_scroll_id = Some(parent.into());
             }
-            scrolls.register(state);
+            domain.register_scroll(state);
         }
-        "pointer_down" => pointer.begin_drag(id("targetId")?, "scroll_drag", position()?, now),
+        "pointer_down" => domain.begin_scroll_drag(id("targetId")?, position()?),
         "pointer_move" | "pointer_up" => {
             let owner = id("targetId")?;
+            let pointer = &domain.pointer_arbitrator;
             if !pointer.pointer_down || pointer.active_owner_id.as_deref() != Some(owner) {
                 return Err("pointer owner changed during drag".into());
             }
             if kind == "pointer_move" {
-                let delta = pointer.move_drag(position()?, now);
-                scrolls.apply_drag(owner, delta, pointer.velocity);
+                domain.move_scroll_drag(owner, position()?);
             } else {
-                scrolls.release(owner, pointer.end_drag(now));
+                domain.end_scroll_drag();
             }
         }
         "step_ms" => {}
