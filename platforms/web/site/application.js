@@ -427,24 +427,28 @@ function workspaceResources(lifetime, pending) {
 
 // Rune's painted bounds are already intersected with ancestor clips. Require
 // both controls strictly inside the scrollport so a clipped edge doesn't count.
-function visibleTogether(root, canvas, viewport, ids) {
+function visibleTogether(root, canvas, viewport, targets) {
   if (!canvas?.isConnected || !document.hasFocus()) return false;
   const box = canvas.getBoundingClientRect();
   if (box.left !== 0 || box.top !== 0 || box.width !== innerWidth || box.height !== innerHeight) return false;
-  const found = new Map();
-  function visit(node, inside) {
+  const found = new Map(), boxes = [];
+  function visit(node, inside, parent) {
     if (!node?.states?.visible) return true;
-    if (node.id === viewport || ids.includes(node.id)) {
-      if (found.has(node.id) || (!inside && node.id !== viewport) ||
-          node.bounds?.coordinateSpace !== "window-logical") return false;
+    const target = targets.find(item => item.id === node.id);
+    if (node.id === viewport || target) {
+      if (found.has(node.id) || (target && !inside)) return false;
       found.set(node.id, node.bounds);
+      if (target) boxes.push(node.bounds);
+      if (target?.withParent) boxes.push(parent?.bounds);
     }
-    return (node.children ?? []).every(child => visit(child, inside || node.id === viewport));
+    return (node.children ?? []).every(child => visit(child, inside || node.id === viewport, node));
   }
-  if (!visit(root, false) || found.size !== ids.length + 1) return false;
+  if (!visit(root, false) || found.size !== targets.length + 1) return false;
   const view = found.get(viewport);
-  return ids.every(id => {
-    const {x, y, width, height} = found.get(id);
+  if (view?.coordinateSpace !== "window-logical") return false;
+  return boxes.every(bounds => {
+    if (bounds?.coordinateSpace !== "window-logical") return false;
+    const {x, y, width, height} = bounds;
     return width > 0 && height > 0 && x > view.x && y > view.y &&
       x + width < view.x + view.width && y + height < view.y + view.height &&
       document.elementFromPoint(x + width / 2, y + height / 2) === canvas;
@@ -458,8 +462,8 @@ function paintReceipt(signal, generation, canvas) {
   const retire = () => { current = undefined; };
   window.addEventListener("visibilitychange", retire, {signal});
   return {
-    whenPainted(packet, viewport, ids, confirm) {
-      if (!signal.aborted && document.visibilityState === "visible") current = {packet, viewport, ids, confirm};
+    whenPainted(packet, viewport, targets, confirm) {
+      if (!signal.aborted && document.visibilityState === "visible") current = {packet, viewport, targets, confirm};
     },
     committed(packet, raw) {
       const item = current;
@@ -476,8 +480,11 @@ function paintReceipt(signal, generation, canvas) {
       const item = current;
       if (!item?.revision) return;
       if (!visible || revision !== item.revision || document.visibilityState !== "visible") return retire();
-      if (item.frame !== undefined) return;
+      // As in the trial view, Rune may repaint the same revision before
+      // the browser callback. Keep one check against the latest draw.
+      const scheduled = item.frame !== undefined;
       item.frame = seq;
+      if (scheduled) return;
       requestAnimationFrame(() => {
         if (signal.aborted || current !== item) return;
         retire();
@@ -485,8 +492,8 @@ function paintReceipt(signal, generation, canvas) {
           if (document.visibilityState !== "visible") return;
           const snap = JSON.parse(cavetto_web_snapshot(true));
           if (snap.ok && snap.generation === generation && snap.sceneRevision === revision &&
-              snap.frameSeq === seq && snap.editPending === false &&
-              visibleTogether(snap.gcp?.root, canvas(), item.viewport, item.ids)) item.confirm();
+              snap.frameSeq === item.frame && snap.editPending === false &&
+              visibleTogether(snap.gcp?.root, canvas(), item.viewport, item.targets)) item.confirm();
         } catch { /* Optional presentation evidence cannot interrupt input. */ }
       });
     },

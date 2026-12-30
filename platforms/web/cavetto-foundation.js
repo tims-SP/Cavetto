@@ -3891,7 +3891,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (!packet.surfaces[0].some(batch => batch.some(op =>
       op[0] === "attr" && op[2] === "id" && op[3] === row))) return;
     const watch = activityWatch;
-    resources.whenPainted(packet, "workspace-activity", ["activity-watch-update", row], () => {
+    const targets = [{id:"activity-watch-update"}, {id:row, withParent:true}];
+    resources.whenPainted(packet, "workspace-activity", targets, () => {
       if (!closed && section === "activity" && revision === projected.revision &&
           watch === activityWatch && watch.updated && !watch.error && !stopped(3) &&
           confirmedLocal.get(receipt) === tag && reminder.owns(tag)) reminder.discard();
@@ -4664,7 +4665,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       const current = await lastSave(library, null);
       if (receipt !== prior || task || picker || closed) return;
       if (current?.file === prior.file && current.sha256 === prior.sha256 &&
-          current.bytes === prior.bytes && current.status === prior.status) return current;
+          current.bytes === prior.bytes && current.status === prior.status) {
+        // Another publication can contain identical bytes. Keep its receipt
+        // semantics, but never acknowledge the old page's marker from it.
+        const tag = confirmedLocal.get(prior), checked = confirmedLocal.get(current);
+        if (tag?.board && (tag.nonce !== checked?.nonce || tag.generation !== checked?.generation)) {
+          confirmedLocal.delete(prior);
+        }
+        return current;
+      }
     }
     receipt = {status:"unknown"};
     status = "Save result unknown. Check Files.";
