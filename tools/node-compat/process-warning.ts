@@ -1,14 +1,56 @@
 // Spec: docs/specs/node-compat.md
 import type {EventEmitter} from "node:events";
 
-type WarningOptions = {type?: string; code?: string; detail?: string};
+type WarningOptions = {type?: string; code?: string; detail?: string; ctor?: Function};
+type WarningTarget = EventEmitter & {noDeprecation?: boolean; throwDeprecation?: boolean};
 
-export function warningEmitter(target: EventEmitter, schedule: (callback: () => void) => void) {
-  return function emitWarning(warning: string | Error, options: string | WarningOptions = {}, code?: string): void {
-    const opts = typeof options === "string" ? {type: options, code} : options;
-    const error = warning instanceof Error ? warning : Object.assign(new Error(String(warning)), {
-      name: opts.type ?? "Warning", code: opts.code, detail: "detail" in opts ? opts.detail : undefined,
-    });
+function invalidWarningArgument(name: string, expected: string): never {
+  throw Object.assign(new TypeError(`The "${name}" argument must be ${expected}.`), {
+    code: "ERR_INVALID_ARG_TYPE",
+  });
+}
+
+export function warningEmitter(target: WarningTarget, schedule: (callback: () => void) => void) {
+  return function emitWarning(warning: string | Error, options?: string | WarningOptions | Function, code?: string | Function, ctor?: Function): void {
+    if (target.noDeprecation && options === "DeprecationWarning") return;
+    let type: unknown = options;
+    let detail: string | undefined;
+    if (typeof options === "function") {
+      ctor = options;
+      type = "Warning";
+      code = undefined;
+    } else if (options !== null && typeof options === "object" && !Array.isArray(options)) {
+      ctor = options.ctor;
+      code = options.code;
+      if (typeof options.detail === "string") detail = options.detail;
+      type = options.type || "Warning";
+    }
+    if (type !== undefined && typeof type !== "string") invalidWarningArgument("type", "of type string");
+    if (typeof code === "function") {
+      ctor = code;
+      code = undefined;
+    } else if (code !== undefined && typeof code !== "string") {
+      invalidWarningArgument("code", "of type string");
+    }
+    let error: Error & {code?: string; detail?: string};
+    if (typeof warning === "string") {
+      error = new Error(warning);
+      error.name = typeof type === "string" && type ? type : "Warning";
+      if (code !== undefined) error.code = code;
+      if (detail !== undefined) error.detail = detail;
+      (Error as ErrorConstructor & {captureStackTrace?: (error: Error, ctor: Function) => void}).captureStackTrace?.(error, ctor || emitWarning);
+    } else if (warning instanceof Error) {
+      error = warning;
+    } else {
+      invalidWarningArgument("warning", "an instance of Error or of type string");
+    }
+    if (error.name === "DeprecationWarning") {
+      if (target.noDeprecation) return;
+      if (target.throwDeprecation) {
+        schedule(() => { throw error; });
+        return;
+      }
+    }
     schedule(() => {
       if (!target.emit("warning", error)) console.warn(String(error));
     });
