@@ -65,29 +65,12 @@ pub(crate) fn clip_placement(
         return measured_editor(scene, node, layout);
     }
     if let (NodeCategory::OverlayScope, Some(spec)) = (kind, overlay) {
-        if PanelClip::anchored_menu(spec) {
-            // Rune resolves both layers against the trigger in window space.
-            // A separate transform on the menu would be reset by the inner
-            // anchor. Preserve its original placement instead of misclipping.
-            let owner = input::owner(scene, node.id);
-            let local = if std::ptr::eq(owner, scene) {
-                node.id
-            } else {
-                node.id & u64::from(u32::MAX)
-            };
-            if scene
+        if PanelClip::anchored_menu(spec)
+            && scene
                 .resolve_surface_target(node.id, spec.anchor_node_id, spec.anchor_ref.as_deref())
                 .is_none()
-                || ["transform2d", "transform_2d", "transform"]
-                    .iter()
-                    .any(|attr| node.attrs.contains_key(*attr))
-                || owner.motion_tracks().values().any(|(id, track)| {
-                    *id == Some(local)
-                        && track.channel == cavetto_motion::MotionPropertyChannel::Transform2D
-                })
-            {
-                return None;
-            }
+        {
+            return None;
         }
         // The root layer, not the zero-size portal placeholder, supplies
         // the containing block. A fitted panel can shrink from this size.

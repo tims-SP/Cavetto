@@ -436,9 +436,9 @@ fn element(
         && view.inputs.editor_ancestors.contains(&id);
     let native_box = editor_ancestor && !viewport && visual.clip_rect.is_some();
     let intrinsic_panel = placement == Some(ClipPlacement::IntrinsicPanel);
-    let resting_menu = visual.clip_rect.is_none()
-        && category == NodeCategory::OverlayScope
+    let anchored_menu = category == NodeCategory::OverlayScope
         && overlay.as_ref().is_some_and(PanelClip::anchored_menu);
+    let resting_menu = anchored_menu && visual.clip_rect.is_none();
     let needs_frame = viewport
         || native_box
         || intrinsic_panel
@@ -474,7 +474,7 @@ fn element(
             frame = frame.key(rounded_clip::viewport_key(view.generation, id));
         }
         if let Some(transform) = visual.transform_2d.take() {
-            frame = subtree_transform(view, frame, transform);
+            frame = subtree_transform(view, frame, transform, anchored_menu.then_some(id));
         }
         if viewport {
             el = viewport_content(el, category, &layout);
@@ -743,7 +743,7 @@ fn decorate(view: &RuneView, mut el: El, v: &VisualProps, recipe: &StyleRecipe) 
         el = el.layer_opacity(opacity);
     }
     if let Some(t) = v.transform_2d {
-        el = subtree_transform(view, el, t);
+        el = subtree_transform(view, el, t, None);
     }
     if let Some(sigma) = v.backdrop_blur {
         if sigma > 0. {
@@ -841,11 +841,13 @@ enum PaintTransform {
 fn collapsed_transform(view: &RuneView, visual: &VisualProps) -> bool {
     visual
         .transform_2d
-        .is_some_and(|t| resolve_transform(view, t).is_none())
+        .is_some_and(|t| resolve_transform(view, t, false).is_none())
 }
 
-fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
-    let Some(sample) = resolve_transform(view, t) else {
+fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec, menu: Option<u64>) -> El {
+    let Some(sample) = resolve_transform(view, t, menu.is_some()) else {
+        // Anchoring resets inherited scale, but never inherited opacity.
+        let el = if menu.is_some() { el.opacity(0.) } else { el };
         return collapsed_subtree(view, el);
     };
     let el = if t.origin_is_pixels {
@@ -862,16 +864,43 @@ fn subtree_transform(view: &RuneView, el: El, t: Transform2DSpec) -> El {
             radians,
             exact,
         } => {
-            if !exact {
+            if !exact
+                || (menu.is_some() && (t.translate_x != 0. || t.translate_y != 0. || scale != 1.))
+            {
                 view.adapted_transforms
                     .set(view.adapted_transforms.get() + 1);
+            }
+            if let Some(id) = menu {
+                // CPU without software affine can still carry a quarter-turn
+                // layer through both anchors. Offset and scale would move only
+                // the clip window. Resolve pixel pivots against the fitted box.
+                if t.origin_is_pixels && radians != 0. {
+                    let key = rounded_clip::viewport_key(view.generation, id);
+                    let Some([w, h]) = rune::memo::layout_size(&key)
+                        .filter(|size| size.iter().all(|v| v.is_finite() && *v > 0.))
+                    else {
+                        // native_window already clips an unfitted box to zero.
+                        // Leave the keyboard owner mounted while layout settles.
+                        return el;
+                    };
+                    let (ox, oy) = (t.origin_x / w, t.origin_y / h);
+                    if !ox.is_finite() || !oy.is_finite() {
+                        return el.opacity(0.).inert();
+                    }
+                    return el.origin(ox, oy).rotate(radians);
+                }
+                return el.rotate(radians);
             }
             el.offset(x, y).scale(scale).rotate(radians)
         }
     }
 }
 
-fn resolve_transform(view: &RuneView, mut t: Transform2DSpec) -> Option<PaintTransform> {
+fn resolve_transform(
+    view: &RuneView,
+    mut t: Transform2DSpec,
+    anchored_menu: bool,
+) -> Option<PaintTransform> {
     // Reduce only this paint sample. Converting many turns to f32 radians
     // first can move an exact quarter turn outside Rune's CPU tolerance.
     t.rotate_deg %= 360.;
@@ -881,7 +910,10 @@ fn resolve_transform(view: &RuneView, mut t: Transform2DSpec) -> Option<PaintTra
     let (sx, sy, unskewed) = transform_sample(t)?;
     let gpu = view.painter.get().is_gpu();
     let exact_cpu = t.rotate_deg % 90. == 0. && t.scale_x == t.scale_y && unskewed;
-    if gpu || (!exact_cpu && view.filters.allow_affine.get()) {
+    // Rune repositions both menu boxes against the same trigger. The second
+    // anchor resets inherited translation and scale but keeps the enclosing
+    // turn layer and its local clip. Use one matrix even for a pure offset.
+    if gpu || ((anchored_menu || !exact_cpu) && view.filters.allow_affine.get()) {
         affine_transform(t, sx, sy)
     } else {
         cpu_transform(t, exact_cpu)
