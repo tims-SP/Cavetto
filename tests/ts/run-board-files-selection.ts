@@ -71,6 +71,7 @@ function app(name: "staging-board" | "file-manager") {
     dispatch({publicId, eventType: "click", ...(targetNodeId === undefined ? {} : {targetNodeId})});
   return {
     node, text, queue, press, has: (id: number) => nodes.has(id),
+    visible: (id: string) => Array.from(nodes.values()).some(node => node.attrs.get("id") === id),
     message: (type: string, value?: unknown): unknown => JSON.parse(receive({type, value: structuredClone(value)})),
     async load(value: Record<string, unknown>) {
       queue(value);
@@ -113,6 +114,71 @@ const board = app("staging-board");
   await board.load({items:[], fileSnapshots:next.snapshots, fileSnapshotFocus:append.snapshotId});
   assert.equal(board.text(board.node("board-file-share-" + append.snapshotId)[0]), "Open shared text 2");
   assert.equal(board.text(board.node("board-file-share-text")[0]), append.text);
+  assert.equal(board.visible("board-file-remove"), false, "a legacy host provides no deletion authority");
+
+  const remove = {snapshotId:append.snapshotId};
+  assert.deepEqual(read({previous:next, remove}), {status:"removed", next:previous});
+  const only = {version:1, snapshots:[prior]};
+  assert.deepEqual(read({previous:only, remove:{snapshotId:prior.snapshotId}}),
+    {status:"removed", next:{version:1, snapshots:[]}});
+  for (const request of [{remove}, {previous, remove}, {previous:next, append, remove},
+    {previous:next, remove:{...remove, text:append.text}}, {previous, remove:{snapshotId:prior.snapshotId}}]) {
+    assert.deepEqual(read(request), {status:"invalid"});
+  }
+}
+
+// A review belongs to the selected copy and the exact receiver document.
+{
+  const a = {kind:"file-text", snapshotId:"a".repeat(36), text:"Same text"};
+  const b = {...a, snapshotId:"b".repeat(36)};
+  const frame = {items:[], fileSnapshots:[a,b], fileSnapshotEpoch:"epoch"};
+  const begin = "board-file-remove", confirm = begin + "-confirm", cancel = begin + "-cancel";
+  const id = b.snapshotId;
+  const review = {action:"review_shared_text_removal", id, epoch:"epoch"};
+  const pending = {...frame, fileSnapshotRemoval:{id, token:"first"}};
+  await board.load({...frame, fileSnapshots:[a,a], fileSnapshotFocus:a.snapshotId});
+  assert.equal(board.visible(begin), false, "a duplicate ID cannot pick a unique copy");
+  await board.load({...frame, fileSnapshotFocus:id});
+  const text = board.node("board-file-share-text")[0];
+  await board.click(begin, review);
+  await board.load(pending);
+  const first = board.node(confirm)[0];
+  assert.equal(board.node("board-file-share-text")[0], text, "review preserves the selected text");
+  await board.click(cancel, {action:"cancel_shared_text_removal", id, token:"first"});
+  assert.equal(board.visible(confirm), false, "cancel consumes its approval before the host echo");
+  await board.click(confirm, null, first);
+  await board.load(frame);
+  await board.click(begin, review);
+  await board.load(pending);
+  const close = board.node(confirm)[0];
+  await board.click("board-file-share-close");
+  await board.click("board-file-share-" + id);
+  await board.click(confirm, null, close);
+  assert.equal(board.visible(confirm), false, "reopening a row cannot replay its previous approval");
+  await board.click(begin, review);
+  await board.load(pending);
+  assert.equal(board.visible(confirm), false, "a review needs a fresh host token");
+  const fresh = {...frame, fileSnapshotRemoval:{id, token:"fresh"}};
+  await board.load(fresh);
+  const held = board.node(confirm)[0];
+  board.queue({...fresh, fileSnapshotEpoch:"next"});
+  await board.click(confirm, null, held);
+  assert.equal(board.visible(confirm), false, "a new receiver revision withdraws the old confirmation");
+  await board.load(frame);
+  await board.click(begin, review);
+  await board.load(fresh);
+  const original = board.node(confirm)[0];
+  board.queue({...fresh, fileSnapshots:[a,{...b, text:"Replacement"}]});
+  await board.click(confirm, null, original);
+  assert.equal(board.visible("board-file-share-text"), false);
+  await board.load({...frame, fileSnapshotFocus:id});
+  await board.click(begin, review);
+  await board.load(fresh);
+  await board.click(confirm, {action:"confirm_shared_text_removal", id, token:"fresh"});
+  assert.equal(board.visible(confirm), false, "confirm consumes its approval before the host echo");
+  await board.load({items:[], fileSnapshots:[], fileSnapshotRemovalStatus:"removed"});
+  assert.match(board.text(board.node("board-file-remove-status")[0]), /original file is unchanged/);
+  assert.equal(board.visible("board-file-shares"), false);
 }
 await board.load({items: entries});
 const oldTitle = board.node("board-title")[0];

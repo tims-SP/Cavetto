@@ -116,7 +116,7 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     // Legacy documents can contain duplicates that render as a single
     // numbered row. Never offer a destructive action for an ambiguous ID.
     const matches = fileSnapshots.filter(value => value && typeof value === "object" &&
-      value.snapshotId === row.snapshotId);
+      "snapshotId" in value && value.snapshotId === row.snapshotId);
     if (matches.length !== 1) return;
     const ordinal = sharedFiles().findIndex(item => item.snapshotId === row.snapshotId && item.text === row.text) + 1;
     if (!ordinal) return;
@@ -134,20 +134,21 @@ start<BoardState>({ items: [] }, (incoming, request, hasPending) => {
     const id = target.row.snapshotId;
     // Opening a row again, even with identical text, starts a new review.
     // A token already visible before this click cannot authorize it.
-    let review: { previous: string | undefined } | undefined;
+    const [review, setReview] = createSignal<{ previous: string | undefined }>();
     function begin() {
       if (!beforeBoardAction() || removalTarget() !== target || confirmation()) return;
-      review = { previous: state().fileSnapshotRemoval?.token };
+      setReview({ previous: state().fileSnapshotRemoval?.token });
       request("review_shared_text_removal", { id, epoch: target.epoch });
     }
     function confirmation() {
       const pending = state().fileSnapshotRemoval;
-      if (review && pending?.id === id && typeof pending.token === "string" &&
-          pending.token && pending.token !== review.previous) return pending.token;
+      const started = review();
+      if (started && pending?.id === id && typeof pending.token === "string" &&
+          pending.token && pending.token !== started.previous) return pending.token;
     }
     function finish(action: "confirm_shared_text_removal" | "cancel_shared_text_removal", token: string) {
       if (!beforeBoardAction() || removalTarget() !== target || confirmation() !== token) return;
-      review = undefined;
+      setReview(undefined);
       request(action, { id, token });
     }
     return (
