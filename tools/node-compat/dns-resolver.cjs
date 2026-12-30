@@ -190,6 +190,7 @@ class BaseResolver {
           const id=randomBytes(2).readUInt16BE();
           const body=packet.encode({id,type:'query',flags:packet.RECURSION_DESIRED,questions:[{name,type}]});
           const current=socket=createSocket('udp'+family);
+          if(done){cleanup();return;}
           current.on('error',e=>{if(socket===current)finish(e)});
           current.on('message',(data,from)=>{
             if (current!==socket || from.address!==address || from.port!==port) return;
@@ -205,13 +206,17 @@ class BaseResolver {
           });
           // The DNS server selects the UDP family, independently of rrtype.
           // Both explicit and implicit binds go through the same host gate.
+          if(done)return;
           if (local[family]!==undefined) current.bind(0,local[family]);
+          if(done)return;
           current.send(body,port,address);
+          if(done)return;
           timer=setTimeout(()=>{
             if(current!==socket)return;
             cleanup();
             if(attempt>=this.#tries)finish(fail('ETIMEOUT'));else send();
           },this.#timeout);
+          if(done)cleanup();
         } catch(e) { finish(e); }
       };
       send();
