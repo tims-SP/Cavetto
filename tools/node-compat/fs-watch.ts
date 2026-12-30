@@ -416,12 +416,17 @@ type StatProvider = {
 };
 export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat) {
   const files = new Map<string,StatWatcher>();
+  const adjustRefs = Symbol("adjustRefs");
   class StatWatcher extends EventEmitter {
     readonly #scope = new WatchScope();
     #timer: ReturnType<typeof setTimeout> | undefined;
     #previous: FileStat | undefined;
     #closed = false;
     #referenced: boolean;
+    // Adding a listener increments both counters without re-ref'ing an
+    // unreferenced handle. Carry the actual timer state across poll cycles.
+    #refCount = 1;
+    #maxRefCount = 1;
     readonly #path: string;
     readonly #interval: number;
     readonly #bigint: boolean;
@@ -430,7 +435,8 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       this.#path = path;
       this.#interval = Math.max(1,options.interval ?? 5007);
       this.#bigint = !!options.bigint;
-      this.#referenced = options.persistent !== false;
+      this.#referenced = !!options.persistent;
+      if (!this.#referenced) this.#refCount = 0;
       this.#previous = fs.statSync(path,{throwIfNoEntry:false,bigint:this.#bigint});
       this.#scope.init("STATWATCHER");
       try {
@@ -476,8 +482,36 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
         this.#scope.run(() => this.emit("change",this.#copy(next),this.#copy(prev)));
       this.#schedule();
     }
-    ref() {this.#referenced=true; this.#timer?.ref(); return this;}
-    unref() {this.#referenced=false; this.#timer?.unref(); return this;}
+    [adjustRefs](operation: "add" | "clean" | "cleanAll") {
+      if (operation === "add") {
+        this.#refCount++;
+        this.#maxRefCount++;
+      } else if (operation === "clean") {
+        if (this.#maxRefCount > 0) this.#maxRefCount--;
+        this.unref();
+      } else {
+        this.#maxRefCount = 0;
+        this.#refCount = 0;
+        this.#referenced = false;
+        this.#timer?.unref();
+      }
+    }
+    ref() {
+      if (this.#closed || this.#refCount === this.#maxRefCount) return this;
+      if (this.#refCount++ === 0) {
+        this.#referenced = true;
+        this.#timer?.ref();
+      }
+      return this;
+    }
+    unref() {
+      if (this.#closed || this.#refCount === 0) return this;
+      if (--this.#refCount === 0) {
+        this.#referenced = false;
+        this.#timer?.unref();
+      }
+      return this;
+    }
     stop() {
       if (this.#closed) return;
       this.#closed = true;
@@ -499,22 +533,34 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
     if (typeof options === "function") {listener=options; options={};}
     if (typeof listener !== "function" || !options || typeof options !== "object")
       throw Object.assign(new TypeError("Expected a change listener and options"),{code:"ERR_INVALID_ARG_TYPE"});
-    if (options.interval !== undefined && (!Number.isInteger(options.interval) || options.interval < 0 || options.interval > 0x7fffffff))
-      throw Object.assign(new RangeError("Invalid polling interval"),{code:"ERR_OUT_OF_RANGE"});
     const path = resolve(file);
+    const settings = {interval:5007, persistent:true, ...options};
     let watcher = files.get(path);
     if (!watcher) {
       if (files.size >= maxWatchers) throw Object.assign(Error("Watcher limit"),{code:"EMFILE"});
-      watcher = new StatWatcher(path,options);
+      const {interval} = settings;
+      if (typeof interval !== "number")
+        throw Object.assign(new TypeError("Expected a numeric polling interval"),{code:"ERR_INVALID_ARG_TYPE"});
+      if (!Number.isInteger(interval) || interval < 0 || interval > 0x7fffffff)
+        throw Object.assign(new RangeError("Invalid polling interval"),{code:"ERR_OUT_OF_RANGE"});
+      watcher = new StatWatcher(path,settings);
       files.set(path,watcher);
+    } else {
+      watcher[adjustRefs]("add");
     }
     return watcher.on("change",listener);
   }
   function unwatchFile(file: string, listener?: StatListener) {
     const watcher = files.get(resolve(file));
     if (!watcher) return;
-    if (listener) watcher.removeListener("change",listener);
-    else watcher.removeAllListeners("change");
+    if (typeof listener === "function") {
+      const count = watcher.listenerCount("change");
+      watcher.removeListener("change",listener);
+      if (watcher.listenerCount("change") < count) watcher[adjustRefs]("clean");
+    } else {
+      watcher.removeAllListeners("change");
+      watcher[adjustRefs]("cleanAll");
+    }
     if (!watcher.listenerCount("change")) watcher.stop();
   }
   return {watchFile,unwatchFile};
