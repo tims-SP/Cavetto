@@ -79,6 +79,16 @@ function run(){
   Object.defineProperty(self, inspect.custom, {value(){return this;}});
   const parent = new Set([new Map()]);
   Object.defineProperty([...parent][0], inspect.custom, {value(){return parent;}});
+  const styled = new Set([1]);
+  Object.defineProperty(styled, inspect.custom, {value(depth, options, formatter) {
+    return options.stylize("mark(" + depth + "," + options.depth + "," + (formatter === inspect) + ")", "special");
+  }});
+  const redirect = new Map();
+  Object.defineProperty(redirect, inspect.custom, {value(){return styled;}});
+  const ancestor = new Set([new Map()]);
+  const via = new Set();
+  Object.defineProperty([...ancestor][0], inspect.custom, {value(){return via;}});
+  Object.defineProperty(via, inspect.custom, {value(){return ancestor;}});
   result.collections = [
     inspect(map), inspect(set), inspect(loop), inspect(getter),
     inspect(map,{maxArrayLength:1}), inspect(set,{maxArrayLength:0}),
@@ -89,6 +99,12 @@ function run(){
     inspect(new Map([[labelled,self]]),{depth:null}),
     inspect(new Set([labelled]),{depth:0,customInspect:false}),
     inspect(parent),
+    inspect(ancestor),
+    inspect(new Set([redirect]),{depth:0}),
+    inspect(new Map([[1,styled]]),{colors:true,depth:null}),
+    inspect(redirect,{stylize:(text,kind)=>kind+"<"+text+">"}),
+    process.getBuiltinModule("util").format("%s",new Set([redirect])),
+    process.getBuiltinModule("util").formatWithOptions({customInspect:false},"%s",new Set([styled])),
     process.getBuiltinModule("util").formatWithOptions({maxArrayLength:1},"%s",map),
   ];
 

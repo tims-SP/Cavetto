@@ -357,23 +357,46 @@ type Collection = Map<unknown, unknown> | Set<unknown>;
 const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
 const setSize = Object.getOwnPropertyDescriptor(Set.prototype, "size")!.get!;
 
+function stylizeWithColor(text: string, style: keyof typeof inspect.styles) {
+  const name = inspectValue.styles[style];
+  const color = typeof name === "string" ? inspectValue.colors[name] : undefined;
+  return color ? "\x1b[" + color[0] + "m" + text + "\x1b[" + color[1] + "m" : text;
+}
+
+function hookOptions(options: InspectOptions) {
+  // Hooks receive their own copy. The remaining depth is a separate argument.
+  const user: InspectOptions & {stylize?: typeof stylizeWithColor} = {...defaultOptions, ...options};
+  return {
+    ...user,
+    showProxy: user.showProxy ?? false, breakLength: user.breakLength ?? 80,
+    compact: user.compact ?? 3, sorted: user.sorted ?? false, getters: user.getters ?? false,
+    maxArrayLength: user.maxArrayLength === null ? Infinity : user.maxArrayLength ?? 100,
+    maxStringLength: user.maxStringLength === null ? Infinity : user.maxStringLength ?? 10000,
+    stylize: user.colors ? stylizeWithColor : user.stylize ?? ((text: string) => text),
+  };
+}
+
 function displayCollection(value: Collection, options: InspectOptions) {
   const active = new Set<Collection>();
   const references = new Map<Collection, number>();
   const max = options.maxArrayLength === null ? Infinity : Math.max(0, options.maxArrayLength ?? 100);
   const special = (text: string) => options.colors ? "\x1b[36m" + text + "\x1b[39m" : text;
 
-  function format(collection: Collection, depth: number | null, useHook = true): string {
-    // Custom inspection runs before depth truncation. Keep replacements in
-    // this traversal so a hook may return its parent without losing cycles.
-    if (useHook && options.customInspect !== false) {
+  function format(collection: Collection, depth: number | null, replacements?: Set<Collection>): string {
+    // Replacement hooks run at the same depth, even beyond the depth limit.
+    // Bound a chain of redirects separately from cycles in the rendered tree.
+    if (options.customInspect !== false && !replacements?.has(collection) && (replacements?.size ?? 0) < 64) {
       const hook = Reflect.get(collection, custom);
       if (typeof hook === "function" && hook !== inspectValue &&
           Object.getOwnPropertyDescriptor(collection, "constructor")?.value?.prototype !== collection) {
-        const result: unknown = Reflect.apply(hook, collection, [depth, {...options}, inspectValue]);
+        const result: unknown = Reflect.apply(hook, collection, [depth, hookOptions(options), inspectValue]);
         if (typeof result === "string") return result;
         if (result !== collection) {
-          if (result instanceof Map || result instanceof Set) return format(result, depth, false);
+          if (result instanceof Map || result instanceof Set) {
+            replacements ??= new Set();
+            replacements.add(collection);
+            return format(result, depth, replacements);
+          }
           return display(result, {...options, depth, customInspect:false});
         }
       }
@@ -441,7 +464,8 @@ export function display(value:unknown, options:InspectOptions):string {
       if (typed !== undefined) return typed;
     }
     if(typeof hook==="function" && hook!==inspectValue) {
-      const result:unknown=Reflect.apply(hook,value,[options.depth ?? 2,options,inspectValue]);
+      const user = hookOptions(options);
+      const result:unknown=Reflect.apply(hook,value,[user.depth,user,inspectValue]);
       if(typeof result==="string") return result;
       if(result!==value) return display(result,{...options,customInspect:false});
     }
