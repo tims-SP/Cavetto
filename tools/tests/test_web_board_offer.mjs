@@ -91,6 +91,7 @@ async function checkShellRejection(status) {
       boardItemProjection:payload => payload, failedProviders:() => [], recent:[],
       shellFor:() => "shell", workspace:false, changes:[], revision:0,
       videoCatalog:null, lastOfferFrame:null, library:{},
+      filesDownload:undefined, retireRemoval() {},
       async state(index, value) {
         assert.equal(index, 0);
         shell.__cavettoReceive({type:"state", value});
@@ -133,7 +134,7 @@ async function checkAppsRemount(base) {
       saved++;
     }},
     boardSharingChanged:false, filesPreviewChanged:false, epubImport:null, pollBookScan:() => false,
-    opmlTask:null, catalogChanged:false, playbackChanged:false, feedTask:null,
+    opmlTask:null, catalogChanged:false, playbackChanged:false, feedTask:null, readerSite:undefined,
   };
   const releases = {...identities, "file-manager":{...identities["file-manager"], digest:last}};
   host.builtinAccess = new BuiltinAccess({read:async () => structuredClone(policy)},
