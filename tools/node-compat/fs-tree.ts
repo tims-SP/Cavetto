@@ -23,7 +23,8 @@ type IO = {
   list(dir: string): Maybe<Dirent[]>;
   mkdir(dir: string): Maybe<unknown>;
   unlink(file: string): Maybe<unknown>;
-  times(file:string,stat:Stats): Maybe<unknown>;
+  times(file:string,stat:Stats | BigIntStats): Maybe<unknown>;
+  chmod(file:string,mode:number): Maybe<unknown>;
   copy(src: string,dest: string,mode: number): Maybe<unknown>;
 };
 function failure(code: string, file: string) {
@@ -81,10 +82,30 @@ function *checkCopyDirectory(io: IO, source: string, target: string, exists: boo
   }
 }
 
+type CopyTask = {file: string; target: string;
+  finish?: {source: BigIntStats; destination: BigIntStats; created: boolean}};
+
+function sameDirectory(current: BigIntStats, original: BigIntStats) {
+  return current.isDirectory() && original.isDirectory() &&
+    current.dev===original.dev && current.ino===original.ino;
+}
+
 function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,void,unknown> {
-  const queue: [string,string][]=[[src,dest]];
+  const queue: CopyTask[]=[{file:src,target:dest}];
   while (queue.length) {
-    const [file,target]=queue.pop()!;
+    const {file,target,finish}=queue.pop()!;
+    if (finish) {
+      // Child writes change the parent timestamps. A filter can also
+      // replace either directory, so verify both before editing metadata.
+      const source=(yield io.linkIdentity(file)) as BigIntStats;
+      const current=(yield io.linkIdentity(target)) as BigIntStats;
+      if (!sameDirectory(source,finish.source) || !sameDirectory(current,finish.destination))
+        throw failure("EACCES",target);
+      if (opt.preserveTimestamps) yield io.times(target,source);
+      const mode=Number(current.mode & source.mode & 0o700n);
+      if (finish.created && mode!==Number(current.mode & 0o700n)) yield io.chmod(target,mode);
+      continue;
+    }
     if (opt.filter && !(yield opt.filter(file,target))) continue;
     const from=path.resolve(file), to=path.resolve(target);
     if (from===to || to.startsWith(from.replace(/\/$/,"")+"/")) {
@@ -116,9 +137,15 @@ function *copy(io: IO, src: string,dest: string,opt: Copy): Generator<unknown,vo
       yield* checkCopyDirectory(io,file,target,!!existing);
       if (existing && opt.force===false && opt.errorOnExist) throw failure("ERR_FS_CP_EEXIST",target);
       if (!existing) yield io.mkdir(target);
+      if (opt.preserveTimestamps || (!existing && (source.mode & 0o700)!==0o700)) {
+        const original=(yield io.linkIdentity(file)) as BigIntStats;
+        const destination=(yield io.linkIdentity(target)) as BigIntStats;
+        if (!original.isDirectory() || !destination.isDirectory()) throw failure("EACCES",target);
+        queue.push({file,target,finish:{source:original,destination,created:!existing}});
+      }
       const entries=(yield io.list(file)) as Dirent[];
       for (const entry of entries.reverse()) {
-        queue.push([path.join(file,entry.name),path.join(target,entry.name)]);
+        queue.push({file:path.join(file,entry.name),target:path.join(target,entry.name)});
       }
     } else {
       if (source.isSocket()) throw failure("ERR_FS_CP_SOCKET",target);
@@ -296,6 +323,7 @@ export function tree(
     },
     copyLink:links.sync,
     times:(file,st)=>fs.utimesSync(file,st.atime,st.mtime),
+    chmod:(file,mode)=>fs.chmodSync(file,mode),
     statTarget:file=>fs.statSync(file,{throwIfNoEntry:false}),
     realpath:file=>{
       try { return fs.realpathSync.native(file); }
@@ -312,6 +340,7 @@ export function tree(
     follow:file=>promises.stat(file,{bigint:true}).catch(missingTarget),
     copyLink:links.async,
     times:(file,st)=>promises.utimes(file,st.atime,st.mtime),
+    chmod:(file,mode)=>promises.chmod(file,mode),
     stat:file=>promises.lstat(file).catch(missingPath),
     realpath:file=>promises.realpath(file).catch(missingPath),
     list:dir=>promises.readdir(dir,{withFileTypes:true}),
