@@ -1,6 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
 import {isByteArray} from "./buffer-read.ts";
+import {typedBytes} from "./byte-view.ts";
 
 function invalidArgType(name: string, value: unknown): TypeError {
   return Object.assign(
@@ -58,7 +59,7 @@ export function installBufferConcat(Buffer: typeof import("node:buffer").Buffer,
       if (offset === size) break;
       const n = byteLength.call(view);
       const available = Math.min(n, size - offset);
-      out.set(n > available ? Uint8Array.prototype.subarray.call(view,0,available) : view, offset);
+      out.set(n > available ? typedBytes(view).subarray(0, available) : view, offset);
       offset += available;
     }
     return out;
