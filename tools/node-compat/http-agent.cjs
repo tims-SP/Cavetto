@@ -188,6 +188,9 @@ class Agent extends EventEmitter {
       if(!pool.length)delete this.freeSockets[name];
       if(socket.destroyed)continue;
       if(!socket.writable){socket.destroy();continue}
+      if(o.highWaterMark!=null&&socket.writableHighWaterMark!==o.highWaterMark&&socket._writableState){
+        socket._writableState.highWaterMark=o.highWaterMark;
+      }
       this.reuseSocket(socket,req);
       (this.sockets[name]??=[]).push(socket);
       req.onSocket(socket);

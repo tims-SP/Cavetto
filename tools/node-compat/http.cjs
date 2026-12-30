@@ -158,7 +158,7 @@ class OutgoingMessage extends Writable {
   if(this._header||this.headersSent)throw error('ERR_HTTP_HEADERS_SENT','Cannot render headers after they are sent to the client');
   return Object.fromEntries([...this.headers.values()].map(({name,value})=>[name,value]));
  }
- constructor(autoDestroy=false,emitClose=true){super({autoDestroy:autoDestroy===true,emitClose});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];this._validation=0;}
+ constructor(autoDestroy=false,emitClose=true,highWaterMark=undefined){super({autoDestroy:autoDestroy===true,emitClose,highWaterMark});this.headers=new Map();this.headersSent=false;this.socket=null;this._trailers=[];this._validation=0;}
  get socket(){return this._socket}
  set socket(value){this._socket=value}
  get connection(){return this.socket}
@@ -259,11 +259,14 @@ class ClientRequest extends OutgoingMessage {
   this.destroyed=true;
   this.emit('close');
  }
+ #highWaterMark;
  get finished(){return this.writableEnded}
  constructor(o,callback){
-  super(false,false);
   if(typeof o==='string'||o instanceof URL)o=parseOptions(o,undefined,'http:');
   o??={};
+  const highWaterMark=o.highWaterMark??undefined;
+  super(false,false,highWaterMark);
+  this.#highWaterMark=highWaterMark;
   this.#fetchTiming=fetchTiming.take(o);
   this._validation=validationFlags(o);
   for (const key of ['hostname','host']) {
@@ -553,6 +556,7 @@ class ClientRequest extends OutgoingMessage {
     family,hints:this.options.hints,localAddress:this.options.localAddress??this.agent?.options?.localAddress,
     localPort:this.options.localPort??this.agent?.options?.localPort,
     autoSelectFamily:this.options.autoSelectFamily};
+   if(this.#highWaterMark!==undefined)target.highWaterMark=this.#highWaterMark;
    if(proxy){
      target.host=proxy.host;
      target.port=proxy.port;
