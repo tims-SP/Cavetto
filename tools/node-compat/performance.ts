@@ -110,7 +110,8 @@ type TimingInfo = {
   finalServiceWorkerStartTime?: number; redirectStartTime?: number; redirectEndTime?: number;
   postRedirectStartTime?: number; finalNetworkRequestStartTime?: number;
   finalNetworkResponseStartTime?: number; firstInterimNetworkResponseStartTime?: number;
-  encodedBodySize: number; decodedBodySize: number; renderBlocking?: boolean;
+  // A transport can report wire completion without observing decoded bytes.
+  encodedBodySize?: number; decodedBodySize?: number; renderBlocking?: boolean;
   finalConnectionTimingInfo?: {
     ALPNNegotiatedProtocol?: string; domainLookupStartTime?: number; domainLookupEndTime?: number;
     connectionStartTime?: number; connectionEndTime?: number; secureConnectionStartTime?: number;
@@ -130,7 +131,9 @@ function resourceFields(info: TimingInfo, initiatorType: string, cacheMode: stri
     finalResponseHeadersStart:info.finalNetworkResponseStartTime,
     firstInterimResponseStart:info.firstInterimNetworkResponseStartTime ?? 0,
     responseStart:info.firstInterimNetworkResponseStartTime || info.finalNetworkResponseStartTime,
-    responseEnd:info.endTime, transferSize:cacheMode === "local" ? 0 : info.encodedBodySize+300,
+    responseEnd:info.endTime,
+    transferSize:cacheMode === "local" ? 0 : cacheMode === "validated" ? 300 :
+      info.encodedBodySize === undefined ? undefined : info.encodedBodySize + 300,
     encodedBodySize:info.encodedBodySize, decodedBodySize:info.decodedBodySize,
     deliveryType, responseStatus, renderBlockingStatus:info.renderBlocking ? "blocking" : "non-blocking",
     contentType:body?.contentType ?? "", contentEncoding:body?.contentEncoding ?? "",
