@@ -44,6 +44,7 @@ interface FileState {
     title?: string; name?: string; bytes?: number;
   };
   remoteNotice?: string;
+  remoteReceipt?: boolean;
   remoteCheck?: { id: string; label: string };
   remoteCheckpoint?: { id: string; label: string };
   files: string[];
@@ -75,7 +76,8 @@ function remoteDestination(offer: FileState["remoteOffer"]) {
 
 // A title or notice must not expose the request handle or a private URL.
 function publicRemoteText(frame: FileState, text: unknown): text is string {
-  return typeof text === "string" && !!text.trim() && !/[\\\p{C}]|\/\//u.test(text)
+  return typeof text === "string" && !!text.trim()
+    && !/[\\\p{C}]|\/\/|\b(?:https?:|bearer\s+\S|(?:password|token)\s*[:=]|r[0-9a-f]{16}\b)/iu.test(text)
     && ![frame.remoteReview, frame.remoteOffer, frame.remoteCheck, frame.remoteCheckpoint]
       .some(target => target?.id && text.includes(target.id));
 }
@@ -232,12 +234,13 @@ start<FileState>({ files: [] }, (state, request) => {
     return typeof value === "string" ? value : value.target?.exact ?? "";
   };
   const [receiptDetails, setReceiptDetails] = createSignal<string>();
-  // A one-use grant may disappear before its result arrives. A matching
-  // local basename does not make a remote receipt a Cavetto Home reference.
-  const [remoteResult, setRemoteResult] = createSignal(false);
+  // Web can consume a one-use grant before its receipt arrives. Linux
+  // identifies the actual remote receipt and may still be showing a local
+  // result during review, cancellation or a read-only check.
+  const [webUploadOrCheck, setWebUploadOrCheck] = createSignal(false);
   const publicResult = createMemo(() => {
     const frame = state();
-    const receipt = publicReceipt(frame.receipt, remoteResult() || !!frame.remoteCheck);
+    const receipt = publicReceipt(frame.receipt, frame.remoteReceipt === true || webUploadOrCheck() || !!frame.remoteCheck);
     const value = receiptValue(receipt);
     return { receipt, value, key: JSON.stringify([frame.task?.id, value]) };
   });
@@ -248,6 +251,11 @@ start<FileState>({ files: [] }, (state, request) => {
     const task = state().task;
     return task?.phase === "waiting" || task?.phase === "preparing" ? task.id : undefined;
   };
+  const accessTurn = createMemo(() => {
+    const frame = state();
+    const id = frame.webdavAccess;
+    if (!frame.remoteReview && (id === "allow" || id === "revoke")) return { frame, id };
+  });
   const check = createMemo(() => {
     const frame = state();
     if (frame.picker || frame.importPending || saving() || frame.remoteReview || frame.remoteOffer) return;
@@ -474,8 +482,9 @@ start<FileState>({ files: [] }, (state, request) => {
     );
   }
   function RemoteReview() {
-    return <Show when={state().remoteReview} keyed>{review => {
-      const frame = state();
+    return <Show when={state().remoteReview && state()} keyed>{frame => {
+      const review = frame.remoteReview;
+      if (!review) return null;
       const target = remoteDestination(review);
       const { step, title, name, bytes } = review;
       if (!target || (step !== "update" && step !== "allow" && step !== "upload")) return null;
@@ -587,13 +596,13 @@ start<FileState>({ files: [] }, (state, request) => {
           <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
         </Show>
       </row>
-      <Show when={!state().remoteReview && state().webdavAccess} keyed>
+      <Show when={accessTurn()} keyed>
         {access => (
           <Action id="file-webdav-access" onClick={() => {
             flush();
-            if (!state().remoteReview && state().webdavAccess === access) request("webdav_access", { id: access });
+            if (state() === access.frame && accessTurn() === access) request("webdav_access", { id: access.id });
           }}>
-            {access === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
+            {access.id === "allow" ? "Choose WebDAV folder" : "Revoke WebDAV access"}
           </Action>
         )}
       </Show>
@@ -622,10 +631,10 @@ start<FileState>({ files: [] }, (state, request) => {
             settled = true;
             setStep("pending");
             if (action === "save_remote") {
-              setRemoteResult(true);
+              if (!reviewRequired) setWebUploadOrCheck(true);
               request("save_remote", { id: offer!.id });
             } else {
-              if (action !== "cancel") setRemoteResult(false);
+              if (action !== "cancel") setWebUploadOrCheck(false);
               request(action);
             }
           }
@@ -740,7 +749,7 @@ start<FileState>({ files: [] }, (state, request) => {
             flush();
             if (state() !== current.frame || pending()) return;
             setPending(true);
-            setRemoteResult(true);
+            if (!current.previous && current.frame.remoteReceipt !== true) setWebUploadOrCheck(true);
             request("check_remote", { id: current.id });
           }
           return <>

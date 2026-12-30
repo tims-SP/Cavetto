@@ -241,6 +241,10 @@ function verify({ file, source }: { file: string; source: string }) {
   const dismiss = "file-remote-dismiss";
   const access = "file-webdav-access";
   update({ webdavAccess: "allow" });
+  const heldAccess = targets.get(access);
+  assert.ok(heldAccess);
+  scene.__cavettoReceive({ type: "state", value: { files: [], webdavAccess: "allow" } });
+  click(access, null, heldAccess);
   click(access, { action: "webdav_access", id: "allow" });
   update({ remoteReview: { ...offer, step: "update" }, webdavAccess: "allow" });
   assert.ok(contains("Update Files") && !contains("Allow for this session"));
@@ -277,6 +281,29 @@ function verify({ file, source }: { file: string; source: string }) {
     click(dismiss, { action: "remote_dismiss", id: next.id });
     click(dismiss);
   }
+  // Cancelling an upload review or failing a GET retains the independent Home result.
+  update({ picker });
+  click("save-documents", { action: "documents" });
+  const retained = { files: [local], receipt: { status: "saved", file: local, bytes: 71, sha256: digest } };
+  select(nativeOffer);
+  click(confirm, { action: "save_remote", id: offer.id });
+  update({ ...retained, remoteReview: upload });
+  click(dismiss, { action: "remote_dismiss", id: next.id });
+  update(retained);
+  click("file-receipt-toggle");
+  assert.ok(contains("Find in Home"));
+  click("file-receipt-toggle");
+  update({ ...retained, remoteCheckpoint: next });
+  click(check, { action: "check_remote", id: next.id });
+  update({ ...retained, remoteNotice: "Could not verify the remote copy." });
+  click("file-receipt-toggle");
+  assert.ok(contains("Find in Home"));
+  click("file-receipt-toggle");
+  update({ ...retained, remoteReceipt: true });
+  click("file-receipt-toggle");
+  assert.ok(contains("file-digest") && !contains("Find in Home") && !contains("file-receipt-path"));
+
+  update({ remoteNotice: "Bearer private-marker" });
   update({ remoteNotice: diagnostic });
   update({ remoteNotice: next.id, remoteReview: { ...next, step: "allow" } });
   update({ remoteNotice: "Checking remote contents." });
