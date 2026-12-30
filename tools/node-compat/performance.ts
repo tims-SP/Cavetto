@@ -236,8 +236,9 @@ const pendingObservers = new Set<PerformanceObserver>();
 const publish = Symbol("publish");
 type ObserverCallback = (list: PerformanceObserverEntryList, observer: PerformanceObserver) => void;
 
+const supportedEntryTypes = Object.freeze(["mark", "measure", "function", "resource"]);
 export class PerformanceObserver {
-  static readonly supportedEntryTypes = Object.freeze(["mark", "measure", "function", "resource"]);
+  static get supportedEntryTypes() { return supportedEntryTypes; }
   readonly #callback: ObserverCallback;
   readonly #types = new Set<string>();
   readonly #pending: PerformanceEntry[] = [];
@@ -280,12 +281,12 @@ export class PerformanceObserver {
       this.#types.clear();
       for (let index = 0; index < entryTypes.length; index++) {
         const kind = entryTypes[index];
-        if (kind && PerformanceObserver.supportedEntryTypes.includes(kind)) this.#types.add(kind);
+        if (kind && supportedEntryTypes.includes(kind)) this.#types.add(kind);
       }
       if (!this.#types.size) return this.disconnect();
     } else {
       this.#mode = "single";
-      if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
+      if (!supportedEntryTypes.includes(type)) return;
       this.#types.add(type);
       if (buffered) {
         const entries = timeline.filter(entry => entry.entryType === type);
