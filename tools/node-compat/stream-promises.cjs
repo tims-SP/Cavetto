@@ -5,6 +5,32 @@ const stream = require("stream");
 const promises = require("stream/promises");
 const {pipeline: submit, finished} = promises;
 const {pipeline: callbackPipeline, Readable} = stream;
+const web = __CAVETTO_CHILD__ ? null : require("web-streams-polyfill");
+const writableOf = web && Object.getOwnPropertyDescriptor(web.TransformStream.prototype, "writable").get;
+
+// The provider acquires Web writers outside its asynchronous pump's error
+// handler. Detect unavailable targets before starting any source or reader.
+function checkTargets(stages, count = stages.length) {
+  if (!web) return;
+  let claimed;
+  for (let i = 1; i < count; ++i) {
+    // Only inspect stable entries. The provider must be the sole caller of
+    // user getters on an array or a custom readable/writable pair.
+    const stage = Object.getOwnPropertyDescriptor(stages, i)?.value;
+    if (!stage || typeof stage !== "object") continue;
+    if (stage instanceof web.ReadableStream) {
+      throw Object.assign(new TypeError("A Web destination must be writable"), {code: "ERR_INVALID_ARG_TYPE"});
+    }
+    const sink = stage instanceof web.WritableStream ? stage :
+      stage instanceof web.TransformStream ? writableOf.call(stage) :
+      Object.getOwnPropertyDescriptor(stage, "writable")?.value;
+    if (!(sink instanceof web.WritableStream)) continue;
+    if (sink.locked || claimed?.has(sink)) {
+      throw Object.assign(new TypeError("Invalid state: WritableStream is locked"), {code: "ERR_INVALID_STATE"});
+    }
+    (claimed ??= new Set()).add(sink);
+  }
+}
 
 function optionsTail(value) {
   return value !== null && typeof value === "object" &&
@@ -55,6 +81,7 @@ function pipeline(...args) {
   return new Promise((resolve, reject) => {
     const options = optionsTail(args[args.length - 1]) ? args.pop() : undefined;
     const stages = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
+    checkTargets(stages);
     const last = stages.length - 1;
     if (last <= 0 || typeof stages[last] !== "function") {
       resolve(options ? submitWithOptions(stages, options) : submit(...args));
@@ -76,6 +103,19 @@ function pipeline(...args) {
   });
 }
 
+if (web) {
+  const callback = function pipeline(...args) {
+    if (typeof args[args.length - 1] === "function") {
+      if (args.length === 2 && Array.isArray(args[0])) checkTargets(args[0]);
+      else checkTargets(args, args.length - 1);
+    }
+    return callbackPipeline(...args);
+  };
+  Object.defineProperty(callback, Symbol.for("nodejs.util.promisify.custom"), {
+    enumerable: true, get: () => promises.pipeline,
+  });
+  stream.Stream.pipeline = stream.pipeline = callback;
+}
 promises.pipeline = pipeline;
 Object.defineProperty(stream, "promises", {value: promises});
 module.exports = promises;
