@@ -326,7 +326,10 @@ impl Staged {
     ) -> Result<Target, String> {
         if self.shell == "shell-deck" {
             if let Some(bundle) = self.bundles.get(self.shell) {
-                if let Ok(target) = start_vm(core, runtime, self.shell, bundle.clone()) {
+                // An unavailable worker may fall back to standard. A denied
+                // installation or sandbox must not be treated as a bad skin.
+                let sandbox = super::bundled_sandbox(core, self.shell)?;
+                if let Ok(target) = super::launch_vm(runtime, bundle.clone(), sandbox) {
                     if runtime.scene(target).is_ok_and(|scene| {
                         scene.find_by_public_id("app-surface").is_some()
                             && scene.find_by_public_id("aux-surface").is_some()

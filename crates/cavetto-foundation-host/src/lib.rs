@@ -721,6 +721,10 @@ fn start_vm(
     app: &str,
     bundle: Bundle,
 ) -> Result<Target, String> {
+    launch_vm(runtime, bundle, bundled_sandbox(core, app)?)
+}
+
+fn bundled_sandbox(core: &mut Core, app: &str) -> Result<PathBuf, String> {
     // Import only on a genuine first launch. A tombstone or unreadable record
     // cannot authorize a fresh installation or reset an existing identity.
     match core
@@ -733,7 +737,11 @@ fn start_vm(
         }
         Some(_) => {}
     }
-    let target = runtime.activate_in_sandbox(bundle, &[], core.app_sandbox_dir(app)?)?;
+    core.app_sandbox_dir(app)
+}
+
+fn launch_vm(runtime: &mut Runtime, bundle: Bundle, sandbox: PathBuf) -> Result<Target, String> {
+    let target = runtime.activate_in_sandbox(bundle, &[], sandbox)?;
     // A script can exit after publishing a valid final scene. Only live
     // providers may be mounted, including optional restores and skin probes.
     if let Err(error) = runtime.subject(target) {
