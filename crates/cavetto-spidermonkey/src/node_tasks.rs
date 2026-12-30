@@ -876,7 +876,22 @@ impl Authority {
                             return Err("EEXIST: directory exists".into());
                         }
                         dir.create_dir_with(&p, &builder).map_err(ioerr)?;
-                        empty(Value::Null)
+                        // Only disposable temporary directories request an identity.
+                        // Keep it exact for the existing no-follow rm check.
+                        #[cfg(target_os = "linux")]
+                        let created = if args[3].as_bool() == Some(true) {
+                            use cap_std::fs::MetadataExt;
+                            let meta = dir.symlink_metadata(&p).map_err(ioerr)?;
+                            if !meta.is_dir() {
+                                return Err("EACCES: temporary directory changed".into());
+                            }
+                            json!([meta.dev().to_string(), meta.ino().to_string()])
+                        } else {
+                            Value::Null
+                        };
+                        #[cfg(not(target_os = "linux"))]
+                        let created = Value::Null;
+                        empty(created)
                     } else {
                         let mut first = Value::Null;
                         let mut current = PathBuf::new();

@@ -14,11 +14,11 @@ function rawPath(p,label='path'){
 // Retain original Unix bytes when UTF-8 cannot round-trip the name. The
 // marker stays private so ordinary path arguments still get type checked.
 const binaryPaths=new WeakSet();
-function name(p,label='path'){
+function name(p,label='path',directory){
   if(binaryPaths.has(p))return p;
   if(Buffer.isBuffer(p)&&process.platform!=='win32'&&!Buffer.from(p.toString()).equals(p)){
     if(p.includes(0))throw Object.assign(TypeError('Invalid '+label),{code:'ERR_INVALID_ARG_VALUE'});
-    const base=process.cwd();
+    const base=directory??process.cwd();
     const path=base==='/'||p[0]===47?p:Buffer.concat([Buffer.from(base+'/'),p]);
     const record=Object.freeze({unixBytes:path.toString('base64')});
     binaryPaths.add(record);
@@ -28,7 +28,7 @@ function name(p,label='path'){
   // Empty Linux names must reach the provider unchanged. Prefixing cwd
   // would turn rm('') or rename('') into a request for the directory.
   if(p===''&&process.platform==='linux')return p;
-  const cwd=process.cwd();
+  const cwd=directory??process.cwd();
   return cwd==='/'||p.startsWith('/')?p:cwd+'/'+p;
 }
 function output(d,o){const b=Buffer.from(d.buffer,d.byteOffset,d.byteLength),enc=encoding(o);return enc&&enc!=='buffer'?b.toString(enc):b;}
@@ -210,6 +210,35 @@ function temporary(prefix) {
  const suffix=Array.from(bytes,v=>chars[v%chars.length]).join('');
  return Buffer.isBuffer(prefix)?Buffer.concat([prefix,Buffer.from(suffix)]):prefix+suffix;
 }
+// Separate the user-facing encoding from the provider path. A relative
+// prefix and its byte representation stay fixed across asynchronous retries.
+function* temporaryCandidates(prefix,options){
+ const enc=encoding(options);
+ prefix=tempPrefix(prefix,enc);
+ if(Buffer.isBuffer(prefix))prefix=Buffer.from(prefix);
+ const directory=process.cwd(),mode=creationMode(0o700,0o777);
+ for(let i=0;i<16;i++){
+  const raw=temporary(prefix);
+  yield {raw,target:name(raw,'path',directory),path:encoded(raw,enc),mode};
+ }
+ throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
+}
+function createTempSync(prefix,options,disposable=false){
+ for(const {raw,target,path,mode} of temporaryCandidates(prefix,options)){
+  try{
+   const identity=namedSync('mkdir',target,false,mode,disposable);
+   return {path,target,identity};
+  }catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',raw)}
+ }
+}
+async function createTemp(prefix,options,disposable=false){
+ for(const {raw,target,path,mode} of temporaryCandidates(prefix,options)){
+  try{
+   const identity=await namedAsync('mkdir',target,false,mode,disposable);
+   return {path,target,identity};
+  }catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',raw)}
+ }
+}
 const {lengthOption}=require('./fs-metadata.ts');
 function accessMode(mode=0){
  if(typeof mode!=='number')throw Object.assign(TypeError('Access mode must be a number'),{code:'ERR_INVALID_ARG_TYPE'});
@@ -353,14 +382,7 @@ const fs={
  truncateSync(p,len=0){s('truncate',p,lengthOption(len))},
  rmSync,
  copyFileSync(p,q,mode){return copySync(...copyArgs(p,q,mode))},
- mkdtempSync(prefix,o){
-  prefix=tempPrefix(prefix,o);
-  for(let i=0;i<16;i++){
-   const path=temporary(prefix);
-   try{fs.mkdirSync(path,0o700);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
-  }
-  throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
- },
+ mkdtempSync(prefix,o){return createTempSync(prefix,o).path},
  unlinkSync(p){p=name(p);s('unlink',p);watches.noteUnlink(p)},rmdirSync,renameSync(p,q){s('rename',name(p,'oldPath'),name(q,'newPath'))},
  accessSync(p,mode){s('access',p,accessMode(mode))},
  existsSync(p){
@@ -394,14 +416,7 @@ const promises={
  async truncate(p,len=0){await a('truncate',p,lengthOption(len))},
  async rm(p,o){return remove(name(p),validateRmOptions(o))},
  async copyFile(p,q,mode){return copyAsync(...copyArgs(p,q,mode))},
- async mkdtemp(prefix,o){
-  prefix=tempPrefix(prefix,o);
-  for(let i=0;i<16;i++){
-   const path=temporary(prefix);
-   try{await promises.mkdir(path,0o700);return encoded(path,o)}catch(e){if(e.code!=='EEXIST')throw decorate(e,'mkdtemp',path)}
-  }
-  throw Object.assign(Error('temporary directory collision'),{code:'EEXIST'});
- },
+ async mkdtemp(prefix,o){return (await createTemp(prefix,o)).path},
  async unlink(p){p=name(p);await a('unlink',p);watches.noteUnlink(p)},rmdir,async rename(p,q){await a('rename',name(p,'oldPath'),name(q,'newPath'))},
  async access(p,mode){
   // Capture the public API frame here, before the native task loses the JS stack.
@@ -471,11 +486,11 @@ fs.rename=(p,q,cb)=>{
  wrap(()=>a('rename',from,to),cb,true);
 };
 promises.mkdtempDisposable=async(prefix,options)=>{
- const path=await promises.mkdtemp(prefix,options);
- const absolute=name(path);
+ const {path,target,identity}=await createTemp(prefix,options,true);
  let pending;
- const remove=()=>pending??=(promises.rm(absolute,{recursive:true,force:true}).catch(e=>{pending=undefined;throw e}));
- return {path,remove,[Symbol.asyncDispose]:remove};
+ const remove=()=>pending??=namedAsync('rm',target,true,true,identity)
+   .then(()=>undefined,error=>{pending=undefined;throw error});
+ return {__proto__:null,path,remove,[Symbol.asyncDispose]:remove};
 };
 fs.exists=(p,cb)=>{
   if(typeof cb!=='function')throw require('./module-errors.ts').invalidType('callback','function',cb);
@@ -567,12 +582,11 @@ for(const key of ['F_OK','R_OK','W_OK','X_OK'])Object.defineProperty(fs,key,{get
 fs.FileReadStream=fs.ReadStream;
 fs.FileWriteStream=fs.WriteStream;
 fs.mkdtempDisposableSync=(prefix,options)=>{
- const path=fs.mkdtempSync(prefix,options);
- const absolute=name(path);
+ const {path,target,identity}=createTempSync(prefix,options,true);
  let removed=false;
  function remove(){
   if(removed)return;
-  fs.rmSync(absolute,{recursive:true,force:true});
+  namedSync('rm',target,true,true,identity);
   removed=true;
  }
  return {path,remove,[Symbol.dispose]:remove};
