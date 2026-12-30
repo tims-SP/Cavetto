@@ -1,10 +1,12 @@
 // Restricted WASI Preview 1 imports. No ambient file, network or environment access.
-export async function runWasi(module, input, write) {
+export async function runWasi(module, input, write, signal) {
   if (!hasWasiCommandExports(module)) throw Error("Expected a WASI command with _start and memory");
   // Both command protocols carry JSON. Never strip a record's leading BOM
   // or silently replace malformed bytes inside a value.
   const stdout = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
   const {instance, decoders} = await createWasi(module, input, write, {}, stdout);
+  // The worker can reject startup while the engine is being instantiated.
+  signal?.throwIfAborted();
   instance.exports._start();
   // A normal return ends both streams. Do not silently drop an incomplete
   // UTF-8 suffix, or run a callback over an earlier command failure.

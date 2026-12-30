@@ -1,6 +1,11 @@
 import { runWasi } from "./cavetto-wasi.js";
 
+const startup = new AbortController();
+
 function invalidBoot() {
+  if (startup.signal.aborted) return;
+  self.onmessage = invalidBoot;
+  startup.abort();
   postMessage({error: "Invalid SpiderMonkey Worker startup message"});
 }
 
@@ -68,7 +73,9 @@ self.onmessage = async ({data}) => {
       // web_capability::exchange reads up to 128 KiB including the newline.
       // Never leave a reply suffix for the next, potentially larger event.
       if (length < 1 || length > frame.length || (capability && length > 131072)) throw invalidResponse();
-      return frame.slice(0, length);
+      const record = frame.slice(0, length);
+      if (record.indexOf(10) !== length - 1) throw invalidResponse();
+      return record;
     } finally {
       frame.fill(0, 0, length > 0 ? length : frame.length);
       Atomics.store(size, 0, 0);
@@ -91,10 +98,10 @@ self.onmessage = async ({data}) => {
       pending = parseRecord(output + text.slice(0, end));
       output = text.slice(end + 1);
       if (output.includes("\n")) throw extra();
-    });
+    }, startup.signal);
     // A live command blocks for its next record until the host terminates it.
     postMessage({error: "SpiderMonkey Worker exited unexpectedly"});
   } catch (e) {
-    postMessage({error: diagnostic || e.message});
+    if (!startup.signal.aborted) postMessage({error: diagnostic || e.message});
   }
 };

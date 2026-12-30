@@ -8,13 +8,13 @@ import {workerWasm} from "./web-worker-fixture.mjs";
 
 // Drive the real Worker and WASI stream imports. Only the command's I/O
 // sequence is scripted. Leave input waiting even for a malformed turn.
-async function workerRecords({startup, repeat, reply = Buffer.from("\n")} = {}) {
+async function workerRecords({startup, repeat, interrupt, reply = Buffer.from("\n")} = {}) {
   const mailbox = new SharedArrayBuffer(Math.max(8, reply.length + 4));
   const size = new Int32Array(mailbox, 0, 1);
   const module = new WebAssembly.Module(workerWasm());
   const memory = new WebAssembly.Memory({initial:3});
   const vector = new DataView(memory.buffer);
-  const self = {addEventListener() {}};
+  const self = {addEventListener(type, callback) { this["on" + type] = callback; }};
   let frames, steps, reads;
   function start(wasi) {
     for (const step of steps) {
@@ -29,7 +29,7 @@ async function workerRecords({startup, repeat, reply = Buffer.from("\n")} = {}) 
       } else wasi.fd_write(step.stderr ? 2 : 1, 0, 1, 8);
     }
   }
-  const context = vm.createContext({self, TextDecoder, TextEncoder, SharedArrayBuffer,
+  const context = vm.createContext({self, AbortController, TextDecoder, TextEncoder, SharedArrayBuffer,
     Atomics:{load:Atomics.load, store:Atomics.store, wait() { throw Error("Unexpected wait"); }},
     WebAssembly:{Module:WebAssembly.Module, instantiate:async (_, {wasi_snapshot_preview1:wasi}) =>
       ({exports:{memory, _start:() => start(wasi)}})},
@@ -52,7 +52,10 @@ async function workerRecords({startup, repeat, reply = Buffer.from("\n")} = {}) 
     reads = [];
     Atomics.store(size, 0, 1);
     const data = {mailbox, module, boot:{}, ...startup};
-    await self.onmessage({data});
+    if (interrupt === "messageerror") self.onmessageerror();
+    const opening = self.onmessage({data});
+    if (interrupt === "duplicate") self.onmessage({data});
+    await opening;
     if (repeat) await self.onmessage({data});
     return {frames:structuredClone(frames), pending:Atomics.load(size, 0), reads,
       cleared:!new Uint8Array(mailbox, 4).some(Boolean)};
@@ -85,10 +88,27 @@ export function coordinatorTests() {
       assert.deepEqual(frames, [error]);
       assert.deepEqual(reads, []);
     }
+    for (const interrupt of ["messageerror", "duplicate"]) {
+      const run = await workerRecords({interrupt});
+      const {frames, reads} = await run(null);
+      assert.deepEqual(frames, [error]);
+      assert.deepEqual(reads, []);
+    }
     const run = await workerRecords({repeat:true});
     const {frames, reads} = await run(null);
     assert.deepEqual(reads, ["{}\n"]);
     assert.deepEqual(frames, [{error:"SpiderMonkey Worker exited unexpectedly"}, error]);
+  });
+
+  test("WASI consumes only a single complete mailbox record", async () => {
+    for (const line of ["{}", "{}\n{}", "{}\n{}\n"]) {
+      const run = await workerRecords({reply:Buffer.from(line)});
+      const {frames, reads, pending, cleared} = await run(null, '{"batches":[]}\n', null);
+      assert.deepEqual(reads, ["{}\n"]);
+      assert.equal(frames.at(-1).error, "Invalid SpiderMonkey Worker response");
+      assert.equal(pending, 0);
+      assert.ok(cleared);
+    }
   });
 
   test("WASI capability reply byte limit includes the newline and does not limit events", async () => {
