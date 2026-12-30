@@ -30,6 +30,17 @@ For a confirmed Linux app declaring `notifications`, close the app and choose **
 
 If a confirmed archive is lost or damaged, the manager reports an incomplete list while keeping intact applications available. Choose the original signed file and a separately trusted public key. Only a matching release offers **Repair app**. A different version, changed confirmation, redirected file or damaged record must fail closed. The [local recovery command](../../../crates/cavetto-dev-cli/README.md#恢复损坏的已安装包) uses the same verification and replacement path. A repair must preserve disabled status and the highest version even after an explicit rollback.
 
+## Returning to a confirmed release on the Web
+
+The production [package manager](../../../platforms/web/site/package-review.js::reviewRollback) offers one previous version after an enabled app has completed a signed update in the same installation. The [user guide](../../../packages/cavetto-sdk/README.md#在正式-web-站点回退已更新的应用) explains the confirmation and permission controls. A trial that failed, a retained data snapshot and an anonymous inactive slot cannot establish a rollback target.
+
+- Record the previous confirmed version, digest, installation and frame identity only when the update commits. Before another trial overwrites that package slot, verify and copy the archive, then persist the backup location. An interrupted trial keeps the confirmed selection and any intact previous release. Removing the installation clears the rollback selection and removes the package backup.
+- Review and confirmation each acquire the package selection lock, compare the complete installation record and verify both signed packages against the pinned publisher. A running app, a stale confirmation or a damaged target prevents switching. Cancelling at review leaves the selection unchanged.
+- [Copy the current private data](../../../platforms/web/site/app-storage.js::appStorage) into the inactive slot under a fresh storage epoch. Check the copy and both package digests before changing the selection. The original frame receipt remains attributable to its confirmed epoch. The restored app starts with no permissions. Older code may not understand newer application data.
+- A successful switch consumes the rollback target. Keep the highest selected version and its digest, even after a failed higher trial. Normal installs must still pass [release selection](../../../platforms/web/site/package-review.js::checkSelection).
+
+For acceptance, update an app after saving a note, edit the note again, then cancel and repeat the rollback. Reopen the site and check the version and denied permissions before granting storage again. Confirm the newer edit survives. Repeat with a failed later trial, a corrupt rollback package, insufficient storage and a stale confirmation from a second tab. Check both browser storage backends.
+
 ## Registry compatibility review
 
 The [Server proposal in PR #162](https://github.com/tims-SP/Cavetto/blob/1b907f782b1ead945151994fafbbfc2261372af6/docs/UNIFIED_SERVER_WEB_EVOLUTION_PLAN.zh-CN.md) describes a shared service for embedded Native and foreground CLI use, with optional Web hosting. Whether it will serve signed application releases remains open. Its versioned service API leaves the release protocol and data migration unspecified.
