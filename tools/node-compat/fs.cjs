@@ -481,7 +481,11 @@ const promises={
  async writeFile(p,d,o){
   p=name(p);
   const request=[p,o?.flag??'w',creationMode(o?.mode,0o666)];
-  const signal=o?.signal,data=await gather(d,o);
+  const signal=o?.signal;
+  // The bridge captures an immediate request synchronously, including when
+  // it has to queue the bytes. Do not retain caller memory across an await.
+  const direct=!signal&&(typeof d==='string'||ArrayBuffer.isView(d));
+  const data=direct?toBytes(d,o):await gather(d,o);
   abort(signal);
   // A queued write can outlive its signal while awaiting a native slot.
   try{await taskAsync('fs.write',request,data,()=>abort(signal))}catch(e){throw decorate(e,'write',p)}

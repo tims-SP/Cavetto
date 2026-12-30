@@ -89,10 +89,20 @@ function checkStreamWrite(method,destroyed,written,requested,retries){
 }
 
 const encoding=o=>typeof o==='string'?o:o?.encoding;
-function toBytes(d,o){return typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):view(d);}
+function checkSize(length){
+ if(length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
+}
+function toBytes(d,o){
+ const bytes=typeof d==='string'?Buffer.from(d,encoding(o)||'utf8'):view(d);
+ checkSize(bytes.length);
+ return bytes;
+}
 async function gatherBytes(data,o,abort){
  const signal=o?.signal;abort(signal);
- if(typeof data==='string'||ArrayBuffer.isView(data))return toBytes(data,o);
+ if(typeof data==='string')return toBytes(data,o);
+ // A delayed open (including flush) may truncate a destination. Keep a
+ // bounded copy before the first await can let the caller transfer a view.
+ if(ArrayBuffer.isView(data))return Buffer.from(toBytes(data,o));
  if(!data||!(data[Symbol.asyncIterator]||data[Symbol.iterator]))throw Object.assign(TypeError('invalid file data'),{code:'ERR_INVALID_ARG_TYPE'});
  const chunks=[];let length=0;
  for await(const chunk of data){
@@ -100,8 +110,9 @@ async function gatherBytes(data,o,abort){
    const text=typeof chunk==='string';
    if(!text&&!ArrayBuffer.isView(chunk))throw Object.assign(TypeError('invalid file chunk'),{code:'ERR_INVALID_ARG_TYPE'});
    const b=toBytes(chunk,o);
+   if(!b.length)continue;
    length+=b.length;
-   if(length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
+   checkSize(length);
    // toBytes aliases views. Snapshot their exact bytes before the next yield can refill them.
    chunks.push(text?b:Buffer.from(b));
  }

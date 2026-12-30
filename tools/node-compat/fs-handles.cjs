@@ -482,9 +482,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      throw fail('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+require('./argument-errors.ts').received(d));
    return checkFlush(o?.flush);
  }
- function checkSize(bytes){
-   if(bytes.length>MAX)throw Object.assign(Error('file budget'),{code:'EFBIG'});
- }
  // Select the fast path and the eventual open using the same flag value.
  // A getter or an asynchronous input iterator can mutate the options.
  function writeOptions(o,own){
@@ -503,7 +500,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const flush=validateWrite(d,o);
    if(!flush&&own&&directPath(o))return (append?appendFileSync:writeFileSync)(p,d,o);
    const bytes=toBytes(d,o);
-   checkSize(bytes);
    const fd=own?openS(p,o?.flag??(append?'a':'w'),o?.mode):p;
    try{
      sync('writeFile',fd,[],bytes);
@@ -520,12 +516,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const signal = options?.signal;
    abort(signal);
    const immediate = !signal && (typeof data === "string" || ArrayBuffer.isView(data));
-   const input = immediate ? toBytes(data, options) : async () => {
-     const bytes = await gather(data, options);
-     checkSize(bytes);
-     return bytes;
-   };
-   if (immediate) checkSize(input);
+   const input = immediate ? toBytes(data, options) : () => gather(data, options);
    await submitWrite(fd,input,signal);
    abort(signal);
  }
@@ -542,7 +533,6 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    // until the entire payload passes the existing byte and abort checks.
    const request=openRequest(name(p),o?.flag??(append?'a':'w'),o?.mode);
    const bytes=await gather(d,o);
-   checkSize(bytes);
    const signal=o?.signal;
    abort(signal);
    const fd=await submitOpen(request,signal);
