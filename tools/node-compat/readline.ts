@@ -270,7 +270,7 @@ class LineReader extends EventEmitter {
     const request = this.#question;
     if (request) {
       this.#question = undefined;
-      this.#prompt = request.prompt;
+      this.setPrompt(request.prompt);
       request.answer(line);
     } else {
       // A line listener can submit another line synchronously (REPL .load).
@@ -569,7 +569,7 @@ class LineReader extends EventEmitter {
     const request = this.#question;
     if (!request) return;
     this.#question = undefined;
-    this.#prompt = request.prompt;
+    this.setPrompt(request.prompt);
     this.clearLine();
   }
   protected ask(prompt: string, options: QuestionOptions, answer?: Answer, reject?: (error: Error) => void) {
@@ -607,11 +607,12 @@ class LineReader extends EventEmitter {
     }
     if (reject) this.#questionReject = cancel;
     if (!this.#question) {
-      this.#question = {prompt: this.#prompt, answer: line => {
+      const oldPrompt = this.#prompt;
+      this.setPrompt(prompt);
+      this.#question = {prompt: oldPrompt, answer: line => {
         release();
         answer?.(line);
       }};
-      this.#prompt = prompt;
     }
     this.prompt();
   }
