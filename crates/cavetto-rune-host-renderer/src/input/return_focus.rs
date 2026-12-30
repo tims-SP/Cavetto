@@ -167,6 +167,9 @@ pub(crate) fn track_focus_return(view: &RuneView, node: &SceneNode, mut el: El) 
                         .focused
                         .is_none_or(|focused| view.scene.input_path(focused, id))
                 {
+                    // A nested Enter might not have opened a child. Escape
+                    // requests the current scope, not that pending trip.
+                    view.inputs.returning.cancel_pending();
                     set_return_requested(view, id, true);
                     view.emit(id, "dismiss", |_| {});
                 }
