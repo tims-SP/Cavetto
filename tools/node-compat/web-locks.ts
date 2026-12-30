@@ -1,4 +1,5 @@
 // Spec: docs/specs/node-compat.md
+import {resistAbort} from "./abort.ts";
 import {channel} from "./diagnostics.ts";
 import {DomError} from "./dom-exception.ts";
 
@@ -141,8 +142,8 @@ class LockManager {
     const id=next++;
     const info={name,mode,ifAvailable,steal};
     let failure:unknown;
-    let abort:(()=>void)|undefined;
-    let release=true;
+    let stopListening: (() => void) | undefined;
+    let release = false;
     let withdrawn=false;
     publish("start",{name,mode});
     try {
@@ -150,10 +151,19 @@ class LockManager {
       let revoke!:(error:unknown)=>void;
       const revoked=new Promise<never>((_,reject)=>{revoke=reject;});
       const granted=new Promise<boolean>((resolve,reject)=>{
-        abort=()=>{withdrawn=true;reject(signal?.reason);};
-        signal?.addEventListener("abort",abort,{once:true});
+        if (signal) {
+          const abort = () => {
+            withdrawn = true;
+            reject(signal.reason);
+          };
+          // A synchronous locks.request.start subscriber may have cancelled
+          // the request before its listener was attached.
+          stopListening = resistAbort(signal, abort);
+          if (signal.aborted) return abort();
+        }
         pending.set(id,frame=>{
-          if(abort) signal?.removeEventListener("abort",abort);
+          stopListening?.();
+          stopListening = undefined;
           switch(frame.kind) {
             case "grant": resolve(true);break;
             case "miss": release=false;resolve(false);break;
@@ -161,6 +171,7 @@ class LockManager {
             case "overflow": release=false;reject(new DomError("Lock capacity exceeded","QuotaExceededError"));break;
           }
         });
+        release = true;
         send({kind:"request",id,...info});
       });
       return await Promise.race([revoked,granted.then(held=>{
@@ -169,7 +180,7 @@ class LockManager {
       })]);
     } catch(error) { failure=error;throw error; }
     finally {
-      if(abort) signal?.removeEventListener("abort",abort);
+      stopListening?.();
       pending.delete(id);
       if(release) send({kind:withdrawn?"withdraw":"release",id});
       publish("end",{...info,error:failure});
