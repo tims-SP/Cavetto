@@ -10,7 +10,18 @@ class DevelopmentFeed:
         from graph import Halt,label
         self.source_only=source_only
         initial=tuple(dict.fromkeys(names))
-        self.follow=tuple(dict.fromkeys(follow))
+        # A plain name still follows a separately registered plan. An explicit
+        # case list authorizes a fresh draft reservation, never an entire topic.
+        self.inline={}
+        followers={}
+        for spec in follow:
+            name,sep,selection=spec.partition('=')
+            if name in self.inline or (sep and (not source_only or name in followers)):
+                raise Halt('use one fresh NAME=CASE[,CASE] per source-only follow-up')
+            if sep:
+                self.inline[name]=tuple(dict.fromkeys(label(key) for key in selection.split(',')))
+            followers[name]=None
+        self.follow=tuple(followers)
         if not initial or not self.follow or any(len(label(name))>54 for name in self.follow):
             raise Halt('expected named implementation batches')
         if set(initial).intersection(self.follow):raise Halt('duplicate implementation batch')
@@ -23,9 +34,11 @@ class DevelopmentFeed:
         self.whole=set()
         self.reasons=dict.fromkeys(self.follow,'not_registered')
         self.version=None
+        self.bound={}
         with snapshot(registry.db) as c:
             for name in initial:
                 plan=registry.registered(c,name)
+                self.bound[name]=plan
                 version=(plan.revision,plan.base)
                 if plan.mode!='develop' or plan.after or (self.version and version!=self.version):
                     raise Halt('expected implementation batches on one revision and base')
@@ -39,8 +52,13 @@ class DevelopmentFeed:
             if self.source_only:
                 reserved=set(self.cases)
                 for name in self.follow:
-                    if not c.execute('SELECT 1 FROM flow_plan WHERE name=?',(name,)).fetchone():continue
+                    if not c.execute('SELECT 1 FROM flow_plan WHERE name=?',(name,)).fetchone():
+                        if self.inline and name not in self.inline:
+                            raise Halt('register plain names before combining with inline cases')
+                        continue
+                    if name in self.inline:raise Halt('use a fresh name or follow the existing batch by name')
                     plan=registry.registered(c,name)
+                    self.bound[name]=plan
                     if (plan.mode!='develop' or not plan.source_only or plan.after
                             or (plan.revision,plan.base)!=self.version
                             or not self.topics.issuperset(plan.topics) or self.overlaps(plan)
@@ -48,6 +66,56 @@ class DevelopmentFeed:
                         raise Halt('invalid source-only development follow-up')
                     reserved.update(plan.cases)
         if self.topics==self.whole:raise Halt('--follow-develop needs a case-limited starting batch')
+
+    def reserve_sources(self,registry):
+        """After provider admission, seal every approved case before the first claim."""
+        if not self.inline:return
+        from contextlib import ExitStack
+        from time import time
+        from capacity import current
+        from development import plan,regions,snapshot as check_revision
+        from frontier import declarations
+        from graph import Halt
+        from station import I,scoped
+        from workshop import exclusive
+        if registry.db!=self.db:raise Halt('development registry changed')
+        revision,base=self.version
+        for seed in self.bound.values():scoped(seed)
+        children=[plan(name,revision,sorted(self.topics),cases=cases,source_only=True)
+                  for name,cases in self.inline.items()]
+        with ExitStack() as locks:
+            for name in sorted(self.inline):
+                locks.enter_context(exclusive('definition-'+name))
+                if has_workspace(I,name):raise Halt('choose a fresh batch name')
+            for child in children:scoped(child)
+            check_revision(revision)
+            with registry.pool.transaction() as c:
+                # A pause or another controller can win while scopes are being
+                # resolved. Include reserved and paused owners, not just jobs.
+                if not current(c,time()):raise Halt('development admission paused')
+                runs=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_run'").fetchone()
+                for name,seed in self.bound.items():
+                    if registry.registered(c,name).record()!=seed.record():
+                        raise Halt('development definition changed')
+                    if runs and c.execute("SELECT 1 FROM flow_run WHERE name=? AND state!='open'",(name,)).fetchone():
+                        raise Halt('inactive development batch')
+                whole,occupied=set(),set()
+                for owner in declarations(c,revision,base,'develop'):
+                    if owner.cases:occupied.update(owner.cases)
+                    else:whole.update(owner.topics)
+                for child in children:
+                    # A whole file and any of its regions conflict. Distinct
+                    # regions of a large file retain their separate owners.
+                    chosen=set(child.cases)
+                    if (child.mode!='develop' or not child.source_only or child.after or not chosen
+                            or (child.revision,child.base)!=self.version or not self.topics.issuperset(child.topics)
+                            or whole.intersection(child.topics)
+                            or chosen.intersection(occupied)
+                            or any(regions.parent(key) in occupied for key in chosen)
+                            or any(regions.parent(key) in chosen for key in occupied)):
+                        raise Halt('conflicting development scope: '+child.name)
+                    if not registry.insert(c,child):raise Halt('batch already registered')
+                    occupied.update(chosen)
 
     def overlaps(self,plan):
         return (self.cases.intersection(plan.cases) or self.whole.intersection(plan.topics)

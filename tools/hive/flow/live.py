@@ -80,9 +80,9 @@ def main(argv=None):
     p=argparse.ArgumentParser()
     p.add_argument('names',nargs='*')
     p.add_argument('--source-only',action='store_true',
-                   help='仅接入已登记的具名源码开发批次，生成提案')
-    p.add_argument('--follow-develop',action='append',default=[],metavar='NAME',
-                   help='仅在点名开发批次活跃期间补入指定的后续开发批次，可重复')
+                   help='仅接入具名源码开发批次，生成提案')
+    p.add_argument('--follow-develop',action='append',default=[],metavar='NAME[=CASE[,CASE]]',
+                   help='接续具名开发批次，可重复。仅 --source-only 支持用 NAME=CASE[,CASE] 在派工前一并登记指定实施组')
     p.add_argument('--feed',action='store_true')
     p.add_argument('--settings',action='store_true')
     p.add_argument('--resume',action='store_true')
@@ -244,6 +244,8 @@ def main(argv=None):
             if not (names or args.discover or args.settings or args.feed):
                 if args.board:publish()
                 return 2 if selected.get('remaining') else 0
+        if args.follow_develop and args.source_only:
+            router.reserve_sources(registry)
         configuring = monotonic()
         if args.source_only:
             station=Station(registry,source_only=True)

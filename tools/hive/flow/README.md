@@ -68,6 +68,16 @@
 ./hive flow proposals reader-source-host --diffs
 ```
 
+如果下一批的实施组已经批准，用 `--follow-develop NAME=CASE[,CASE]` 在同一前台登记和续派，省去第二次手动登记。以下示例使用新批次名。
+
+```sh
+./hive flow queue reader-first --develop --source-only --topic M4-SOURCE --case reader.update
+./hive flow live reader-first --source-only --follow-develop reader-next=reader.native,reader.files
+./hive flow proposals reader-next --diffs
+```
+
+仅适用于具名源码提案，可重复指定不同的新批次。模型连接检查成功后，前台会核对初始主题、当前提交、架构基线和实施组归属。任一登记失败，整组新登记回滚，本次前台不派工。已登记、在途或暂停的同版实施范围都不会被覆盖。混用不带等号的名称时，先登记这些具名源码批次。初始批次接入后，沿用原前台和共享资源调度。若登记后中断，用不带等号的名称接回已登记的批次。提案仍由主控决定是否采用。
+
 开发回执超过 7,200 字符时，调度器保留首份结果并记录 `OversizeResponse`。若该任务仍有重试额度，下一次只聚焦首要风险，使用相同的源码、权限和长度上限。收件箱核对上次失败记录及本次提示指纹。其他失败不触发这项收窄。
 
 源码模式核对固定版本的生产文件与路径，派工前只执行静态架构 `plan`。输出标有 `source_only`，仅供人工挑选，不执行、采纳或提交提案。它不调用含单测的 `audit`，不生成或复用正式预检回执，不能与 `--prepare-master`、普通批次或全队列发现混用，也不能作为正式批次的前置证明。正式开发和最终验收仍须按实际候选另行核对。

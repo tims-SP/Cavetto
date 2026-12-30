@@ -221,6 +221,68 @@ class ImplementationTests(TestCase):
         self.answer = dict(decision='implement', finding='private finding', check='private acceptance',
             edits=[dict(file=k,old=v,new=v.replace('1','2')) for k,v in self.sources.items()])
 
+    def draft_registry(self):
+        registry = Registry(self.root / 'drafts.db')
+        self.groups[:] = [('A', 'list', '列表', ('app/list.ts',)),
+                          ('A', 'current', '当前项', ('app/current.ts',))]
+        registry.put(dev.plan('first', self.rev, ['A'], source_only=True, cases=['list']))
+        (self.root / 'locks').mkdir(exist_ok=True)
+        self.enterContext(patch('station.I', self.root))
+        self.enterContext(patch('station.scoped', side_effect=dev.resolve))
+        return registry
+
+    def test_named_source_cases_reach_the_existing_development_feed(self):
+        from routing import DevelopmentFeed
+        registry = self.draft_registry()
+        feed = DevelopmentFeed(registry, ['first'], ['next=current'], source_only=True)
+        self.assertEqual(registry.pending(source_only=True), ['first'])
+        feed.reserve_sources(registry)
+        self.assertEqual(registry.pending(source_only=True), ['first', 'next'])
+        self.assertEqual(registry.load('next').cases, ['current'])
+        self.assertIsNotNone(feed.stamp(registry, ['first'], {}))
+        self.assertEqual(feed.run(registry, ['first'], {}, discover=False, local_only=False), (('next',), {}))
+        self.assertIsNone(feed.stamp(registry, ['first', 'next'], {}))
+        with self.assertRaises(Halt):
+            DevelopmentFeed(registry, ['first'], ['next=current'], source_only=True)
+        resume = DevelopmentFeed(registry, ['first'], ['next'], source_only=True)
+        resume.reserve_sources(registry)
+        self.assertEqual(resume.follow, ('next',))
+
+    def test_inline_conflict_rolls_back_the_entire_group_before_dispatch(self):
+        registry = self.draft_registry()
+        with patch('live.Registry', return_value=registry), patch('live.session'), patch('engine.probe_provider'), \
+                patch('live.Station') as station, self.assertRaisesRegex(Halt, 'conflicting development scope'):
+            live.main(['first', '--source-only', '--follow-develop', 'next=current',
+                       '--follow-develop', 'collision=list'])
+        station.assert_not_called()
+        self.assertEqual(registry.pending(source_only=True), ['first'])
+
+    def test_source_followup_does_not_take_a_peers_reservation(self):
+        from routing import DevelopmentFeed
+        registry = self.draft_registry()
+        feed = DevelopmentFeed(registry, ['first'], ['next=current'], source_only=True)
+        registry.put(dev.plan('peer', self.rev, ['A'], source_only=True, cases=['current']))
+        with self.assertRaisesRegex(Halt, 'conflicting development scope'):
+            feed.reserve_sources(registry)
+        self.assertEqual(registry.pending(source_only=True), ['first', 'peer'])
+
+    def test_inline_development_requires_an_explicit_unchanged_source_scope(self):
+        from routing import DevelopmentFeed
+        registry = self.draft_registry()
+        for selected in (['next='], ['next=current,'], ['next=current', 'next'], ['first=current']):
+            with self.subTest(selected=selected), self.assertRaises((ValueError, Halt)):
+                DevelopmentFeed(registry, ['first'], selected, source_only=True)
+        with self.assertRaises(Halt):
+            DevelopmentFeed(registry, ['first'], ['next=current'])
+        feed = DevelopmentFeed(registry, ['first'], ['next=unregistered'], source_only=True)
+        with self.assertRaises(Halt):
+            feed.reserve_sources(registry)
+        feed = DevelopmentFeed(registry, ['first'], ['next=current'], source_only=True)
+        (self.repo / 'app/current.ts').write_text('changed')
+        with self.assertRaises(Halt):
+            feed.reserve_sources(registry)
+        self.assertEqual(registry.pending(source_only=True), ['first'])
+
     def test_draft_names_unavailable_units_without_blocking_valid_siblings(self):
         self.groups[:] = [('A', 'absent', '缺件', ('app/gone.ts',)),
                           ('A', 'list', '当前列表', ('app/list.ts',)),
