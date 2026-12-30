@@ -427,10 +427,11 @@ const promises={
  async writeFile(p,d,o){
   p=name(p);
   const request=[p,o?.flag??'w',creationMode(o?.mode,0o666)];
-  const data=await gather(d,o);
-  abort(o?.signal);
-  try{await taskAsync('fs.write',request,data)}catch(e){throw decorate(e,'write',p)}
-  abort(o?.signal);
+  const signal=o?.signal,data=await gather(d,o);
+  abort(signal);
+  // A queued write can outlive its signal while awaiting a native slot.
+  try{await taskAsync('fs.write',request,data,()=>abort(signal))}catch(e){throw decorate(e,'write',p)}
+  abort(signal);
  },
  async appendFile(p,d,o){return promises.writeFile(p,d,{...(typeof o==='string'?{encoding:o}:o),flag:o?.flag??'a'})},
  stat(p,o){return statAsync('stat',p,o)},lstat(p,o){return statAsync('lstat',p,o)},

@@ -89,8 +89,8 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function openRequest(p,flags,m){
    return [name(p),checkFlags(flags),creationMode(mode(m),0o666)];
  }
- async function submitOpen(request){
-   try{return await taskAsync('fs.fd.open',request)}
+ async function submitOpen(request,signal){
+   try{return await taskAsync('fs.fd.open',request,undefined,signal?()=>abort(signal):undefined)}
    catch(e){throw decorate(e,'open',request[0])}
  }
  async function openA(p,flags='r',m){return submitOpen(openRequest(p,flags,m))}
@@ -441,6 +441,10 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(flush)fs.fsyncSync(fd);
    }finally{if(own)fs.closeSync(fd)}
  }
+ function submitWrite(fd,input,signal){
+   return taskAsync("fs.fd.writeFile",[id(fd)],input,()=>abort(signal))
+     .catch(error=>{throw badFd(error,"writeFile")});
+ }
  // Reserve the descriptor before awaiting input. A later flush or close
  // must wait for this write even when an async iterable is still producing data.
  async function writeDescriptor(fd, data, options) {
@@ -453,8 +457,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      return bytes;
    };
    if (immediate) checkSize(input);
-   await taskAsync("fs.fd.writeFile", [id(fd)], input, () => abort(signal))
-     .catch(error => { throw badFd(error, "writeFile"); });
+   await submitWrite(fd,input,signal);
    abort(signal);
  }
  async function writeAsyncFile(p,d,o,append,callback){
@@ -471,12 +474,14 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    const request=openRequest(p,o?.flag??(append?'a':'w'),o?.mode);
    const bytes=await gather(d,o);
    checkSize(bytes);
-   abort(o?.signal);
-   const fd=await submitOpen(request);
+   const signal=o?.signal;
+   abort(signal);
+   const fd=await submitOpen(request,signal);
    try{
-     await call('writeFile',fd,[],bytes);
+     abort(signal);
+     await submitWrite(fd,bytes,signal);
      if(flush)await invoke(fs,'fsync',fd);
-     abort(o?.signal);
+     abort(signal);
    }finally{await releaseTemporary(fd)}
  }
  function writeCallback(p,d,o,cb,append){
