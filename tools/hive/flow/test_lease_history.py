@@ -363,18 +363,41 @@ class LeaseHistoryTest(unittest.TestCase):
             self.assertEqual(stats['outcomes']['error'],2)
             self.assertEqual(stats['window_seconds'],window)
             self.assertEqual(stats['busy_seconds'],busy)
+            self.assertEqual(stats['idle_seconds'],window-busy)
+            self.assertEqual(stats['longest_gap_seconds'],2)
+            self.assertAlmostEqual(stats['busy_percent'],100*busy/window)
             self.assertAlmostEqual(stats['mean_active'],mean)
             self.assertEqual(stats['peak_seconds'],at_peak)
             self.assertEqual(projected['timing'],{key:stats[key] for key in (
                 'calls','peak','slots','p50','p95','window_seconds','busy_seconds',
-                'mean_active','peak_seconds')})
+                'idle_seconds','longest_gap_seconds','busy_percent','mean_active','peak_seconds')})
         self.assertEqual((data['timing']['p50'],data['timing']['p95'],data['timing']['longest']),(1,4,4))
         self.assertEqual(data['provider']['timing']['p50'],1)
+
+    def test_other_model_can_fill_a_gap_without_inflating_the_peak(self):
+        calls=[(6,7,0,'error','m',None),(1,3,0,'json','m',None),(3,6,1,'json','other',None)]
+        for model,gap,percent in ((None,0,100),('m',3,50)):
+            stats=ledger.call_stats(calls,model)
+            self.assertEqual(stats['peak'],1)
+            self.assertEqual(stats['idle_seconds'],gap)
+            self.assertEqual(stats['longest_gap_seconds'],gap)
+            self.assertEqual(stats['busy_percent'],percent)
+
+    def test_cli_distinguishes_no_gap_from_missing_legacy_metrics(self):
+        from cli import print_timing
+        from contextlib import redirect_stdout
+        from io import StringIO
+        with redirect_stdout(StringIO()) as output:
+            print_timing('old',{'calls':1})
+            print_timing('current',ledger.call_stats([(1,2,0,'json','m',None)]))
+        self.assertIn('累计空档 — 最长空档 — 忙碌占比 —',output.getvalue())
+        self.assertIn('累计空档 0 秒 最长空档 0 秒 忙碌占比 100%',output.getvalue())
 
     def test_empty_call_windows_and_legacy_projection_do_not_imply_zero(self):
         self.flow('queued')
         data=dict(self.report(),catalog=[])
-        fields=('window_seconds','busy_seconds','mean_active','peak_seconds')
+        fields=('window_seconds','busy_seconds','idle_seconds','longest_gap_seconds',
+                'busy_percent','mean_active','peak_seconds')
         view=public(data)
         for raw,projected in ((data,view),(data['provider'],view['provider'])):
             stats=raw['timing']
@@ -407,5 +430,6 @@ class LeaseHistoryTest(unittest.TestCase):
         short=ledger.call_stats(calls[:1])
         self.assertEqual(short['codex_tokens']['measured'],1)
         self.assertEqual(short['calls'],0)
-        for key in ('window_seconds','busy_seconds','mean_active','peak_seconds'):
+        for key in ('window_seconds','busy_seconds','idle_seconds','longest_gap_seconds',
+                    'busy_percent','mean_active','peak_seconds'):
             self.assertIsNone(short[key])

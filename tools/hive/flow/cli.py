@@ -145,6 +145,8 @@ def print_timing(scope,timing):
         return digits+unit
     print(scope,timing['calls'],'次  时间窗',metric('window_seconds',' 秒'),
           '忙碌',metric('busy_seconds',' 秒'),'P95',metric('p95',' 秒'))
+    print('  累计空档',metric('idle_seconds',' 秒'),'最长空档',metric('longest_gap_seconds',' 秒'),
+          '忙碌占比',metric('busy_percent','%'))
     print('  平均并发',metric('mean_active'),'重叠峰值',metric('peak'),'峰值累计',metric('peak_seconds',' 秒'))
 
 

@@ -120,6 +120,7 @@ class _CallStats:
         self.first=self.last=None
         self.active=self.peak=0
         self.busy=self.area=self.peak_time=0
+        self.idle=self.longest_gap=0
 
     def record(self,slot,outcome,tokens,duration):
         if tokens:
@@ -135,11 +136,15 @@ class _CallStats:
         # Charge [last,t) at its old occupancy. At equal times all ends
         # precede starts, so a handoff cannot inflate the peak.
         if self.first is None:self.first=t
-        if self.active:
+        elif self.active:
             elapsed=t-self.last
             self.busy+=elapsed
             self.area+=elapsed*self.active
             if self.active==self.peak:self.peak_time+=elapsed
+        else:
+            gap=t-self.last
+            self.idle+=gap
+            self.longest_gap=max(self.longest_gap,gap)
         self.last=t
         self.active+=delta
         if self.active>self.peak:
@@ -151,7 +156,10 @@ class _CallStats:
         window=self.last-self.first if self.first is not None else None
         return dict(peak=self.peak,calls=len(self.intervals),**duration_stats(self.intervals),
                     slots=len(self.slots),outcomes=dict(self.outcomes),window_seconds=window,
-                    busy_seconds=self.busy if window else None,mean_active=self.area/window if window else None,
+                    busy_seconds=self.busy if window else None,idle_seconds=self.idle if window else None,
+                    longest_gap_seconds=self.longest_gap if window else None,
+                    busy_percent=100*min(1,self.busy/window) if window else None,
+                    mean_active=self.area/window if window else None,
                     peak_seconds=self.peak_time if window else None,
                     codex_tokens=dict(measured=self.measured,missing=self.missing,
                                       totals=dict(self.usage) if self.measured else None))
