@@ -5,7 +5,7 @@ use cavetto_scene_mutation::contract::{
     AlignProp, BlendModeProp, DirectionProp, FontWeightProp, JustifyProp, LayoutProps, LengthValue,
     NodeCategory, OverflowProp, PositionProp, RgbaColor, StyleRecipe, Transform2DSpec, VisualProps,
 };
-use cavetto_scene_mutation::{ui_backend::TransformMatrix2d, Scene, SceneNode};
+use cavetto_scene_mutation::{ui_backend::TransformMatrix2d, SceneNode};
 use rune::{col, row, text, Color, El, ScrollSpec, TextStyle, Tx};
 use serde_json::Value;
 
@@ -15,25 +15,15 @@ mod message_scroll_tests;
 mod rounded_clip;
 pub(super) use rounded_clip::{check_rounded_clips, if_inside_rounded_clips, rounded_clips};
 
-pub(super) fn independent_leaf(scene: &Scene, node: &SceneNode) -> bool {
-    node.kind == "element"
-        && match NodeCategory::from_node(&node.kind, &node.name) {
-            NodeCategory::Image => true,
-            NodeCategory::Text => {
-                node.name.eq_ignore_ascii_case("label")
-                    && (node.children.is_empty() || scene.plain_text_children(node.id).is_some())
-            }
-            _ => false,
-        }
-}
-
 pub(super) fn supports_motion_clip(
-    scene: &Scene,
     node: &SceneNode,
     kind: NodeCategory,
     overflow: Option<OverflowProp>,
 ) -> bool {
-    overflow != Some(OverflowProp::Scroll)
+    // A label owns its keyed Rune element whether it shapes a single
+    // string or lays out children. Anonymous fragments can be folded.
+    node.kind == "element"
+        && overflow != Some(OverflowProp::Scroll)
         && (matches!(
             kind,
             NodeCategory::Container
@@ -41,7 +31,8 @@ pub(super) fn supports_motion_clip(
                 | NodeCategory::Column
                 | NodeCategory::Button
                 | NodeCategory::CustomPaint
-        ) || independent_leaf(scene, node))
+                | NodeCategory::Image
+        ) || (kind == NodeCategory::Text && node.name.eq_ignore_ascii_case("label")))
 }
 
 #[derive(Clone, Copy)]
@@ -376,13 +367,9 @@ fn element(
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
     }
-    if let Some([x, y, w, h]) = rounded_clip::motion_clip(
-        &view.scene,
-        node,
-        category,
-        layout.overflow,
-        visual.clip_rect,
-    ) {
+    if let Some([x, y, w, h]) =
+        rounded_clip::motion_clip(node, category, layout.overflow, visual.clip_rect)
+    {
         let mut path = rune::Path::new();
         if w > 0. && h > 0. {
             path = path
