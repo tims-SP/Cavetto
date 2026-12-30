@@ -1,6 +1,7 @@
 // Node-shaped descriptor operations over opaque native generation-owned IDs.
 // JS only manages argument normalization and stream backpressure.
 const {Buffer}=require('buffer');
+const {finishRequest}=require('./fs-completion.ts');
 const {rawBytes}=require('./buffer-read.ts');
 const {Readable,Writable,finished}=require('stream');
 const {taskSync,taskAsync}=require('./bridge.cjs');
@@ -14,8 +15,8 @@ const mode=(v,def=0o666)=>v===undefined||v===null?def:permissions(v);
 const {stringToFlags:checkFlags}=require('./fs-flags.ts');
 const id=v=>{if(typeof v!=='number')throw fail('The "fd" argument must be of type number. Received '+require('./argument-errors.ts').received(v));if(!Number.isSafeInteger(v)||(v<3&&v!==1))throw fail('invalid file descriptor','EBADF');return v};
 const mustCallback=cb=>{if(typeof cb!=='function')throw fail('callback required');return cb};
-const wrap=(start,cb,unpack)=>{mustCallback(cb);start().then(v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
-const wrapVoid=(start,cb)=>{mustCallback(cb);start().then(()=>cb(null),e=>cb(e))};
+const wrap=(start,cb,unpack)=>{mustCallback(cb);finishRequest(start(),v=>unpack?cb(null,...unpack(v)):cb(null,v),e=>cb(e))};
+const wrapVoid=(start,cb)=>{mustCallback(cb);finishRequest(start(),()=>cb(null),e=>cb(e))};
 function badFd(error,op){
  const syscall=({stat:'fstat',utimes:'futime',chmod:'fchmod',chown:'fchown',
    truncate:'ftruncate',sync:'fsync',datasync:'fdatasync'})[op]||op;
@@ -76,7 +77,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  const binding={fstat(fd,bigint,req){
    if(bigint)throw fail('BigInt fstat not supported');
    if(!req)return record(sync('stat',fd));
-   call('stat',fd).then(record).then(v=>req.oncomplete(null,v),e=>req.oncomplete(e));
+   finishRequest(call('stat',fd).then(record),v=>req.oncomplete(null,v),e=>req.oncomplete(e));
    return req;
  }};
  Object.defineProperty(fs,Symbol.for('cavetto.fs.binding'),{value:binding});
@@ -358,7 +359,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      const vector=readvBuf(buffers);
      cb=cb||p;
      if(typeof cb!=='function')throw fail('The "cb" argument must be of type function. Received '+require('./argument-errors.ts').received(cb));
-     readvA(fd,buffers,p,vector).then(r=>cb(null,r.bytesRead,buffers),e=>cb(e,0,buffers));
+     finishRequest(readvA(fd,buffers,p,vector),r=>cb(null,r.bytesRead,buffers),e=>cb(e,0,buffers));
    },
    writev(fd,buffers,p,cb){if(typeof p==='function'){cb=p;p=null}const bytes=writevBytes(buffers);wrap(()=>call('write',fd,[pos(p)],bytes),cb,n=>[n,buffers])},
    fchownSync(fd,uid,gid){sync('chown',descriptor(fd),ownership(uid,gid))},
@@ -573,7 +574,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function startStream(owner,p,o,flags){
    const opening=streamHandle(owner,p,o,flags);
    openings.set(owner,opening);
-   opening.catch(error=>owner.destroy(error));
+   finishRequest(opening,()=>{},error=>owner.destroy(error));
    owner.opening=opening;
  }
  function invokeMethod(io,fn,...args){
@@ -686,7 +687,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        try{owner.open()}catch(e){restore();reject(e)}
        return;
      }
-     openStream(owner,native).then(fd=>{
+     finishRequest(openStream(owner,native),fd=>{
        try{owner.fd=fd}catch(error){reject(error);return}
        resolve();owner.emit('open',fd);owner.emit('ready');
      },reject);
@@ -770,7 +771,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(this.autoClose)this.destroy(error);
      else this.emit('error',error);
    };
-   pending.then(data=>{
+   finishRequest(pending,data=>{
      streamIO.delete(this);
      if(this.destroyed)return;
      try{
@@ -789,9 +790,9 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    // The descriptor may be owned by a custom fs provider. Never close it
    // until its outstanding read or write settles, even after cancellation.
    const pending=streamIO.get(this);
-   Promise.resolve().then(()=>pending??openings.get(this)).catch(ioError=>{error||=ioError})
-     .then(()=>closeStream(this))
-     .then(()=>done(error),closeError=>done(error||closeError));
+   const closing=Promise.resolve().then(()=>pending??openings.get(this)).catch(ioError=>{error||=ioError})
+     .then(()=>closeStream(this));
+   finishRequest(closing,()=>done(error),closeError=>done(error||closeError));
  }
  ReadStream.prototype._destroy=destroyStream;
  ReadStream.prototype.close=function(callback){
@@ -828,7 +829,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  function beginWrite(owner,chunks,vector,cb){
    const pending=writeChunks(owner,chunks,vector);
    streamIO.set(owner,pending);
-   pending.then(()=>{
+   finishRequest(pending,()=>{
      streamIO.delete(owner);
      cb();
    },error=>{
@@ -844,7 +845,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
  };
  ReadStream.prototype.open=readOpen;
  WriteStream.prototype.open=writeOpen;
- WriteStream.prototype._final=function(cb){openings.get(this).then(()=>cb(),cb)};
+ WriteStream.prototype._final=function(cb){finishRequest(openings.get(this),()=>cb(),cb)};
  WriteStream.prototype._destroy=destroyStream;
  function endWriteStream(owner){
    if(owner.destroyed)return;

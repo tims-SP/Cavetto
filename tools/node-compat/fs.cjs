@@ -1,5 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
+const {finishRequest}=require('./fs-completion.ts');
 const {Dir,directoryOptions,readdirOptions,dirOptions,orderedEntries,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
@@ -41,7 +42,7 @@ function wrap(start,cb,voidResult){
   if(!resource)return cb(...args);
   try{return resource.runInAsyncScope(cb,undefined,...args)}finally{resource.emitDestroy()}
  }
- pending.then(v=>voidResult?finish(null):finish(null,v),e=>finish(e));
+ finishRequest(pending,v=>voidResult?finish(null):finish(null,v),e=>finish(e));
  resource=new AsyncResource('FSREQCALLBACK');
 }
 const {Stats,BigIntStats,LegacyStats}=require('./fs-stats.cjs');
@@ -643,7 +644,7 @@ binding.readdir=function(path,enc,withTypes,req){
    return [names,entries.map(e=>e.file?1:e.directory?2:e.symlink?3:e.socket?5:0)];
  }
  if(!req)return pack(s('readdir',path,false));
- a('readdir',path,false).then(pack).then(value=>req.oncomplete(null,value),error=>req.oncomplete(error));
+ finishRequest(a('readdir',path,false).then(pack),value=>req.oncomplete(null,value),error=>req.oncomplete(error));
 };
 async function readDirectory(path,options,stack=false){
  if(options.withFileTypes&&!options.recursive)return typedListing(path,options,true);

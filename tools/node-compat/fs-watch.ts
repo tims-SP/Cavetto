@@ -10,6 +10,7 @@ import {setTimeout, clearTimeout, setImmediate} from "./timers.cjs";
 
 import {matchesGlob} from "./path-glob.ts";
 import {received} from "./argument-errors.ts";
+import {finishRequest} from "./fs-completion.ts";
 
 function makeIgnore(input: unknown): (name: string) => boolean {
   if (input === undefined || input === null) return () => false;
@@ -285,11 +286,11 @@ export class FSWatcher extends EventEmitter {
   #schedule() {
     if (this.#closed) return;
     const timer = setTimeout(() => {
-      taskAsync("fs.watchSnapshot", this.#args).then(
+      finishRequest(taskAsync("fs.watchSnapshot", this.#args),
         snapshot => this.#diff(snapshotMap(snapshot as Snapshot)),
         error => {
           if (this.#closed) return;
-          if (error.code === "ENOENT") this.#diff(new Map(), true);
+          if ((error as NodeJS.ErrnoException)?.code === "ENOENT") this.#diff(new Map(), true);
           else this.#fail(error);
         },
       );
@@ -558,9 +559,10 @@ export function polling(fs: StatProvider, missing: (bigint:boolean) => FileStat)
       if (this.#closed) return;
       const timer = setTimeout(() => {
         try {
-          void fs.promises.stat(this.#path,{bigint:this.#bigint}).then(value=>this.#update(value),error=>{
+          finishRequest(fs.promises.stat(this.#path,{bigint:this.#bigint}),value=>this.#update(value),error=>{
             if (this.#closed) return;
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") this.#update(undefined);
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (code === "ENOENT" || code === "ENOTDIR") this.#update(undefined);
             else this.#fail(error);
           });
         } catch (error) { this.#fail(error); }
