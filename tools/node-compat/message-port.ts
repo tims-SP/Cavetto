@@ -1,5 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {received} from "./argument-errors.ts";
+import {cloneForPort,registerPortCodec} from "./blob-storage.ts";
+import {DomError} from "./dom-exception.ts";
 import {setTargetLimit,targetLimit} from "./event-target-limits.ts";
 import {validateMaxListeners} from "./listener-limit.ts";
 import {BroadcastChannel,receiveBroadcast} from "./broadcast.ts";
@@ -7,7 +9,8 @@ import {bindPortEvents,CustomEvent,Event,EventTarget,eventTargetSnapshots,Messag
 import type {WorkerTransfer} from "./thread-message.ts";
 
 const token = Symbol("MessageChannel");
-type Entry = {message: unknown};
+type Entry = {message: unknown; ports?:MessagePort[]};
+let isPort:(item:unknown)=>item is MessagePort;
 type Connection = {
   postMessage(value:unknown,transfer:WorkerTransfer):void;
   close():void;
@@ -55,6 +58,7 @@ function finishIfDrained(port: MessagePort) {
 /** Local peers and the parent link share the same listener and reference state. */
 class Port extends EventTarget {
   static {
+    isPort = (item:unknown):item is Port => typeof item==="object" && item!==null && #events in item;
     schedulePort = port => port.#schedule();
     emitTransferred = (target,data,ports) => target.#emit("message",data,ports);
   }
@@ -128,7 +132,7 @@ class Port extends EventTarget {
     const connection = connections.get(this);
     if (connection) return connection.postMessage(message,transferList);
     const list = transferList && "transfer" in transferList ? transferList.transfer : transferList;
-    const transfer = Array.from(list as readonly unknown[] ?? []) as Transferable[];
+    const transfer = Array.from(list as readonly unknown[] ?? []);
     const peer = peers.get(this);
     if (!peer) return;
     const queue = queues.get(peer);
@@ -137,9 +141,12 @@ class Port extends EventTarget {
     if (queue.length + reserved >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
     reservations.set(queue,reserved + 1);
     try {
-      const cloned = structuredClone(message,{transfer});
-      if (peers.get(this) !== peer || queues.get(peer) !== queue) return;
-      queue.push({message: cloned});
+      const ports = transfer.filter(isPort);
+      const entry:Entry = ports.length ? {message,ports} : {message};
+      const cloned = cloneForPort(entry,transfer,() => {
+        if (peers.get(this) !== peer || queues.get(peer) !== queue) invalidTransfer();
+      });
+      queue.push(cloned);
     } finally {
       if (reserved) reservations.set(queue,reserved);
       else reservations.delete(queue);
@@ -155,7 +162,7 @@ class Port extends EventTarget {
       if (closing.has(this) || !this.#started) return;
       const entry = queues.get(this)?.shift();
       if (!entry) return;
-      try { this.emit("message", entry.message); }
+      try { this.#emit("message",entry.message,entry.ports ?? []); }
       finally { this.#schedule(); }
     });
   }
@@ -223,24 +230,70 @@ export function receiveMessageOnPort(port: MessagePort|BroadcastChannel) {
   // Already dispatched entries precede any packets still in the native FIFO.
   const entry = queues.get(port)?.shift() ?? connections.get(port)?.receive?.();
   finishIfDrained(port);
-  return entry;
+  return entry && {message:entry.message};
 }
 
+function invalidTransfer():never {
+  throw new DomError("Invalid, busy, or already transferred MessagePort","DataCloneError");
+}
+function localEndpoint(port:MessagePort) {
+  const peer = peers.get(port);
+  const queue = queues.get(port);
+  const peerQueue = peer && queues.get(peer);
+  if (!peer || !queue || !peerQueue || reservations.has(queue) || reservations.has(peerQueue)) return;
+  return {peer,queue};
+}
+
+// In one realm the queue itself can move, including unread transferred ports.
+// Stage all replacements first so transferring both halves preserves the pair.
+registerPortCodec({
+  has:item => isPort(item),
+  prepare(items,copies) {
+    const plans = items.map(port => {
+      if (!isPort(port) || copies.has(port)) invalidTransfer();
+      const endpoint = localEndpoint(port);
+      if (!endpoint) invalidTransfer();
+      const target = new MessagePort(token);
+      copies.set(port,target);
+      return {port,target,...endpoint};
+    });
+    return {
+      validate() {
+        for (const {port,peer,queue} of plans) {
+          const endpoint = localEndpoint(port);
+          if (endpoint?.peer !== peer || endpoint.queue !== queue) invalidTransfer();
+        }
+      },
+      commit() {
+        for (const {port,target,peer,queue} of plans) {
+          const other = (copies.get(peer) as MessagePort|undefined) ?? peer;
+          peers.delete(port);
+          peers.set(target,other);
+          peers.set(other,target);
+          queues.set(target,queue);
+          queues.set(port,[]);
+        }
+        for (const {port} of plans) finishClose(port);
+      },
+    };
+  },
+});
 
 export const portInboxLimit = 16;
 
 // A getter in workerData or another launch option may synchronously consume
 // and replace an entry. Compare the entries themselves, even for equal values.
 export function preparePort(port: MessagePort, limit: number) {
-  const peer = peers.get(port);
-  const queue = queues.get(port);
-  const peerQueue = peer && queues.get(peer);
-  if (!peer || !queue || !peerQueue || queue.length > limit ||
-      reservations.has(queue) || reservations.has(peerQueue)) return;
+  const endpoint = localEndpoint(port);
+  if (!endpoint) return;
+  const {peer,queue} = endpoint;
+  if (queue.length > limit || queue.some(entry => entry.ports?.length)) return;
   const entries = queue.slice();
-  const valid = () => peers.get(port) === peer && queues.get(port) === queue &&
-    !reservations.has(queue) && !reservations.has(peerQueue) && queue.length === entries.length &&
-    entries.every((entry,index) => queue[index] === entry);
+  const valid = () => {
+    const current = localEndpoint(port);
+    return current?.peer === peer && current.queue === queue && queue.length === entries.length &&
+      entries.every((entry,index) => queue[index] === entry);
+  };
   const move = (connection: Connection) => {
     peers.delete(port);
     peers.delete(peer);

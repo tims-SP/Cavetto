@@ -17,6 +17,16 @@ type BlobCopier = (value: object, parts: Segment[]) => object;
 let copyBlob: BlobCopier;
 export function registerBlobCopier(copy: BlobCopier) { copyBlob = copy; }
 
+// The port module owns the peer and queue tables. The clone adapter only
+// needs replacement identities and the admission/commit boundary.
+type PortCodec = {
+  has(item:unknown):boolean;
+  prepare(items:unknown[],copies:Map<object,object>):{validate():void;commit():void};
+};
+let portCodec: PortCodec | undefined;
+export function registerPortCodec(codec: PortCodec) { portCodec = codec; }
+export let cloneForPort:<T>(value:T,list:readonly unknown[],validate?:()=>void)=>T;
+
 function cloneBlob(value: object) {
   const parts = storage.get(value);
   if (!parts) return;
@@ -52,11 +62,18 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
     if (arguments.length === 0) {
       throw Object.assign(new TypeError("The value argument must be specified"), {code:"ERR_MISSING_ARGS"});
     }
-    const list = Array.from(options?.transfer ?? []);
+    return cloneForPort(value,Array.from(options?.transfer ?? []));
+  };
+  cloneForPort = function<T>(value:T,list:readonly unknown[],validate?:()=>void):T {
     checkTransfer(list);
     const buffers = new Set<ArrayBuffer>();
     const signals = new Set<globalThis.AbortSignal>();
+    const ports:unknown[] = [];
     for (const item of list) {
+      if (portCodec?.has(item)) {
+        ports.push(item);
+        continue;
+      }
       if (isTransferSignal(item)) {
         if (has.call(signals,item)) throw new DomError("Transfer list contains duplicate AbortSignal","DataCloneError");
         add.call(signals,item);
@@ -67,7 +84,12 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
       add.call(buffers,item);
     }
     const copies = new Map<object,object>();
+    const handoff = ports.length ? portCodec!.prepare(ports,copies) : undefined;
     checkGraph(value, signals, item => {
+      if (portCodec?.has(item)) {
+        if (!get.call(copies,item)) throw new DomError("MessagePort must be transferred","DataCloneError");
+        return true;
+      }
       const copy = cloneBlockList(item) ?? cloneSocketAddress(item) ?? cloneHistogram?.(item)
         ?? cloneDomError(item) ?? cloneBlob(item);
       if (!copy) return false;
@@ -78,8 +100,12 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
     const finish = (result:T) => {
       // A source getter can detach a later entry while the engine clones
       // the graph. Recheck the whole set before moving the first buffer.
+      checkTransfer(list);
       forEach.call(buffers,checkedBuffer);
+      handoff?.validate();
+      validate?.();
       forEach.call(buffers,move);
+      handoff?.commit();
       return result;
     };
     if (!signals.size && value && typeof value === "object") {
@@ -87,7 +113,7 @@ export function installBlobClone(cloneHistogram?: typeof import("./histogram.ts"
       // with another host. Leave those edges to the single graph copy.
       const copy: object | undefined = get.call(copies, value);
       if (copy && !(copy instanceof Error && hasOwn(value,"cause"))) return finish(copy as T);
-      if (buffers.size === 1 && has.call(buffers,value)) {
+      if (!handoff && !validate && buffers.size === 1 && has.call(buffers,value)) {
         checkedBuffer(value);
         return move(value) as T;
       }
