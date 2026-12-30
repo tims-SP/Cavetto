@@ -139,7 +139,13 @@ fn scrolling_past_the_cache_limit_and_back_still_paints_each_row() {
         rt.wheel(12., 12., ((top - row) * 24) as f32);
         settle(&mut rt);
         let first = &rt.state.virtual_list_stats()[0]["visible"]["start"];
-        assert_eq!(first, &json!(row));
+        assert_eq!(
+            first,
+            &json!(row),
+            "from row {top}, offset {:?}, max {:?}",
+            rt.scroll_offset_f64(&crate::node_key(1, 2)),
+            rt.scroll_max_f64(&crate::node_key(1, 2))
+        );
         let frame = rt.capture_subtree_pixels("cavetto-surface").unwrap();
         assert_eq!(
             pixel(&frame.rgba()),

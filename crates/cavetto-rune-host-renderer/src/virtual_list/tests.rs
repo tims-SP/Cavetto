@@ -178,10 +178,21 @@ fn sparse_rows_track_scroll_range_and_only_bound_content_responds() {
             "start":0, "end":14, "visibleStart":0, "visibleEnd":5
         })]
     );
-    assert!(
-        rt.elements().len() < 100,
-        "sparse list must not mount every row"
-    );
+    {
+        let elements = rt.elements();
+        assert!(
+            elements.len() < 100,
+            "sparse list must not mount every row: {} elements, {} row wrappers, {} exiting, offset {:?}, max {:?}",
+            elements.len(),
+            elements
+                .iter()
+                .filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("vr-2-")))
+                .count(),
+            elements.iter().filter(|e| e.exiting).count(),
+            rt.scroll_offset_f64(&node_key(1, 2)),
+            rt.scroll_max_f64(&node_key(1, 2))
+        );
+    }
     let key = node_key(1, 3);
     let (x, y) = rt.find(&key).unwrap();
     click(&mut rt, x, y);
