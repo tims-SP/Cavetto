@@ -12,11 +12,13 @@ export const fileRights = {base:0x8e001ffn, inheriting:0n};
 const BADF = 8, INVAL = 28, NOSYS = 52, OVERFLOW = 61, NOTCAPABLE = 76;
 const READLINK = 1n << 15n, OPEN = 1n << 13n, STAT = 1n << 18n;
 const CREATE_FILE = 1n << 10n, SET_SIZE = 1n << 19n;
+const LINK_TARGET = 1n << 12n, RENAME_TARGET = 1n << 17n;
 const WRITE_ACCESS = 1n | 64n | 256n | (1n << 22n);
 const pathSignatures: Record<string,readonly [right:bigint,arity:number,i64Pair?:number]> = {
   path_create_directory: [1n << 9n,3], path_open: [OPEN,9,5], path_readlink: [READLINK,6],
   path_filestat_get: [STAT,5], path_remove_directory: [1n << 25n,3], path_unlink_file: [1n << 26n,3],
   path_filestat_set_times: [1n << 20n,7,4], path_symlink: [1n << 24n,5],
+  path_link: [1n << 11n,7], path_rename: [1n << 16n,6],
 };
 export const pathNames = Object.keys(pathSignatures);
 const encoder = new TextEncoder();
@@ -49,6 +51,10 @@ function target(dir: Directory, name: string) {
     throw Object.assign(new Error("Missing directory identity"), {code:"ENOTSUP"});
   }
   return [dir.path,dir.dev,dir.ino,name,{path,dev,ino}];
+}
+
+function sameIdentity(a:Identity,b:Identity) {
+  return a.path === b.path && a.dev === b.dev && a.ino === b.ino;
 }
 
 export function directoryEntries(dir: Directory) {
@@ -158,7 +164,8 @@ export function pathOperations(
     if (!(current.base & needed)) return NOTCAPABLE;
     const dir = dirs.get(fd);
     if (!dir) return BADF;
-    const lookup = op === "path_open" || op === "path_filestat_get" || op === "path_filestat_set_times";
+    const lookup = op === "path_open" || op === "path_filestat_get" ||
+      op === "path_filestat_set_times" || op === "path_link";
     if (lookup && at(1) > 1) return INVAL;
     const first = fdIndex + (lookup ? 2 : 1);
     const name = relative(view,at(first),at(first + 1));
@@ -176,6 +183,23 @@ export function pathOperations(
         const destination = relative(view,at(0),at(1));
         if (typeof destination === "number") return destination;
         taskSync("fs.wasi.symlink",[...target(dir,name),destination]);
+        return 0;
+      }
+      case "path_link":
+      case "path_rename": {
+        const otherFd = at(first + 2), otherRights = rights(otherFd);
+        if (!otherRights) return BADF;
+        if (!(otherRights.base & (op === "path_link" ? LINK_TARGET : RENAME_TARGET))) return NOTCAPABLE;
+        const other = dirs.get(otherFd);
+        if (!other) return BADF;
+        // The host binds both operands to one checked directory. Distinct
+        // descriptors may denote it but must have the same original preopen.
+        if (!sameIdentity(dir,other) || !sameIdentity(dir.root ?? dir,other.root ?? other)) return NOTCAPABLE;
+        const destination = relative(view,at(first + 3),at(first + 4));
+        if (typeof destination === "number") return destination;
+        const operands = [...target(dir,name),destination];
+        if (op === "path_link") taskSync("fs.wasi.link",[...operands,at(1) === 1]);
+        else taskSync("fs.wasi.rename",operands);
         return 0;
       }
       case "path_open":

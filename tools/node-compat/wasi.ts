@@ -325,7 +325,7 @@ export class WASI {
       sched_yield: ()=>0,
     };
     const pending = [
-      "path_link","path_rename","proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
+      "proc_raise","sock_accept","sock_recv","sock_send","sock_shutdown",
     ];
     for (const name of [...Object.keys(calls),...pathNames,"fd_readdir","fd_fdstat_set_rights","fd_seek","fd_allocate","fd_advise","fd_filestat_set_times",...pending]) {
       this.wasiImport[name] = (...args) => {
