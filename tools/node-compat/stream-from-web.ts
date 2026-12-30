@@ -1,7 +1,7 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {Readable, Writable} from "node:stream";
-import type {ReadableOptions, WritableOptions} from "node:stream";
+import {Duplex, Readable, Writable} from "node:stream";
+import type {DuplexOptions, ReadableOptions, WritableOptions} from "node:stream";
 import {inspect} from "node:util";
 import {ReadableStream, WritableStream} from "web-streams-polyfill";
 import {invalidStreamArgument} from "./web-readable.ts";
@@ -47,9 +47,10 @@ function readPort(stream: ReadableStream<unknown>) {
         if (!this.destroyed) this.push(done ? null : value);
       }).catch(error => { this.destroy(asError(error)); });
     },
-    observe(node: Readable) {
+    observe(node: Readable, onFailure?: () => void) {
       void reader.closed.then(() => { closed = true; }, error => {
         closed = true;
+        onFailure?.();
         node.destroy(asError(error));
       });
     },
@@ -114,7 +115,7 @@ function writePort(stream: WritableStream<unknown>) {
       if (closed) return done();
       complete(this, writer.close(), done);
     },
-    observe(node: Writable) {
+    observe(node: Writable, onFailure?: () => void) {
       void writer.closed.then(() => {
         closed = true;
         if (!node.writableEnded && !node.destroyed) {
@@ -122,6 +123,7 @@ function writePort(stream: WritableStream<unknown>) {
         }
       }, error => {
         closed = true;
+        onFailure?.();
         node.destroy(asError(error));
       });
     },
@@ -154,6 +156,51 @@ export function fromWritable(stream: WritableStream<unknown>, options: WritableO
     return node;
   } catch (error) {
     sink.release();
+    throw error;
+  }
+}
+
+type StreamPair = {readable: ReadableStream<unknown>; writable: WritableStream<unknown>};
+
+export function fromDuplex(pair: StreamPair, options: DuplexOptions = {}): Duplex {
+  checkObject(pair, "pair");
+  const {readable, writable} = pair;
+  if (!(readable instanceof ReadableStream)) invalidStreamArgument("pair.readable", readable, "an instance of ReadableStream");
+  if (!(writable instanceof WritableStream)) invalidStreamArgument("pair.writable", writable, "an instance of WritableStream");
+  checkObject(options, "options");
+  const {allowHalfOpen = false, objectMode = false, encoding, decodeStrings = true, highWaterMark, signal} = options;
+  checkMode(objectMode, "options.objectMode");
+  checkEncoding(encoding);
+
+  const sink = writePort(writable);
+  const release = [sink.release];
+  try {
+    const source = readPort(readable);
+    release.push(source.release);
+    // Own both ports on the returned duplex so its queue limits, signal
+    // and half-close policy apply to the actual reads and writes.
+    let failed = false;
+    const onFailure = () => { failed = true; };
+    const node = new Duplex({
+      allowHalfOpen, objectMode, encoding, decodeStrings, highWaterMark, signal,
+      read: source.read,
+      write: sink.write, writev: sink.writev, final: sink.final,
+      destroy(error, done) {
+        const work: Promise<void>[] = [];
+        // A rejected closed promise already owns the failure. Do not
+        // issue a second shutdown to the opposite port in that case.
+        if (!failed) {
+          sink.shutdown(error, work, true);
+          source.cancel(error, work);
+        }
+        finishDestroy(work, error, done);
+      },
+    });
+    sink.observe(node, onFailure);
+    source.observe(node, onFailure);
+    return node;
+  } catch (error) {
+    for (const unlock of release) unlock();
     throw error;
   }
 }

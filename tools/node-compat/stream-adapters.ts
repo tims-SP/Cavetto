@@ -4,7 +4,7 @@ import {abortError, toReadable, invalidStreamArgument} from "./web-readable.ts";
 import {EventEmitter} from "node:events";
 import {Duplex, finished, Readable, Writable} from "node:stream";
 import {types} from "node:util";
-import {fromReadable, fromWritable} from "./stream-from-web.ts";
+import {fromDuplex, fromReadable, fromWritable} from "./stream-from-web.ts";
 
 function asError(reason: unknown) {
   return reason instanceof Error ? reason : new Error(String(reason));
@@ -148,14 +148,7 @@ export function installAdapters() {
       }
       return {readable: toReadable(stream, {type}), writable: toWritable(stream)};
     },
-    fromWeb(pair: {readable: ReadableStream; writable: WritableStream}, options?: {objectMode?: boolean; highWaterMark?: number}) {
-      // readable-stream also accepts Node pairs, missing from @types/node 22.
-      const from = Duplex.from as typeof Duplex.from & ((pair: {readable: Readable; writable: Writable}) => Duplex);
-      return from({
-        readable: fromReadable(pair.readable, options),
-        writable: fromWritable(pair.writable, options),
-      });
-    },
+    fromWeb: fromDuplex,
   });
 }
 
