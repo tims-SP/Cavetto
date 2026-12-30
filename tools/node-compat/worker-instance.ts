@@ -17,7 +17,7 @@ import {received} from "./argument-errors.ts";
 import {packWorkerData} from "./worker-data.ts";
 import {PortLinks,type PortOffer,type PortClosure} from "./thread-port.ts";
 import {
-  encodeMessage, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
+  encodeMessage, packWorkerStartup, prepareWorkerMessage, validateWorkerBuffers, workerMessageError,
   workerTransfers, type WorkerTransfer,
 } from "./thread-message.ts";
 
@@ -97,12 +97,12 @@ export class Worker extends EventEmitter {
     this.#stderr = new StdioReader("stderr", send);
     if (options.stdout !== true) this.#forward(this.#stdout, process.stdout);
     if (options.stderr !== true) this.#forward(this.#stderr, process.stderr);
-    const value=options.workerData ?? null;
+    const value=this.#loader ? options.workerData ?? null : options.workerData;
     const {handles,buffers:transfer} = workerTransfers(options.transferList ?? [],true);
     if (this.#loader && transfer.length) throw workerMessageError();
-    const ports = this.#loader ? undefined : this.#ports.prepare(value,handles);
-    const startup = handles.length && !ports ? prepareBindings(value,handles) : undefined;
-    const {data, buffers, ids} = ports ?? startup ?? packWorkerData(value);
+    const ports = this.#loader ? undefined : this.#ports.prepare(value,handles,true);
+    const startup = handles.length && !ports ? prepareBindings(value,handles,!this.#loader) : undefined;
+    const {data, buffers, ids} = ports ?? startup ?? (this.#loader ? packWorkerData(value) : packWorkerStartup(value));
     const variables=workerEnvironment(options.env,rpc);
     const input = encodeMessage({
       filename,variables,
@@ -112,6 +112,11 @@ export class Worker extends EventEmitter {
       ...(startup ? {tickets:startup.frame.tickets} : {}),
       ...(ports ? {ports:ports.frame.ids} : {}),
     });
+    if (data && typeof data === "object" && "startup" in data && input.length + data.metadata > 65_536) {
+      throw Object.assign(new TypeError("Worker startup metadata exceeds its budget"), {
+        name:"DataCloneError", code:"ERR_WORKER_UNSUPPORTED_DATA",
+      });
+    }
     startup?.validate();
     ports?.validate();
     // Startup option getters may have detached or marked a listed buffer.

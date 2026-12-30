@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 // Only names/indices go through the bounded JSON control channel. SpiderMonkey
-// clones binary values. Rust clones key leases, preserving their native policy.
+// clones startup graphs. Rust clones key leases, preserving their native policy.
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkClone} from "./clone-policy";
 type Codec = {
@@ -10,10 +10,12 @@ type Codec = {
 let keys: Codec | undefined;
 export function registerWorkerKeys(codec: Codec) { keys = codec; }
 // Runtime messages never carry the startup protocol's native key leases.
-export function isWorkerKey(value:object):boolean { return keys?.id(value) !== undefined; }
+export function workerKeyId(value:object) { return keys?.id(value); }
+export function isWorkerKey(value:object):boolean { return workerKeyId(value) !== undefined; }
 
 type Ref = {slot: number; key: boolean};
-export type Payload = null | string | number | boolean | Ref |
+export type Startup = {startup:number;metadata:number};
+export type Payload = null | string | number | boolean | Ref | Startup |
   {items: Payload[]} | {fields: [string, Payload][]};
 
 function fail(): never {
@@ -61,10 +63,48 @@ export function packWorkerData(input: unknown, transfers: readonly object[] = []
   }
   return {data: pack(input, 0), ids, buffers};
 }
+// Native structured clone preserves marker identity, including in Map keys
+// and cycles. Only the marker table can name a validated ticket or key.
+// A caller's object with the same properties remains an ordinary object.
+function restoreStartup(data:Startup,buffers:unknown[],keys:object[]) {
+  if (buffers.length !== data.startup+1) fail();
+  const packet = buffers[data.startup] as {value:unknown;markers:object[]};
+  const leases = [...buffers.slice(0,data.startup),...keys];
+  if (packet.markers.length !== leases.length) fail();
+  if (!leases.length) return packet.value;
+  const replacements = new Map<object,unknown>();
+  packet.markers.forEach((marker,index)=>replacements.set(marker,leases[index]));
+  const seen = new Set<object>();
+  function restore(value:unknown):unknown {
+    if (!value || typeof value !== "object") return value;
+    if (replacements.has(value)) return replacements.get(value);
+    if (seen.has(value) || ArrayBuffer.isView(value)) return value;
+    seen.add(value);
+    if (value instanceof Map) {
+      const entries=[...value];
+      value.clear();
+      for (const [key,item] of entries) value.set(restore(key),restore(item));
+    } else if (value instanceof Set) {
+      const entries=[...value];
+      value.clear();
+      for (const item of entries) value.add(restore(item));
+    } else {
+      for (const key of Object.keys(value)) {
+        const item = Reflect.get(value,key);
+        const result = restore(item);
+        if (result !== item) Object.defineProperty(value,key,{value:result});
+      }
+    }
+    return value;
+  }
+  return restore(packet.value);
+}
+
 export function unpackWorkerData(data: Payload, buffers: unknown[], descriptors: unknown[]) {
   const handles = descriptors.map(d => keys?.adopt(d) ?? fail());
   function unpack(value: Payload): unknown {
     if (value === null || typeof value !== "object") return value;
+    if ("startup" in value) return restoreStartup(value,buffers,handles);
     if ("items" in value) return value.items.map(unpack);
     if ("fields" in value) return Object.fromEntries(value.fields.map(([k, v]) => [k, unpack(v)]));
     return (value.key ? handles : buffers)[value.slot] ?? fail();

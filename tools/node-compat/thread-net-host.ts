@@ -11,7 +11,7 @@ import {nextId,rpc} from "./bridge.cjs";
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
-import {encodeMessage} from "./thread-message.ts";
+import {encodeMessage,packWorkerStartup} from "./thread-message.ts";
 import {chunkLimit,type Transfer,type Returned,type NetRequest,type NetReply} from "./thread-net-protocol.ts";
 
 type Owner={
@@ -21,7 +21,7 @@ type Owner={
 };
 const owners=new Map<number,Owner>();
 
-export function prepareBindings(value:unknown,list:readonly unknown[]) {
+export function prepareBindings(value:unknown,list:readonly unknown[],startup=false) {
   checkTransfer(list);
   const handles=list.map(item=>{
     if(item && typeof item==="object" && transferFd(item)!==undefined) return item;
@@ -30,7 +30,7 @@ export function prepareBindings(value:unknown,list:readonly unknown[]) {
     return item;
   });
   if(new Set(handles).size!==handles.length) throw new DomError("Duplicate transfer","DataCloneError");
-  const {data,buffers,ids}=packWorkerData(value,handles);
+  const {data,buffers,ids}=startup ? packWorkerStartup(value,handles) : packWorkerData(value,handles);
   const binary=buffers.slice(handles.length);
   // A getter traversed during packing could itself consume a handle.
   const tickets=handles.map(handle=>{

@@ -2,7 +2,7 @@
 // Reject non-JSON data rather than silently dropping properties or converting NaNs.
 import {DomError} from "./dom-exception";
 import {requireTransfer} from "./signal-transfer.ts";
-import {isWorkerKey} from "./worker-data.ts";
+import {isWorkerKey,workerKeyId,type Startup} from "./worker-data.ts";
 import {requireFileTransfer} from "./file-transfer.ts";
 import {checkTransfer,checkClone} from "./clone-policy";
 export function encodeMessage(value: unknown, transfer: readonly unknown[] = []): string {
@@ -55,6 +55,9 @@ function unsupported():never {
 
 export type WorkerTransfer = readonly unknown[] | {transfer?: Iterable<unknown>};
 const NativeBuffer = ArrayBuffer;
+const Shared = typeof SharedArrayBuffer==="function" ? SharedArrayBuffer : undefined;
+const sharedSize = Shared && (Object.getOwnPropertyDescriptor(Shared.prototype,"maxByteLength")?.get ??
+  Object.getOwnPropertyDescriptor(Shared.prototype,"byteLength")!.get!);
 const Bytes = Uint8Array;
 
 // Keep the file/socket ticket protocol separate from the ordinary clone
@@ -89,7 +92,38 @@ export function validateWorkerBuffers(buffers:readonly ArrayBuffer[], startup=fa
   }
 }
 
-export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown {
+type StartupPolicy = {
+  slots:number; bytes:number; metadata:number;
+  lease(value:object):object|undefined;
+};
+
+// A single SpiderMonkey packet carries the whole startup graph. Native
+// resources stay in the existing ticket and key channels. Fresh, unforgeable
+// object identities inside the packet retain aliases to those resources.
+export function packWorkerStartup(input:unknown,transfers:readonly object[]=[]) {
+  const markers=new nativeMap<object,object>();
+  for (const handle of transfers) markers.set(handle,{});
+  const ids:number[]=[];
+  const policy:StartupPolicy = {
+    slots:transfers.length, bytes:0, metadata:0,
+    lease(value) {
+      const ticket=markers.get(value);
+      if (ticket) return ticket;
+      const key=workerKeyId(value);
+      if (key===undefined) return;
+      if (ids.length>=128) unsupported();
+      const marker={};
+      markers.set(value,marker);
+      ids.push(key);
+      return marker;
+    },
+  };
+  const value=prepareWorkerMessage(input,65_536,policy);
+  const data:Startup={startup:transfers.length,metadata:policy.metadata};
+  return {data,ids,buffers:[...transfers,{value,markers:[...markers.values()]}]};
+}
+
+export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?:StartupPolicy):unknown {
   const seen = new nativeMap<object,unknown>();
   let left = Math.min(remaining,65_536);
   function charge(size:number) {
@@ -105,24 +139,31 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     if (count * bytesPerEntry > left) unsupported();
   }
   function binary(buffer:object) {
-    if (seen.has(buffer)) return;
-    if (!(buffer instanceof ArrayBuffer)) unsupported();
-    // Charge the complete backing buffer once, not each view's visible slice.
+    if (!startup && seen.has(buffer)) return;
+    const shared = startup && Shared && buffer instanceof Shared;
+    if (!shared && !(buffer instanceof NativeBuffer)) unsupported();
+    // Ordinary messages charge each backing once. Startup retains the
+    // original per-view slot and backing budget, including shared memory.
     let size:number;
     try {
-      size = (maxBufferSize ?? bufferSize).call(buffer);
+      size = shared ? sharedSize!.call(buffer) : (maxBufferSize ?? bufferSize).call(buffer);
       // A detached zero-length buffer and a live empty buffer are distinct.
-      new Uint8Array(buffer,0,0);
+      new Bytes(buffer as ArrayBuffer,0,0);
     } catch { return unsupported(); }
-    charge(size);
-    seen.set(buffer,buffer);
+    if (startup) {
+      if (++startup.slots > 128 || (startup.bytes += size) > 262_144) unsupported();
+    } else {
+      charge(size);
+      seen.set(buffer,buffer);
+    }
   }
   function visit(value:unknown, depth:number):unknown {
-    if (depth > 64) unsupported();
+    if (depth > (startup ? 50 : 64)) unsupported();
     charge(8);
     if (value == null || typeof value === "boolean" || typeof value === "number") return value;
     if (typeof value === "string") {
-      charge(value.length);
+      if (value.length > left) unsupported();
+      charge(startup ? JSON.stringify(value).length : value.length);
       return value;
     }
     if (typeof value === "bigint") {
@@ -134,11 +175,17 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     if (typeof value !== "object") unsupported();
     checkClone(value);
     if (seen.has(value)) return seen.get(value);
+    const lease = startup?.lease(value);
+    if (lease) {
+      seen.set(value,lease);
+      return lease;
+    }
     requireFileTransfer(value);
     requireTransfer(value);
-    if (isWorkerKey(value)) unsupported();
-    if (value instanceof ArrayBuffer) {
+    if (!startup && isWorkerKey(value)) unsupported();
+    if (value instanceof NativeBuffer || (startup && Shared && value instanceof Shared)) {
       binary(value);
+      seen.set(value,value);
       return value;
     }
     if (ArrayBuffer.isView(value)) {
@@ -179,6 +226,7 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     let copy:object;
     if (Array.isArray(value)) {
       if (value.length > 65_536) unsupported();
+      if (startup) charge(value.length);
       copy = new Array(value.length);
     } else {
       const prototype = Object.getPrototypeOf(value);
@@ -188,11 +236,14 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536):unknown 
     seen.set(value,copy);
     for (const key of Object.keys(value)) {
       if (!Object.prototype.hasOwnProperty.call(value,key)) continue;
-      charge(key.length);
+      if (key.length > left) unsupported();
+      charge(startup ? JSON.stringify(key).length + 4 : key.length);
       const child = visit(Reflect.get(value,key), depth + 1);
       Object.defineProperty(copy,key,{value:child,enumerable:true,configurable:true,writable:true});
     }
     return copy;
   }
-  return visit(input,0);
+  const value=visit(input,0);
+  if (startup) startup.metadata=65_536-left;
+  return value;
 }

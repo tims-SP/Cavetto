@@ -4,7 +4,7 @@
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {connectPort,endPort,enqueuePort,MessagePort,movePort,queuedMessages,transferablePeer} from "./message-port.ts";
-import {encodeMessage,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
+import {encodeMessage,packWorkerStartup,prepareWorkerMessage,validateWorkerBuffers,workerTransfers,type WorkerTransfer} from "./thread-message.ts";
 import {packWorkerData,unpackWorkerData,type Payload} from "./worker-data.ts";
 
 export type PortOffer = {kind:"ports";ids:number[];data:Payload};
@@ -53,7 +53,7 @@ export class PortLinks {
     };
   }
 
-  prepare(value:unknown, handles:readonly unknown[]) {
+  prepare(value:unknown, handles:readonly unknown[], startup=false) {
     if (!handles.some(item => item instanceof MessagePort)) return;
     const ports = handles.map(item => item instanceof MessagePort ? item : invalid());
     const moving = new Set(ports);
@@ -71,7 +71,7 @@ export class PortLinks {
       for (const {port,peer} of plans) if (transferablePeer(port) !== peer) invalid();
     };
     validate();
-    const {data,buffers,ids} = packWorkerData(value,ports);
+    const {data,buffers,ids} = startup ? packWorkerStartup(value,ports) : packWorkerData(value,ports);
     const frame:PortOffer = {kind:"ports",ids:plans.map(plan=>plan.id),data};
     const commit = () => {
       const finish = plans.map(({port,peer,id}) => {
