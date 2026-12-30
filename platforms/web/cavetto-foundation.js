@@ -3942,6 +3942,70 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     homeNotice = "";
     return true;
   }
+  // Only an already opened optional Deck can fail this local first turn.
+  // Bundle loading, integrity, application access and host state projection
+  // stay outside this boundary. A failed sibling still fails the whole boot.
+  async function firstDeckState(value) {
+    const deck = vms[0];
+    if (deck.signal?.aborted) return false;
+    const message = stateMessage(value);
+    let result;
+    try {
+      result = await deck.dispatch({message});
+    } catch (error) {
+      // The VM exposes a local thrown value as Error. Keep typed platform
+      // failures (including access denials and cancellation) observable.
+      if (error?.name !== "Error" || error.code !== undefined) throw error;
+      return false;
+    }
+    collect(0, result);
+    return true;
+  }
+
+  async function restoreDeck(packet, mounted, value, delivered) {
+    const deck = vms[0];
+    const reason = deck.signal?.reason;
+    if (deck.signal?.aborted && reason?.name && reason.name !== "AbortError" &&
+        (reason.name !== "Error" || reason.code !== undefined)) throw reason;
+    if (delivered && !deck.signal?.aborted) {
+      try {
+        // The actual Rune composer knows whether both slots survived the
+        // first state. Provider and host validation errors must propagate.
+        validate([packet], true);
+        return;
+      } catch (error) {
+        if (error !== "invalid candidate scene: missing surface slot" &&
+            error !== "invalid candidate scene: surface slot is occupied" &&
+            error !== "invalid candidate scene: missing shell root") throw error;
+      }
+    }
+    const bundle = await loadShellBundle("shell");
+    const manifest = JSON.parse(bundle.manifest);
+    if (manifest.artifact_id !== "shell:" + profile || (builtinAccess && !builtinIdentity("shell", bundle))) {
+      throw Error("Unexpected standard Shell package");
+    }
+    // Both shells support two slots. Keep the user's layout and the exact
+    // batches already produced by each provider. This is still preparation,
+    // so the active workspace and persistent preference have not changed.
+    deck.close();
+    const standard = await open(bundle);
+    vms[0] = standard;
+    if (Boolean(hasButton(standard, "nav-apps")) !== workspace) throw Error("Incompatible workspace skin");
+    currentShell = "shell";
+    manifests[0] = manifest;
+    builtinBundles[0] = bundle;
+    changes[0].length = 0;
+    collect(0, standard.initial);
+    const notice = "Split layout opened in the standard Shell.";
+    status = status === "Ready" ? notice : status + " · " + notice;
+    value.status = status;
+    if (workspace) value.workspace = projection(mounted, currentShell, manifest, standard);
+    await state(0, value);
+    if (standard.signal?.aborted) throw standard.signal.reason;
+    packet.surfaces[0] = [...changes[0]];
+    validate([packet], true);
+  }
+
   // A Files-local review click changes the app's own scene. Re-sending the
   // identical picker state would replace its confirmation before it can be
   // used. A new request, a grant change or a remount must still invalidate it.
@@ -3949,7 +4013,8 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   // A controlled editor sends its own value and inputEpoch. An opted-in
   // Books VM does not need an identical second state round trip for that
   // edit. Keep every provider read, access check and Shell publication.
-  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit, boardFileFocus} = {}) {
+  async function publish(layout = skin, {resetLayout = false, filesPreviewOnly = false, bookEdit, boardFileFocus,
+    initialDeck = false} = {}) {
     const draftEcho = vms[6]?.bookDraftEcho;
     const priorBookFrame = draftEcho?.frame;
     if (draftEcho) draftEcho.frame = null;
@@ -4012,7 +4077,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (resetLayout) nextStatus = "Shell layout reset";
     const failed = failedProviders();
     recent = recent.filter(name => !failed.includes(name));
-    const nextShell = shellFor(layout);
+    const nextShell = layout === skin ? currentShell : shellFor(layout);
     const bundle = layout === skin ? null : await loadShellBundle(nextShell);
     const candidate = bundle ? await open(bundle) : null;
     try {
@@ -4044,7 +4109,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       }
       const pending = [candidate
         ? candidate.dispatch({message:{type:"state", value:shellState}})
-        : state(0, shellState)];
+        : initialDeck ? firstDeckState(shellState) : state(0, shellState)];
       let nextOfferFrame = null, nextBookFrame;
       for (const [i, payload] of providerStates.entries()) {
         if (mounted[i] === 6 && mounted.length === 1 && draftEcho && !stopped(6) &&
@@ -4072,6 +4137,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       if (failure) throw failure.reason;
       const surfaces = changes.map(batches => [...batches]);
       const packet = shellOnly ? {shellOnly:true, active:0, mounts, surfaces} : {active, mounts, surfaces};
+      if (initialDeck) await restoreDeck(packet, mounted, shellState, results[0].value);
       if (candidate) {
         // The new VM starts local node numbering from one. Both its initial
         // render and the first host state must reach a fresh private root.
@@ -5512,7 +5578,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       catch { prefsError = true; }
     }
     await updateReader();
-    const initial=await publish();
+    const initial = await publish(skin, {initialDeck:currentShell === "shell-deck"});
     // The engine binds its wake owner only after foundation returns. Initial
     // authority discovery is already included in this initial publication.
     builtinWakeReady=true;

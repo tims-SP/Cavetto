@@ -89,7 +89,7 @@ async function checkShellRejection(status) {
       boardEditing:null, openBoardSnapshot:undefined, player:{stop() {}}, filesFrame:null, imagesVisible:() => false,
       imageSharing:null, providerPayload:() => null, liveFilesBoard:() => false,
       boardItemProjection:payload => payload, failedProviders:() => [], recent:[],
-      shellFor:() => "shell", workspace:false, changes:[], revision:0,
+      currentShell:"shell", shellFor:() => "shell", workspace:false, changes:[], revision:0,
       videoCatalog:null, lastOfferFrame:null, library:{},
       filesDownload:undefined, retireRemoval() {},
       async state(index, value) {
