@@ -2,10 +2,8 @@
 //! Match the Web media receipt format. The Linux index identity also binds
 //! the installation and the original private file, including its change time.
 use super::*;
-use std::{
-    io,
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
-};
+use crate::storage::{private_revision as revision, PrivateRevision as Revision};
+use std::{io, os::fd::AsRawFd};
 
 const LIMIT: u64 = 1024;
 
@@ -44,23 +42,6 @@ struct Proof {
 
 // Hold the descriptor, not a second copy of a large Books index. Read the
 // old bytes only on a failed index commit or when a recovery record exists.
-#[derive(PartialEq, Serialize)]
-struct Revision(u64, u64, u64, i64, i64);
-
-fn revision(file: &File) -> io::Result<Revision> {
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
-    Ok(Revision(
-        meta.dev(),
-        meta.ino(),
-        meta.len(),
-        meta.ctime(),
-        meta.ctime_nsec(),
-    ))
-}
-
 pub(crate) struct Slot<'a> {
     root: &'a Path,
     installation: &'a str,

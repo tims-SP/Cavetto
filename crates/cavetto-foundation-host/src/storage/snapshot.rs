@@ -34,6 +34,26 @@ pub(crate) fn verify_private_directory(root: &Path, directory: &File) -> io::Res
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[derive(PartialEq, serde::Serialize)]
+pub(crate) struct PrivateRevision(u64, u64, u64, i64, i64);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn private_revision(file: &File) -> io::Result<PrivateRevision> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(PrivateRevision(
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    ))
+}
+
 pub(crate) struct PrivateSnapshot {
     path: PathBuf,
     file: File,
