@@ -3093,7 +3093,19 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     }
   }
   let active = 1, picker = null, revision = 0, lastFrameWithoutHome = 0;
-  let frameProof;
+  let frameProof, published = [];
+  // Only the last committed Shell and mounted slots may wake. A hidden
+  // provider retains its deadline without running a browser heartbeat.
+  let timed = [];
+  function enableTimers(enabled) {
+    timed = [];
+    vms.forEach((vm, index) => {
+      if (!vm.enableTimers) return;
+      const live = enabled && !closed && (index === 0 || published.includes(index));
+      vm.enableTimers(live);
+      if (live) timed.push([index, vm]);
+    });
+  }
   // Session-only launcher history. Passive mounts and automatic transitions
   // after collecting an article or saving a file do not count as launches.
   let recent = [];
@@ -3422,10 +3434,13 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return 2;
   }
 
-  function collect(index, result) {
+  function collectBatches(index, result) {
     changes[index].push(...result.batches);
     vms[index].revision = result.revision;
     vms[index].nodes = result.nodes;
+  }
+  function collect(index, result) {
+    collectBatches(index, result);
     return result.reply ? JSON.parse(result.reply) : null;
   }
   async function message(index, message) {
@@ -3749,6 +3764,17 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     return updateReader();
   }
   async function poll() {
+    // A timer carries no gesture, capability grant or workspace action.
+    // Collect local mutations once, in the same publication as other wakes.
+    let timerChanged = false;
+    for (const [index, vm] of timed) {
+      if (closed || vms[index] !== vm || vm.signal.aborted) continue;
+      const result = await vm.poll();
+      if (closed) return null;
+      if (!result || vms[index] !== vm || vm.signal.aborted) continue;
+      collectBatches(index, result);
+      if (result.batches.length) timerChanged = true;
+    }
     // Several providers may complete under one coalesced Worker wake.
     const readerChanged = readerSite && !stopped(1) && (readerSiteRetired || await readerSite.poll());
     if (readerChanged) {
@@ -3787,7 +3813,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     const videoChanged = playbackChanged || player.pending;
     playbackChanged = false;
     if (videoChanged) videos = await consumePlayback(videos);
-    if (!feedTask?.outcome) return observe() || readerChanged || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
+    if (!feedTask?.outcome) return observe() || timerChanged || readerChanged || refreshApps || bookChanged || sharingChanged || (videoChanged && section === "home" && active === 7)
       ? publish() : null;
     const {records, code} = feedTask.outcome;
     if (records) {
@@ -4618,6 +4644,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
           filesDownload.published = true;
         } else if (filesDownload === previousDownload) cancelFilesDownload();
       }
+      published = mounted;
       frameProof = {revision:++revision, engine:vms[0].initial.engine,
         nodes:nodeTotal, instances:vms.filter((_, index) => !stopped(index)).length, storage:library.backend};
       if (draftEcho) draftEcho.frame = nextBookFrame;
@@ -6114,7 +6141,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     // authority discovery is already included in this initial publication.
     builtinWakeReady=true;
     return {
-      initial, close, dispatch, recoverStopped,
+      initial, close, dispatch, recoverStopped, enableTimers,
       checkpoint:checkpointVideo,
       mediaFrame:() => { if (player.active) player.place(); },
       revokeMedia:() => { playbackChanged = true; player.revoke(); },

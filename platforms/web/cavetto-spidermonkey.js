@@ -136,6 +136,8 @@ async function prepare(url, deadline, wake, validate, candidate, media, resource
       const signal = resources?.providerSignal?.(options?.signal) ?? options?.signal;
       return openVM(bundle, starting ? deadline : performance.now() + 8000, mailboxes, {
         provider:true, signal, installedPicker:resources && !starting ? options?.installedPicker : undefined,
+        // Only Preview loads providers through the bridge's Node selection.
+        timerWake:resources || boot.installation ? undefined : wake,
       });
     };
     const workspace = await foundation(boot, open, wake, validate, resources ?? previewResources, localFiles, media);
