@@ -1,6 +1,6 @@
 // All file paths are virtual paths under the operator-granted app directory.
 const {Buffer}=require('buffer');
-const {Dir,directoryOptions,readdirOptions,dirOptions,assertEncoding}=require('./fs-directory.ts');
+const {Dir,directoryOptions,readdirOptions,dirOptions,orderedEntries,assertEncoding}=require('./fs-directory.ts');
 const {taskSync,taskAsync}=require('./bridge.cjs');
 const {encoding,toBytes,gatherBytes}=require('./fs-write-args.cjs');
 const {received}=require('./argument-errors.ts');
@@ -84,10 +84,8 @@ function openDirectory(path,entries,options){
   return new Dirent(metadata,parent,encoded(filename,options));
  });
 }
-function listing(base, entries, options) {
- const filename = entry => entry.prefix ? entry.prefix + '/' + entry.name : entry.name;
- entries.sort((x,y)=>filename(x).localeCompare(filename(y)));
- return entries.map(entry=>{
+function listing(base, entries, options, stack=false) {
+ return orderedEntries(entries,stack).map(entry=>{
   const leaf=entry.nameBytes?Buffer.from(entry.nameBytes,'base64'):entry.name;
   const prefix=entry.prefixBytes?Buffer.from(entry.prefixBytes,'base64'):entry.prefix;
   if(!options?.withFileTypes){
@@ -417,7 +415,7 @@ const promises={
  async mkdir(p,o){return (await a('mkdir',name(p),...mkdirOptions(o,true)))??undefined},
  async readdir(p,o){
   const opts=readdirOptions({...directoryOptions(o)},true);
-  return readDirectory(p,name(p),opts);
+  return readDirectory(p,name(p),opts,true);
  },
  async opendir(p,o){const opts=dirOptions(o);return openDirectory(rawPath(p),await a('readdir',p,opts.recursive===true),opts)},
  async realpath(p,o){assertEncoding(o);return encoded(await a('realpath',p),o)},
@@ -571,7 +569,7 @@ const {getDirent,getDirents}=require('./fs-dirents.cjs').createDirents(fs,Dirent
 Object.assign(binding,{getDirent,getDirents});
 binding.readdir=function(path,enc,withTypes,req){
  function pack(entries){
-   entries.sort((a,b)=>a.name.localeCompare(b.name));
+   entries=orderedEntries(entries);
    const names=entries.map(e=>e.nameBytes?Buffer.from(e.nameBytes,'base64'):e.name);
    if(!withTypes)return names.map(n=>encoded(n,enc));
    return [names,entries.map(e=>e.file?1:e.directory?2:e.symlink?3:e.socket?5:0)];
@@ -579,9 +577,9 @@ binding.readdir=function(path,enc,withTypes,req){
  if(!req)return pack(s('readdir',path,false));
  a('readdir',path,false).then(pack).then(value=>req.oncomplete(null,value),error=>req.oncomplete(error));
 };
-async function readDirectory(path,base,options){
+async function readDirectory(path,base,options,stack=false){
  if(options.withFileTypes&&!options.recursive)return typedListing(path,options,true);
- return listing(base,await namedAsync('readdir',base,options.recursive),options);
+ return listing(base,await namedAsync('readdir',base,options.recursive),options,stack);
 }
 function typedListing(path,options,asyncMode){
  const base=name(path),enc=encoding(options);

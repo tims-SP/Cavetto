@@ -56,6 +56,40 @@ export function dirOptions(input: Input = {}) {
   return {...options, recursive: !!options.recursive, withFileTypes:true};
 }
 
+type RawEntry = {name: string; prefix: string; nameBytes?: string; prefixBytes?: string};
+
+// libuv sorts each directory by raw filename bytes. Recursive callback and
+// sync readers consume a FIFO of directories, while fs.promises uses a stack.
+// Reorder the existing bounded snapshot without opening more directories.
+export function orderedEntries<T extends RawEntry>(entries: T[], stack = false) {
+  type Group = {parts: string[]; items: {entry: T; bytes: Buffer}[]};
+  const groups = new Map<string, Group>();
+  for (const entry of entries) {
+    const prefix = entry.prefixBytes ? Buffer.from(entry.prefixBytes, "base64") : Buffer.from(entry.prefix);
+    // One code unit per byte keeps non-UTF-8 parent names distinct.
+    const key = prefix.toString("latin1");
+    let group = groups.get(key);
+    if (!group) {
+      group = {parts: key ? key.split("/") : [], items: []};
+      groups.set(key, group);
+    }
+    const bytes = entry.nameBytes ? Buffer.from(entry.nameBytes, "base64") : Buffer.from(entry.name);
+    group.items.push({entry, bytes});
+  }
+  const ordered = Array.from(groups.values()).sort(({parts: left}, {parts: right}) => {
+    const depth = left.length - right.length;
+    if (depth && !stack) return depth;
+    for (let i = 0; i < Math.min(left.length, right.length); i++) {
+      if (left[i] === right[i]) continue;
+      const order = left[i]! < right[i]! ? -1 : 1;
+      return stack ? -order : order;
+    }
+    return depth;
+  });
+  return ordered.flatMap(({items}) =>
+    items.sort((a, b) => Buffer.compare(a.bytes, b.bytes)).map(({entry}) => entry));
+}
+
 type Entry={name:string|Uint8Array;prefix:string;file:boolean;directory:boolean;symlink:boolean;socket:boolean};
 type DirentLike={parentPath:string;name:string|Uint8Array;isDirectory():boolean};
 type Batch={path:string;items:(string|Uint8Array|number)[];cursor:number};
