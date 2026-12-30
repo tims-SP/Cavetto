@@ -253,7 +253,9 @@ export class PerformanceObserver {
       if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
       this.#types.add(type);
       if (buffered) {
-        for (const entry of timeline) if (entry.entryType === type) this.#pending.push(entry);
+        const entries = timeline.filter(entry => entry.entryType === type);
+        entries.sort((a, b) => a.startTime - b.startTime);
+        for (const entry of entries) this.#pending.push(entry);
         this.#schedule();
       }
     }
