@@ -8,7 +8,7 @@ export type ResistantOptions = AddEventListenerOptions & {[resistantOption]?: bo
 
 // Keep EventTarget listener introspection in sync with once/removal semantics.
 type Handler = EventListenerOrEventListenerObject;
-function trackAbortListeners(signal: EventTarget) {
+function trackAbortListeners(signal: EventTarget & {readonly aborted: boolean}) {
   const add = signal.addEventListener.bind(signal);
   const remove = signal.removeEventListener.bind(signal);
   const entries = new Map<Handler, Map<boolean, EventListener>>();
@@ -24,8 +24,12 @@ function trackAbortListeners(signal: EventTarget) {
     }
     if (!variants?.size) entries.delete(fn);
   }
-  // onabort may stop dispatch before the first tracked listener runs.
-  add("abort", event => { current = event; }, {once: true});
+  // A manually dispatched event must not consume the recorder. Capture the
+  // controller's event before onabort can stop delivery to protected listeners.
+  function record(event: Event) {
+    if (signal.aborted) current ??= event;
+  }
+  add("abort", record);
   Object.defineProperties(signal, {
     listenerCount: {value: (type: string) => type === "abort"
       ? count : 0},
@@ -65,6 +69,7 @@ function trackAbortListeners(signal: EventTarget) {
     // through the protected fallback, even when propagation was stopped.
     const pending = [...resistant];
     dispatch();
+    remove("abort", record);
     const event = current;
     current = undefined;
     if (!event) return;
@@ -92,7 +97,7 @@ export class AbortController extends BaseController {
   constructor() {
     super();
     setTargetLimit(this.signal, 0);
-    this.#dispatchAbort = trackAbortListeners(this.signal as unknown as EventTarget);
+    this.#dispatchAbort = trackAbortListeners(this.signal as unknown as globalThis.AbortSignal);
     Object.defineProperties(this.signal, {
       reason: {get: () => this.#reason},
       throwIfAborted: {value: () => {
@@ -156,11 +161,17 @@ export const AbortSignal = Object.assign(BaseSignal, {
       }
     }
     const remove: (() => void)[] = [];
+    const options: ResistantOptions = {[resistantOption]: true};
     for (const source of sources) {
-      remove.push(resistAbort(source, () => {
+      // A composite follows the source state. Synthetic events leave all
+      // subscriptions in place until a source actually aborts.
+      const follow = () => {
+        if (!source.aborted) return;
         for (const cleanup of remove) cleanup();
         controller.abort(source.reason);
-      }));
+      };
+      source.addEventListener("abort", follow, options);
+      remove.push(() => source.removeEventListener("abort", follow));
     }
     return controller.signal;
   },
