@@ -149,6 +149,22 @@ class ElasticPickup(unittest.TestCase):
             c.execute("INSERT OR REPLACE INTO flow_capacity VALUES('peer',?,?)", (total, time.time()+seconds))
             c.execute("INSERT OR REPLACE INTO flow_model_limit VALUES('peer',?)", (models,))
 
+    def test_ordinary_pool_records_a_peer_wait_without_claiming_its_pressure_cause(self):
+        pool = self.queue(2)
+        self.vote(1, 1)
+        first = pool.claim()
+        self.assertIsNotNone(first)
+        self.assertIsNone(pool.claim())
+        self.now += 2
+        self.assertTrue(pool.finish(first, {}))
+        self.assertIsNotNone(pool.claim())
+        self.assertEqual(self.control.summary()['wait_at_capacity_seconds'], 2)
+        self.assertFalse(self.control.started)
+        with pool.transaction() as c:
+            rows = [tuple(r) for r in c.execute(
+                "SELECT reason,vote,count(*) FROM flow_admission GROUP BY reason,vote ORDER BY reason")]
+        self.assertEqual(rows, [('capacity', 'peer', 1), ('claimed', 'peer', 2)])
+
     def test_peer_room_reaches_the_file_lock_without_a_competing_startup_vote(self):
         slots = []
         def call(n):

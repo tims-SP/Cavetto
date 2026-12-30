@@ -41,7 +41,8 @@ class Admission:
 
     def observe_wait(self, blocked, lifetime):
         """Measure a local runnable backlog only while its observation is fresh."""
-        now = self.observed_at
+        # A new Pool may follow a peer before making its own first vote.
+        now = self.clock()
         if self.wait is not None:
             start, expiry = self.wait
             self.wait_at_capacity += max(0, min(now, expiry) - start)
@@ -189,11 +190,11 @@ class Admission:
                 c.execute("DELETE FROM flow_capacity WHERE owner=?", (self.owner,))
             self.observed_at = self.clock()
             self._finish_vote(self.observed_at)
-            self.observe_wait(False, 0)
             self.started = self.pending = False
             self.stable = 0
             self.last = None
             self.target = LIMIT
+        self.observe_wait(False, 0)
 
     def summary(self):
         return dict(base=LIMIT, maximum=ADAPTIVE_MAX, target=self.applied, peak_target=self.peak,

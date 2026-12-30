@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import concurrent.futures, json, sqlite3, threading, time, uuid, sys, hashlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import admission_log
 from capacity import (LIMIT, TTL, WINDOW, ProviderPaused, current as admission_limit, install_votes,
                       model_allowance, model_limit, remote_limit)
 
@@ -56,6 +57,7 @@ class Pool:
         self.lease = lease
         self.halted = threading.Event()
         self.jobs = {j.key: j for j in jobs}
+        self._batch = admission_log.batch_id(self.jobs)
         if len(self.jobs) != len(jobs) or lease <= 0:
             raise ValueError("duplicate job or invalid lease")
         seen = set()
@@ -72,6 +74,7 @@ class Pool:
             c.execute("CREATE TABLE IF NOT EXISTS writer(resource TEXT PRIMARY KEY, id TEXT)")
             c.execute("CREATE TABLE IF NOT EXISTS flow_remote(id TEXT PRIMARY KEY)")
             c.execute("CREATE TABLE IF NOT EXISTS flow_model_limit(owner TEXT PRIMARY KEY, slots INTEGER NOT NULL)")
+            admission_log.install(c)
             if self._admission is not None:
                 install_votes(c)
             c.execute("""CREATE TRIGGER IF NOT EXISTS release_remote AFTER UPDATE OF state ON job
@@ -173,38 +176,60 @@ class Pool:
                 blocked = changed
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
             active=sum(v=='running' for v in states.values())
-            if controller is None:
-                total=min(LIMIT,admission_limit(c,now))
-                if active>=total:
-                    return
-                if self._limit<LIMIT and sum(states[k]=='running' for k in self.jobs)>=self._limit:
-                    return
             models=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
+            total=admission_limit(c,now)
             if controller is None:
-                model_room=models<model_limit(c,now,total)
+                total=min(LIMIT,total)
+            cap=model_limit(c,now,total)
+            full=self._limit<LIMIT and sum(states[k]=='running' for k in self.jobs)>=self._limit
+            entries={}
+
+            def publish(claim=None, *, waiting=False):
+                if controller is not None:
+                    controller.observe_wait(waiting, TTL)
+                admission_log.record(c,now,entries,controller,active,total,models,cap)
+                return claim
+
             for row in c.execute("SELECT id,attempt FROM job WHERE state='ready' ORDER BY priority, rowid"):
                 j=self.jobs.get(row['id'])
-                if not j or set(j.writes) & busy or not all(states[k]=='done' for k in j.after):
+                if not j:
+                    continue
+                n=row['attempt']+1
+                if set(j.writes) & busy:
+                    entries[j.key]=(self._batch,n,'writer')
+                    continue
+                if not all(states[k]=='done' for k in j.after):
+                    entries[j.key]=(self._batch,n,'dependency')
                     continue
                 if controller is None:
-                    if j.remote and not model_room:
+                    if active>=total or full:
+                        entries[j.key]=(self._batch,n,'capacity' if active>=total else 'width')
+                        return publish()
+                    if j.remote and models>=cap:
+                        entries[j.key]=(self._batch,n,'model_capacity')
                         continue
-                    return self.reserve(c,j,row['attempt'],now)
+                    entries[j.key]=(self._batch,n,'claimed')
+                    return publish(self.reserve(c,j,row['attempt'],now))
                 if window['until']>now:
                     self.halted.set()
-                    return
+                    entries[j.key]=(self._batch,n,admission_log.provider_gate(window))
+                    return publish()
                 # A fresh sampler would vote the shared budget back down to
                 # the baseline. Follow a live controller until its vote lapses.
-                if not controller.started and c.execute(
+                if controller.started or not c.execute(
                         "SELECT 1 FROM flow_capacity WHERE expires>? AND expires<=? LIMIT 1",
                         (now,now+TTL)).fetchone():
-                    total=admission_limit(c,now)
-                else:
                     total=controller.decide(c,now,active,models,[window],waiting=True)
-                model_cap=remote_limit(window,now,model_limit(c,now,total))
-                if active>=total or models>=model_cap:
-                    return
-                return self._bind_model(self.reserve(c,j,row['attempt'],now),model_cap)
+                    cap=model_limit(c,now,total)
+                allowance=remote_limit(window,now,cap)
+                if active>=total or models>=allowance:
+                    reason=('capacity' if active>=total else
+                            'provider' if allowance<cap else 'model_capacity')
+                    entries[j.key]=(self._batch,n,reason)
+                    return publish(waiting=active>=total)
+                entries[j.key]=(self._batch,n,'claimed')
+                return publish(self._bind_model(self.reserve(c,j,row['attempt'],now),allowance))
+            return publish()
 
     def renew(self,token):
         with self.transaction() as c:

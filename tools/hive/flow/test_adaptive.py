@@ -634,6 +634,20 @@ with open(sys.argv[1],'a') as f:
         self.assertEqual(self.claim(p), 1)
         self.assertGreater(self.control.applied, LIMIT)
 
+    def test_admission_separates_actual_claims_from_local_pressure_votes(self):
+        p = self.flow('private-run')
+        self.assertEqual(self.claim(p), LIMIT)
+        self.feed.value = (1.0, 4 << 30)
+        self.assertEqual(self.claim(p), 0)
+        self.assertEqual(self.claim(p, step=0), 0)
+        with p.transaction() as c:
+            counts = [tuple(row) for row in c.execute(
+                "SELECT reason,vote,count(*) FROM flow_admission GROUP BY reason,vote ORDER BY reason,vote")]
+            self.assertEqual(counts, [('capacity', 'missing', JOBS-LIMIT),
+                                      ('capacity', 'pressure_cpu', JOBS-LIMIT),
+                                      ('claimed', 'missing', LIMIT)])
+            self.assertNotIn('private-run', str([tuple(r) for r in c.execute('SELECT * FROM flow_admission')]))
+
     def test_blocked_batch_and_cooldown_are_not_runnable_demand(self):
         p = Flow(self.db,'current','b'*40,'a'*40,{'task':Action(lambda _:Result({}),True)},window=self.window)
         p.add([Spec('n'+str(i),'task') for i in range(LIMIT)])

@@ -15,6 +15,7 @@ from typing import Callable
 
 from source_map import I
 from ready import Job, Pool, ProviderPaused
+import admission_log
 from model_session import usage_scope
 from capacity import (LIMIT, TTL, WINDOW, model_allowance, current as admission_limit,
                       model_limit, remote_limit, install_votes)
@@ -545,7 +546,7 @@ def progress_head(ready,rows,edges,now,releases):
     age=max(0,int((now-rows[k]['created'])/180))
     return k,(min(pr[0],-5-age),pr[1]-releases,pr[2]-1,pr[3])
 
-def _runnable(c, pools, windows, now, busy):
+def _runnable(c, pools, windows, now, busy, observations):
     """Share a single eligibility snapshot between sizing and dispatch."""
     for p in pools:
         c.execute('DELETE FROM flow_offer WHERE id IN (SELECT id FROM flow_node WHERE run=?)',(p.run_id,))
@@ -554,18 +555,25 @@ def _runnable(c, pools, windows, now, busy):
         rows,edges,order=p._graph(c)
         p._advance(c,rows,edges,order)
         running=sum(r['state']=='running' for r in rows.values())
-        if not p.elastic and running>=p.parallel:
-            continue
-        gate=max(p.cooldown,windows[id(p.window)]['until'])
+        full=not p.elastic and running>=p.parallel
+        window=windows[id(p.window)]
         ready=[]
         for key,row in rows.items():
-            if row['state']!='ready' or row['due']>now or not all(rows[n]['state']=='done' for n in edges[key]):
-                continue
-            remote=p.actions[row['role']].remote
-            if remote and now<gate:continue
-            resources=json.loads(row['resources'])
-            if busy.isdisjoint(resources):
-                ready.append((key,resources,remote))
+            if row['state']!='ready':continue
+            if row['due']>now:reason='cooldown'
+            elif not all(rows[n]['state']=='done' for n in edges[key]):reason='dependency'
+            elif full:reason='width'
+            else:
+                remote=p.actions[row['role']].remote
+                if remote and now<window['until']:reason=admission_log.provider_gate(window)
+                elif remote and now<p.cooldown:reason='cooldown'
+                else:
+                    resources=json.loads(row['resources'])
+                    if busy.isdisjoint(resources):
+                        ready.append((key,resources,remote))
+                        continue
+                    reason='writer'
+            observations[key]=(None,row['attempt']+1,reason)
         if ready:
             yield p,rows,edges,order,running,ready
 
@@ -605,11 +613,12 @@ def claim_group(pools,amount,*,until=None,admission=None):
         active=c.execute("SELECT count(*) FROM job WHERE state='running'").fetchone()[0]
         remote_active=c.execute("SELECT count(*) FROM flow_remote").fetchone()[0]
         batches=[]
+        observations={}
         busy=set()
         if amount>0:
             c.execute('DELETE FROM flow_offer WHERE expires<=?',(now,))
             busy={r[0] for r in c.execute("SELECT resource FROM writer")}
-            batches=list(_runnable(c,pools,windows,now,busy))
+            batches=list(_runnable(c,pools,windows,now,busy,observations))
         expires=now+OFFER_TTL if until is None else min(now+OFFER_TTL,until)
         if admission is None:
             # A fixed foreground may not refill a shared queue above a live lower target.
@@ -621,10 +630,23 @@ def claim_group(pools,amount,*,until=None,admission=None):
             limit=admission.decide(c,now,active,remote_active,windows.values(),waiting)
 
         def publish(selected):
+            # Offers reserve priority, not leases. Count only successful local
+            # bindings when deciding whether the shared budget actually filled.
+            taken={task[0].key for _,task in selected}
+            if amount>0:
+                for p,rows,_,_,_,ready in batches:
+                    for k,resources,remote in ready:
+                        if k in taken:reason='claimed'
+                        elif k in observations:continue
+                        elif active+len(selected)>=limit:reason='capacity'
+                        elif len(selected)>=amount:reason='width'
+                        elif room<=0:reason='priority'
+                        else:continue  # e.g. deadline while binding
+                        observations[k]=(None,rows[k]['attempt']+1,reason)
+                admission_log.record(c,now,observations,admission,active,limit,initial_active,model_cap)
             if admission is not None:
                 # Signal only work left after this transaction's claims. The
                 # signal neither competes for priority nor reserves a slot.
-                taken={task[0].key for _,task in selected}
                 key=next((k for p,*_,ready in batches if p.elastic for k,resources,_ in ready
                           if k not in taken and busy.isdisjoint(resources)),None)
                 if key is not None:
@@ -696,28 +718,48 @@ def claim_group(pools,amount,*,until=None,admission=None):
         for row in external:
             choices.append((tuple(json.loads(row[1])),row[0],None,json.loads(row[3]),None,None,bool(row[2])))
         selected=[]
+        claimed_models=0
+        offered_resources=set()
         for _,key,p,resources,rows,edges,remote in sorted(choices,key=lambda v:(v[0],v[1])):
-            if not busy.isdisjoint(resources) or (p and quota[p]<=0):continue
+            if not busy.isdisjoint(resources) or (p and quota[p]<=0):
+                if p is not None:
+                    reason=('priority' if not offered_resources.isdisjoint(resources)
+                            else 'writer' if not busy.isdisjoint(resources) else 'width')
+                    observations[key]=(None,rows[key]['attempt']+1,reason)
+                continue
             # Shared offers arbitrate the base seats. Extra seats are borrowed
             # only for this foreground's eligible model calls. A fixed controller
             # cannot claim them, even if it keeps publishing higher priority work.
             # Preserve one base slot for a stalled prerequisite even if
             # previously admitted model calls already fill the base seats.
             if room<=limit-LIMIT and (p is None or not p.elastic):
-                if key not in priority_local or limit-room-remote_active>=LIMIT:continue
+                if key not in priority_local or limit-room-remote_active>=LIMIT:
+                    if p is not None:
+                        reason='width' if active+len(selected)>=LIMIT else 'priority'
+                        observations[key]=(None,rows[key]['attempt']+1,reason)
+                    continue
                 priority_local.clear()
             if remote:
-                if remote_active>=ceiling(p or pools[0]):continue
+                cap=ceiling(p or pools[0])
+                if remote_active>=cap:
+                    if p is not None:
+                        reason=('priority' if initial_active+claimed_models<cap else
+                                'provider' if cap<model_cap else 'model_capacity')
+                        observations[key]=(None,rows[key]['attempt']+1,reason)
+                    continue
                 remote_active+=1
             if p is not None:
                 task=p._bind(c,key,rows,edges,until=until,allowance=limit if remote else LIMIT)
                 if task is None:break
                 selected.append((p,task))
+                claimed_models+=int(remote)
                 if remote and p in trial:
                     c.execute('INSERT INTO flow_probe VALUES(?,?,?)',(key,*trial[p]))
                     held.add(trial[p])
                 c.execute('DELETE FROM flow_offer WHERE id=?',(key,))
                 quota[p]-=1
+            else:
+                offered_resources.update(resources)
             busy.update(resources)
             room-=1
             if room<=0 or len(selected)>=amount:break
