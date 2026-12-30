@@ -55,10 +55,12 @@ export class MockFunctionContext {
   get calls() { return this.#calls.slice(); }
   callCount() { return this.#calls.length; }
   mockImplementation(fn:Callable) { callable(fn,"implementation"); this.#impl=fn; }
-  mockImplementationOnce(fn:Callable, index=this.callCount()) {
+  mockImplementationOnce(fn:Callable, index?:number|null) {
     callable(fn,"implementation");
-    integer(index,"onCall",this.callCount());
-    this.#once.set(index,fn);
+    const next=this.#calls.length;
+    const call=index ?? next;
+    integer(call,"onCall",next);
+    this.#once.set(call,fn);
   }
   resetCalls() { this.#calls.length=0; }
   restore() { this.#restore(); }
@@ -68,12 +70,14 @@ export class MockFunctionContext {
     callable(impl,"implementation");
     const context=new MockFunctionContext(original,impl,restore);
     const invoke=(receiver:unknown,args:unknown[],newTarget?:Function) => {
-      const index=context.callCount();
+      const index=context.#calls.length;
       const fn=context.#once.get(index) ?? context.#impl;
-      context.#once.delete(index);
       if (index+1===times) context.restore();
-      const call:Call={arguments:args,this:receiver,target:newTarget ? original : undefined,
-        error:undefined,result:undefined,stack:new Error()};
+      context.#once.delete(index);
+      const call:Call=Object.assign(Object.create(null) as Call, {
+        arguments:args, this:receiver, target:newTarget ? original : undefined,
+        error:undefined, result:undefined, stack:new Error()
+      });
       try {
         if (newTarget) call.this=call.result=Reflect.construct(fn,args,newTarget);
         else call.result=Reflect.apply(fn,receiver,args);
@@ -110,27 +114,31 @@ class MockPropertyContext {
   accessCount() { return this.#accesses.length; }
   resetAccesses() { this.#accesses.length=0; }
   restore() { this.#restore(); }
+  #access(type:Access["type"], value:unknown) {
+    const index=this.#accesses.length;
+    if (this.#once.has(index)) {
+      value=this.#once.get(index);
+      this.#once.delete(index);
+    }
+    this.#accesses.push(Object.assign(Object.create(null) as Access, {type,value,stack:new Error()}));
+    return value;
+  }
   mockImplementation(value:unknown) {
     if (!this.#writable) bad("The property is not writable");
-    this.#value=value;
-    this.#accesses.push({type:"set",value,stack:new Error()});
+    this.#value=this.#access("set",value);
   }
-  mockImplementationOnce(value:unknown,index=this.accessCount()) {
-    integer(index,"onAccess",this.accessCount());
-    this.#once.set(index,value);
+  mockImplementationOnce(value:unknown,index?:number|null) {
+    const next=this.#accesses.length;
+    const access=index ?? next;
+    integer(access,"onAccess",next);
+    this.#once.set(access,value);
   }
   static install(obj:object,key:string|symbol,desc:PropertyDescriptor,value:unknown) {
     const context=new MockPropertyContext(value,!!desc.writable,()=>Object.defineProperty(obj,key,desc));
     Object.defineProperty(obj,key,{
       enumerable:!!desc.enumerable,configurable:true,
-      get() {
-        const index=context.accessCount();
-        const value=context.#once.has(index) ? context.#once.get(index) : context.#value;
-        context.#once.delete(index);
-        context.#accesses.push({type:"get",value,stack:new Error()});
-        return value;
-      },
-      set(value:unknown) { context.mockImplementation(value); },
+      get() { return context.#access("get",context.#value); },
+      set:context.mockImplementation.bind(context),
     });
     const proxy=new Proxy(obj,{
       get(target,key,receiver) { return key==="mock" ? context : Reflect.get(target,key,receiver); },
@@ -139,15 +147,18 @@ class MockPropertyContext {
   }
 }
 
+const restoreFunction=MockFunctionContext.prototype.restore;
+const restoreProperty=MockPropertyContext.prototype.restore;
+
 export class MockTracker {
   #timers:MockTimers|undefined;
   get timers() { return this.#timers ??= new MockTimers(); }
-  #tracked: Array<MockFunctionContext|MockPropertyContext>=[];
+  #tracked: Restore[]=[];
   fn(original:Callable|Options=function original(){},impl?:Callable|Options,opts:Options={}) {
     if (original!==null && typeof original==="object") { opts=original; original=function original(){}; impl=undefined; }
     if (impl!==null && typeof impl==="object") { opts=impl; impl=undefined; }
     const {context,proxy}=MockFunctionContext.wrap(original,impl===undefined ? original : impl,options(opts).times);
-    this.#tracked.push(context);
+    this.#tracked.push(restoreFunction.bind(context));
     return proxy;
   }
   method(obj:object,key:string|symbol,impl?:Callable|Options,opts:Options={}) {
@@ -169,7 +180,7 @@ export class MockTracker {
     const {context,proxy}=MockFunctionContext.wrap(original as Callable,impl===undefined ? original as Callable : impl,
       times,()=>Object.defineProperty(obj,key,desc));
     Object.defineProperty(obj,key,{...desc,[part]:proxy});
-    this.#tracked.push(context);
+    this.#tracked.push(restoreFunction.bind(context));
     return proxy;
   }
   #accessor(kind:"getter"|"setter",obj:object,key:string|symbol,impl?:Callable|Options,opts:Options={}) {
@@ -186,14 +197,20 @@ export class MockTracker {
     return this.#accessor("setter",obj,key,impl,opts);
   }
   property(obj:object,key:string|symbol,value?:unknown) {
-    const desc=descriptor(obj,key,"propertyName");
-    if (!("value" in desc)) bad("The argument 'propertyName' must be a data property");
+    if (!obj || typeof obj!=="object" || Array.isArray(obj)) invalid("object","of type object",obj);
+    if (typeof key!=="string" && typeof key!=="symbol") invalid("propertyName","one of type string or symbol",key);
+    const desc=Object.getOwnPropertyDescriptor(obj,key);
+    if (!desc || !Object.hasOwn(desc,"value")) bad("The argument 'propertyName' must be a data property");
     const result=MockPropertyContext.install(obj,key,desc,arguments.length>2 ? value : desc.value);
-    this.#tracked.push(result.context);
+    this.#tracked.push(restoreProperty.bind(result.context));
     return result.proxy;
   }
   restoreAll() {
-    for (const context of this.#tracked) context.restore();
+    let failure: {error: unknown}|undefined;
+    for (const restore of this.#tracked) {
+      try { restore(); } catch (error) { failure ??= {error}; }
+    }
+    if (failure) throw failure.error;
   }
   reset() {
     try { this.restoreAll(); }
