@@ -900,7 +900,7 @@ pub fn parse_heading_level(attrs: &Map<String, Value>) -> Option<u32> {
     (1..=6).contains(&level).then_some(level)
 }
 
-fn table_minimum(role: &str, key: &str) -> Option<u64> {
+fn table_minimum(role: &str, key: &str) -> Option<i64> {
     match (role, key) {
         ("table" | "grid", "aria-rowcount" | "aria-colcount") => Some(0),
         ("row" | "cell" | "gridcell" | "columnheader", "aria-rowindex" | "aria-colindex") => {
@@ -911,11 +911,11 @@ fn table_minimum(role: &str, key: &str) -> Option<u64> {
 }
 
 /// Read a table count or one-based index on an explicit, compatible role.
-/// Rune stores both as u32. Reject out-of-range values before either host can clamp them.
+/// Linux AT-SPI exposes signed 32-bit table dimensions. Keep Web and Linux in the same range.
 pub fn parse_table_attribute(attrs: &Map<String, Value>, key: &str) -> Option<usize> {
     let min = table_minimum(attrs.get("role")?.as_str()?, key)?;
-    let value = attrs.get(key)?.as_u64()?;
-    if !(min..=u64::from(u32::MAX)).contains(&value) {
+    let value = attrs.get(key)?.as_i64()?;
+    if !(min..=i64::from(i32::MAX)).contains(&value) {
         return None;
     }
     usize::try_from(value).ok()
@@ -1722,7 +1722,7 @@ pub(super) fn parse_with_text_context(
                             target: other.to_owned(),
                             explanation: format!(
                                 "{other} must be an integer from {min} to {}",
-                                u32::MAX
+                                i32::MAX
                             ),
                         });
                     }
