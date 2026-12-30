@@ -369,9 +369,16 @@ function dial(s,o,override){
    const connected=()=>{
     const id=old._id;
     const handoff=err=>{
+     if(err){
+      // Writable fails buffered callbacks before scheduling its error
+      // and close. Keep their one-shot listeners until that notification.
+      s.removeListener('close',cleanup);
+      s.destroy(err);
+      ready.resolve();
+      return;
+     }
      cleanup();
      if(s.destroyed){ready.resolve();return}
-     if(err){failed(err);return}
      try{upgrade(id)}catch(error){failed(error);return}
      if(s._resolving===ready.promise)s._resolving=null;
      ready.resolve();
