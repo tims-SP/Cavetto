@@ -33,6 +33,7 @@ export function connectPort(connection:Connection) {
   return port;
 }
 const queues = new WeakMap<MessagePort, Entry[]>();
+const reservations = new WeakMap<Entry[], number>();
 const pendingClose = new WeakSet<MessagePort>();
 const closing = new WeakSet<MessagePort>();
 
@@ -88,10 +89,17 @@ class Port extends EventEmitter {
     if (!peer) return;
     const queue = queues.get(peer);
     if (!queue) return;
-    if (queue.length >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
-    const cloned = structuredClone(message,{transfer});
-    if (peers.get(this) !== peer || queues.get(peer) !== queue) return;
-    queue.push({message: cloned});
+    const reserved = reservations.get(queue) ?? 0;
+    if (queue.length + reserved >= 4096) throw Object.assign(new Error("Message queue full"), {code: "ENOBUFS"});
+    reservations.set(queue,reserved + 1);
+    try {
+      const cloned = structuredClone(message,{transfer});
+      if (peers.get(this) !== peer || queues.get(peer) !== queue) return;
+      queue.push({message: cloned});
+    } finally {
+      if (reserved) reservations.set(queue,reserved);
+      else reservations.delete(queue);
+    }
     peer.#schedule();
   }
   #schedule() {

@@ -85,6 +85,7 @@ export class BroadcastChannel extends EventTarget {
     if(typeof name==="symbol") throw new TypeError("Cannot convert a Symbol value to a string");
     if(channels.size>=4096) throw Object.assign(new Error("Channel limit reached"),{code:"ENOBUFS"});
     name=`${name}`;
+    if(channels.size>=4096) throw Object.assign(new Error("Channel limit reached"),{code:"ENOBUFS"});
     const id=next++;
     send?.({kind:"join",id,name});
     states.set(this,{id,name,active:true,ref:false,inbox:[],message:null,messageerror:null});
