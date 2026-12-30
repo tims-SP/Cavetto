@@ -14,6 +14,7 @@ type Connection=Extract<NetReply,{event:"connection"}>;
 function error(frame:Extract<NetReply,{event:"error"}>) {
   return Object.assign(new Error(frame.message),{code:frame.code});
 }
+function asError(reason:unknown) { return reason instanceof Error ? reason : new Error(String(reason)); }
 const accepted=Symbol("accepted");
 export class Socket extends Duplex {
   readonly #id:number;
@@ -54,29 +55,45 @@ export class Socket extends Duplex {
   override _read() {
     if(!this.#reading && !this.destroyed) {
       this.#reading=true;
-      command({kind:"net",op:"read",id:this.#id});
+      try { command({kind:"net",op:"read",id:this.#id}); }
+      catch (failure) {
+        this.#reading=false;
+        this.destroy(asError(failure));
+      }
     }
   }
   override _write(chunk:Buffer,_encoding:BufferEncoding,done:Done) {
     let offset=0;
     const advance:Done=err=>{
       if(err || offset===chunk.byteLength) {done(err);return;}
-      const next=chunk.subarray(offset,offset+chunkLimit);
-      offset+=next.byteLength;
-      this.#pending=advance;
-      command({kind:"net",op:"write",id:this.#id,bytes:Buffer.from(next).toString("base64")});
+      // Each continuation runs in a new service turn. A later slice can
+      // encounter backpressure even after the previous slice was written.
+      try {
+        const next=chunk.subarray(offset,offset+chunkLimit);
+        offset+=next.byteLength;
+        const bytes=Buffer.from(next).toString("base64");
+        this.#pending=advance;
+        command({kind:"net",op:"write",id:this.#id,bytes});
+      } catch (failure) {
+        this.#pending=undefined;
+        done(asError(failure));
+      }
     };
     advance();
   }
   override _final(done:Done) {
     this.#pending=done;
-    command({kind:"net",op:"end",id:this.#id});
+    try { command({kind:"net",op:"end",id:this.#id}); }
+    catch (failure) {
+      this.#pending=undefined;
+      done(asError(failure));
+    }
   }
   override _destroy(err:Error|null,done:Done) {
     forget(this.#id);
     if(!this.#closed) {
       try { stopNet(this.#id,"destroy"); }
-      catch (failure) { err ??= failure instanceof Error ? failure : new Error(String(failure)); }
+      catch (failure) { err ??= asError(failure); }
     }
     const pending=this.#pending;
     this.#pending=undefined;
