@@ -65,7 +65,7 @@ export function getPackedSettings(settings: Settings = {}) {
   }
   return buffer;
 }
-export function getUnpackedSettings(input: ArrayBufferView, options: {validate?: boolean} = {}) {
+export function getUnpackedSettings(input: ArrayBufferView, options: {validate?: boolean} | null = {}) {
   if (!ArrayBuffer.isView(input) || input instanceof DataView) {
     throw Object.assign(new TypeError('The "buf" argument must be an instance of Buffer or TypedArray. Received '+received(input)),
       {code:"ERR_INVALID_ARG_TYPE"});
@@ -85,9 +85,24 @@ export function getUnpackedSettings(input: ArrayBufferView, options: {validate?:
     if (!key) (result.customSettings ??= {})[id]=value;
     else if (key==="enablePush" || key==="enableConnectProtocol") result[key]=Boolean(value);
     else {
-      if (options.validate) check(key,value);
       result[key]=value;
       if (id===6) result.maxHeaderSize=value;
+    }
+  }
+  if (options?.validate) {
+    const custom = Object.entries(result.customSettings ?? {});
+    if (custom.length > 10) {
+      throw Object.assign(new RangeError("Too many custom settings"),{code:"ERR_HTTP2_TOO_MANY_CUSTOM_SETTINGS"});
+    }
+    for (const [key,value] of custom) {
+      const id=Number(key);
+      if (!Number.isInteger(id) || id<0 || id>0xffff) throw invalid("customSettings:id",id);
+      if (!Number.isInteger(value) || value<0 || value>0xffffffff) throw invalid("customSettings:value",value);
+    }
+    for (const key of ["headerTableSize","initialWindowSize","maxFrameSize","maxConcurrentStreams",
+      "maxHeaderListSize","maxHeaderSize","enablePush","enableConnectProtocol"] as const) {
+      const value=result[key];
+      if (value !== undefined) check(key,value);
     }
   }
   return result;
