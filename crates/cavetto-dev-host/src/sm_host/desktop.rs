@@ -394,6 +394,8 @@ impl Desktop {
         workspace: &mut Workspace,
         rt: &mut Runtime,
     ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        workspace.set_home_text_available(self.profile.is_some());
         workspace.set_desktop_context(rt, self.context.clone())?;
         #[cfg(target_os = "linux")]
         if self.profile.is_some() {
@@ -477,6 +479,8 @@ impl Desktop {
             DesktopRequest::Books(request) => workspace.apply_books_update_request(rt, request),
             #[cfg(target_os = "linux")]
             DesktopRequest::Remote(request) => workspace.apply_remote(rt, request),
+            #[cfg(target_os = "linux")]
+            DesktopRequest::HomeText(request) => workspace.apply_home_text(rt, request),
             #[cfg(target_os = "android")]
             DesktopRequest::AndroidImagesCamera(request) => workspace.apply_android_images_camera_update(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_desktop_provider_access(rt, request),

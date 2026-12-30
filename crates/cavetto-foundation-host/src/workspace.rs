@@ -141,6 +141,8 @@ pub enum DesktopRequest {
     Books(super::BooksUpdateRequest),
     #[cfg(target_os = "linux")]
     Remote(super::RemoteRequest),
+    #[cfg(target_os = "linux")]
+    HomeText(super::HomeTextRequest),
     #[cfg(target_os = "android")]
     AndroidImagesCamera(super::AndroidImagesCameraUpdateRequest),
 }
@@ -646,6 +648,10 @@ impl Workspace {
         #[cfg(target_os = "linux")]
         if let Some(request) = self.remote_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Remote(request)));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(request) = self.home_text_request(owner, event, action)? {
+            return Ok(Some(DesktopRequest::HomeText(request)));
         }
         if let Some(request) = self.books_update_request(owner, event, action)? {
             return Ok(Some(DesktopRequest::Books(request)));

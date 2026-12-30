@@ -18,6 +18,10 @@ mod android_document;
 mod feed;
 mod generation;
 mod library;
+#[cfg(target_os = "linux")]
+mod files_preview;
+#[cfg(target_os = "linux")]
+pub use files_preview::HomeTextRequest;
 mod provider_access;
 mod provider_storage;
 mod books_upgrade;
@@ -303,6 +307,20 @@ enum Action {
     SaveRemote { id: String },
     #[cfg(target_os = "linux")]
     CheckRemote { id: String },
+    #[cfg(target_os = "linux")]
+    PreviewHomeExport { id: String },
+    #[cfg(target_os = "linux")]
+    CloseHomePreview {},
+    #[cfg(target_os = "linux")]
+    ShareHomeExport { id: String },
+    #[cfg(target_os = "linux")]
+    SetFilesBoardSharing { generation: u64 },
+    #[cfg(target_os = "linux")]
+    OpenSharedText { id: String },
+    #[cfg(target_os = "linux")]
+    HomeConfirm { id: String },
+    #[cfg(target_os = "linux")]
+    HomeDismiss { id: String },
     LaunchInstalled {
         id: String,
     },
@@ -842,6 +860,8 @@ pub struct Workspace {
     picker: Option<Picker>,
     #[cfg(target_os = "linux")]
     remote: remote::Remote,
+    #[cfg(target_os = "linux")]
+    home_files: files_preview::HomeFiles,
     library: library::Library,
     active_task: Option<(TaskId, String)>,
     active_admission: Option<save::admission::Positions>,
@@ -1043,6 +1063,8 @@ impl Workspace {
                 picker: None,
                 #[cfg(target_os = "linux")]
                 remote: Default::default(),
+                #[cfg(target_os = "linux")]
+                home_files: Default::default(),
                 library: library::Library::default(),
                 active_task: None,
                 active_admission: None,
@@ -1574,6 +1596,7 @@ impl Workspace {
                 let payload = {
                     let mut payload = payload;
                     self.remote_payload(&mut payload);
+                    self.home_files_payload(&mut payload);
                     payload
                 };
                 Ok(Some(payload))
@@ -1752,6 +1775,8 @@ impl Workspace {
             self.remote.leave_files();
         }
         self.reconcile_storage(runtime, &sync_apps)?;
+        #[cfg(target_os = "linux")]
+        self.refresh_home_actors(runtime, &sync_apps);
         let current_skin = self.skin();
         let mut unavailable = Vec::new();
         let mut disabled = Vec::new();
@@ -1787,6 +1812,10 @@ impl Workspace {
         for &idx in &sync_apps {
             let payload = if idx == BOARD { self.board_provider_payload(runtime)? } else { self.provider_payload(idx)? };
             if let Some(mut payload) = payload {
+                #[cfg(target_os = "linux")]
+                if idx == BOARD {
+                    self.home_board_payload(runtime, &mut payload);
+                }
                 if matches!(idx, IMAGES | BOOKS | VIDEO) {
                     self.library.suggest(&mut payload);
                 }
