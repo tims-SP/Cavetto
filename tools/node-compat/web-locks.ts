@@ -144,7 +144,8 @@ class LockManager {
     const info={name,mode,ifAvailable,steal};
     let failure:unknown;
     let stopListening: (() => void) | undefined;
-    let release = false;
+    let admitted=false, release=true;
+    let observing=true, cancelled=false;
     let withdrawn=false;
     let receivedGrant=false;
     let stolen=false;
@@ -154,25 +155,31 @@ class LockManager {
       // Resume the callback in the requesting Promise's async context.
       let revoke!:(error:unknown)=>void;
       const revoked=new Promise<never>((_,reject)=>{revoke=reject;});
+      let abort:(()=>void)|undefined;
       const granted=new Promise<boolean>((resolve,reject)=>{
         if (signal) {
-          const abort = () => {
-            rejectRequest?.(signal.reason || new DomError("The operation was aborted","AbortError"));
+          abort = () => {
+            if (!observing || cancelled) return;
+            cancelled=true;
             if(!receivedGrant) {
               withdrawn=true;
               resolve(false);
             }
+            let reason:unknown;
+            try { reason=signal.reason || new DomError("The operation was aborted","AbortError"); }
+            catch (error) { reason=error; }
+            rejectRequest?.(reason);
           };
           // A synchronous locks.request.start subscriber may have cancelled
           // the request before its listener was attached.
           stopListening = resistAbort(signal, abort);
-          if (signal.aborted) return abort();
+          if (signal.aborted) abort();
+          if (cancelled) return;
         }
         pending.set(id,frame=>{
-          if(frame.kind!=="grant") {
-            stopListening?.();
-            stopListening=undefined;
-          }
+          // Local replies arrive inside the hub's queue mutation. Never
+          // invoke an overridable signal remover from that synchronous path.
+          if(frame.kind!=="grant") observing=false;
           switch(frame.kind) {
             case "grant": receivedGrant=true;withdrawn=false;resolve(true);break;
             case "miss": release=false;resolve(false);break;
@@ -180,24 +187,29 @@ class LockManager {
             case "overflow": release=false;reject(new DomError("Lock capacity exceeded","QuotaExceededError"));break;
           }
         });
-        release = true;
         send({kind:"request",id,...info});
+        admitted=true;
       });
       return await Promise.race([revoked,granted.then(held=>{
-        stopListening?.();
-        stopListening=undefined;
         if(held && stolen) return revoked;
-        if(signal?.aborted) return undefined;
+        if(!cancelled && signal?.aborted) abort?.();
+        observing=false;
+        if(cancelled) return undefined;
+        if(stolen) return revoked;
         publish(held?"grant":"miss",held?{name,mode}:{name,mode,ifAvailable});
         if(held && stolen) return revoked;
         return callback(held?new Lock(secret,name,mode):null);
       })]);
     } catch(error) { failure=error;throw error; }
     finally {
-      stopListening?.();
+      observing=false;
       pending.delete(id);
-      if(release) send({kind:withdrawn?"withdraw":"release",id});
-      publish("end",{...info,error:failure});
+      try {
+        if(admitted && release) send({kind:withdrawn?"withdraw":"release",id});
+      } finally {
+        try { stopListening?.(); }
+        finally { publish("end",{...info,error:failure}); }
+      }
     }
     };
     if(!signal) return run();
