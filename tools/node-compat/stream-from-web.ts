@@ -31,7 +31,7 @@ function checkEncoding(encoding: unknown): void {
 // Complete outside a rejected Promise if a Node close listener itself throws.
 function finishDestroy(work: Promise<void>[], error: Error | null, done: Complete): void {
   if (!work.length) return done(error);
-  void Promise.allSettled(work).then(() => done(error)).catch(cause => {
+  void Promise.all(work).then(() => done(error), () => done(error)).catch(cause => {
     process.nextTick(() => { throw cause; });
   });
 }
