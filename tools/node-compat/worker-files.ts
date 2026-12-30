@@ -235,6 +235,10 @@ class FileHandle extends EventEmitter {
   // Descriptor mode, append flag and cursor remain those of the original open.
   appendFile(data:FileData, options:FileOptions = {}) { return this.writeFile(data,options); }
 
+  readLines(options:CreateReadStreamOptions={}) {
+    const {Interface}: typeof import("./readline.ts") = require("./readline.ts");
+    return new Interface({input:this.createReadStream(options),crlfDelay:Infinity});
+  }
   readableWebStream(options:Parameters<typeof fileWebStream>[1]={}) {
     return fileWebStream(this,options,() => leases.has(this) ? undefined : "closed");
   }
