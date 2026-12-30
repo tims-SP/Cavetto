@@ -615,6 +615,7 @@ pub fn frame_drawn_with_viewports(
         .images
         .constrained()
         .then(|| bounds.keys().copied().collect::<Vec<_>>());
+    let list_updates = state.lists.pending_draws(|id| bounds.contains_key(&id));
     let painted = bounds.clone();
     let mut host = state.shared.0.lock();
     if state.generation != host.generation {
@@ -702,6 +703,7 @@ pub fn frame_drawn_with_viewports(
     }
     state.shared.1.notify_all();
     drop(retired);
+    virtual_list::drawn(state, list_updates);
     // Only acknowledge after the new geometry is visible to readers. This
     // may enqueue JS work, so no host or Motion lock may be held here.
     #[cfg(not(target_family = "wasm"))]

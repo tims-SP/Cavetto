@@ -29,7 +29,10 @@ pub(super) struct Windows {
 #[derive(Default)]
 struct Window {
     visible: Range<usize>,
-    requested: Range<usize>,
+    requested: std::cell::RefCell<Range<usize>>,
+    measured: bool,
+    // A new scene can change demand without changing Rune's visible interval.
+    pending: std::cell::Cell<Option<Rows>>,
     bound: usize,
     backwards: bool,
     listener: Option<ListenerRegistration>,
@@ -53,6 +56,7 @@ impl Window {
             // Force Rune to report the range again even without wheel motion.
             self.subscription = self.subscription.wrapping_add(1);
         }
+        self.measured = false;
         self.owner = Some(owner.producer());
         self.listener = next.cloned();
         // Multiple publications can detach and restore the same listener
@@ -79,8 +83,24 @@ impl Windows {
             window.sync_listener(scene, node);
             let offset = number(node, "itemOffset").unwrap_or(0);
             window.bound = bound_rows(node, offset, &window.visible);
+            let pending = Rows::from_node(node).filter(|rows| {
+                window.measured
+                    && !window.visible.is_empty()
+                    && window.visible.end <= rows.count
+                    && rows.requested(window) != *window.requested.borrow()
+            });
+            window.pending.set(pending);
             true
         });
+    }
+
+    pub(super) fn pending_draws(&self, painted: impl Fn(u64) -> bool) -> Vec<u64> {
+        self.lists
+            .iter()
+            .filter_map(|(&id, window)| {
+                (window.pending.get().is_some() && painted(id)).then_some(id)
+            })
+            .collect()
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -99,7 +119,7 @@ impl RuneView {
                 json!({
                     "node": id,
                     "visible": state.visible,
-                    "requested": state.requested,
+                    "requested": state.requested.borrow().clone(),
                     "rows_bound": state.bound,
                 })
             })
@@ -178,25 +198,43 @@ impl Rows {
         if visible.start != window.visible.start {
             window.backwards = visible.start < window.visible.start;
         }
+        window.sync_listener(&view.scene, node);
+        let notify = window.notify_listener;
+        window.notify_listener = false;
+        window.bound = bound_rows(node, self.offset, &visible);
+        window.visible = visible;
+        window.measured = true;
+        // Fresh layout feedback wins over a stationary-viewport refresh.
+        window.pending.set(None);
+        self.feedback(view, notify);
+    }
+
+    fn requested(self, window: &Window) -> Range<usize> {
+        let visible = &window.visible;
         let reserve = self.extra / 4;
         let before = if window.backwards {
             self.extra - reserve
         } else {
             reserve
         };
-        let requested = visible.start.saturating_sub(before)
+        visible.start.saturating_sub(before)
             ..visible
                 .end
                 .saturating_add(self.extra - before)
-                .min(self.count);
-        window.sync_listener(&view.scene, node);
-        let changed = requested != window.requested || window.notify_listener;
-        window.notify_listener = false;
-        window.bound = bound_rows(node, self.offset, &visible);
-        window.requested = requested.clone();
-        window.visible = visible.clone();
+                .min(self.count)
+    }
 
-        if !changed || window.listener.is_none() {
+    fn feedback(self, view: &RuneView, notify: bool) {
+        let Some(window) = view.lists.lists.get(&self.id) else {
+            return;
+        };
+        let visible = &window.visible;
+        let requested = self.requested(window);
+        if !notify && *window.requested.borrow() == requested {
+            return;
+        }
+        window.requested.replace(requested.clone());
+        if window.listener.is_none() {
             return;
         }
         let mut events = view.events(self.id, "rangechange");
@@ -215,6 +253,27 @@ impl Rows {
             .is_err()
         {
             view.shared.0.lock().failed_dispatches += 1;
+        }
+    }
+}
+
+// An unchanged viewport does not trigger Rune's on_visible_rows. Only reuse
+// measurements of the current subscription after this list was painted.
+// Dispatch outside both the host and motion locks, and allow a provider to
+// publish a replacement scene synchronously between two different lists.
+pub(super) fn drawn(view: &RuneView, ids: Vec<u64>) {
+    for id in ids {
+        let Some(window) = view.lists.lists.get(&id) else {
+            continue;
+        };
+        {
+            let host = view.shared.0.lock();
+            if host.generation != view.generation || !view.scene.same_snapshot(&host.scene) {
+                return;
+            }
+        }
+        if let Some(rows) = window.pending.take() {
+            rows.feedback(view, false);
         }
     }
 }
