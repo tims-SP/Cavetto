@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { Buffer } from "node:buffer";
 import { addAbortSignal, finished, Readable, Writable } from "node:stream";
 import { readArgs } from "./fs-read-args.cjs";
+import { activeFileStream, fileWebStream, stopFileStream } from "./fs-web-stream.ts";
 import { MAX, fail, gatherBytes, pos, readvBuf, scatter, toBytes, writeArgs } from "./fs-write-args.cjs";
 import { fileChunk, fileInflight, type FileOperation, type FileReply, type FileRequest, type FileTicket } from "./thread-file-protocol.ts";
 let transmit: (request:FileRequest)=>void;
@@ -118,7 +119,7 @@ type Lease = {ticket:FileTicket; busy:number; streams:number; finishClose?:()=>v
 const leases = new WeakMap<object,Lease>();
 export function returnId(handle:object) {
   const lease=leases.get(handle);
-  return lease?.busy===0 && lease.streams===0 ? lease.ticket.id : undefined;
+  return lease?.busy===0 && lease.streams===0 && !activeFileStream(handle) ? lease.ticket.id : undefined;
 }
 export function detach(handle:object) {leases.delete(handle);}
 
@@ -234,6 +235,9 @@ class FileHandle extends EventEmitter {
   // Descriptor mode, append flag and cursor remain those of the original open.
   appendFile(data:FileData, options:FileOptions = {}) { return this.writeFile(data,options); }
 
+  readableWebStream(options:Parameters<typeof fileWebStream>[1]={}) {
+    return fileWebStream(this,options,() => leases.has(this) ? undefined : "closed");
+  }
   createReadStream(options:CreateReadStreamOptions={}) {
     return createReadStream(null,{...options,fd:this});
   }
@@ -251,6 +255,7 @@ class FileHandle extends EventEmitter {
       if (lease.busy) lease.finishClose = finish;
       else finish();
     });
+    stopFileStream(this);
     this.emit(closing);
     this.emit("close");
     return this.#closePromise;
