@@ -508,6 +508,40 @@ for (const kind of ["tag", "collection"]) {
 }
 assert.deepEqual(warnings, []);
 
+// A pending click may only create the rendering that showed the button.
+{
+  const copy = "image-export-copy";
+  const show = (receipt: Record<string, unknown>) => {
+    receive({ type: "state", value: { items: [a], selected: a.id, receipt } });
+    tick();
+    assert.equal(JSON.parse(receive({ type: "drain" })), null);
+  };
+  load([], "");
+  const conflict = { status: "conflict", file: "Documents/images/image-aaaaaaaaaaaaaaaa.png" };
+  const offer = { ...conflict, copyFor: a.id, copyDigest: "1".repeat(64) };
+  show(offer);
+  const first = node(copy);
+  show({ ...offer });
+  assert.equal(node(copy), first, "same conflict keeps its control");
+  show({ ...offer, copyDigest: "2".repeat(64) });
+  click(copy, null, first);
+  const second = node(copy);
+  click(copy, { action: "images_export", id: a.id, copy: true });
+  show(conflict);
+  click(copy, null, second);
+  expectExport(a);
+  show(offer);
+  const renewed = node(copy);
+  show({ ...offer, copyFor: b.id });
+  click(copy, null, renewed);
+  show(offer);
+  const beforeReselect = node(copy);
+  click("image-select", { action: "images_select", id: a.id });
+  click(copy, null, beforeReselect);
+  show(conflict);
+  assert.deepEqual(warnings, []);
+}
+
 // A retained PNG recovery receipt must not hide the next collection result.
 {
   const receipt = { status: "recovered", warning: "index_update_failed", file: "Documents/images/image-aaaaaaaaaaaaaaaa.png",

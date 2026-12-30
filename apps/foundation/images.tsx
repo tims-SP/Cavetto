@@ -189,6 +189,15 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
   };
   const displayedId = createMemo(() => item()?.id);
   const [selectionGeneration, setSelectionGeneration] = createSignal(0);
+  // A fresh snapshot may repeat the same conflict. Keep the control only
+  // while both the selection and the complete rendering digest still match.
+  const copyOffer = createMemo(() => {
+    const receipt = state().receipt;
+    const id = displayedId();
+    if (!id || receipt?.status !== "conflict" || receipt.copyFor !== id ||
+        typeof receipt.copyDigest !== "string" || !/^[0-9a-f]{64}$/.test(receipt.copyDigest)) return;
+    return selectionGeneration() + ":" + id + ":" + receipt.copyDigest;
+  });
   const shareSelection = createMemo(() => {
     const selected = state().imageSharing?.selection;
     if (selected && selected.id === displayedId() && selected.selectionGeneration === selectionGeneration()
@@ -463,11 +472,13 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                     onClick={() => dispatchImageShare(key, requestId)}>Cancel share</Action>
                 )}</Show>
               )}</Show>
-              <Show when={state().receipt?.status === "conflict" && state().receipt?.copyFor === item()?.id}>
-                <ImageAction id="image-export-copy" compact onClick={() => request("images_export", { id: item()?.id, copy: true })}>
+              <Show when={copyOffer()} keyed>{offer => (
+                <ImageAction id="image-export-copy" compact onClick={() => {
+                  if (copyOffer() === offer) request("images_export", { id: displayedId(), copy: true });
+                }}>
                   Save a copy
                 </ImageAction>
-              </Show>
+              )}</Show>
             </row>
             <Show when={shareKey()} keyed>{key => (
               <Show when={approval()} keyed>{requestId => (
