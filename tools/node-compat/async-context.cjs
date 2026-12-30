@@ -183,8 +183,6 @@ class AsyncResource {
     return bound;
   }
   runInAsyncScope(fn, receiver, ...args) {
-    // Without active hooks only the captured application context is observable.
-    if (!hooks.size) return scope(this.#scope, fn, receiver, args);
     const caller = snapshot();
     const active = new Map(caller);
     active.set(currentResource, this);
