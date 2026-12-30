@@ -3377,6 +3377,24 @@ export async function foundation(boot, open, wake, validate, resources, localFil
   const stateMessage = value => ({type:"state", value:workspace ? {...value, theme} : value});
   const state = (index, value) => message(index, stateMessage(value));
   let readerSaveBusy = false;
+  let opmlRemoval;
+  function removableDirectory() {
+    return !closed && canOpenOpml && !opmlUnavailable && !opmlPreview && !opmlTask &&
+      !feedTask && !task && !readerSite?.busy && opmlSaved === opmlCatalog && opmlCatalog.entries.length &&
+      vms[1]?.signal && !vms[1].signal.aborted && typeof vms[1].fitsMailbox === "function";
+  }
+  function currentOpmlRemoval(binding) {
+    return !!binding && opmlRemoval === binding && removableDirectory() && binding.actor === vms[1] &&
+      opmlCatalog === binding.catalog && JSON.stringify(opmlCatalog) === binding.exact;
+  }
+  function offerOpmlRemoval() {
+    if (!canOpenOpml || opmlBusy) return;
+    if (!removableDirectory()) opmlRemoval = undefined;
+    else if (!currentOpmlRemoval(opmlRemoval)) {
+      opmlRemoval = {actor:vms[1], catalog:opmlCatalog, exact:JSON.stringify(opmlCatalog), token:crypto.randomUUID()};
+    }
+    return opmlRemoval?.token;
+  }
   function readerValue(openArticle, registration) {
     const saveBusy = Boolean(task);
     const value = {articles:Array.from(entries.values(), item => item.reader), trackProgress:true, progress};
@@ -3401,6 +3419,14 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (value.feed?.resourceRecords && !vms[1].fitsMailbox({message:stateMessage(value)})) {
       value = readerValue(openArticle);
       value.feed.status = "Saved subscriptions do not fit alongside this source. Choose a smaller local feed.";
+    }
+    const removalToken = offerOpmlRemoval();
+    if (value.feed && removalToken) {
+      value.feed.opml.removalToken = removalToken;
+      if (!vms[1].fitsMailbox({message:stateMessage(value)})) {
+        delete value.feed.opml.removalToken;
+        opmlRemoval = undefined;
+      }
     }
     await state(1, value);
     readerSaveBusy = Boolean(task);
@@ -3551,6 +3577,31 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     try {
       await updateReader();
     if (request.action === "cancel_opml") {opmlPreview=null;opmlStatus="Import cancelled. Subscriptions unchanged.";}
+    else if (request.action === "remove_opml") {
+      const binding = opmlRemoval, {token, index} = request;
+      const current = () => opmlBusy && currentOpmlRemoval(binding);
+      if (!current() || token !== binding.token || !Number.isSafeInteger(index) ||
+          index < 0 || index >= binding.catalog.entries.length || Object.keys(request).length !== 3) {
+        opmlStatus = "The selection changed. Choose a subscription again.";
+      } else {
+        // Rebuild from the displayed directory. The app never supplies a replacement list.
+        const expected = JSON.parse(binding.exact);
+        const next = {version:1, entries:expected.entries.filter((_, position) => position !== index)};
+        try {
+          await validateOpml(next);
+          if (!current()) throw Error("Reader directory expired");
+          await library.compareAndStore(OPML_KEY, expected, next, OPML_LIMIT, current);
+          if (!current()) throw Error("Reader directory expired");
+          opmlSaved = opmlCatalog = next;
+          opmlStatus = "Subscription removed. Your current article is unchanged.";
+        } catch {
+          opmlUnavailable = true;
+          opmlStatus = "Could not confirm removal. Preview again to recheck saved subscriptions.";
+        } finally {
+          if (opmlRemoval === binding) opmlRemoval = undefined;
+        }
+      }
+    }
     else if (request.action === "confirm_opml") {
       try {
         if (opmlUnavailable || !opmlPreview || request.token !== opmlPreview.token) throw Error("Preview retired");
@@ -4580,7 +4631,7 @@ export async function foundation(boot, open, wake, validate, resources, localFil
       else if (action === "home") await checkLocalCopy();
       active = NAMES.indexOf(action);
       if (action !== "home") return action;
-    } else if (owner === 1 && ["open_opml","confirm_opml","cancel_opml","export_opml"].includes(action)) {
+    } else if (owner === 1 && ["open_opml","confirm_opml","cancel_opml","export_opml","remove_opml"].includes(action)) {
       await applyOpml(request,gesture);
     } else if (owner === 1 && action === "open_feed") {
       await selectFeed(gesture);
@@ -5713,6 +5764,15 @@ export async function foundation(boot, open, wake, validate, resources, localFil
     if (action?.action === "books_collect" && (owner!==6 || events.length!==1 || events[0].phase!=="target" ||
         events[0].origin_node_id!=null || events[0].event_type!=="click" || events[0].public_id!=="book-collect")) {
       throw Error("Choose Add to board directly in Books.");
+    }
+    if (action?.action === "remove_opml" && (owner !== 1 || events.length !== 1 ||
+        events[0].phase !== "target" || events[0].origin_node_id != null ||
+        events[0].event_type !== "click" || !Number.isSafeInteger(action.index) ||
+        events[0].public_id !== "reader-directory-remove-confirm-" + action.index || !gesture?.())) {
+      opmlRemoval = undefined;
+      opmlStatus = "Choose Confirm removal directly in Reader.";
+      await updateReader();
+      return publish();
     }
     const opmlControl={open_opml:"reader-open-opml",confirm_opml:"reader-confirm-opml",cancel_opml:"reader-cancel-opml",export_opml:"reader-export-opml"}[action?.action];
     if (opmlControl && (owner !== 1 || events.length !== 1 || events[0].phase !== "target" ||
