@@ -8,6 +8,7 @@ const {Socket,Server:TcpServer}=require('./net.cjs'),b=require('./bridge.cjs'),c
 // Only a live ClientHello callback can select the identity used by rustls.
 const activeHellos=new WeakMap();
 const offeredSessions=new WeakMap();
+const clientIdentityChecks=new WeakMap();
 // During a pending dial Node exposes the offered ticket. Keep only a bounded
 // index of public ticket values. Only the host can decide to resume a session.
 const sessionTickets=new Map();
@@ -76,7 +77,7 @@ class TLSSocket extends Socket{
  }
  connect(...args) {
   // net.Socket permits reconnecting. A TLS socket belongs to one handshake.
-  if (this.#dialed || this.destroyed || this.connecting || this._id !== null || this._tlsInfo) {
+  if (this.#dialed || this.destroyed || this.connecting || this._resolving || this._id !== null || this._tlsInfo) {
     throw Object.assign(new Error("Use a fresh TLS socket"), {code: "ENOTSUP"});
   }
   const {options, callback} = connectOptions(args);
@@ -133,6 +134,12 @@ class TLSSocket extends Socket{
   }
   super.hostClosed(reason);
  }
+ _cleanup(err,cb){
+  const identity=clientIdentityChecks.get(this);
+  clientIdentityChecks.delete(this);
+  identity?.resolve();
+  super._cleanup(err,cb);
+ }
  hostConnected(info,local){
   const negotiated=info?.alpnProtocol;
   this.alpnProtocol=typeof negotiated==='string'&&negotiated!==""?negotiated:false;
@@ -156,12 +163,39 @@ class TLSSocket extends Socket{
     return;
    }
   }
+  const identity=clientIdentityChecks.get(this);
+  let authorized=this.authorizationError===null;
+  if(identity){
+   const id=this._id;
+   if(this.destroyed||id===null)return;
+   if(authorized&&!info?.resumed){
+    try{
+     const err=identity.options.checkServerIdentity(identity.name,peer.legacyPeer(X509Certificate,info?.peer,true));
+     if(this.destroyed||this._id!==id)return;
+     if(err){
+      authorized=false;
+      this.authorizationError=err.code||err.message;
+      if(this.#rejectUnauthorized){
+       this.destroy(err);
+       return;
+      }
+     }
+    }catch(error){
+     this.destroy(error);
+     return;
+    }
+   }
+   if(this.destroyed||this._id!==id)return;
+   clientIdentityChecks.delete(this);
+   if(this._resolving===identity.promise)this._resolving=null;
+   identity.resolve();
+  }
   if(!info?.resumed)this.#ticket=typeof info?.ticket==='string'?info.ticket:undefined;
   if(typeof info?.session==='string'){
    const copy=Buffer.from(info.session,'base64');
    if(copy.length===32)this.#session=copy;
   }
-  super.hostConnected(info,local);
+  super.hostConnected(info,local,authorized);
  }
  getPeerCertificate(detailed=false){
   return this.destroyed?null:peer.legacyPeer(X509Certificate,this._tlsInfo?.peer,detailed);
@@ -279,6 +313,13 @@ function dial(s,o,override){
   // Verification is mandatory. A request for a permissive policy still uses
   // the same host-controlled trust store and hostname checks as every dial.
   const name=override||o.servername||o.host||o.socket?.remoteAddress||'localhost';
+  if(typeof o.checkServerIdentity==='function'){
+   // Defer both writes and FIN until the host and the application agree.
+   // Socket's one pending write owns the callback, including on teardown.
+   const {promise,resolve}=Promise.withResolvers();
+   clientIdentityChecks.set(s,{name,options:o,promise,resolve});
+   s._resolving=promise;
+  }
   if(o.ca!==undefined){
    if(o.socket)throw Object.assign(Error('Custom CA for upgraded sockets unsupported'),{code:'ENOTSUP'});
    const list=Array.isArray(o.ca)?o.ca:[o.ca];

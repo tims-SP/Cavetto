@@ -189,8 +189,10 @@ class Socket extends Duplex{
     if(current())this.emit('lookup',e,undefined,undefined,host);
     throw e;
    });
-   this._resolving=pending;
-   pending.then(()=>{if(current())this._resolving=null},fail);
+   // A TLS application check can already own the write barrier. DNS
+   // completion must never release it before the native handshake.
+   this._resolving??=pending;
+   pending.then(()=>{if(current()&&this._resolving===pending)this._resolving=null},fail);
    try{
     if(o.lookup===undefined){
      // Implicit loopback needs no DNS capability, but still uses the lookup turn.
@@ -211,14 +213,14 @@ class Socket extends Duplex{
   this._local=endpoint(info.localAddress,info.localPort,info.localFamily);
   this._peer=endpoint(info.remoteAddress,info.remotePort,info.remoteFamily);
  }
- hostConnected(tls,local){
+ hostConnected(tls,local,authorized=!this.authorizationError){
   const id=this._id;
   if(this.#attempt)this.#attempt.onConnect=undefined;
   if(local)this._local=local;
   if(this._destination)this._peer=this._destination;
   this.connecting=false;this._touch();
   this._applyOptions();
-  if(tls){this.authorized=!this.authorizationError;this._tlsInfo=tls;this.emit('secureConnect')}
+  if(tls){this.authorized=authorized;this._tlsInfo=tls;this.emit('secureConnect')}
   else this.emit('connect');
   if(this.destroyed||this._id!==id)return;
   this.emit('ready');
@@ -324,7 +326,7 @@ class Socket extends Duplex{
   // the server side, flush the alert through _final and wait for the native
   // ACK before cancelling the host socket. Any error, pending write, or
   // already-closed state keeps the ordinary immediate teardown path.
-  if(this.encrypted && !err && (this.readableEnded || (this._tlsInfo && this.server)) && this._id!==null &&
+  if(this.encrypted && !err && !this._resolving && (this.readableEnded || (this._tlsInfo && this.server)) && this._id!==null &&
      !this.writableEnded && this._writes.size===0 && !this._closingTls){
    this._closingTls=true;
    this._final(finalErr=>{
