@@ -178,7 +178,11 @@ export class Server extends EventEmitter {
     return this;
   }
   get listening(){return this.#listening;}
-  address(){return this.#ticket?copy(this.#ticket.address):null;}
+  address() {
+    const address=this.#ticket?.address;
+    if(address===undefined || (this.#closing && typeof address!=="string")) return null;
+    return copy(address);
+  }
   close(listener?:(err?:Error)=>void) {
     if(!this.#ticket) {
       process.nextTick(()=>listener?.(Object.assign(new Error("Server is not running."),{code:"ERR_SERVER_NOT_RUNNING"})));
