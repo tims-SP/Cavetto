@@ -606,7 +606,7 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      this.opening=streamHandle(this,p,o,'r');this.opening.catch(e=>this.destroy(e));
  }
  Object.setPrototypeOf(ReadStream.prototype,Readable.prototype);
- const reading=new WeakMap();
+ const streamIO=new WeakMap();
  async function readChunk(stream,size){
    const handle=await stream.opening;
    if(stream.destroyed)return;
@@ -633,15 +633,15 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
    return data.length===bytesRead?data:Buffer.from(data.subarray(0,bytesRead));
  }
  ReadStream.prototype._read=function(size){
-   if(this.destroyed||reading.has(this))return;
+   if(this.destroyed||streamIO.has(this))return;
    const pending=readChunk(this,size);
-   reading.set(this,pending);
+   streamIO.set(this,pending);
    const failRead=error=>{
      if(this.autoClose)this.destroy(error);
      else this.emit('error',error);
    };
    pending.then(data=>{
-     reading.delete(this);
+     streamIO.delete(this);
      if(this.destroyed)return;
      try{
        if(!data?.length){this.push(null);return}
@@ -650,19 +650,20 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
        this.push(data);
      }catch(error){failRead(error)}
    },error=>{
-     reading.delete(this);
+     streamIO.delete(this);
      // Destruction observes this same operation and reports its error once.
      if(!this.destroyed)failRead(error);
    });
  };
- ReadStream.prototype._destroy=function(error,done){
+ function destroyStream(error,done){
    // The descriptor may be owned by a custom fs provider. Never close it
-   // until its outstanding read has settled, even after cancellation.
-   const pending=reading.get(this);
-   Promise.resolve().then(()=>pending??this.opening).catch(readError=>{error||=readError})
+   // until its outstanding read or write settles, even after cancellation.
+   const pending=streamIO.get(this);
+   Promise.resolve().then(()=>pending??this.opening).catch(ioError=>{error||=ioError})
      .then(()=>closeStream(this,this.options))
      .then(()=>done(error),closeError=>done(error||closeError));
- };
+ }
+ ReadStream.prototype._destroy=destroyStream;
  ReadStream.prototype.close=function(callback){
    if(typeof callback==='function')finished(this,callback);
    this.destroy();
@@ -704,16 +705,27 @@ function install(fs,promises,Stats,name,decorate,output,gather,abort){
      if(written&&index<chunks.length)chunks[index]=chunks[index].subarray(written);
    }
  }
+ function beginWrite(owner,chunks,vector,cb){
+   const pending=writeChunks(owner,chunks,vector);
+   streamIO.set(owner,pending);
+   pending.then(()=>{
+     streamIO.delete(owner);
+     cb();
+   },error=>{
+     streamIO.delete(owner);
+     cb(error);
+   });
+ }
  WriteStream.prototype._write=function(chunk,encoding,cb){
-   writeChunks(this,chunk.length?[chunk]:[],false).then(()=>cb(),cb);
+   beginWrite(this,chunk.length?[chunk]:[],false,cb);
  };
  WriteStream.prototype._writev=function(batch,cb){
-   writeChunks(this,batch.map(item=>item.chunk).filter(buf=>buf.length),true).then(()=>cb(),cb);
+   beginWrite(this,batch.map(item=>item.chunk).filter(buf=>buf.length),true,cb);
  };
  ReadStream.prototype.open=readOpen;
  WriteStream.prototype.open=writeOpen;
  WriteStream.prototype._final=function(cb){this.opening.then(()=>cb(),cb)};
- WriteStream.prototype._destroy=function(e,cb){closeStream(this,this.options).then(()=>cb(e),err=>cb(e||err))};
+ WriteStream.prototype._destroy=destroyStream;
  WriteStream.prototype.close=function(cb){if(this.closed){if(cb)process.nextTick(cb);return}if(cb)this.once('close',cb);this.options.autoClose=true;if(this.writableFinished)this.destroy();else{this.once('finish',()=>this.destroy());this.end()}};
  for(const [Class,key] of [[ReadStream,'_readableState'],[WriteStream,'_writableState']]){
    Object.defineProperties(Class.prototype,{
