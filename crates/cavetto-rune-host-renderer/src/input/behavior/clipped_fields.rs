@@ -169,3 +169,73 @@ fn relative_clip_tracks_the_current_allocation_without_replacing_the_editor() {
         assert_eq!(rt.state.inputs.fields[&2].edit.text, "你");
     }
 }
+
+#[test]
+fn intrinsic_clip_measures_in_flow_and_keeps_one_input_target() {
+    for kind in ["input", "textarea"] {
+        let (mut rt, sink) = runtime_with_entry(kind);
+        rt.state
+            .motion()
+            .lock()
+            .clock
+            .set_mode(ClockMode::DeterministicTest);
+        update(&mut rt, &[json!(["attr", 2, "height", null])]);
+        let before = bounds(&rt);
+        assert_eq!(before[2], 216.);
+        assert!(before[3] >= if kind == "input" { 36. } else { 80. });
+        start(&mut rt, 96);
+        assert_eq!(bounds(&rt), before);
+        click(&mut rt, 20.);
+        assert_eq!(rt.state.inputs.focused, None);
+        click(&mut rt, 72.);
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        rt.ime(Ime::Preedit("ni".into(), None, Vec::new()));
+        rt.frame(0.);
+        assert!(rt.state.inputs.fields[&2].edit.preedit().is_some());
+        update(
+            &mut rt,
+            &[json!(["motion",2,{"op":"control_track","track_id":"field-mask","action":"cancel"}])],
+        );
+        assert_eq!(rt.state.inputs.focused, Some(2));
+        rt.ime(Ime::Commit("你".into()));
+        rt.frame(0.);
+        assert_eq!(rt.state.inputs.fields[&2].edit.text, "你");
+        assert_eq!(
+            sink.0
+                .lock()
+                .iter()
+                .filter(|event| event.event_type == "input")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn clipped_single_line_tracks_width_changes_from_content() {
+    let (mut rt, _) = runtime_with_entry("input");
+    rt.state
+        .motion()
+        .lock()
+        .clock
+        .set_mode(ClockMode::DeterministicTest);
+    update(
+        &mut rt,
+        &[
+            json!(["attr", 1, "direction", "row"]),
+            json!(["attr", 2, "width", "auto"]),
+            json!(["attr", 2, "value", "A"]),
+        ],
+    );
+    let narrow = bounds(&rt);
+    start(&mut rt, 96);
+    assert_eq!(bounds(&rt), narrow);
+    update(&mut rt, &[json!(["attr", 2, "value", "A longer value"])]);
+    let wide = bounds(&rt);
+    assert!(wide[2] > narrow[2]);
+    update(
+        &mut rt,
+        &[json!(["motion",2,{"op":"control_track","track_id":"field-mask","action":"cancel"}])],
+    );
+    assert_eq!(bounds(&rt), wide);
+}
