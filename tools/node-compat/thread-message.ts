@@ -224,10 +224,13 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
     // Materialize own enumerable values once, before crossing the native
     // boundary. Getters cannot substitute unchecked values on a second read.
     let copy:object;
+    let arrayLength:number|undefined;
     if (Array.isArray(value)) {
-      if (value.length > 65_536) unsupported();
-      if (startup) charge(value.length);
-      copy = new Array(value.length);
+      const length=value.length;
+      if (!Number.isInteger(length) || length<0 || length>65_536) unsupported();
+      if (startup) charge(length);
+      arrayLength=length;
+      copy = new Array(length);
     } else {
       const prototype = Object.getPrototypeOf(value);
       if (prototype !== null && prototype !== Object.prototype) unsupported();
@@ -237,6 +240,14 @@ export function prepareWorkerMessage(input:unknown, remaining = 65_536, startup?
     for (const key of Object.keys(value)) {
       if (!Object.prototype.hasOwnProperty.call(value,key)) continue;
       if (key.length > left) unsupported();
+      if (arrayLength !== undefined) {
+        // A proxy can report an earlier length while enumerating a higher
+        // index. Defining it would silently grow the accounted array. Keys
+        // such as "01", "-0" and "4294967295" are ordinary properties.
+        const index=Number(key);
+        if (Number.isInteger(index) && index>=arrayLength && index<0xffff_ffff &&
+            String(index)===key) unsupported();
+      }
       charge(startup ? JSON.stringify(key).length + 4 : key.length);
       const child = visit(Reflect.get(value,key), depth + 1);
       Object.defineProperty(copy,key,{value:child,enumerable:true,configurable:true,writable:true});
