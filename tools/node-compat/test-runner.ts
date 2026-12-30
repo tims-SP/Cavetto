@@ -2,6 +2,7 @@
 // Run already-bundled tests in the current realm. No file discovery or process spawning.
 import {MockTracker,integer,invalid} from "./test-mock.ts";
 import {assertions,createAssertions,snapshot} from "./test-assertions.ts";
+import {abortError,addAbortListener} from "./events.ts";
 import {AsyncLocalStorage} from "./async-hooks.cjs";
 
 declare const __CAVETTO_WEB__: boolean;
@@ -18,7 +19,8 @@ function scheduleDeadline(callback:()=>void, ms:number) {
 }
 
 type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
-type Hook = Callback;
+type HookOptions = Pick<Options, "signal" | "timeout">;
+type Hook = {fn: Callback; options: HookOptions};
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
 type Input = string | Options | Callback;
 type Description = {name: string; options: Options; callback: Callback | undefined};
@@ -31,7 +33,7 @@ function unsupported(name: string): never {
 function parse(args: Input[]): Description {
   const callback = args.find(arg => typeof arg === "function");
   const name = args.find(arg => typeof arg === "string") || callback?.name || "<anonymous>";
-  const options = args.find(arg => typeof arg === "object") ?? {};
+  const options = {...args.find(arg => typeof arg === "object")};
   for (const key of Object.keys(options)) {
     if (!["name", "fn", "plan", "skip", "todo", "only", "expectFailure", "timeout", "signal", "concurrency"].includes(key)) unsupported(key);
   }
@@ -40,7 +42,7 @@ function parse(args: Input[]): Description {
     integer(limit,"options.concurrency",1);
     if (limit>0xffffffff) range("options.concurrency");
   }
-  if (options.timeout!=null && options.timeout!==Infinity) delay(options.timeout,"options.timeout");
+  validateLimits(options);
   if (options.fn!==undefined && typeof options.fn!=="function") invalid("options.fn","of type function",options.fn);
   if (options.plan!==undefined) integer(options.plan,"options.plan",0);
   return {callback:options.fn ?? callback, name:options.name ?? name, options};
@@ -52,6 +54,18 @@ function range(name:string):never {
 function delay(value:number,name:string) {
   if (typeof value!=="number") invalid(name,"of type number",value);
   if (!Number.isFinite(value) || value<0 || value>0x7fffffff) range(name);
+}
+
+function validateLimits({timeout, signal}: HookOptions) {
+  if (timeout != null && timeout !== Infinity) delay(timeout, "options.timeout");
+  if (signal !== undefined && (signal === null || typeof signal !== "object" || !("aborted" in signal))) {
+    invalid("options.signal", "an instance of AbortSignal", signal);
+  }
+}
+function createHook(fn: Callback, options: HookOptions): Hook {
+  if (typeof fn !== "function") invalid("fn", "of type function", fn);
+  validateLimits(options);
+  return {fn, options};
 }
 
 const current = new AsyncLocalStorage();
@@ -152,47 +166,65 @@ class TestContext {
     this.fullName = parent ? parent.fullName + " > " + name : name;
   }
   test = (...args: Input[]) => schedule(parse(args), false, this);
-  before = (fn: Hook) => this.hooks.before.push(fn);
-  after = (fn: Hook) => this.hooks.after.push(fn);
-  beforeEach = (fn: Hook) => this.hooks.beforeEach.push(fn);
-  afterEach = (fn: Hook) => this.hooks.afterEach.push(fn);
+  before = (fn: Callback, options?: HookOptions) => { this.hooks.before.push(createHook(fn, {...options})); };
+  after = (fn: Callback, options?: HookOptions) => { this.hooks.after.push(createHook(fn, {...options})); };
+  beforeEach = (fn: Callback, options?: HookOptions) => { this.hooks.beforeEach.push(createHook(fn, {...options})); };
+  afterEach = (fn: Callback, options?: HookOptions) => { this.hooks.afterEach.push(createHook(fn, {...options})); };
   skip() { this.skipped = true; }
   todo() { this.todoMode = true; }
   diagnostic(message: string) { console.log("# " + String(message)); }
 }
 
-async function invoke(body: Callback, context: TestContext, options: Options) {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const signal = options.signal;
-  let abort: (() => void) | undefined;
-  try {
-    const completion = new Promise<void>((resolve, reject) => {
-      abort = () => reject(Object.assign(new Error("Test cancelled"), {code: "ABORT_ERR"}));
-      if (signal?.aborted) { abort(); return; }
-      signal?.addEventListener("abort", abort, {once: true});
-      if (options.timeout != null && options.timeout !== Infinity) {
-        timeout = scheduleDeadline(() => reject(new Error("Test timed out")), options.timeout);
+function invoke(body: Callback, context: TestContext): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (body.length !== 2) {
+      const result = Reflect.apply(body, context, [context]);
+      void Promise.resolve(result).then(() => resolve(), reject);
+      return;
+    }
+    let calls = 0;
+    let returned = false;
+    let early: Error | undefined;
+    const finish = (error?: Error) => error ? reject(error) : resolve();
+    const result = body.call(context, context, error => {
+      if (++calls === 2) {
+        throw Object.assign(new Error("callback invoked multiple times"), {code: "ERR_TEST_FAILURE"});
       }
-      const callback = body.length >= 2;
-      const result = body(context, error => error ? reject(error) : resolve());
-      if (!callback) void Promise.resolve(result).then(() => resolve(), reject);
-      else if (result instanceof Promise) {
-        void result.catch(reject);
-        reject(new Error("Cannot combine a callback and a Promise"));
-      }
+      if (calls > 1) return;
+      if (returned) finish(error);
+      else early = error;
     });
-    await completion;
+    returned = true;
+    // A synchronous done() cannot hide a conflicting returned Promise.
+    if (result instanceof Promise) {
+      void result.catch(reject);
+      reject(Object.assign(new Error("passed a callback but also returned a Promise"), {code: "ERR_TEST_FAILURE"}));
+    } else if (calls) finish(early);
+  });
+}
+
+async function limited(work: Work, {timeout, signal}: HookOptions) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) return reject(abortError(signal));
+      if (signal) listener = addAbortListener(signal, () => reject(abortError(signal)));
+      if (timeout != null && timeout !== Infinity) {
+        timer = scheduleDeadline(() => reject(Object.assign(
+          new Error("test timed out after " + timeout + "ms"), {code: "ERR_TEST_FAILURE"}
+        )), timeout);
+      }
+      void work().then(resolve, reject);
+    });
   } finally {
-    if (abort) signal?.removeEventListener("abort", abort);
-    if (timeout !== undefined) clearDeadline(timeout);
+    listener?.[Symbol.dispose]();
+    if (timer !== undefined) clearDeadline(timer);
   }
 }
 
 async function runHooks(hooks: Hook[], context: TestContext) {
-  for (const hook of hooks) {
-    if (hook.length === 2) await invoke(hook, context, {});
-    else await (hook as (context: TestContext) => unknown)(context);
-  }
+  for (const {fn, options} of hooks) await limited(() => invoke(fn, context), options);
 }
 
 async function execute(description: Description, suite: boolean, parent?: TestContext) {
@@ -210,7 +242,7 @@ async function execute(description: Description, suite: boolean, parent?: TestCo
       let firstFailure: {error: unknown} | undefined;
       try {
         if (!suite) await current.run(parent,()=>runHooks(hooks.beforeEach, context));
-        if (callback) await invoke(callback, context, options);
+        if (callback) await limited(() => invoke(callback, context), options);
         await runHooks(context.hooks.before, context);
         const limit = options.concurrency === true ? context.planned.length : options.concurrency || 1;
         const queue = context.planned.values();
@@ -333,9 +365,9 @@ function define(suite: boolean) {
 
 function getTestContext(): TestContext | undefined { return current.getStore(); }
 function register(kind: HookKind) {
-  return (fn: Hook) => {
+  return (fn: Callback, options?: HookOptions) => {
     const parent = getTestContext();
-    (parent?.hooks ?? globals)[kind].push(fn);
+    (parent?.hooks ?? globals)[kind].push(createHook(fn, {...options}));
   };
 }
 const test = define(false);
