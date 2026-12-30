@@ -206,7 +206,27 @@ class Histogram {
     const d=state(this);
     if (!Array.isArray(list)) throw Object.assign(new TypeError(
       'The "percentiles" argument must be an instance of Array. Received '+received(list)),{code:"ERR_INVALID_ARG_TYPE"});
-    return new Map(list.map(p=>[p,Number(d.quantile(percent(p)))]));
+    for (let i=0;i<list.length;i++) {
+      numeric(list[i],`percentiles[${i}]`);
+      if (Number.isNaN(list[i]) || list[i]!<=0 || list[i]!>100)
+        fail("ERR_OUT_OF_RANGE",`percentiles[${i}]`);
+    }
+    const sorted=[...list].sort((a,b)=>a-b);
+    const input=new Float64Array(sorted);
+    const result=new Map<number,number>();
+    if (!input.length) return result;
+    const count=Number(d.count);
+    const cells=d.buckets();
+    let index=0;
+    for (const p of input) {
+      const requested=p<100 ? p : 100;
+      const target=Math.trunc((requested/100)*count+0.5);
+      const rank=Number.isFinite(target) && target>1 ? BigInt(target) : 1n;
+      while (index<cells.length && cells[index]!.end<rank) index++;
+      const cell=cells[index];
+      result.set(p,Number(cell ? cell.low+cell.width-1n : rank));
+    }
+    return result;
   }
   countAt(x:number) {
     const d=state(this);
