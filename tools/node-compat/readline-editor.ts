@@ -25,7 +25,7 @@ export class TerminalEditor {
   #snapshot() {
     return { line: this.line, cursor: this.#cursor };
   }
-  #record() {
+  record() {
     this.#undo.push(this.#snapshot());
     if (this.#undo.length > 2048) this.#undo.shift();
     this.#redo.length = 0;
@@ -37,7 +37,7 @@ export class TerminalEditor {
   insert(text: string) {
     if (!text.length) return;
     this.#resetYank();
-    this.#record();
+    this.record();
     const at = this.#cursor;
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;
@@ -45,7 +45,7 @@ export class TerminalEditor {
   replaceFromHistory(line: string) {
     // History navigation edits the current command. Keep its previous text
     // and cursor available to undo instead of resetting the editing session.
-    this.#record();
+    this.record();
     this.#resetYank();
     this.line = line;
     this.#cursor = line.length;
@@ -83,7 +83,7 @@ export class TerminalEditor {
   #delete(a: number, b: number, kill = false) {
     if (a === b) return;
     const removed = this.line.slice(a, b);
-    this.#record();
+    this.record();
     if (kill) this.#pushKill(removed);
     this.line = this.line.slice(0, a) + this.line.slice(b);
     this.#cursor = a;
@@ -103,7 +103,7 @@ export class TerminalEditor {
   #yank() {
     const text = this.#kill[this.#kill.length - 1];
     if (!text) return false;
-    this.#record();
+    this.record();
     const at = this.#cursor;
     this.line = this.line.slice(0, at) + text + this.line.slice(at);
     this.#cursor = at + text.length;

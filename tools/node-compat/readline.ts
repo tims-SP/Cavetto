@@ -69,7 +69,8 @@ class LineReader extends EventEmitter {
   #crAt = -Infinity;
   #prompt: string;
   completer: Completer | undefined;
-  #tabCount = 0;
+  isCompletionEnabled = true;
+  #lastWasTab = false;
   #question: {prompt: string; answer: Answer} | undefined;
   #questionReject: ((error: Error) => void) | undefined;
   #nonterminalCursor: number | undefined;
@@ -148,6 +149,9 @@ class LineReader extends EventEmitter {
 
   #handleKey(key: EditKey): boolean {
     const {name} = key;
+    const previousTab = this.#lastWasTab;
+    this.#lastWasTab = name === "tab";
+    if (name !== "enter") this.#crAt = -Infinity;
     const ctrl = !!key.ctrl;
     const search = (name === "up" || name === "down") && !ctrl && !key.meta && !key.shift;
     if (!search && this.#prefix !== undefined) {
@@ -155,6 +159,10 @@ class LineReader extends EventEmitter {
       if (this.historyIndex === this.history.length) this.historyIndex = -1;
     }
     if (name === "enter" || name === "return") return false;
+    if (name === "tab" && !ctrl && !key.meta && this.completer && this.isCompletionEnabled) {
+      this.#complete(previousTab);
+      return true;
+    }
     if (name === "up" || name === "down" || (ctrl && (name === "p" || name === "n"))) {
       const dir = name === "up" || name === "p" ? "up" : "down";
       const prefix = search ? (this.#prefix ??= this.line.slice(0, this.cursor)) : "";
@@ -196,6 +204,7 @@ class LineReader extends EventEmitter {
   }
 
   #keypress = (text: string | undefined, key?: EditKey) => {
+    if (!key) this.#lastWasTab = false;
     if (!this.#dumb && key && this.#handleKey(key)) return;
     if (text) this.#data(text, true);
   };
@@ -228,14 +237,8 @@ class LineReader extends EventEmitter {
     const rawTerminalWrite = this.terminal && !this.#dumb && !keypress;
     let segmentStart = start;
     for (let i = start; i < text.length && !this.closed; i++) {
-      if (text[i] !== "\t") this.#tabCount = 0;
       if (this.terminal && (this.#dumb ? text[i] !== "\n" && text[i] !== "\r" : !isBreak(text[i]))) {
         if (keypress && text[i] === "\x04") { this.endInput(); return; }
-        if (keypress && text[i] === "\t" && this.completer) {
-          this.#complete();
-          start = i + 1;
-          continue;
-        }
         if (keypress && text[i] === "\x15") {
           this.line = "";
           this.output?.write("\r\x1b[0J" + this.#prompt);
@@ -314,63 +317,50 @@ class LineReader extends EventEmitter {
     }
     return true;
   }
-  #complete() {
+  #complete(previousTab: boolean) {
     if (!this.completer) return;
-    const line = this.line.slice(0, this.#editor.cursor);
     this.pause();
+    const line = this.line.slice(0, this.#editor.cursor);
+    const promises = this instanceof PromiseInterface;
     let settled = false;
     const settle = (error: Error | null | undefined, result?: CompleterResult) => {
-      if (settled) return;
+      if (settled || (promises && this.closed)) return;
       settled = true;
-      this.resume();
+      // The callback API resumes before reporting completion errors. A
+      // promise completer resumes after writing an error to the terminal.
+      if (!error || !promises) this.resume();
       if (error) {
         const label = String(error);
         const stack = error.stack;
         const detail = !stack || stack.startsWith(label) ? stack || label : label + "\n" + stack;
-        this.output?.write("Tab completion error: " + detail);
+        try { this.output?.write("Tab completion error: " + detail); }
+        finally { if (promises && !this.closed) this.resume(); }
         return;
       }
       if (!result) return;
       const [hits, complete] = result;
-      if (hits.length === 1) {
-        this.#tabCount = 0;
-        this.#applyCompletion(hits[0]!, complete);
-        return;
+      if (!hits?.length) return;
+      let prefix: string | undefined;
+      for (const hit of hits) {
+        if (!hit) continue;
+        if (prefix === undefined) { prefix = hit; continue; }
+        let i = 0;
+        while (i < prefix.length && prefix[i] === hit[i]) i++;
+        prefix = prefix.slice(0, i);
       }
-      if (hits.length > 1) {
-        const groups: string[][] = [];
-        let current: string[] = [];
-        for (const hit of hits) {
-          if (hit === "") {
-            groups.push(current);
-            current = [];
-          } else {
-            current.push(hit);
-          }
-        }
-        groups.push(current);
-        const flat = groups.flat();
-        let prefix = flat[0] ?? "";
-        for (const hit of flat) {
-          let i = 0;
-          while (i < prefix.length && i < hit.length && prefix[i] === hit[i]) i++;
-          prefix = prefix.slice(0, i);
-        }
-        this.#tabCount++;
-        if (this.#applyCompletion(prefix, complete)) return;
-        if (this.#tabCount > 1) {
-          this.#writeCompletions(groups);
-          this.#tabCount = 0;
-        }
-        return;
+      if (!this.#applyCompletion(prefix ?? "", complete) && previousTab) {
+        this.#editor.record();
+        this.#writeCompletions(hits);
       }
-      this.#tabCount = 0;
     };
     const callback = (error: Error | null, result?: CompleterResult) => settle(error, result);
     let returned: void | CompleterResult | Promise<CompleterResult>;
     try {
-      returned = this.completer(line, callback);
+      returned = promises || this.completer.length !== 2
+        ? Reflect.apply(this.completer, promises ? this : undefined, [line])
+        : this.completer(line, callback);
     } catch (error) {
+      if (settled) throw error;
       settle(error as Error);
       return;
     }
@@ -382,47 +372,36 @@ class LineReader extends EventEmitter {
       return;
     }
     if (Array.isArray(returned)) {
-      if (this instanceof PromiseInterface) Promise.resolve(returned).then((result) => settle(null, result));
+      if (promises) Promise.resolve(returned).then((result) => settle(null, result));
       else settle(null, returned);
     }
     // A callback-style completer may still be pending here.
   }
-  #writeCompletions(groups: string[][]) {
+  #writeCompletions(hits: string[]) {
     const output = this.output;
     if (!output) return;
+    const sizes = hits.map(columns);
+    const step = 2 + sizes.reduce((max, width) => Math.max(max, width), 0);
     const width = this.columns;
-    const flat = groups.flat();
-    const sizes = flat.map((hit) => columns(hit));
-    const max = sizes.reduce((m, s) => (s > m ? s : m), 0);
-    const step = max + 2;
+    const perRow = Number.isFinite(width) ? Math.max(1, Math.floor(width / step)) : 1;
     let text = "\r\n";
-    for (let g = 0; g < groups.length; g++) {
-      if (g > 0) text += "\r\n";
-      const hits = groups[g]!;
-      if (width === Infinity) {
-        for (const hit of hits) text += hit + "\r\n";
-      } else {
-        const perRow = Math.max(1, Math.floor(width / step));
-        const last = hits.length - 1;
-        let col = 0;
-        for (let i = 0; i <= last; i++) {
-          const hit = hits[i]!;
-          const size = columns(hit);
-          text += hit;
-          col += size;
-          if (i === last) break;
-          if ((i + 1) % perRow === 0 || col + step > width) {
-            text += "\r\n";
-            col = 0;
-          } else {
-            text += " ".repeat(step - size);
-            col += step - size;
-          }
-        }
-        text += "\r\n";
+    let count = 0;
+    for (let i = 0; i < hits.length; ++i) {
+      const hit = hits[i]!;
+      if (!hit) {
+        text += "\r\n\r\n";
+        count = 0;
+        continue;
       }
+      if (count === perRow) {
+        text += "\r\n";
+        count = 0;
+      }
+      if (count) text += " ".repeat(step - sizes[i - 1]!);
+      text += hit;
+      count++;
     }
-    text += "\r\n";
+    if (count) text += "\r\n\r\n";
     output.write(text);
     this.#refreshLine();
   }
@@ -480,6 +459,7 @@ class LineReader extends EventEmitter {
   write(data: string | Buffer | null, key?: EditKey) {
     this.resume();
     if (this.terminal) {
+      if (!key) this.#lastWasTab = false;
       if (key && this.#handleKey(key)) return;
       if (key?.name === "enter" || key?.name === "return") return this.#data(key.name === "enter" ? "\n" : "\r", true);
       this.#prefix = undefined;
@@ -630,7 +610,7 @@ const escapeKeys: Record<string,string> = {
   "[7$":"home","[7^":"home","[8$":"end","[8^":"end",
   "[200~":"paste-start","[201~":"paste-end",
 };
-export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {escapeCodeTimeout?: number}) {
+export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {escapeCodeTimeout?: number; isCompletionEnabled?: boolean}) {
   if (listening.has(stream)) return;
   listening.add(stream);
   const decoder = new StringDecoder("utf8");
@@ -683,7 +663,13 @@ export function emitKeypressEvents(stream: NodeJS.ReadableStream, options?: {esc
       pending = "";
       return;
     }
-    for (const char of typeof data === "string" ? data : decoder.write(Buffer.from(data))) {
+    // Tabs within pasted text are literal. Only the final code point of
+    // this input event can invoke the application's completer.
+    const text = typeof data === "string" ? data : decoder.write(Buffer.from(data));
+    let offset = 0;
+    for (const char of text) {
+      offset += char.length;
+      if (options) options.isCompletionEnabled = offset === text.length;
       pending += char;
       if (pending === escape || /^\x1b[O[]([0-9;]{0,24})$/.test(pending) || /^\x1b\[\[([0-9;]{0,24})$/.test(pending)) continue;
       if (pending === escape + escape) continue;
