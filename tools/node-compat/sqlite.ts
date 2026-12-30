@@ -220,7 +220,9 @@ export class StatementSync {
       if (index === result.rows.length) return end();
       return {done:false as const, value:this.#row(result.names, result.rows[index++]!)};
     };
-    return {next, return:end, [Symbol.iterator]() {return this;}};
+    const iterator = {next, return:end, [Symbol.iterator]() {return this;}};
+    Object.setPrototypeOf(iterator, Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
+    return iterator;
   }
   run(...args: Arguments) {
     this.#check();
