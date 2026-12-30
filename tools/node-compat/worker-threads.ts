@@ -348,6 +348,7 @@ export class Worker extends EventEmitter {
    * case, never through public messages.
    */
   cpuUsage(prev?: {user: number; system: number}): Promise<{user: number; system: number}> {
+    const baseline: CpuSample = {user: 0, system: 0};
     if (prev) {
       if (typeof prev !== "object" || Array.isArray(prev)) {
         throw codedError(new TypeError(`The "prev" argument must be of type object. Received ${received(prev)}`), "ERR_INVALID_ARG_TYPE");
@@ -360,6 +361,7 @@ export class Worker extends EventEmitter {
         if (!Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) {
           throw codedError(new RangeError(`The value of "prev.${key}" is out of range. It must be >= 0 && <= ${Number.MAX_SAFE_INTEGER}. Received ${value}`), "ERR_OUT_OF_RANGE");
         }
+        baseline[key] = value;
       }
     }
     if (process.platform === "sunos") {
@@ -377,8 +379,7 @@ export class Worker extends EventEmitter {
       const request = ++cpuRequest;
       this.#cpuPending.set(request, {
         resolve: (current) => {
-          if (!prev) resolve({user: current.user, system: current.system});
-          else resolve({user: current.user - prev.user, system: current.system - prev.system});
+          resolve({user: current.user - baseline.user, system: current.system - baseline.system});
         },
         reject,
       });
