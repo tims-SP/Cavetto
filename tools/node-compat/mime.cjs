@@ -6,15 +6,19 @@ const parsed = Symbol("parsed MIME");
 const invalidToken = /[^!#$%&'*+.^_\x60|~A-Za-z0-9-]/;
 const invalidQuoted = /[^\t\x20-\x7e\x80-\xff]/;
 
-function syntax(production, text, index) {
-  const suffix = index === -1 ? "" : " at " + index;
-  const error = new TypeError('The MIME syntax for a ' + production + ' in "' + text + '" is invalid' + suffix);
-  error.code = "ERR_INVALID_MIME_SYNTAX";
+function codedTypeError(code, message) {
+  const error = Object.assign(new TypeError(message), {code});
   Object.defineProperty(error, "toString", {
     value() { return this.name + " [" + this.code + "]: " + this.message; },
     configurable: true, writable: true,
   });
-  throw error;
+  return error;
+}
+
+function syntax(production, text, index) {
+  const suffix = index === -1 ? "" : " at " + index;
+  throw codedTypeError("ERR_INVALID_MIME_SYNTAX",
+    'The MIME syntax for a ' + production + ' in "' + text + '" is invalid' + suffix);
 }
 
 function checkToken(production, text) {
@@ -65,7 +69,7 @@ class MIMEType {
     } else {
       const text = `${input}`;
       if (token != null) {
-        throw Object.assign(new TypeError("Illegal constructor"), {code: "ERR_ILLEGAL_CONSTRUCTOR"});
+        throw codedTypeError("ERR_ILLEGAL_CONSTRUCTOR", "Illegal constructor");
       }
       this.#mime = Mime.parse(text);
       if (!this.#mime) invalidEssence(text);
