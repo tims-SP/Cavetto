@@ -9,7 +9,14 @@ const POLL_FD_READWRITE = 1n << 27n;
 const SUBSCRIPTION_SIZE = 48, EVENT_SIZE = 32;
 type Rights = (fd: number) => {base: bigint} | undefined;
 type Event = {user: bigint; type: number; error: number};
-type Alarm = {start: bigint; delay: bigint; user: bigint};
+type Alarm = {start: bigint; delay: bigint; user: bigint; index: number};
+
+// uvwasi keeps the first subscription at the minimum delay. A clock's
+// position in the map can predate the subscription that ultimately wins.
+function earlier(candidate: Alarm, current: Alarm | undefined) {
+  return !current || candidate.delay < current.delay ||
+    (candidate.delay === current.delay && candidate.index < current.index);
+}
 
 // Nanoseconds per tick of the actual host APIs. Both CPU counters come
 // from getrusage in microseconds, even when the kernel has a finer clock.
@@ -49,7 +56,7 @@ export function pollOneoff(
       const previous = alarms.get(id);
       const start = previous?.start ?? clockNow(id);
       const delay = flags & ABSTIME ? timeout - start : timeout;
-      if (!previous || delay < previous.delay) alarms.set(id, {start, delay, user});
+      if (!previous || delay < previous.delay) alarms.set(id, {start, delay, user, index:i});
       continue;
     }
     if (type !== READ && type !== WRITE) return INVAL;
@@ -90,7 +97,7 @@ export function pollOneoff(
     for (const [id, alarm] of alarms) {
       const remaining = alarm.delay - (clockNow(id) - alarm.start);
       if (remaining <= 0n) {
-        if (!due || alarm.delay < due.delay) due = alarm;
+        if (earlier(alarm, due)) due = alarm;
       } else if (id >= 2) {
         pendingCpu = true;
       } else if (wait === undefined || remaining < wait) {
@@ -103,7 +110,7 @@ export function pollOneoff(
       // publish an event. Recheck the original clocks after waking.
       if (rpc("wasi_clock_wait", Number(wait)) !== true) return NOSYS;
       for (const [id, alarm] of alarms) {
-        if (clockNow(id) - alarm.start >= alarm.delay && (!due || alarm.delay < due.delay)) due = alarm;
+        if (clockNow(id) - alarm.start >= alarm.delay && earlier(alarm, due)) due = alarm;
       }
       if (!due) return NOSYS;
     }
