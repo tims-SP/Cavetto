@@ -85,7 +85,8 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.search) return;
   const path = url.pathname === "/" ? "/index.html" : url.pathname;
-  if (!Object.hasOwn(ASSETS, path)) return;
+  // A reviewed subscription is a live request, never a cached release file.
+  if (path === "/feed.xml" || !Object.hasOwn(ASSETS, path)) return;
   event.respondWith((async () => {
     const opening = request.mode === "navigate" && path === "/index.html";
     try {

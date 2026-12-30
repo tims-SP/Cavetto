@@ -201,7 +201,8 @@ class StaticWebTests(unittest.TestCase):
                     site = target / "static-web"
                     self.assertFalse(site.exists())
 
-                    def publish(pkg, dest, *, webdav):
+                    def publish(pkg, dest, *, webdav, reader_feed):
+                        self.assertFalse(reader_feed)
                         (dest / "index.html").write_bytes((pkg / "cavetto_spidermonkey.wasm").read_bytes())
 
                     with patch.object(package_web, "stage", side_effect=publish):

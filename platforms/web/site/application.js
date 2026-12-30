@@ -10,6 +10,7 @@ import { createImageShareAdapter } from "./cavetto-image-sharing.js";
 import { readBoardFiles, prepareBoardShare, filesBoardMessage } from "./cavetto-files-sharing.js";
 import { prepareEngine, SpiderMonkeyWorker } from "./cavetto-spidermonkey.js";
 import { filesWebDAV } from "./files-webdav.js";
+import { siteFeed } from "./reader-feed.js";
 import { packageReview } from "./package-review.js";
 import { fileGesture, trackFileGestures } from "./cavetto-local-file.js";
 
@@ -372,6 +373,7 @@ function workspaceResources(lifetime, pending) {
     boardArticleEdit:true,
     canSelectFeed:true,
     filesWebDAV,
+    siteFeed:siteFeed(lifetime, confirmLocalFileAction, track),
     providerSignal:active,
     packageReview:(store, digest, open, pickerProtocol) => packageReview(store, digest, {
       verify:(bytes, key, signal) => track(cavetto_web_verify_app(bytes, key, active(signal))),
