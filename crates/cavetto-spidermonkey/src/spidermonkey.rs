@@ -228,6 +228,8 @@ pub(super) struct State {
     web_binary: Option<Arc<super::node_binary::BinaryMetrics>>,
     #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
     web_clock: Option<std::time::Instant>,
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    pub(super) web_timer_delay: Cell<Option<u32>>,
     #[cfg(not(target_os = "wasi"))]
     interrupt: Arc<worker::Interrupt>,
     #[cfg(not(target_os = "wasi"))]
@@ -401,6 +403,8 @@ pub(crate) enum Input {
         argument: String,
         delivery: Box<crate::native::Delivery>,
     },
+    #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+    WebTimerWake,
     PickerEvents(String),
     Events(String),
     #[cfg(all(not(target_os = "wasi"), feature = "devtools"))]
@@ -1008,6 +1012,11 @@ pub(super) fn run(
         if state.unhandled.get() != 0 {
             return Err("unhandled Promise rejection".into());
         }
+        #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+        if state.web_clock.is_some() {
+            let delay = web_timers::delay(cx, global, web_driver.handle())?;
+            state.web_timer_delay.set(delay);
+        }
         #[cfg(not(target_os = "wasi"))]
         startup.finish();
         // This realm is idle while the owner is waiting for the next turn.
@@ -1054,6 +1063,11 @@ pub(super) fn run(
                 // SAFETY: Requested only between turns on the live owning-thread
                 // context, never while a native callback holds a JS slice.
                 unsafe { api::JS_GC(cx, js::GCReason::API) };
+                Ok(String::new())
+            }
+            #[cfg(all(feature = "node-compat-web", target_os = "wasi"))]
+            Input::WebTimerWake => {
+                web_timers::wake(cx, global, state, web_driver.handle())?;
                 Ok(String::new())
             }
             Input::PickerEvents(payload) => {

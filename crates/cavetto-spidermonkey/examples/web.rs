@@ -36,10 +36,10 @@ fn main() -> Result<(), String> {
             .transpose()
             .map_err(|e| e.to_string())
     };
-    #[cfg(feature = "devtools")]
-    {
-        let mut initial = true;
-        cavetto_spidermonkey::run_dev_worker(bundle, |engine, scene, batches, inspector, reply| {
+    let mut initial = true;
+    cavetto_spidermonkey::run_worker_with_deadlines(
+        bundle,
+        |engine, scene, batches, inspector, reply, delay| {
             let mut msg = serde_json::json!({
                 "engine": engine,
                 "revision": scene.revision(),
@@ -47,12 +47,23 @@ fn main() -> Result<(), String> {
                 "batches": batches,
             });
             if initial {
-                msg["pickerProtocol"] = serde_json::json!(1);
+                // Transport support is independent of the application's grant.
+                #[cfg(feature = "devtools")]
+                let protocol = "pickerProtocol";
+                #[cfg(not(feature = "devtools"))]
+                let protocol = "installedPickerProtocol";
+                msg[protocol] = serde_json::json!(1);
                 initial = false;
+            }
+            if let Some(ms) = delay {
+                msg["timerDelayMs"] = serde_json::json!(ms);
             }
             match reply {
                 Ok(text) => msg["reply"] = serde_json::json!(text),
+                #[cfg(feature = "devtools")]
                 Err(err) => msg["dev_error"] = serde_json::json!(err),
+                #[cfg(not(feature = "devtools"))]
+                Err(err) => return Err(err.into()),
             }
             if !inspector.is_empty() {
                 msg["inspector"] = serde_json::json!(inspector);
@@ -60,29 +71,8 @@ fn main() -> Result<(), String> {
             println!("{msg}");
             io::stdout().flush().map_err(|e| e.to_string())?;
             read_next()
-        })
-    }
-    #[cfg(not(feature = "devtools"))]
-    {
-        let mut initial = true;
-        cavetto_spidermonkey::run_worker(bundle, |engine, scene, batches, reply| {
-            let mut msg = serde_json::json!({
-                "engine": engine,
-                "revision": scene.revision(),
-                "nodes": scene.node_count(),
-                "batches": batches,
-                "reply": reply,
-            });
-            // Report transport support independently of any app's grant.
-            if initial {
-                msg["installedPickerProtocol"] = serde_json::json!(1);
-                initial = false;
-            }
-            println!("{msg}");
-            io::stdout().flush().map_err(|e| e.to_string())?;
-            read_next()
-        })
-    }
+        },
+    )
 }
 
 #[cfg(not(target_os = "wasi"))]

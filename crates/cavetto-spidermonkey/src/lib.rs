@@ -280,6 +280,11 @@ pub enum WebInput {
     Message {
         message: serde_json::Value,
     },
+    /// Ask a dedicated Node Worker to check its own monotonic deadlines.
+    #[cfg(feature = "node-compat-web")]
+    TimerWake {
+        timer_wake: bool,
+    },
     #[cfg(feature = "devtools")]
     DevCall {
         dev_call: WebDevCall,
@@ -301,13 +306,16 @@ fn run_worker_inner(
         &[Vec<serde_json::Value>],
         &[(String, serde_json::Value)],
         Result<&str, &str>,
+        Option<u32>,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
     let engine =
         mozjs::rust::JSEngine::init().map_err(|e| format!("SpiderMonkey init failed: {e:?}"))?;
     let version = spidermonkey::version();
     #[cfg(feature = "node-compat-web")]
-    let state = if bundle.requires_node() {
+    let node_enabled = bundle.requires_node();
+    #[cfg(feature = "node-compat-web")]
+    let state = if node_enabled {
         spidermonkey::State::new_web()
     } else {
         spidermonkey::State::default()
@@ -339,8 +347,12 @@ fn run_worker_inner(
             let inspector = state.inspector_updates.take();
             #[cfg(not(feature = "devtools"))]
             let inspector: Vec<(String, serde_json::Value)> = Vec::new();
+            #[cfg(feature = "node-compat-web")]
+            let delay = state.web_timer_delay.get();
+            #[cfg(not(feature = "node-compat-web"))]
+            let delay = None;
             let Some(input) =
-                next(&version, &scene, &state.batches.take(), &inspector, reply)?
+                next(&version, &scene, &state.batches.take(), &inspector, reply, delay)?
             else {
                 return Ok(None);
             };
@@ -362,6 +374,13 @@ fn run_worker_inner(
                     } else {
                         spidermonkey::Input::Events(payload)
                     }
+                }
+                #[cfg(feature = "node-compat-web")]
+                WebInput::TimerWake { timer_wake } => {
+                    if !timer_wake || !node_enabled {
+                        return Err("unexpected Web timer wake".into());
+                    }
+                    spidermonkey::Input::WebTimerWake
                 }
                 WebInput::Message { message } => spidermonkey::Input::Call {
                     name: c"__cavettoReceive",
@@ -402,7 +421,7 @@ pub fn run_worker(
         &str,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
-    run_worker_inner(bundle, |version, scene, batches, _inspector, reply| {
+    run_worker_inner(bundle, |version, scene, batches, _inspector, reply, _delay| {
         next(version, scene, batches, reply?)
     })
 }
@@ -412,12 +431,32 @@ pub fn run_worker(
 #[cfg(all(target_os = "wasi", feature = "devtools"))]
 pub fn run_dev_worker(
     bundle: Bundle,
+    mut next: impl FnMut(
+        &str,
+        &Scene,
+        &[Vec<serde_json::Value>],
+        &[(String, serde_json::Value)],
+        Result<&str, &str>,
+    ) -> Result<Option<WebInput>, String>,
+) -> Result<(), String> {
+    run_worker_inner(bundle, |version, scene, batches, inspector, reply, _delay| {
+        next(version, scene, batches, inspector, reply)
+    })
+}
+
+/// Run a dedicated WASI Worker and report the next optional Node timer delay
+/// in milliseconds. The owner replaces its previous wake after every turn.
+/// Inspector updates and development error replies require `devtools`.
+#[cfg(target_os = "wasi")]
+pub fn run_worker_with_deadlines(
+    bundle: Bundle,
     next: impl FnMut(
         &str,
         &Scene,
         &[Vec<serde_json::Value>],
         &[(String, serde_json::Value)],
         Result<&str, &str>,
+        Option<u32>,
     ) -> Result<Option<WebInput>, String>,
 ) -> Result<(), String> {
     run_worker_inner(bundle, next)
