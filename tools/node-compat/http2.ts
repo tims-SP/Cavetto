@@ -348,7 +348,11 @@ export function createSecureServer(options?: Options | Handler, listener?: Handl
 }
 
 export function performServerHandshake(socket:Transport, options:Options={}) {
-  return acceptDuplex(server(!!socket.encrypted, {settings:options.settings, strictSingleValueFields:options.strictSingleValueFields}),socket);
+  const {settings, strictSingleValueFields} = options;
+  const sessionOptions: Options = {};
+  if (settings !== undefined) sessionOptions.settings = settings;
+  if (strictSingleValueFields !== undefined) sessionOptions.strictSingleValueFields = strictSingleValueFields;
+  return acceptDuplex(server(!!socket.encrypted, sessionOptions),socket);
 }
 function acceptDuplex(instance:Server & {_h2Settings:string},socket:Transport) {
   const transport=bindDuplex(socket,true,instance._h2Settings);
