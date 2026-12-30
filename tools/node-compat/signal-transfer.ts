@@ -2,6 +2,13 @@
 import {AbortController,AbortSignal,resistantOption,type ResistantOptions} from "./abort.ts";
 import {DomError} from "./dom-exception.ts";
 
+const mapForEach = Map.prototype.forEach, mapGet = Map.prototype.get;
+const mapSet = Map.prototype.set, mapClear = Map.prototype.clear;
+const setForEach = Set.prototype.forEach, setHas = Set.prototype.has;
+const setAdd = Set.prototype.add, setClear = Set.prototype.clear;
+const descriptor = Object.getOwnPropertyDescriptor, define = Object.defineProperty;
+const hasOwn = Object.hasOwn;
+const defer = globalThis.setImmediate;
 const transferable = new WeakSet<object>();
 let active = false;
 export function transferableAbortSignal(signal:globalThis.AbortSignal) {
@@ -38,61 +45,117 @@ function follow(source:globalThis.AbortSignal, target:WeakRef<AbortController>) 
     const receiver = target.deref();
     if (!receiver) return;
     const reason = structuredClone(source.reason);
-    setImmediate(()=>receiver.abort(reason));
+    defer(()=>receiver.abort(reason));
   }
   const options: ResistantOptions = {[resistantOption]:true};
   source.addEventListener("abort",listener,options);
   watches?.register(target.deref()!,{signal:new WeakRef(source),listener},target);
 }
-function mirror(source:globalThis.AbortSignal) {
-  const dest = transferableAbortController();
-  if (source.aborted) dest.abort(structuredClone(source.reason));
-  else follow(source,new WeakRef(dest));
-  return dest.signal;
+
+type Signal = globalThis.AbortSignal;
+type Snapshot = {sources:Signal[]; reasons:({value:unknown} | null)[]};
+const prepared = new WeakMap<Set<Signal>,Snapshot>();
+
+// Reasons already present at transfer participate in the same clone graph.
+// Keep their identities from validation through serialization, including
+// cycles back to the signal, without re-reading a reason getter.
+export function prepareSignals(signals:Set<Signal>, enqueue:(item:unknown)=>void) {
+  const snapshot:Snapshot = {sources:[],reasons:[]};
+  setForEach.call(signals,(source:Signal)=>{
+    snapshot.sources.push(source);
+    const record = source.aborted ? {value:source.reason} : null;
+    snapshot.reasons.push(record);
+    if (record) enqueue(record.value);
+  });
+  prepared.set(signals,snapshot);
+  return snapshot;
 }
 
-// Cloning the envelope in one native call preserves cycles and aliases.
-// The cloned signal shells have no private state. Use their identities to
-// replace only those objects, without invoking input accessors a second time.
-export function cloneWithSignals<T>(clone:typeof structuredClone,value:T,signals:Set<globalThis.AbortSignal>):T {
-  if (isTransferSignal(value)) return mirror(value) as T;
-  const sources = [...signals];
-  const [result,shells] = clone([value,sources] as const);
+// One engine operation preserves aliasing between message data, host shells,
+// map keys, non-enumerable causes and the reasons of transferred signals.
+export function cloneWithHosts<T>(
+  clone:typeof structuredClone, value:T, signals:Set<Signal>, copies:Map<object,object>,
+):T {
+  const {sources,reasons} = prepared.get(signals) ?? prepareSignals(signals,()=>{});
+  prepared.delete(signals);
+  const hosts:object[] = [], targets:object[] = [];
+  const causes:{index:number; value:unknown}[] = [];
+  mapForEach.call(copies,(copy:object,source:object)=>{
+    if (source instanceof Error) {
+      const d = descriptor(source,"cause");
+      if (d && hasOwn(d,"value")) causes.push({index:hosts.length,value:d.value});
+    }
+    hosts.push(source);
+    targets.push(copy);
+  });
+  const packet = clone([value,sources,hosts,causes,reasons] as const);
   const replacements = new Map<object,object>();
-  for (let i=0; i<shells.length; i++) replacements.set(shells[i]!,mirror(sources[i]!));
+  for (let i=0; i<hosts.length; i++) mapSet.call(replacements,packet[2][i]!,targets[i]!);
+  const controllers:AbortController[] = [];
+  for (let i=0; i<sources.length; i++) {
+    const controller = transferableAbortController();
+    controllers.push(controller);
+    mapSet.call(replacements,packet[1][i]!,controller.signal);
+  }
+
   const seen = new Set<object>();
   const pending:object[] = [];
   function replace(item:unknown):unknown {
     if (!item || typeof item !== "object") return item;
-    if (replacements.has(item)) return replacements.get(item);
-    if (!seen.has(item) && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer)) {
-      seen.add(item);
+    const copy:unknown = mapGet.call(replacements,item);
+    if (copy !== undefined) return copy;
+    if (!setHas.call(seen,item) && !ArrayBuffer.isView(item) && !(item instanceof ArrayBuffer)) {
+      setAdd.call(seen,item);
       pending.push(item);
     }
     return item;
   }
-  const root = replace(result);
+  const root = replace(packet[0]);
+  for (let i=0; i<packet[3].length; i++) {
+    const {index,value:cause} = packet[3][i]!;
+    define(targets[index]!,"cause",{value:replace(cause),writable:true,configurable:true});
+  }
+  for (let i=0; i<packet[4].length; i++) {
+    const record = packet[4][i];
+    if (record) record.value = replace(record.value);
+  }
   while (pending.length) {
     const obj = pending.pop()!;
     if (obj instanceof Map) {
-      const entries = [...obj];
-      obj.clear();
-      for (const [k,v] of entries) obj.set(replace(k),replace(v));
+      const entries:{key:unknown; value:unknown}[] = [];
+      mapForEach.call(obj,(v:unknown,k:unknown)=>entries.push({key:replace(k),value:replace(v)}));
+      mapClear.call(obj);
+      for (let i=0; i<entries.length; i++) {
+        const entry = entries[i]!;
+        mapSet.call(obj,entry.key,entry.value);
+      }
     } else if (obj instanceof Set) {
-      const entries = [...obj];
-      obj.clear();
-      for (const item of entries) obj.add(replace(item));
+      const entries:unknown[] = [];
+      setForEach.call(obj,(item:unknown)=>entries.push(replace(item)));
+      setClear.call(obj);
+      for (let i=0; i<entries.length; i++) setAdd.call(obj,entries[i]);
     } else {
-      for (const key of Object.keys(obj)) {
-        const current:unknown = Reflect.get(obj,key);
-        const next = replace(current);
-        if (current !== next) Reflect.set(obj,key,next);
+      const keys = Object.keys(obj);
+      if (obj instanceof Error && hasOwn(obj,"cause")) keys.push("cause");
+      for (let i=0; i<keys.length; i++) {
+        const key = keys[i]!;
+        const d = descriptor(obj,key);
+        if (!d || !hasOwn(d,"value")) continue;
+        const next = replace(d.value);
+        if (next !== d.value) define(obj,key,{value:next});
       }
     }
+  }
+  // Serialization can fail. Subscribe only once the complete graph exists.
+  for (let i=0; i<controllers.length; i++) {
+    const controller = controllers[i]!;
+    const record = packet[4][i];
+    if (record) controller.abort(record.value);
+    else follow(sources[i]!,new WeakRef(controller));
   }
   return root as T;
 }
 export function requireTransfer(item:object, signals?:Set<globalThis.AbortSignal>) {
-  if (isTransferSignal(item) && !signals?.has(item))
+  if (isTransferSignal(item) && (!signals || !setHas.call(signals,item)))
     throw new DomError("Object that needs transfer was found in message but not listed in transferList","DataCloneError");
 }

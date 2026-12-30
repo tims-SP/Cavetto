@@ -1,6 +1,6 @@
 // Spec: docs/specs/node-compat.md
 import {DomError} from "./dom-exception";
-import {hasTransferSignals,requireTransfer} from "./signal-transfer.ts";
+import {hasTransferSignals,prepareSignals,requireTransfer} from "./signal-transfer.ts";
 const mapForEach=Map.prototype.forEach, setForEach=Set.prototype.forEach;
 const descriptor=Object.getOwnPropertyDescriptor, hasOwn=Object.hasOwn;
 const noTransfer=new WeakSet<object>();
@@ -45,6 +45,7 @@ export function checkGraph(
     const d=descriptor(item,key);
     if(d && hasOwn(d,"value")) enqueue(d.value);
   }
+  if(signals && hasTransferSignals()) prepareSignals(signals,enqueue);
   while(pending.length) {
     const item=pending.pop()!;
     if(seen.has(item)) continue;
