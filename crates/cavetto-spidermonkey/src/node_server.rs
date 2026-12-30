@@ -18,7 +18,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak,
     },
     task::{Context, Poll},
     time::Duration,
@@ -98,7 +98,9 @@ impl Events {
     }
 }
 struct ListenerGrant {
-    validation: u64,
+    // A Unix reservation shares this grant with the pinned path before
+    // the HTTP server that owns the validation policy adopts the socket.
+    validation: OnceLock<u64>,
     stop_accepting: watch::Sender<bool>,
     permissions: Arc<DynamicPermissionEngine>,
     handle: String,
@@ -107,6 +109,10 @@ struct ListenerGrant {
     cancel: watch::Sender<bool>,
 }
 impl ListenerGrant {
+    fn has_validation_flag(&self, flag: u64) -> bool {
+        self.validation.get().is_some_and(|flags| *flags & flag != 0)
+    }
+
     fn valid(&self) -> bool {
         !*self.cancel.borrow() && self.permissions.is_handle_active(&self.handle)
     }
@@ -588,7 +594,7 @@ async fn service<B: Body<Data = Bytes> + Unpin + Send + 'static>(
     let mut ready_trailers = Vec::new();
     let transfers = req.headers().get_all(hyper::header::TRANSFER_ENCODING);
     if transfers.iter().count() > 1 && !(grant.listener.as_ref()
-        .is_some_and(|g|g.validation & validation::LENIENT_TRANSFER != 0)
+        .is_some_and(|g| g.has_validation_flag(validation::LENIENT_TRANSFER))
         && transfers.iter().all(|value|value.as_bytes().eq_ignore_ascii_case(b"chunked"))) {
         return reject(StatusCode::BAD_REQUEST);
     }
@@ -1051,7 +1057,7 @@ async fn serve<I: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         active, prefix, idle_state, stop_socket, mut socket_cancel, mut ending, guard: connection_guard,
     }) = accepted else { return };
     let connection = connection_guard.2;
-    let relaxed = grant.validation & validation::RELAXED != 0;
+    let relaxed = grant.has_validation_flag(validation::RELAXED);
     let (serving, mut in_handler) = watch::channel(false);
     let first = prefix.clone();
     let header_deadline = idle_state.header_deadline;
@@ -1734,7 +1740,7 @@ impl NodeServer {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut bytes = bytes;
             let original = if slot.raw_trailers.is_some() && slot.grant.listener.as_ref()
-                .is_some_and(|g|g.validation & validation::RELAXED != 0)
+                .is_some_and(|g| g.has_validation_flag(validation::RELAXED))
                 && validation::ordinary(&key) && bytes.iter().copied().any(validation::extra) {
                 let original = bytes.clone();
                 for b in &mut bytes {

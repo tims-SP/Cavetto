@@ -114,7 +114,7 @@ impl NodeServer {
         if self.unix_reserved.len() >= self.listener_limit {
             return Err("EMFILE: Unix socket reservation budget".into());
         }
-        let reservation = self.bind_unix(path, parent, 0)?;
+        let reservation = self.bind_unix(path, parent)?;
         let key = id();
         let fd = reservation.socket.as_raw_fd();
         let grant = reservation.grant.clone();
@@ -130,12 +130,7 @@ impl NodeServer {
             .take()
     }
 
-    fn bind_unix(
-        &self,
-        path: &str,
-        parent: Option<Dir>,
-        validation: u64,
-    ) -> Result<Reservation, String> {
+    fn bind_unix(&self, path: &str, parent: Option<Dir>) -> Result<Reservation, String> {
         let (cancel, _) = watch::channel(false);
         let signal = cancel.clone();
         let handle = self
@@ -151,7 +146,7 @@ impl NodeServer {
             )
             .map_err(|_| "EACCES: Unix listener denied")?;
         let grant = Arc::new(ListenerGrant {
-            validation,
+            validation: Default::default(),
             stop_accepting: watch::channel(false).0,
             permissions: self.permissions.clone(),
             handle,
@@ -256,12 +251,13 @@ impl NodeServer {
         let tls = self.accept_tls(encrypted, acceptor.is_some(), false)?;
         let bound = match reservation {
             Some(key) => self.take_unix(key)?,
-            None => self.bind_unix(path, parent, validation)?,
+            None => self.bind_unix(path, parent)?,
         };
         if bound.grant.scope != path {
             return Err("EINVAL: Unix bound path mismatch".into());
         }
         let grant = bound.grant;
+        grant.validation.set(validation).map_err(|_| "EINVAL: Unix listener already configured")?;
         let socket = {
             let _enter = self.runtime.enter();
             bound

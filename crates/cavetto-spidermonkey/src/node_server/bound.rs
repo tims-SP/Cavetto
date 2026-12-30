@@ -102,7 +102,7 @@ impl NodeServer {
             )
             .map_err(|e| e.to_string())?;
         Ok(Arc::new(ListenerGrant {
-            validation,
+            validation: validation.into(),
             stop_accepting: watch::channel(false).0,
             permissions: self.permissions.clone(),
             handle,
