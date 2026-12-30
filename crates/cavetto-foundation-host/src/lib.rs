@@ -1822,10 +1822,6 @@ impl Workspace {
         let previous = self.companion_ack.take();
         let mut companion = None;
         self.dashboard.clear_request();
-        #[cfg(target_os = "linux")]
-        if self.sync_opml_removal(runtime) && self.reader_active() {
-            self.refresh_reader_appearance(runtime)?;
-        }
         if self.feed.busy() && !self.reader_active() {
             self.feed.dismiss();
             self.refresh_reader_appearance(runtime)?;
@@ -1857,6 +1853,10 @@ impl Workspace {
             self.remote.leave_files();
         }
         self.reconcile_storage(runtime, &sync_apps)?;
+        #[cfg(target_os = "linux")]
+        if self.sync_opml_removal(runtime) && self.reader_active() {
+            self.refresh_reader_appearance(runtime)?;
+        }
         #[cfg(target_os = "linux")]
         self.refresh_home_actors(runtime, &sync_apps);
         let current_skin = self.skin();

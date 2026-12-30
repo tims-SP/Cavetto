@@ -269,8 +269,17 @@ impl Workspace {
             .filter(|url| RegisteredHttpResource::supports_url(url))
             .map(|url| (url.as_str(), url.as_str()))
             .collect();
-        self.feed.resources.registrations =
-            Registrations::Directory(self.replace_mounted_http_resource_registrations(runtime, target, &candidates)?);
+        let updated = self.replace_mounted_http_resource_registrations(runtime, target, &candidates);
+        // A failed replacement leaves the previous handles in Core. Hide a
+        // removed source immediately and finish the clear before any re-add.
+        if updated.is_err()
+            && matches!(&self.feed.resources.registrations, Registrations::Directory(old)
+                if old.iter().any(|row| !candidates.iter().any(|&(_, url)| url == row.exact_url())))
+        {
+            self.feed.resources.registrations = Registrations::Clearing;
+            self.feed.resources.transfer.reset();
+        }
+        self.feed.resources.registrations = Registrations::Directory(updated?);
         if !self.permits_projection(READER) || !self.transfer_current(runtime) {
             self.feed.resources.transfer.reset();
         }

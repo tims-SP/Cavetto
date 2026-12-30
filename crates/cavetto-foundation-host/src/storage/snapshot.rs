@@ -56,6 +56,8 @@ pub(crate) fn private_revision(file: &File) -> io::Result<PrivateRevision> {
 
 pub(crate) struct PrivateSnapshot {
     path: PathBuf,
+    #[cfg(target_os = "linux")]
+    original: PrivateRevision,
     file: File,
     bytes: Vec<u8>,
 }
@@ -80,6 +82,8 @@ impl PrivateSnapshot {
     pub(crate) fn published(path: &Path, file: File, bytes: Vec<u8>) -> io::Result<Self> {
         let snapshot = Self {
             path: path.to_owned(),
+            #[cfg(target_os = "linux")]
+            original: private_revision(&file)?,
             file,
             bytes,
         };
@@ -118,7 +122,14 @@ impl PrivateSnapshot {
         if self.path != path {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        self.check()
+        self.check()?;
+        // A pending edit must also reject an in-place rewrite restored
+        // to the old bytes. Read-only consumers keep the original check.
+        #[cfg(target_os = "linux")]
+        if private_revision(&self.file)? != self.original {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        Ok(())
     }
 
     pub(crate) fn check(&self) -> io::Result<()> {

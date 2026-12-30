@@ -184,7 +184,7 @@ impl Opml {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 "Subscriptions changed. Reopen Cavetto and review the directory."
             } else {
-                "Could not save subscriptions. Reopen the directory before retrying."
+                "Could not verify the saved subscriptions. Reopen the directory before retrying."
             }
         })?;
         self.saved = Some(saved);
