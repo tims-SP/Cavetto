@@ -171,15 +171,17 @@ if (!__CAVETTO_WEB__) {
     return util;
   }});
 }
+const filename=!__CAVETTO_WEB__ && process.argv[1] ? path.resolve(process.argv[1]) : "/app/index.js";
 // Keep internal IDNA conversions separate from access to the deprecated
 // builtin. Node 24 exposes the 2.1.0 API. The package stays at 2.3.1.
 {
   const punycode = modules.punycode;
+  // Use the startup entry even if the application later edits its arguments.
+  const pending = process.execArgv.includes("--pending-deprecation");
+  const shouldWarn = pending || !/(^|[\\/])node_modules[\\/]/.test(filename);
   let loaded = false;
   Object.defineProperty(modules,"punycode",{enumerable:true,get() {
     if (loaded) return punycode;
-    const pending = process.execArgv.includes("--pending-deprecation");
-    const shouldWarn = pending || !/(^|[\\/])node_modules[\\/]/.test(process.argv[1] ?? "");
     loaded = true;
     if (shouldWarn) {
       process.emitWarning("The \x60punycode\x60 module is deprecated. Please use a userland alternative instead.", "DeprecationWarning", "DEP0040");
@@ -214,7 +216,6 @@ nameCustomPromisifiers(modules);
 Object.defineProperty(globalThis, "__cavettoNodeModules", {
   value: Object.freeze(modules), writable: false, configurable: false,
 });
-const filename=!__CAVETTO_WEB__ && process.argv[1] ? path.resolve(process.argv[1]) : "/app/index.js";
 const appRequire = __CAVETTO_WEB__ ? modules.module.createRequire(filename) : createMainRequire(filename);
 Object.defineProperty(globalThis, "require", {value:appRequire});
 if (!__CAVETTO_WEB__) {
