@@ -104,9 +104,11 @@ function pipeline(...args) {
 
 // The provider treats end() as completion even while _write or _final still
 // owns a callback. Keep this narrow wait on the writable side event-driven.
-function waitForFinish(target, signal, errors, done) {
+function waitForFinish(target, signal, errors, closing, done) {
+  const watchAborted = !closing && typeof target.aborted === "boolean";
   let removeAbort, early, installing = true;
   function stopWaiting() {
+    if (watchAborted) target.removeListener("aborted", close);
     target.removeListener("finish", finish);
     target.removeListener("close", close);
     removeAbort?.();
@@ -141,6 +143,7 @@ function waitForFinish(target, signal, errors, done) {
     settle(abortError(reason), true);
   };
   try {
+    if (watchAborted) target.on("aborted", close);
     target.on("finish", finish);
     target.on("close", close);
     if (errors) target.on("error", onError);
@@ -187,7 +190,7 @@ function observeNode(target, options, done) {
     (readDone || state.isReadable(target) === false);
   const complete = closed || (failed ? !closing : (ending && !pending) || ended);
   if (!complete && !signal?.aborted) {
-    if (pending && !failed && writable) return waitForFinish(target, signal, options?.error !== false, done);
+    if (pending && !failed && writable) return waitForFinish(target, signal, options?.error !== false, closing, done);
     return callbackFinished(target, {signal, readable, writable, error: options?.error}, done);
   }
   // Snapshot the result now. A synchronous event before the next tick must
