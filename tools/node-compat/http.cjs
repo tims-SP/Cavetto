@@ -325,6 +325,7 @@ class ClientRequest extends OutgoingMessage {
    cb();
  }
  _final(cb){
+  if(!this.#dispatch&&this.hasHeader('trailer')&&!this.hasHeader('content-length'))this._implicitHeader();
   if(this.#chunked){
     if(this.#framed){this.#framed=undefined;cb();return}
     this.#dispatch.then(()=>this.socket.write(this.#tail(),'latin1',cb),cb);return
@@ -415,6 +416,7 @@ class ClientRequest extends OutgoingMessage {
    if(this.options.setDefaultHeaders!==false&&!this.hasHeader('connection'))this.setHeader('Connection',this.agent?'keep-alive':'close');
    if(this.hasHeader('transfer-encoding')&&(!this.#chunked||this.hasHeader('content-length')||String(this.getHeader('transfer-encoding')).toLowerCase()!=='chunked'))throw error('HPE_UNEXPECTED_CONTENT_LENGTH','ambiguous request framing');
    if(this.#chunked&&!this.hasHeader('transfer-encoding'))this.setHeader('Transfer-Encoding','chunked');
+   if(!this.#chunked&&this.hasHeader('trailer'))throw error('ERR_HTTP_TRAILER_INVALID','Trailers are invalid with this transfer encoding');
    if(this.hasHeader('content-length')&&(!/^\d+$/.test(String(this.getHeader('content-length')))||Number(this.getHeader('content-length'))!==this.length))throw error('ERR_HTTP_CONTENT_LENGTH_MISMATCH','content length mismatch');
    if(this.length&&!this.#chunked&&!this.hasHeader('content-length'))this.setHeader('Content-Length',String(this.length));
    let path=this.path;
@@ -470,7 +472,7 @@ class ClientRequest extends OutgoingMessage {
         });
       });
       if(onClientResponseFinishChannel.hasSubscribers)onClientResponseFinishChannel.publish({request:this,response:res});
-      this.emit('response',res);
+      if(!this.emit('response',res))res.resume();
       return this.method==='HEAD'||info.statusCode===204||info.statusCode===304;
    };
    parser[HTTPParser.kOnHeaders]=fields=>res?._receiveTrailers(fields.slice());
