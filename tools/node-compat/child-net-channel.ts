@@ -3,7 +3,7 @@
 import {checkTransfer} from "./clone-policy.ts";
 import {DomError} from "./dom-exception.ts";
 import {packWorkerData,unpackWorkerData} from "./worker-data.ts";
-import {adoptFile,detach,returnId} from "./worker-files.ts";
+import {adoptFile,detach,discardFile,returnId} from "./worker-files.ts";
 import type {NetReply,NetRequest,Returned,Ticket,Transfer,Address} from "./thread-net-protocol.ts";
 
 let send:(frame:NetRequest)=>void;
@@ -28,6 +28,12 @@ export function netBusy() {
   return false;
 }
 export function receiveNet(frame:NetReply) { receivers.get(frame.id)?.receive(frame); }
+export function discardTransfer(frame:Transfer):void {
+  for(const ticket of frame.tickets) {
+    if("file" in ticket) discardFile(ticket);
+    else send({kind:"net",op:"release",id:ticket.id});
+  }
+}
 export function unpackTransfer(frame:Transfer,buffers:unknown[]=[],keys:unknown[]=[]) {
   const handles=frame.tickets.map(ticket=>{
     if("file" in ticket) return adoptFile(ticket);

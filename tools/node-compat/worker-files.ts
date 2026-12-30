@@ -155,6 +155,10 @@ class FileHandle extends EventEmitter {
   }
 }
 
+export function discardFile(ticket: FileTicket): void {
+  void send(ticket, "close", 0, null).catch(() => undefined);
+}
+
 export function adoptFile(ticket: FileTicket): FileHandle {
   return new FileHandle(ticket);
 }
