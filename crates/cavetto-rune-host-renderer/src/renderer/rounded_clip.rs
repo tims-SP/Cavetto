@@ -1,6 +1,8 @@
-//! Check rounded corners and sampled local rectangles along the picked
-//! command's ancestry before committing it.
-use super::{activate, input, node_key, NodeCategory, OverflowProp, RuneView, Tx};
+//! Keep clipping and command hit tests in the same element or viewport space.
+use super::{
+    activate, input, node_key, El, LayoutProps, LengthValue, NodeCategory, OverflowProp, RuneView,
+    SceneNode, Tx,
+};
 use std::{cell::Cell, rc::Rc};
 
 fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
@@ -30,16 +32,69 @@ fn contains([x, y]: [f32; 2], [w, h]: [f32; 2], corners: [f32; 4]) -> bool {
     dx * dx + dy * dy <= r * r
 }
 
-pub(super) fn motion_clip(
-    node: &cavetto_scene_mutation::SceneNode,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClipPlacement {
+    Element,
+    Viewport,
+}
+
+// Decide from the declared layout, before sampling. Starting or cancelling
+// a clip or a height tween must not reparent a live scroll viewport.
+pub(crate) fn clip_placement(
+    node: &SceneNode,
     kind: NodeCategory,
-    overflow: Option<OverflowProp>,
-    rect: Option<[f32; 4]>,
-) -> Option<[f32; 4]> {
-    let bounds @ [_, _, w, h] = rect?;
-    if !super::supports_motion_clip(node, kind, overflow) {
-        return None;
+    layout: &LayoutProps,
+) -> Option<ClipPlacement> {
+    if kind == NodeCategory::Scroll || layout.overflow == Some(OverflowProp::Scroll) {
+        // Leave intrinsic-height scrollers alone. A filling child cannot
+        // supply its wrapping parent's intrinsic size on the scrolling axis.
+        let bounded = matches!(
+            layout.height,
+            Some(LengthValue::Px(_) | LengthValue::Percent(_) | LengthValue::Full)
+        ) || layout.flex.is_some_and(|flex| flex > 0.);
+        return (bounded
+            && matches!(
+                kind,
+                NodeCategory::Scroll
+                    | NodeCategory::Container
+                    | NodeCategory::Row
+                    | NodeCategory::Column
+            ))
+        .then_some(ClipPlacement::Viewport);
     }
+    ((node.kind != "text" || !node.data.is_empty())
+        && matches!(
+            kind,
+            NodeCategory::Container
+                | NodeCategory::Row
+                | NodeCategory::Column
+                | NodeCategory::Button
+                | NodeCategory::CustomPaint
+                | NodeCategory::Image
+                | NodeCategory::Text
+        ))
+    .then_some(ClipPlacement::Element)
+}
+
+pub(super) fn apply(mut el: El, placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> El {
+    if let Some([x, y, w, h]) = motion_clip(placement, rect) {
+        let mut path = rune::Path::new();
+        if w > 0. && h > 0. {
+            path = path
+                .move_to([x, y])
+                .line_to([x + w, y])
+                .line_to([x + w, y + h])
+                .line_to([x, y + h])
+                .close();
+        }
+        el = el.clip_path(&path);
+    }
+    el
+}
+
+fn motion_clip(placement: Option<ClipPlacement>, rect: Option<[f32; 4]>) -> Option<[f32; 4]> {
+    placement?;
+    let bounds @ [_, _, w, h] = rect?;
     if w > 0. && h > 0. && bounds.iter().all(|v| v.is_finite() && v.abs() <= 65536.) {
         Some(bounds)
     } else {
@@ -73,13 +128,11 @@ fn clip_masks(
     .filter_map(|node| {
         let kind = NodeCategory::from_node(&node.kind, &node.name);
         let has_clip = node.attrs.contains_key("clip") || node.attrs.contains_key("overflow");
-        if !has_clip
-            && (!view.stream.has_clip_rect(&view.scene, node)
-                || !super::supports_motion_clip(node, kind, None))
-        {
+        if !has_clip && !view.stream.has_clip_rect(&view.scene, node) {
             return None;
         }
         let (mut layout, mut visual, _, _) = view.scene.parse_node_layout(node, &mut Vec::new());
+        let placement = clip_placement(node, kind, &layout);
         view.stream
             .apply_to_node(&view.scene, node, &mut visual, &mut layout);
         let corners = if has_clip
@@ -91,7 +144,7 @@ fn clip_masks(
         } else {
             [0.; 4]
         };
-        let rect = motion_clip(node, kind, layout.overflow, visual.clip_rect);
+        let rect = motion_clip(placement, visual.clip_rect);
         (rect.is_some() || corners.iter().any(|r| *r > 0.)).then_some((node.id, corners, rect))
     })
 }

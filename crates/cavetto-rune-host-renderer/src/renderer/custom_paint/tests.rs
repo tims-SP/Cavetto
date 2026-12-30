@@ -425,6 +425,74 @@ fn clipped_container_press_survives_repaint_but_not_a_new_listener() {
 }
 
 #[test]
+fn clip_stays_on_the_viewport_while_content_and_hits_scroll() {
+    for name in ["scroll", "column"] {
+        let (mut rt, clicks) = build_named(name, json!([]));
+        rt.set_wheel_glide(false);
+        let mut nodes = vec![
+            json!(["event", 3, "click", false]),
+            json!(["attr", 3, "width", 160]),
+            json!(["attr", 3, "height", 40]),
+        ];
+        if name == "column" {
+            nodes.push(json!(["attr", 3, "overflow", "scroll"]));
+        }
+        for (id, color) in [(4, "#ff0000"), (5, "#0000ff")] {
+            nodes.extend([
+                json!(["create", id, "element", "panel", ""]),
+                json!(["attr", id, "width", 160]),
+                json!(["attr", id, "height", 40]),
+                json!(["attr", id, "flexShrink", 0]),
+                json!(["attr", id, "background", color]),
+                json!(["event", id, "click", true]),
+                json!(["insert", 3, id, null]),
+            ]);
+        }
+        update_paint(&mut rt, &nodes);
+        let key = crate::node_key(1, 3);
+        assert_eq!(rt.scroll_max_f64(&key).unwrap().1, 40.);
+        let rect = |x| json!({"kind":"clip_rect","x":x,"y":4,"width":64,"height":28});
+        update_paint(
+            &mut rt,
+            &[json!(["motion",3,{"op":"submit_track","track":{
+                "track_id":"viewport-clip","identity":{"scene_id":"main","element_id":"painting"},
+                "channel":"clip_rect","driver":{"kind":"tween","duration_ms":200,"easing":"linear"},
+                "from":rect(12),"to":rect(20)
+            }}])],
+        );
+        let inside = [24., 12.];
+        let outside = [8., 12.];
+        let frame = pixels(&mut rt);
+        assert_eq!(rgb(&frame, 24, 12), [255, 0, 0]);
+        assert_eq!(rgb(&frame, 8, 12), [255; 3]);
+        assert_paint_press(&mut rt, &clicks, inside, inside, &[4]);
+
+        rt.wheel(24., 12., -1000.);
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+        assert_eq!(rt.scroll_offset_f64(&key).unwrap().1, 40.);
+        let frame = pixels(&mut rt);
+        assert_eq!(rgb(&frame, 24, 12), [0, 0, 255]);
+        assert_eq!(rgb(&frame, 8, 12), [255; 3]);
+        assert_eq!(rgb(&frame, 24, 36), [255; 3]);
+        assert_paint_press(&mut rt, &clicks, outside, inside, &[]);
+        assert_paint_press(&mut rt, &clicks, inside, outside, &[]);
+        assert_paint_press(&mut rt, &clicks, inside, inside, &[5]);
+
+        update_paint(
+            &mut rt,
+            &[
+                json!(["motion",3,{"op":"control_track","track_id":"viewport-clip","action":"cancel"}]),
+            ],
+        );
+        assert_eq!(rt.scroll_offset_f64(&key).unwrap().1, 40.);
+        assert_eq!(rgb(&pixels(&mut rt), 8, 12), [0, 0, 255]);
+        assert_paint_press(&mut rt, &clicks, outside, outside, &[5]);
+    }
+}
+
+#[test]
 fn translated_chart_never_adopts_a_press_from_outside_or_a_retired_listener() {
     let (mut rt, clicks) = clipped_paint("chart", 80, 60);
     update_paint(

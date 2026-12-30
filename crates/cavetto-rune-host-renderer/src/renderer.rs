@@ -13,26 +13,10 @@ mod custom_paint;
 #[cfg(test)]
 mod message_scroll_tests;
 mod rounded_clip;
-pub(super) use rounded_clip::{check_rounded_clips, if_inside_rounded_clips, rounded_clips};
-
-pub(super) fn supports_motion_clip(
-    node: &SceneNode,
-    kind: NodeCategory,
-    overflow: Option<OverflowProp>,
-) -> bool {
-    overflow != Some(OverflowProp::Scroll)
-        && (node.kind != "text" || !node.data.is_empty())
-        && matches!(
-            kind,
-            NodeCategory::Container
-                | NodeCategory::Row
-                | NodeCategory::Column
-                | NodeCategory::Button
-                | NodeCategory::CustomPaint
-                | NodeCategory::Image
-                | NodeCategory::Text
-        )
-}
+use rounded_clip::ClipPlacement;
+pub(super) use rounded_clip::{
+    check_rounded_clips, clip_placement, if_inside_rounded_clips, rounded_clips,
+};
 
 // Motion and layout must agree about anonymous fragments. A joined run
 // has a single Rune element, owned by its parent.
@@ -173,6 +157,7 @@ fn element(
     }
     let (mut layout, mut visual, overlay, recipe) =
         view.scene.parse_node_layout(node, &mut Vec::new());
+    let placement = clip_placement(node, category, &layout);
     view.stream
         .apply_to_node(&view.scene, node, &mut visual, &mut layout);
     if layout.hidden || overlay.as_ref().is_some_and(|spec| !spec.open) {
@@ -310,17 +295,29 @@ fn element(
         el = el.key(node_key(view.generation, id));
     }
     if depth == 0 {
-        if layout.width.is_none() {
-            el = el.w_full();
-        }
-        if layout.height.is_none() {
-            el = el.h_full();
-        }
+        layout.width.get_or_insert(LengthValue::Full);
+        layout.height.get_or_insert(LengthValue::Full);
     }
     if category == NodeCategory::Spacer && layout.flex.is_none() && layout.flex_grow.is_none() {
         el = el.grow(1.);
     }
-    el = apply_layout(el, &layout);
+    el = layout_children(el, &layout);
+    let frame = if placement == Some(ClipPlacement::Viewport) {
+        // Rune's clip_path adds a mask child. Keep it outside the scrolled
+        // content while the original keyed element owns input and anchoring.
+        let mut frame = place(col().items_stretch().min_w(0.).min_h(0.), &layout);
+        if !projecting {
+            frame = frame.key(format!("viewport-{}", node_key(view.generation, id)));
+        }
+        if let Some(transform) = visual.transform_2d.take() {
+            frame = subtree_transform(view, frame, transform);
+        }
+        el = el.grow(1.).shrink().min_w(0.).min_h(0.).flex_basis(0.);
+        Some(frame)
+    } else {
+        el = place(el, &layout);
+        None
+    };
     el = decorate(view, el, &visual, &recipe);
     if let Some(sigma) = visual.content_blur.filter(|s| *s > 0.) {
         el = if view.painter.get().is_gpu() {
@@ -372,32 +369,20 @@ fn element(
             el.clip_rounded(visual.radius.unwrap_or(0.))
         };
     }
-    if let Some([x, y, w, h]) =
-        rounded_clip::motion_clip(node, category, layout.overflow, visual.clip_rect)
-    {
-        let mut path = rune::Path::new();
-        if w > 0. && h > 0. {
-            path = path
-                .move_to([x, y])
-                .line_to([x + w, y])
-                .line_to([x + w, y + h])
-                .line_to([x, y + h])
-                .close();
+    if !projecting {
+        el = pointer(view, node, el, category);
+        el = input::interactive(view, node, el);
+        if let (NodeCategory::OverlayScope, Some(spec)) = (category, overlay) {
+            el = input::overlay(view, node, el, &spec);
         }
-        el = el.clip_path(&path);
     }
-    if projecting {
-        return Some(el);
+    if let Some(frame) = frame {
+        el = frame.child(el);
     }
-    el = pointer(view, node, el, category);
-    el = input::interactive(view, node, el);
-    if let (NodeCategory::OverlayScope, Some(spec)) = (category, overlay) {
-        el = input::overlay(view, node, el, &spec);
-    }
-    Some(el)
+    Some(rounded_clip::apply(el, placement, visual.clip_rect))
 }
 
-fn apply_layout(mut el: El, l: &LayoutProps) -> El {
+fn place(mut el: El, l: &LayoutProps) -> El {
     macro_rules! dimension {
         ($dim:expr, $points:ident, $fraction:ident) => {
             match $dim {
@@ -439,12 +424,6 @@ fn apply_layout(mut el: El, l: &LayoutProps) -> El {
             el = el.bottom_frac(n);
         }
     }
-    if let Some([t, r, b, left]) = l.padding {
-        el = el.pt(t).pr(r).pb(b).pl(left);
-    }
-    if let Some(gap) = l.gap {
-        el = el.gap(gap);
-    }
     if let Some(grow) = l.flex_grow.or(l.flex) {
         el = el.grow(grow);
         if l.flex.is_some() {
@@ -459,6 +438,16 @@ fn apply_layout(mut el: El, l: &LayoutProps) -> El {
     }
     if let Some(shrink) = l.flex_shrink {
         el = el.shrink_by(shrink);
+    }
+    el
+}
+
+fn layout_children(mut el: El, l: &LayoutProps) -> El {
+    if let Some([t, r, b, left]) = l.padding {
+        el = el.pt(t).pr(r).pb(b).pl(left);
+    }
+    if let Some(gap) = l.gap {
+        el = el.gap(gap);
     }
     if l.flex_wrap == Some(true) {
         el = el.flex_wrap();
