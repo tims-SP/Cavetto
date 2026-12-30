@@ -30,7 +30,7 @@ export function bindFileDrop({zone, recipient, deliver, maxBytes, timeoutMs = 12
     view.clearTimeout(selection.timer);
     if (selection.dialog.open) selection.dialog.close();
     selection.dialog.remove();
-    if (selection.reader?.readyState === view.FileReader.LOADING) selection.reader.abort();
+    if (selection.reader && selection.reader.readyState === view.FileReader.LOADING) selection.reader.abort();
   }
 
   function cancel() {
