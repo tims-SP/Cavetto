@@ -6,7 +6,7 @@ use super::{
     renderer::{render_node, Type},
     RuneView,
 };
-use cavetto_scene_mutation::contract::{ListenerRegistration, NodeCategory};
+use cavetto_scene_mutation::contract::{LayoutProps, ListenerRegistration, NodeCategory};
 use cavetto_scene_mutation::{Scene, SceneNode, SceneProducer};
 use rune::{col, El, GrowthSpec};
 use serde_json::{json, Value};
@@ -559,17 +559,18 @@ pub(super) fn list(
     node: &SceneNode,
     font: Type,
     depth: usize,
-    padding_top: f32,
+    layout: &mut LayoutProps,
 ) -> El {
     let Some(rows) = Rows::from_node(node) else {
         return font.text("Virtual list exceeds the supported row count");
     };
     let id = node.id;
     let generation = view.generation;
+    let padding_top = layout.padding.unwrap_or_default()[0];
     let subscription = view.lists.lists.get(&id).map_or(0, |w| w.subscription);
     let key = format!("vrows-{generation}-{id}-{subscription}");
     if rows.fixed_track() {
-        let viewport = rows.fixed_viewport(view, key, font, depth, padding_top);
+        let viewport = rows.fixed_viewport(view, key, font, depth, layout);
         return match rows.jump(node) {
             Some(index) => rows.position(view, viewport, index, padding_top),
             None => viewport,

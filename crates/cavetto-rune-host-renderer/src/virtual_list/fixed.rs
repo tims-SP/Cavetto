@@ -1,7 +1,8 @@
 //! Spec: docs/specs/rune-backend.md (CON-RUNE-HOST-RENDERER).
 //! A fixed track owns its full extent even when no provider rows are bound.
 
-use super::{col, El, Range, Rows, RuneView, Type};
+use super::{col, El, LayoutProps, Range, Rows, RuneView, Type};
+use cavetto_scene_mutation::contract::JustifyProp;
 
 impl Rows {
     pub(super) fn row_y(self, index: usize) -> f64 {
@@ -40,8 +41,9 @@ impl Rows {
         key: String,
         font: Type,
         depth: usize,
-        padding_top: f32,
+        layout: &mut LayoutProps,
     ) -> El {
+        let [padding_top, _, padding_bottom, _] = layout.padding.unwrap_or_default();
         // A changed row metric may leave the scroll maximum unchanged. Rebind
         // the track in that case, but keep its key across provider refills.
         let key = format!(
@@ -56,6 +58,14 @@ impl Rows {
         // view before paint when scrolling crosses a row boundary. The track's
         // window origin already includes viewport padding and ancestor scroll.
         let frame = rune::memo::window_layout_with(&viewport, |r| (r[1], r[3]));
+        // Center/end can move an overflowing track above scroll offset zero.
+        // Use the requested alignment only when the padded track fits.
+        let extent = self.row_y(self.count) as f32;
+        if matches!(layout.justify, Some(JustifyProp::Center | JustifyProp::End))
+            && frame.is_none_or(|(_, h)| extent > h - (padding_top + padding_bottom))
+        {
+            layout.justify = Some(JustifyProp::Start);
+        }
         let visible = rune::memo::window_layout_with(&key, move |track| {
             frame.map(|(y, h)| self.intersecting(f64::from(y) - f64::from(track[1]), h))
         })
@@ -64,7 +74,7 @@ impl Rows {
 
         // Absolute row positions leave the leading and trailing space empty.
         // Provider overscan never forces extra images or placeholders to mount.
-        let mut items = col().key(key).w_full().h(self.row_y(self.count) as f32);
+        let mut items = col().key(key).w_full().h(extent);
         for index in visible {
             let row = self
                 .child(view, index, font, depth)
