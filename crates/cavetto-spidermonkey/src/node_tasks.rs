@@ -356,9 +356,6 @@ fn codec(op: &str, args: &Value, input: Vec<u8>) -> TaskResult {
         return Err("EINVAL: invalid dictionary".into());
     }
     let data = input.as_slice();
-    if let Some(method) = op.strip_prefix("zlib.web.") {
-        return web_codec::decode(method, data, max);
-    }
     let reader: Box<dyn Read> = match op {
         "zlib.gzip" => Box::new(GzEncoder::new(data, compression)),
         "zlib.gunzip" => Box::new(MultiGzDecoder::new(data)),

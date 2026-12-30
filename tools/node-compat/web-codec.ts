@@ -1,14 +1,14 @@
 // Spec: docs/specs/node-compat.md
 import {Buffer} from "node:buffer";
-import {TransformStream, ReadableStream} from "web-streams-polyfill";
+import {TransformStream, ReadableStream, type TransformStreamDefaultController} from "web-streams-polyfill";
 import {codecBytes, codecOutputLimit} from "./codec-options.ts";
 
 declare const __CAVETTO_WEB__: boolean;
 // Keep the native task bridge out of the Web Preview bootstrap.
-const provider: typeof import("./web-portable-codec.ts") | typeof import("./bridge.cjs") =
-  __CAVETTO_WEB__ ? require("./web-portable-codec.ts") : require("./bridge.cjs");
+const provider: typeof import("./web-portable-codec.ts") | typeof import("./native-codec-stream.ts") =
+  __CAVETTO_WEB__ ? require("./web-portable-codec.ts") : require("./native-codec-stream.ts");
 
-const formats = new Map([
+const formats = new Map<string, readonly [string, string]>([
   ["gzip",["gzip","gunzip"]],["deflate",["deflate","inflate"]],
   ["deflate-raw",["deflateRaw","inflateRaw"]],["brotli",["brotliCompress","brotliDecompress"]],
 ]);
@@ -35,29 +35,39 @@ function codec(format: string, decode: boolean) {
   }
 
   if ("portableCodec" in provider) return provider.portableCodec(format, decode, limit, input);
-  // The native worker accepts a single bounded member at close.
-  const {taskAsync} = provider;
-  const task = decode ? "zlib.web."+names[1] : "zlib."+names[0];
-  const chunks: Uint8Array[] = [];
-  return new TransformStream<unknown,Uint8Array>({
-    transform(value) {
-      const chunk = input(value);
-      if (chunk.length) chunks.push(new Uint8Array(chunk));
-    },
-    cancel() { chunks.length = 0; },
-    async flush(controller) {
-      const data = Buffer.concat(chunks,size);
-      chunks.length = 0;
-      try {
-        const output: Uint8Array = await taskAsync(task,[-1,limit],data);
-        if (output.length) controller.enqueue(output);
-      } catch (cause) {
-        if (decode && (cause as NodeJS.ErrnoException).code === "Z_DATA_ERROR")
-          throw new TypeError("Invalid compressed data",{cause});
-        throw cause;
+  const operation = names[decode ? 1 : 0];
+  const native = new provider.NativeCodecStream({
+    method: format === "brotli" ? operation : "web." + operation,
+    maxOutputLength: limit,
+    rejectGarbageAfterEnd: true,
+  });
+  let cancelled = false;
+  async function submit(value: unknown, finish: boolean, controller: TransformStreamDefaultController<Uint8Array>) {
+    try {
+      const chunk = finish ? new Uint8Array() : input(value);
+      if (!finish && !chunk.length) return;
+      const output = await native.write(chunk, finish ? 2 : 0);
+      if (!cancelled && output.length) controller.enqueue(output);
+    } catch (cause) {
+      native.close();
+      if (cancelled) return;
+      const code = (cause as NodeJS.ErrnoException)?.code;
+      if (decode && (code === "Z_DATA_ERROR" || code === "Z_BUF_ERROR" || code === "ERR_TRAILING_JUNK_AFTER_STREAM_END")) {
+        throw new TypeError("Invalid compressed data", {cause});
       }
+      throw cause;
+    }
+  }
+  // Each native task completes before the next transform begins. A full
+  // readable queue prevents further writes from starting native work.
+  return new TransformStream<unknown, Uint8Array>({
+    transform(value, controller) { return submit(value, false, controller); },
+    flush(controller) { return submit(undefined, true, controller); },
+    cancel() {
+      cancelled = true;
+      native.close();
     },
-  },undefined,{highWaterMark:1});
+  }, undefined, {highWaterMark: 1});
 }
 const streams = new WeakMap<object,ReturnType<typeof codec>>();
 function get(owner: object) {

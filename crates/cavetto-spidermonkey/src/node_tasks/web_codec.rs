@@ -1,6 +1,6 @@
 //! Spec: docs/specs/node-compat.md. Unlike node:zlib, Web streams accept
 //! exactly one complete member, with no unused input.
-use super::{body, TaskResult};
+
 use flate2::{
     write::{DeflateEncoder, GzDecoder, GzEncoder, ZlibEncoder},
     Compression, Decompress, FlushDecompress, Status,
@@ -235,19 +235,10 @@ fn inflate(
     Ok(())
 }
 
-pub(super) fn decode(method: &str, data: &[u8], max: usize) -> TaskResult {
-    if method == "brotliDecompress" {
-        let args = serde_json::json!([-1, max, 0, null, true]);
-        return super::codec_stream::one_shot(method, &args, data).map_err(|error| {
-            if error.starts_with("ERR_BUFFER_TOO_LARGE:") {
-                error
-            } else {
-                INVALID.into()
-            }
-        });
-    }
+#[cfg(test)]
+fn decode(method: &str, data: &[u8], max: usize) -> super::TaskResult {
     let mut codec = Codec::new(method, max, Arc::default())?;
-    body(codec.write(data, true)?)
+    super::body(codec.write(data, true)?)
 }
 #[cfg(test)]
 mod tests {
