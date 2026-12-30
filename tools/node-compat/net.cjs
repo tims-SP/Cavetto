@@ -626,6 +626,8 @@ for(const key of ['readyState','bufferSize','bytesWritten','bytesRead','localAdd
 }
 class Server extends EventEmitter{
  #unwatch;
+ #generation={connections:0,closing:false,closed:true,scheduled:false};
+ #emitting;
  get listening(){return this._listening}
  constructor(options,listener){
   super();
@@ -671,6 +673,7 @@ class Server extends EventEmitter{
    process.nextTick(()=>this.emit('error',e));
    return this;
   }
+  this.#generation={connections:0,closing:false,closed:false,scheduled:false};
   this._id=endpoint.id;
   if(this._unref)this.unref();
   this._address=binding?.address??endpoint.path??{address:endpoint.address,family:endpoint.family,port:endpoint.port};
@@ -722,8 +725,14 @@ class Server extends EventEmitter{
   }
   if(this.options.pauseOnConnect)socket.pause();
   b.sockets.set(id,socket);
+  const generation=this.#generation;
+  generation.connections++;
   this._connections.add(socket);
-  socket.once('close',()=>{this._connections.delete(socket);this._finishClose()});
+  socket.once('close',()=>{
+   this._connections.delete(socket);
+   generation.connections--;
+   this._finishClose(generation);
+  });
   context.scope(this._scope,()=>{
    if(!this.emit(this._tls?'secureConnection':'connection',socket))socket.destroy();
    if(netServerSocketChannel.hasSubscribers){ netServerSocketChannel.publish({socket}); }
@@ -736,17 +745,53 @@ class Server extends EventEmitter{
  getConnections(callback){queueMicrotask(()=>callback(null,this._connections.size))}
  address(){return this._address}
  close(cb){
-  if(this._id===null){if(cb)queueMicrotask(()=>cb(error('server is not running','ERR_SERVER_NOT_RUNNING')));return this}
-  if(cb)this.once('close',cb);
-  b.rpc('server_close',this._id);
-  this._listening=false;
+  const generation=this.#generation;
+  const running=this._id!==null&&!generation.closing;
+  if(running){
+   b.rpc('server_close',this._id);
+   this._listening=false;
+  }
+  generation.closing=true;
+  // A listener can be bound again while sockets from this run drain.
+  if(typeof cb==='function'){
+   const onClose=()=>{
+    if(this.#emitting!==generation)return;
+    this.removeListener('close',onClose);
+    if(running)cb.call(this);
+    else cb(error('server is not running','ERR_SERVER_NOT_RUNNING'));
+   };
+   if(running)onClose.listener=cb;
+   this.on('close',onClose);
+  }
+  this._finishClose(generation);
   return this;
  }
- _closed(){
-  this.#unwatch?.();this.#unwatch=undefined;
-  this._listening=false;this._address=null;this._id=null;this._finishClose();
+ async [Symbol.asyncDispose](){
+  if(this._id===null||this.#generation.closing)return;
+  await new Promise((resolve,reject)=>{
+   this.close(err=>err?reject(err):resolve());
+  });
  }
- _finishClose(){if(this._id===null&&!this._connections.size)this.emit('close')}
+ _closed(){
+  const generation=this.#generation;
+  this.#unwatch?.();this.#unwatch=undefined;
+  this._listening=false;this._address=null;this._id=null;
+  generation.closing=true;
+  generation.closed=true;
+  this._finishClose(generation);
+ }
+ _finishClose(generation=this.#generation){
+  if(!generation.closing||!generation.closed||generation.connections||generation.scheduled)return;
+  generation.scheduled=true;
+  process.nextTick(()=>{
+   if(this.#generation===generation){
+    this.#generation={connections:0,closing:false,closed:true,scheduled:false};
+   }
+   const previous=this.#emitting;
+   this.#emitting=generation;
+   try{this.emit('close')}finally{this.#emitting=previous}
+  });
+ }
 }
 Object.defineProperty(Server.prototype,"listening",{enumerable:true});
 function createConnection(...args){return new Socket(typeof args[0]==='object'&&args[0]||{}).connect(...args)}
