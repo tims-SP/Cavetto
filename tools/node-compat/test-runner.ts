@@ -6,6 +6,17 @@ import {AsyncLocalStorage} from "./async-hooks.cjs";
 
 declare const __CAVETTO_WEB__: boolean;
 
+// Deadlines and polling belong to the runner. Both halves must keep using
+// the original timer provider even if a test installs a virtual clock.
+const startDeadline = globalThis.setTimeout;
+const clearDeadline = globalThis.clearTimeout;
+function scheduleDeadline(callback:()=>void, ms:number) {
+  if (typeof startDeadline !== "function" || typeof clearDeadline !== "function") {
+    unsupported("timeouts without a timer provider");
+  }
+  return startDeadline(callback,ms);
+}
+
 type Options = {name?:string;fn?:Callback;plan?:number;only?:boolean; expectFailure?:boolean|string; concurrency?: number | boolean; skip?: string | boolean; todo?: string | boolean; timeout?: number; signal?: AbortSignal};
 type Hook = Callback;
 type Callback = (context: TestContext, done: (error?: Error) => void) => unknown;
@@ -66,19 +77,19 @@ class TestContext {
       let stopped=false;
       let last:ErrorOptions|undefined;
       let retry:ReturnType<typeof setTimeout>|undefined;
-      const deadline=setTimeout(()=>{
+      const deadline=scheduleDeadline(()=>{
         stopped=true;
-        if (retry!==undefined) clearTimeout(retry);
+        if (retry!==undefined) clearDeadline(retry);
         reject(new Error("waitFor() timed out",last));
       },timeout);
       const attempt=async()=>{
         try {
           const result=await condition();
-          clearTimeout(deadline);
+          clearDeadline(deadline);
           resolve(result);
         } catch(cause) {
           last={cause};
-          if (!stopped) retry=setTimeout(attempt,interval);
+          if (!stopped) retry=scheduleDeadline(attempt,interval);
         }
       };
       void attempt();
@@ -118,10 +129,10 @@ class TestContext {
       try {
         await new Promise<void>(resolve=>{
           this.#done=resolve;
-          if (typeof wait==="number") timer=setTimeout(resolve,wait);
+          if (typeof wait==="number") timer=scheduleDeadline(resolve,wait);
         });
       } finally {
-        if (timer!==undefined) clearTimeout(timer);
+        if (timer!==undefined) clearDeadline(timer);
         this.#done=undefined;
       }
     }
@@ -160,7 +171,7 @@ async function invoke(body: Callback, context: TestContext, options: Options) {
       if (signal?.aborted) { abort(); return; }
       signal?.addEventListener("abort", abort, {once: true});
       if (options.timeout != null && options.timeout !== Infinity) {
-        timeout = setTimeout(() => reject(new Error("Test timed out")), options.timeout);
+        timeout = scheduleDeadline(() => reject(new Error("Test timed out")), options.timeout);
       }
       const callback = body.length >= 2;
       const result = body(context, error => error ? reject(error) : resolve());
@@ -173,7 +184,7 @@ async function invoke(body: Callback, context: TestContext, options: Options) {
     await completion;
   } finally {
     if (abort) signal?.removeEventListener("abort", abort);
-    if (timeout !== undefined) clearTimeout(timeout);
+    if (timeout !== undefined) clearDeadline(timeout);
   }
 }
 
