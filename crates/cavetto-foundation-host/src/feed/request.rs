@@ -14,6 +14,8 @@ pub(super) enum Intent {
     Open,
     OpenOpml,
     ConfirmOpml { token: String, catalog: Value },
+    #[cfg(target_os = "linux")]
+    RemoveOpml { token: String, index: usize },
     CancelOpml,
     ExportOpml { name: String },
 }
@@ -28,6 +30,8 @@ impl std::fmt::Debug for Intent {
             Self::Open => f.write_str("Open"),
             Self::OpenOpml => f.write_str("OpenOpml"),
             Self::ConfirmOpml { .. } => f.write_str("ConfirmOpml"),
+            #[cfg(target_os = "linux")]
+            Self::RemoveOpml { .. } => f.write_str("RemoveOpml"),
             Self::CancelOpml => f.write_str("CancelOpml"),
             Self::ExportOpml { .. } => f.write_str("ExportOpml"),
         }
@@ -71,8 +75,25 @@ impl Workspace {
                 | Intent::ConfirmOpml { .. }
                 | Intent::CancelOpml
                 | Intent::ExportOpml { .. } => self.feed.review.is_none() && self.can_select_feed(),
+                #[cfg(target_os = "linux")]
+                Intent::RemoveOpml { token, index } => {
+                    self.feed.review.is_none()
+                        && self.can_select_feed()
+                        && self.feed.opml.can_remove(&self.apps[&READER].subject, token, *index)
+                }
                 Intent::Install(gesture) => self.accepts_upgrade(*gesture),
             }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn sync_opml_removal(&mut self, runtime: &Runtime) -> bool {
+        if self.feed.opml.removable() && self.accepts_feed_intent(&Intent::OpenOpml) {
+            let reader = &self.apps[&READER];
+            if let Ok(vm) = runtime.subject(reader.target) {
+                return self.feed.opml.bind_removal(&reader.subject, vm);
+            }
+        }
+        self.feed.opml.retire_removal()
     }
 
     pub(crate) fn reader_request(
@@ -99,6 +120,14 @@ impl Workspace {
                         },
                         "reader-confirm-opml",
                     ),
+                    #[cfg(target_os = "linux")]
+                    Action::RemoveOpml { token, index } => {
+                        resource_button = format!("reader-directory-remove-confirm-{index}");
+                        (
+                            Intent::RemoveOpml { token: token.clone(), index: *index },
+                            resource_button.as_str(),
+                        )
+                    }
                     Action::CancelOpml {} => (Intent::CancelOpml, "reader-cancel-opml"),
                     Action::ExportOpml { name } => (
                         Intent::ExportOpml { name: name.clone() },
@@ -186,6 +215,15 @@ impl Workspace {
             Intent::ConfirmOpml { token, catalog } => {
                 let dir = self.core.data_dir(&request.caller)?;
                 if let Err(error) = self.feed.opml.confirm(&dir, &token, catalog) {
+                    self.feed.opml.fail(error);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Intent::RemoveOpml { token, index } => {
+                let reader = &self.apps[&READER];
+                let vm = runtime.subject(reader.target)?;
+                let dir = self.core.data_dir(&request.caller)?;
+                if let Err(error) = self.feed.opml.remove(&dir, &request.caller, vm, &token, index) {
                     self.feed.opml.fail(error);
                 }
             }

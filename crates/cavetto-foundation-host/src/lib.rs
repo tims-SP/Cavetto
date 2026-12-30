@@ -346,6 +346,8 @@ enum Action {
     OpenFeed {},
     OpenOpml {},
     ConfirmOpml { token:String, catalog:Value },
+    #[cfg(target_os = "linux")]
+    RemoveOpml { token: String, index: usize },
     CancelOpml {},
     ExportOpml { name:String },
     ReviewSubscription {
@@ -1820,6 +1822,10 @@ impl Workspace {
         let previous = self.companion_ack.take();
         let mut companion = None;
         self.dashboard.clear_request();
+        #[cfg(target_os = "linux")]
+        if self.sync_opml_removal(runtime) && self.reader_active() {
+            self.refresh_reader_appearance(runtime)?;
+        }
         if self.feed.busy() && !self.reader_active() {
             self.feed.dismiss();
             self.refresh_reader_appearance(runtime)?;

@@ -842,6 +842,8 @@ impl Workspace {
         open_article: Option<&str>,
     ) -> Result<(), String> {
         self.sync_resource_registrations(runtime)?;
+        #[cfg(target_os = "linux")]
+        self.sync_opml_removal(runtime);
         let blocked = !self.provider_allowed(super::provider_access::Link::Collect);
         let reader = &self.apps[&READER];
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());

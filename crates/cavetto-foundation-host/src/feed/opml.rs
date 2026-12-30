@@ -12,8 +12,19 @@ struct Preview {
     selection: directory::Preview,
 }
 
+#[cfg(target_os = "linux")]
+struct Removal {
+    owner: Subject,
+    vm: Subject,
+    token: String,
+}
+
 #[derive(Default)]
 pub(super) struct Opml {
+    #[cfg(target_os = "linux")]
+    removal: Option<Removal>,
+    #[cfg(target_os = "linux")]
+    removal_epoch: u64,
     catalog: Directory,
     saved: Option<storage::PrivateSnapshot>,
     preview: Option<Preview>,
@@ -37,6 +48,8 @@ impl Opml {
     pub(super) fn addresses(&mut self, dir: &Path) -> Option<Vec<String>> {
         if !self.current(dir) {
             self.unavailable = true;
+            #[cfg(target_os = "linux")]
+            self.retire_removal();
             self.preview = None;
             self.status = "Subscriptions changed. Reopen or choose a file to recheck the saved directory.".into();
             return None;
@@ -45,6 +58,8 @@ impl Opml {
     }
 
     pub(super) fn restore(&mut self, dir: &Path) {
+        #[cfg(target_os = "linux")]
+        self.retire_removal();
         self.preview = None;
         let restored = storage::PrivateSnapshot::read(&dir.join(FILE), LIMIT)
             .map_err(|_| ())
@@ -73,10 +88,19 @@ impl Opml {
         }
     }
     pub(super) fn state(&self, available: bool) -> Value {
-        json!({"available":available,"catalog":self.catalog,"preview":self.preview,
-            "unavailable":self.unavailable,"status":self.status})
+        let state = json!({"available":available,"catalog":self.catalog,"preview":self.preview,
+            "unavailable":self.unavailable,"status":self.status});
+        #[cfg(target_os = "linux")]
+        if let Some(removal) = self.removal.as_ref().filter(|_| available && self.removable()) {
+            let mut state = state;
+            state["removalToken"] = json!(removal.token);
+            return state;
+        }
+        state
     }
     pub(super) fn preview(&mut self, bytes: &[u8]) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        self.retire_removal();
         if self.unavailable {
             return Err(
                 "Saved subscriptions are unavailable. Restore the directory and retry.".into(),
@@ -94,6 +118,8 @@ impl Opml {
         Ok(())
     }
     pub(super) fn cancel(&mut self) {
+        #[cfg(target_os = "linux")]
+        self.retire_removal();
         self.preview = None;
         self.status = "Import cancelled. Subscriptions unchanged.".into();
     }
@@ -181,7 +207,71 @@ impl Opml {
         Ok(())
     }
     pub(super) fn fail(&mut self, message: String) {
+        #[cfg(target_os = "linux")]
+        self.retire_removal();
         self.status = message;
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Opml {
+    pub(super) fn removable(&self) -> bool {
+        !self.unavailable && self.preview.is_none() && !self.catalog.entries.is_empty()
+    }
+
+    pub(super) fn retire_removal(&mut self) -> bool {
+        self.removal.take().is_some()
+    }
+
+    // The pinned snapshot remains the authority for the projected row order.
+    // Publishing an unrelated frame must not replace a pending confirmation.
+    pub(super) fn bind_removal(&mut self, owner: &Subject, vm: &Subject) -> bool {
+        if !self.removable() || !owner.is_live() || !vm.is_live() {
+            return self.retire_removal();
+        }
+        if self.removal.as_ref().is_some_and(|r| &r.owner == owner && &r.vm == vm) {
+            return false;
+        }
+        let Some(epoch) = self.removal_epoch.checked_add(1) else {
+            return self.retire_removal();
+        };
+        self.removal_epoch = epoch;
+        let nonce = format!("remove-opml/{}/{}/{epoch}", owner.generation(), vm.generation());
+        self.removal = Some(Removal {
+            owner: owner.clone(),
+            vm: vm.clone(),
+            token: sha256_hex(nonce.as_bytes()),
+        });
+        true
+    }
+
+    pub(super) fn can_remove(&self, owner: &Subject, token: &str, index: usize) -> bool {
+        self.removable()
+            && index < self.catalog.entries.len()
+            && self.removal.as_ref().is_some_and(|r| {
+                &r.owner == owner && owner.is_live() && r.vm.is_live() && r.token == token
+            })
+    }
+
+    pub(super) fn remove(
+        &mut self,
+        dir: &Path,
+        owner: &Subject,
+        vm: &Subject,
+        token: &str,
+        index: usize,
+    ) -> Result<(), String> {
+        if !self.can_remove(owner, token, index)
+            || !self.removal.as_ref().is_some_and(|r| &r.vm == vm)
+        {
+            return Err(DENIED.into());
+        }
+        self.retire_removal();
+        let mut remaining = self.catalog.clone();
+        remaining.entries.remove(index);
+        self.persist(dir, remaining, || owner.is_live() && vm.is_live())?;
+        self.status = "Subscription removed. The current article is unchanged.".into();
+        Ok(())
     }
 }
 
