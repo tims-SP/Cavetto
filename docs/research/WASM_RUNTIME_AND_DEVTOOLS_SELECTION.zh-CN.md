@@ -1,7 +1,7 @@
 # Cavetto WASM、原生能力与统一开发调试选型研究
 **日期：2026-12-29（UTC+8）｜研究与证据记录（非现行契约）**
 
-> 已认可的后续选型方向登记于[交付目录](../product/feature-catalog.md#六端选型与验收)。现行 [Runtime & Core](../specs/runtime-and-core.md)、[Capability & Platform](../specs/capability-and-platform.md)、[DevTools 控制面](../specs/dev-runtime-control-plane.md) 和[架构总览](../ARCHITECTURE_MAP.zh-CN.md) 继续生效。SpiderMonkey 仍是现行引擎；本研究不授权启用侵入式第三方补丁、替换生产后端、扩大权限或绕过验收。历次实验修改仅限隔离验证，不是可直接合入的产品实现。
+> 已认可的后续选型方向登记于[交付目录](../product/feature-catalog.md#六端选型与验收)。现行 [Runtime & Core](../specs/runtime-and-core.md)、[Capability & Platform](../specs/capability-and-platform.md)、[DevTools 控制面](../specs/dev-runtime-control-plane.md) 和[架构总览](../ARCHITECTURE_MAP.zh-CN.md) 继续生效。JavaScript/TypeScript 仍是 Cavetto 的主要开发语言；SpiderMonkey 是当前 JS 执行实现，但不构成对未来多语言运行时的排他性限制。本研究不授权启用侵入式第三方补丁、扩大权限或绕过验收。历次实验修改仅限隔离验证，不是可直接合入的产品实现。
 
 本文件汇总 2026-12-26 至 29 的原生能力/WASM 模块、动态依赖与资源控制、JS/WASM、运行时适配、C/Rust 与 Web 性能、Foxglove/Tracy/cavetto-dev 四轮独立实验及关联渲染/存储研究。记录已认可的方向、推荐技术栈、实验边界与尚未解决的产品问题。不是已经合并的实现或六端发行验收报告。所述实验均在隔离目录完成；本次归档只记录研究与决策，不包含产品实现或新的测试运行。
 
@@ -32,7 +32,7 @@
 | 正式发行 | 调试模块按构建 feature 选择性移除；内测可保留；不以默认启用替代授权 | 原型/CLI 裁剪通过，六端产品未完成 |
 | NightMonkey MIR / Static Hermes | 保留实验检查点和专项优化，不作为通用默认方案 | 存在编译/体积/兼容性权衡 |
 
-**现状保护：** SpiderMonkey 仍是现行 JavaScript 引擎，WAMR 选型只确定原生 WASM 模块执行后端，不替代 JS 引擎。真实 Cavetto 宿主尚未完成 WAMR 生产接入；本节为已确认的目标架构和实施计划，不代表产品切换或六端验收已经完成。Web 继续使用浏览器原生 WASM，不嵌套 WAMR。
+**现状说明：** JavaScript/TypeScript 仍是 Cavetto 的主要开发语言；当前 JS 应用执行路径使用 SpiderMonkey，但 SpiderMonkey 不是 Cavetto 唯一的语言运行时，也不限制未来增加其他语言适配。WAMR 选型确定的是原生 WASM 模块执行后端。真实 Cavetto 宿主尚未完成 WAMR 生产接入；本节为已确认的目标架构和实施计划，不代表产品切换或六端验收已经完成。Web 继续使用浏览器原生 WASM，不嵌套 WAMR。
 
 ## 2. 单一 WASM、多个运行时：究竟统一什么
 
@@ -585,7 +585,7 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 
 1. **先收敛 CLI patch。** 以原 Round 4 实验补丁为输入，在完整固定源码工作区构建 enabled/disabled、更新真实 lockfile、执行正常架构 gate，再合并。复用原测试和实际宿主批次；稳定退出码、JSON、可选依赖。禁止将实验 isolation diffs 合入主仓库。先完成这一独立、低风险、已有真实证据的部分。
 2. **实际宿主模块调试。** 扩展现有 InspectorRegistry/Provider，在渲染、存储、网络、Worker 中注册必要的明确状态、参数和安全检查点；在真实 HostDriver 验证修改后业务结果与暂停/继续。Web 协作暂停不能冒充原生任意源码断点；新增引擎可声明能力但必须实际验证。跨语言仅共享调试语义，不保证每种 VM 可读任意源码作用域。
-3. **运行时接入。** 用统一 Cavetto ABI/Host API 执行真实 Reader/Board/Files，不再只重放 C 轨迹。原生平台统一接入 WAMR AOT（iOS 使用 XIP），Web 使用浏览器原生 WASM；SpiderMonkey 仍负责尚未迁移的 JS/TS 应用。三款目标 App 按既定迁移范围逐步转为 Rust/WASM，完整接入真实平台 API、Capability Gateway、Scene、Motion 与 Rune。验证授权、异常、取消、模块依赖、实例隔离、资源汇总和真实 I/O；同步测量启动、帧时间、RSS、包体和兼容性。不得因某目标平台的 AOT 能力缺失而静默切换另一套 Runtime；需要例外时须显式登记 profile 和验收证据。
+3. **运行时接入。** 用统一 Cavetto ABI/Host API 执行真实 Reader/Board/Files，不再只重放 C 轨迹。原生平台统一接入 WAMR AOT（iOS 使用 XIP），Web 使用浏览器原生 WASM；JS/TS 继续作为主要应用语言，当前由 SpiderMonkey 执行。三款目标 App 按既定迁移范围逐步转为 Rust/WASM，完整接入真实平台 API、Capability Gateway、Scene、Motion 与 Rune。验证授权、异常、取消、模块依赖、实例隔离、资源汇总和真实 I/O；同步测量启动、帧时间、RSS、包体和兼容性。不得因某目标平台的 AOT 能力缺失而静默切换另一套 Runtime；需要例外时须显式登记 profile 和验收证据。
 4. **实际六端发行验证。** Windows/macOS/Linux/Android/iOS/Web 分别跑完整产品的 Build、Run、Render、存储与网络、Worker/任务生命周期和同配置 release A/B。嵌入式作为额外目标单列。仅对明确授权的线上内测环境验证远程会话，公网未测不计为远程通过。
 
 退出标准：统一入口能准确报告模块能力、成功/失败及真实证据；各已发布 profile 达到对应目标的功能、兼容性和资源要求；开发/内测/精简发行三种需求按开发者配置成立。未通过项单独列明，不为统一而维护重复协议或无限做微基准。
@@ -608,7 +608,18 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 
 #### 选型边界
 
-- **WAMR 只负责 WASM。** 它不是 JavaScript 引擎，不替代现行 SpiderMonkey。尚未迁移的 JS/TS 应用继续沿用现有 SpiderMonkey 执行路径；WASM App 通过统一 Cavetto Guest ABI 运行。
+#### 主要语言与多语言扩展方向
+
+**JS/TS 是主要语言，不是唯一允许的语言。** Cavetto 的主要应用开发体验、UI 生态和默认示例仍以 JavaScript/TypeScript 为中心；这不意味着所有业务代码都必须由 JS 执行，也不意味着 SpiderMonkey 永久垄断应用执行入口。
+
+- **JavaScript / TypeScript：主要语言。** 保持现有 JS/TS、Solid 2 与宿主集成路径；SpiderMonkey 是当前 JS 引擎实现。未来是否增加其他 JS 引擎，属于独立选型，不影响本次 WAMR 决策。
+- **Rust / C / Go：优先评估编译为 WASM。** 通过对应工具链生成规范 WASM，再由各原生平台的 WAMR AOT 执行；Web 由浏览器原生 WASM 执行。按语言和工具链核验 WASI/Host ABI、标准库、线程、异步、FFI、调试符号、包体及性能，不假设三种语言的 WASM 产物具有相同能力。
+- **Python / Lua：作为后续语言运行时适配方向。** WAMR 本身不会直接执行 `.py` 或 `.lua` 源码/字节码。需要分别验证把对应解释器/VM 编译为 WASM Guest、或通过明确的语言 Runtime Adapter 接入的可行性；重点检查解释器体积、启动时间、内存、标准库、原生扩展、异步与调试能力。未验证前不宣称原生支持。
+- **统一宿主契约，不强行统一语言语义。** 各语言通过版本化 Guest ABI/WIT 绑定访问 Lifecycle、Event、Scene、Motion、Storage、Network、Files 和 Diagnostics；权限主体、代次、资源预算及取消语义由 Cavetto 统一管理。语言级对象模型、GC、异常、模块系统和包管理仍由各自语言运行时负责。
+- **逐语言、逐平台增量启用。** 先以 Rust/WASM 完成三款既定真实 App 的迁移闭环，再以真实应用和生态需求评估 C、Go、Python、Lua；每种语言均需独立建立兼容性、性能、内存、安全、调试和发行证据。不为“支持语言数量”预先引入多个常驻 Runtime。
+
+
+- **WAMR 只负责 WASM 执行。** 它不是 JavaScript、Python 或 Lua 源码解释器。JS/TS 仍是主要开发语言，当前 JS 执行由 SpiderMonkey 承担；其他语言可经各自工具链或语言运行时适配后接入统一 Guest ABI。
 - **原生平台统一 WAMR AOT。** Windows、Linux、macOS、Android、iOS 按目标 OS、CPU、ABI、WAMR 版本分别构建 AOT；AOT 是目标专用派生产物，不是可跨平台分发的 WASM 源文件。
 - **iOS 采用 AOT XIP。** XIP AOT 随宿主签名发行包嵌入 Mach-O 只读段（当前实验使用 `__TEXT,__cavetto`），运行时通过 WAMR XIP 加载。iOS 不使用 JIT，不在 App 运行过程中生成可执行机器码。
 - **Web 使用浏览器原生 WASM。** 共享 Guest ABI、接口描述、模块语义和一致性测试，不为追求“统一 Runtime”而再嵌套一个 WAMR 实例。
@@ -661,7 +672,7 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 | 平台 | Windows、Linux、macOS、Android、iOS、Web 逐端记录 Build / Run / Render；未测项保持未验证 |
 | 可维护性 | wasm2c 不再是生产并列路径；不引入第二套 Scene、权限、生命周期、调试或安装控制面 |
 
-本决策只确定 WASM 执行后端，不自动改变 SpiderMonkey 的现行 JS 引擎地位，不改变应用安装信任、平台原生 API 内置且不可独立替换的既有约束，也不改变原产品任务状态。各阶段开工前按根 AGENTS.md 固定目标基线并运行 architecture plan/audit；交付前完成受影响的 Rust、ABI、真实 Host、文档生成和独立复核门禁。研究文件和本 PR 的记录本身不构成产品验收或合入许可。
+本决策只确定 WASM 执行后端，不改变 JS/TS 作为主要开发语言的定位；当前 SpiderMonkey 是 JS 执行实现而非唯一语言运行时，未来可按统一 ABI 增加其他语言支持。应用安装信任、平台原生 API 内置且不可独立替换的既有约束，以及原产品任务状态均不因本决策改变。各阶段开工前按根 AGENTS.md 固定目标基线并运行 architecture plan/audit；交付前完成受影响的 Rust、ABI、真实 Host、文档生成和独立复核门禁。研究文件和本 PR 的记录本身不构成产品验收或合入许可。
 
 
 ## 9. 其他关联技术选型
