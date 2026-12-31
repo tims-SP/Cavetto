@@ -193,6 +193,11 @@ pub enum DesktopRequest {
         id: String,
         capability: String,
     },
+    ApplyInstalledAccess {
+        id: String,
+        capability: String,
+        allow: bool,
+    },
     Launch {
         id: String,
     },
@@ -577,6 +582,29 @@ impl Workspace {
                     return Err(DENIED.into());
                 }
                 (format!("packages-release-{release}"), DesktopRequest::FetchRelease { release: *release })
+            }
+            Action::ApplyInstalledAccess { id, capability, allow } => {
+                if !self.installed_access_visible()
+                    || context.manager_open
+                    || context.catalog_loading
+                    || !matches!(capability.as_str(), "storage.app" | "file.picker")
+                {
+                    return Err(DENIED.into());
+                }
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|row| &row.id == id && row.can_review(capability))
+                    .ok_or(DENIED)?;
+                let kind = if capability == "storage.app" { "storage" } else { "feed" };
+                (
+                    format!("access-apply-{kind}-{index}"),
+                    DesktopRequest::ApplyInstalledAccess {
+                        id: id.clone(),
+                        capability: capability.clone(),
+                        allow: *allow,
+                    },
+                )
             }
             Action::ReviewInstalledAccess { id, capability } => {
                 if !self.installed_access_visible()

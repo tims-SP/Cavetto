@@ -138,11 +138,19 @@ export function AccessReview(props: PaneProps & { capability: ReviewCapability; 
                         {policyLabel(value(), storage())}
                       </label>}
                     </Show>
-                    <row>
+                    <row gap={8} flexWrap={true}>
                       <Action id={"access-" + (storage() ? "storage-" : "feed-") + index} compact
                         disabled={checking()} onClick={() => check(app)}>
                         {state ? "Refresh access" : "Check access"}
                       </Action>
+                      <Show when={state && state !== "checking" && state !== "unsupported"}>
+                        <Action id={"access-apply-" + (storage() ? "storage-" : "feed-") + index} compact
+                          disabled={checking()} onClick={() => props.request("apply_installed_access", {
+                            id: app.id, capability: props.capability,
+                            allow: state === "denied" || state === "revoked" })}>
+                          {state === "denied" || state === "revoked" ? "Restore access" : "Block access"}
+                        </Action>
+                      </Show>
                     </row>
                   </column>
                 }>
@@ -418,6 +426,8 @@ registerMessages("zh-CN", {
   "Developer control port": "开发者控制端口",
   "Takes effect after restart.": "重启应用后生效。",
   "Apply": "应用",
+  "Block access": "阻止访问",
+  "Restore access": "恢复访问",
   "English": "English",
   "中文（简体）": "中文（简体）",
   "Cannot save appearance. Check profile access.": "无法保存外观设置。请检查配置文件访问权限。",

@@ -265,6 +265,11 @@ enum Action {
         id: String,
         capability: String,
     },
+    ApplyInstalledAccess {
+        id: String,
+        capability: String,
+        allow: bool,
+    },
     ProviderAccess {
         capability: provider_access::Link,
         change: provider_access::Change,

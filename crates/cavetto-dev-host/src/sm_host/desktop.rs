@@ -8,7 +8,8 @@ use access::Selection;
 use crate::package_inbox;
 use crate::package_registry::{self, Release};
 use crate::package_source::PackageSource;
-use crate::packages::{Change, Draft, Entry};
+use crate::packages::{Change, Draft, Entry, Permission};
+use cavetto_core::app::AccessChange;
 use cavetto_foundation::{PackageReview, SourceRelease};
 use cavetto_core::install::AppCatalog;
 use cavetto_core::storage::UninstallLevel;
@@ -170,6 +171,9 @@ impl Desktop {
                     .ok_or("unavailable application")?;
                 self.selection = Some(Selection::new(app, capability));
                 self.refresh(workspace, rt, None)
+            }
+            DesktopRequest::ApplyInstalledAccess { id, capability, allow } => {
+                self.apply_installed_access(workspace, rt, &id, &capability, allow)
             }
             DesktopRequest::Launch { id } => self
                 .launch(Some(id))
@@ -410,6 +414,37 @@ impl Desktop {
         let name = format!("release:{}", release.tag);
         self.package_draft = Some((name, draft));
         self.refresh(workspace, rt, None)
+    }
+
+    fn apply_installed_access(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        id: &str,
+        capability: &str,
+        allow: bool,
+    ) -> Result<(), String> {
+        let root = self.profile.clone().ok_or("package manager unavailable")?;
+        let (entries, _) = Entry::list(&root).map_err(|e| e.to_string())?;
+        let entry = entries
+            .into_iter()
+            .find(|entry| entry.status.id == id && entry.status.installed)
+            .ok_or("installed application not found")?;
+        let permission = match capability {
+            "storage.app" => Permission::Storage,
+            "file.picker" => Permission::Feed,
+            _ => return Err("permission is unavailable".into()),
+        };
+        let pending = entry.review_access(&root, permission).map_err(|e| e.to_string())?;
+        let restoring = matches!(pending.change, Change::Access(_, AccessChange::Restore));
+        if restoring != allow {
+            return Err("The permission state changed. Review access again.".into());
+        }
+        let message = entry.apply(&root, pending).map_err(|e| e.to_string())?;
+        let info = entry.info.ok_or("application manifest is unavailable")?;
+        self.selection = Some(Selection::new(&info, capability.to_string()));
+        self.refresh(workspace, rt, None)?;
+        workspace.report_desktop_error(rt, message)
     }
 
     fn package_change(
