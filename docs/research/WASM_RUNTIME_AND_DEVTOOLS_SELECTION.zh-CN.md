@@ -12,7 +12,7 @@
 | 领域 | 决策 | 成熟度 |
 |---|---|---|
 | 应用与宿主 | 统一 Cavetto 模块机制、能力授权、场景协议、应用包；原生平台 WASM 统一采用 WAMR AOT，Web 使用浏览器原生 WASM | 最终选型已确认；产品接入待验收 |
-| 原生平台 WASM | WAMR AOT；iOS 使用嵌入签名 Mach-O 的 AOT XIP；其他原生平台按目标生成 AOT | iPhone 真机执行路径已验证；六端产品接入待验收 |
+| 原生平台 WASM | WAMR AOT；iOS 使用嵌入签名 Mach-O 的 AOT XIP；其他原生平台按目标生成 AOT | iPhone 真机回放记录存在；对应 IPA 构建身份及六端产品接入待验收 |
 | 嵌入式 / 受限原生目标 | WAMR AOT 为默认；仅 AOT 不适用的明确 profile 才评估 WAMR Interpreter | WAMR 低资源方向有独立实验；真实硬件待验收 |
 | Web | 浏览器原生 WASM；可信 JS 直接执行，需能力隔离的 JS 使用受控 guest 或独立隔离源 | Chromium 实验支持；Web 现有 SpiderMonkey guest 不立即替换 |
 | C/Rust | 可移植 wasm32，计算密集模块优先 SIMD、批量传输 | 独立实验支持 |
@@ -44,10 +44,12 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
           Cavetto ABI / capability / scene / events
                          |
              窄 Host Runtime Adapter
-             /            |
-     Native WASM       Web WASM       JavaScript
-     WAMR AOT          Browser WASM    SpiderMonkey（现行）
-     iOS AOT XIP       Worker          JS/TS bundle
+              /              |                \\
+     Native WASM       Web WASM          JavaScript
+     WAMR AOT          Browser WASM      SpiderMonkey（现行）
+     iOS AOT XIP       Worker            JS/TS bundle
+              \\              |                /
+     Shared Scene / Capability / Storage / Lifecycle
                          |
      共享现有渲染 / 存储 / 网络 / Worker / 生命周期契约
 
