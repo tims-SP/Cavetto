@@ -11,16 +11,16 @@
 
 | 领域 | 决策 | 成熟度 |
 |---|---|---|
-| 应用与宿主 | 统一 Cavetto 模块机制、能力授权、场景协议、应用包；各模块可声明独立平台接口，按产品 profile 选择执行后端 | 认可方向 |
-| 桌面/高性能 | Wasmtime 原生嵌入，类型化调用；Hermes HBC 作为通用 JS guest 候选 | 独立实验支持；待真实宿主迁移验收 |
-| 嵌入式 | WAMR AOT + QuickJS-ng；解释器为必要时备用 | 独立实验支持；无真实 MCU/ARM 量产证据 |
+| 应用与宿主 | 统一 Cavetto 模块机制、能力授权、场景协议、应用包；原生平台 WASM 统一采用 WAMR AOT，Web 使用浏览器原生 WASM | 最终选型已确认；产品接入待验收 |
+| 原生平台 WASM | WAMR AOT；iOS 使用嵌入签名 Mach-O 的 AOT XIP；其他原生平台按目标生成 AOT | iPhone 真机执行路径已验证；六端产品接入待验收 |
+| 嵌入式 / 受限原生目标 | WAMR AOT 为默认；仅 AOT 不适用的明确 profile 才评估 WAMR Interpreter | WAMR 低资源方向有独立实验；真实硬件待验收 |
 | Web | 浏览器原生 WASM；可信 JS 直接执行，需能力隔离的 JS 使用受控 guest 或独立隔离源 | Chromium 实验支持；Web 现有 SpiderMonkey guest 不立即替换 |
 | C/Rust | 可移植 wasm32，计算密集模块优先 SIMD、批量传输 | 独立实验支持 |
 | TS/npm | 复用 esbuild；兼容优先，纯计算热点可选择 C/Rust 或经过验证的静态编译 | 实验支持 |
 | 运行时适配 | 窄 Cavetto runtime contract；热路径绕开通用动态 Value 抽象 | 实验支持 |
 | 原生库及能力模块 | 通用 WASM、内置且不可独立替换的平台原生 API 模块与可选跨平台抽象并存，复用既有 native provider；各平台无需共用同一接口，详见 §2.7–2.8 | E26 六端独立真实 API 探针 5/5；未接入产品 Host、复杂类型及真机未验收 |
 | 动态依赖/资源 | 共享可编译 Module、独立实例状态；按 App 聚合资源、按需加载 | 共享与限制独立实测；完整 loader 未验收 |
-| 无 JIT / XIP | Wasmi/WAMR 解释器与目标专用 AOT；仅采用合法、实测可用 profile | Linux 及交叉编译证据；iOS/MCU 实际未验收 |
+| 无 JIT / XIP | 原生 WASM 统一采用 WAMR AOT；iOS 采用 AOT XIP；不启用 JIT，解释器不作为默认生产路径 | iPhone 真机回放数据存在；iOS 16.x 构建版本对应关系仍待核验 |
 | 字节码控制 | 局部或开发期插桩；release 不默认全量 Asyncify | 原型通过部分控制；性能不达目标 |
 | 图形后端 | Rune 图层体系、软件补足、可选 PocketJS 呈现 | 独立像素实验通过；真机尚未验收 |
 | 可选网页内容 Provider | Gecko WASM + Wasmtime + Rune；不作为默认 GUI/浏览器运行时 | E21–E23：原生软件 GPU API 实验通过；真机、安全、真实网站、六端未验收 |
@@ -32,7 +32,7 @@
 | 正式发行 | 调试模块按构建 feature 选择性移除；内测可保留；不以默认启用替代授权 | 原型/CLI 裁剪通过，六端产品未完成 |
 | NightMonkey MIR / Static Hermes | 保留实验检查点和专项优化，不作为通用默认方案 | 存在编译/体积/兼容性权衡 |
 
-**现状保护：** 真实 Cavetto 宿主当前已有 SpiderMonkey 原生执行及 Web SpiderMonkey WASI Worker。上述 Wasmtime/Hermes/QuickJS-ng 是后续目标 profile，而非已切换的生产实现。先在统一契约旁开展可选后端验证；未经真实应用与平台验收，不删除现有可工作的路径。
+**现状保护：** SpiderMonkey 仍是现行 JavaScript 引擎，WAMR 选型只确定原生 WASM 模块执行后端，不替代 JS 引擎。真实 Cavetto 宿主尚未完成 WAMR 生产接入；本节为已确认的目标架构和实施计划，不代表产品切换或六端验收已经完成。Web 继续使用浏览器原生 WASM，不嵌套 WAMR。
 
 ## 2. 单一 WASM、多个运行时：究竟统一什么
 
@@ -44,10 +44,10 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
           Cavetto ABI / capability / scene / events
                          |
              窄 Host Runtime Adapter
-             /            |             \
-     高性能 profile    Web profile     低资源 profile
-     Wasmtime         Browser WASM     WAMR AOT/interp
-     Hermes HBC*      可信 JS 原生*    QuickJS-ng*
+             /            |
+     Native WASM       Web WASM       JavaScript
+     WAMR AOT          Browser WASM    SpiderMonkey（现行）
+     iOS AOT XIP       Worker          JS/TS bundle
                          |
      共享现有渲染 / 存储 / 网络 / Worker / 生命周期契约
 
@@ -56,7 +56,7 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 ```
 
 - JS/TS 的标准源产物仍为 esbuild bundle；HBC 是按引擎版本约束的可选派生产物，保留可用回退路径，而非唯一通用格式。
-- C/Rust 的主分发产物为规范 wasm32（可移植和目标专用模块均可独立分发，并显式声明适用条件）；WAMR AOT 与 Wasmtime 预编译制品按目标 CPU、OS、运行时版本等派生，不把机器码当作跨端 WASM。
+- C/Rust 的主分发产物为规范 wasm32；原生平台的 WAMR AOT 为按 CPU、OS、ABI、WAMR 版本派生的目标制品，不能跨目标复用，也不替代规范 WASM 源产物。iOS 的 XIP AOT 随签名宿主包嵌入；Web 由浏览器执行规范 WASM。
 - 默认每种产品 profile 只携带必要后端；不要为了抽象统一而让所有设备安装三套 VM。
 - 统一能力发现、生命周期、事件顺序、内存/资源配额、场景消息、host import/export 语义；不要抹平真实平台能力差异。明确区分 trap、宿主拒绝、unsupported。
 - Web 同源 Worker 可以隔离执行线程，但不能单独视为权限安全边界；可信/不可信 App 路线必须区别。iOS 非 JIT 和发行审核路径需单独验证；不承诺审核通过。AOT 只采用经过目标验证的构建、授权生成及分发流程。
@@ -140,7 +140,7 @@ Cavetto App（JS/TS bundle、可选版本化 HBC，C/Rust wasm32）
 | JS/TS | esbuild；通用语义交给选定 JS 引擎；可验证热点才静态转 WASM | 避免不完整编译器作为整个 npm 默认路线 |
 | Java/Kotlin/Swift/ObjC/C# 等 | 能独立编译的纯逻辑按实际工具链评估；系统框架代码保留本端 native bridge | 不承诺 Android SDK、Apple Framework 或 .NET 原生依赖直接 WASM 化 |
 | 平台专用能力 | 公共逻辑/适配部分用 WASM；平台 SDK 薄层按目标 native 编译 | 对应宿主构建时内置并固定原生 API 实现，不能作为独立可安装包，不能把本地原生二进制当 WASM |
-| Runtime 部署 | Wasmtime / WAMR / 浏览器 WebAssembly；Wasmi 作为可选解释器研究 | 编译目标 feature、ABI、WASI 和 runtime 必须匹配，AOT 机器码不能跨目标复用 |
+| Runtime 部署 | 原生平台统一 WAMR AOT；iOS AOT XIP；Web 浏览器原生 WASM | 编译目标 feature、ABI、WASI 与 WAMR 版本必须匹配；AOT 机器码不能跨目标复用 |
 
 优先 core WASM + 当前 Cavetto 现有 ABI，保持跨后端最小公共功能集。WASI 是可选择使用的一组 host 接口，并非整个系统 SDK；它也不能替代 Cavetto 的业务授权。WIT/Component Model 可作为中长期接口描述、类型化绑定生成候选，不把 Component Model 支持强制设为 WAMR/嵌入式/浏览器初期硬条件。不同 WASI 版本和组件适配不得无声混用。E26 后续设计确定 WIT 作为每模块的接口描述/生成主选，并已验证 Wasmtime 真实组件与 Core WASM 小型路径；正式采用仍受 §2.8、§8.1 验收约束。
 
@@ -583,7 +583,7 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 
 1. **先收敛 CLI patch。** 以原 Round 4 实验补丁为输入，在完整固定源码工作区构建 enabled/disabled、更新真实 lockfile、执行正常架构 gate，再合并。复用原测试和实际宿主批次；稳定退出码、JSON、可选依赖。禁止将实验 isolation diffs 合入主仓库。先完成这一独立、低风险、已有真实证据的部分。
 2. **实际宿主模块调试。** 扩展现有 InspectorRegistry/Provider，在渲染、存储、网络、Worker 中注册必要的明确状态、参数和安全检查点；在真实 HostDriver 验证修改后业务结果与暂停/继续。Web 协作暂停不能冒充原生任意源码断点；新增引擎可声明能力但必须实际验证。跨语言仅共享调试语义，不保证每种 VM 可读任意源码作用域。
-3. **运行时 profile 接入。** 用已有 Cavetto ABI/host API 执行实际 Reader/Board/Files，而不是再次只重放 C 轨迹。高性能 Wasmtime/Hermes HBC，低资源 WAMR/QuickJS-ng，Web 原生 WASM 分别验证；现有 SpiderMonkey 保留直至迁移有收益。同步按实际模块接入需要的可移植原生库 WASM 化及既有 Platform Core/Capability Gateway Provider，通过真实平台 API（不使用 dummy provider）验证授权、异常、取消、性能、依赖装载和资源聚合计量，而不是另造通用平台能力层。真实 I/O、数据、事件、渲染输出须符合原路径语义，同时比较帧时间、启动、RSS、包体和兼容性。对实际平台不支持的 JIT/SIMD/AOT 选择适用路径，保留行为一致性要求。
+3. **运行时接入。** 用统一 Cavetto ABI/Host API 执行真实 Reader/Board/Files，不再只重放 C 轨迹。原生平台统一接入 WAMR AOT（iOS 使用 XIP），Web 使用浏览器原生 WASM；SpiderMonkey 仍负责尚未迁移的 JS/TS 应用。三款目标 App 按既定迁移范围逐步转为 Rust/WASM，完整接入真实平台 API、Capability Gateway、Scene、Motion 与 Rune。验证授权、异常、取消、模块依赖、实例隔离、资源汇总和真实 I/O；同步测量启动、帧时间、RSS、包体和兼容性。不得因某目标平台的 AOT 能力缺失而静默切换另一套 Runtime；需要例外时须显式登记 profile 和验收证据。
 4. **实际六端发行验证。** Windows/macOS/Linux/Android/iOS/Web 分别跑完整产品的 Build、Run、Render、存储与网络、Worker/任务生命周期和同配置 release A/B。嵌入式作为额外目标单列。仅对明确授权的线上内测环境验证远程会话，公网未测不计为远程通过。
 
 退出标准：统一入口能准确报告模块能力、成功/失败及真实证据；各已发布 profile 达到对应目标的功能、兼容性和资源要求；开发/内测/精简发行三种需求按开发者配置成立。未通过项单独列明，不为统一而维护重复协议或无限做微基准。
@@ -599,6 +599,68 @@ Round 4 实际 patch：`cavetto-dev-integrations.patch` 已对固定上游快照
 | 3. 完整 App、性能与发行 | 选实际 Reader / Board / Files 的业务能力逐步接入 Scene、Rune、Motion 及现有数据/网络/Worker 边界；按目标 profile 对照已有工作路径、类型化热路径、跨模块/跨 runtime/Worker、批量 buffer；共用现有统一调试，实测状态/参数、安全暂停/恢复、许可的远程内测；按开发者配置可保留或裁剪 Foxglove/Tracy 及调试构建；测量必要权限归因和可选详细追踪的额外成本，不要求实现后续性能图形界面 | 三完整真实 App 功能及持久化/重启/更新/卸载、真实输入和渲染通过，保持现有用户行为；记录启动、帧时间分布、调用延迟、资源/内存峰值、包体和长期稳定性，按同环境同业务基线判定回归，性能目标在首轮真实基线后确认；调试版、内测版、精简发行分别验证结构化 CLI/evidence、权限与实际裁剪或保留效果；六端 Build/Run/Render/发行不以模拟器、实验 lab 或预计算代替，iOS 真机与发行审查、嵌入式物理硬件单列 |
 
 首个实现以最小真实功能闭环为目标。不同平台使用相同的模块生命周期/授权/证据语义，但不要求相同的 native 功能；不要求六个平台全部完成才能给某个平台提供经过验收的独有能力。优先复用现有代码，若当前契约确实不支持通用接口才在其归属处扩展；只把经过真实消费者验证的共性提取为共享抽象。各批次开工前固定当时目标基线并运行 architecture plan/audit，按 `docs/architecture-policy.json`、实际调用关系及对应规范联检；成形后集中运行受影响 Rust/SDK/真实宿主测试、文档生成检查与独立合入门禁。失败或未测明确记录，不将 C 绑定生成、独立六端探针、交叉编译、Mock、JS 调用结果或组件兼容单项测试计为产品通过。现有 SpiderMonkey/Solid 2 与 Scene/Rune/Motion 默认实现保留，直到实际迁移有收益且正式验收。
+
+### 8.2 原生 WASM 生产执行后端最终决策：WAMR AOT / iOS AOT XIP（2026-12-31）
+
+**决策状态：用户已确认最终选型。** 原生平台的 WASM 生产执行后端统一采用 WAMR，默认执行模式为 AOT；iOS 使用 WAMR AOT XIP。该决策取代本研究早期“桌面 Wasmtime、低资源平台 WAMR”的并列生产 profile 建议。Web 不采用嵌套 WAMR，继续由浏览器原生 WebAssembly 执行。
+
+#### 选型边界
+
+- **WAMR 只负责 WASM。** 它不是 JavaScript 引擎，不替代现行 SpiderMonkey。尚未迁移的 JS/TS 应用继续沿用现有 SpiderMonkey 执行路径；WASM App 通过统一 Cavetto Guest ABI 运行。
+- **原生平台统一 WAMR AOT。** Windows、Linux、macOS、Android、iOS 按目标 OS、CPU、ABI、WAMR 版本分别构建 AOT；AOT 是目标专用派生产物，不是可跨平台分发的 WASM 源文件。
+- **iOS 采用 AOT XIP。** XIP AOT 随宿主签名发行包嵌入 Mach-O 只读段（当前实验使用 `__TEXT,__cavetto`），运行时通过 WAMR XIP 加载。iOS 不使用 JIT，不在 App 运行过程中生成可执行机器码。
+- **Web 使用浏览器原生 WASM。** 共享 Guest ABI、接口描述、模块语义和一致性测试，不为追求“统一 Runtime”而再嵌套一个 WAMR 实例。
+- **WAMR Interpreter 不是默认生产路径。** 只有某个明确目标无法采用 AOT，且有独立兼容、安全与性能证据时，才允许登记例外 profile；不能静默回退。
+- **wasm2c 退出生产双轨。** 保留既有基准、原始数据和诊断能力，不再维护为与 WAMR 并列的产品执行后端。Wasmtime / Wasmi 可以继续用于独立研究、工具或特定实验，不再作为 Cavetto 原生业务 WASM 的另一套默认生产 Runtime。
+- **模块与权限边界不变。** 每个 App Instance 独立拥有可变 Linear Memory、执行环境、任务和资源预算。可复用不可变 Module 代码不等于共享应用状态；所有宿主能力仍经现有 Capability Gateway，不能因模块导入而取得权限。
+
+#### 现有真机证据及限制
+
+2026-12-31 上传的 iPhone 实测记录显示，设备标记为 iPhone15,2 / iOS 16.2，`simulator=0`；WAMR AOT XIP 三个工作负载的热身后中位数为：
+
+| Guest workload | WAMR AOT XIP |
+|---|---:|
+| feed-reader | 4.236 ms |
+| staging-board | 2.662 ms |
+| file-manager | 3.912 ms |
+
+每个执行模式均完成 131/131 回放记录，输出匹配；测试为 8 轮，首轮不计入中位数。此次 WAMR 比 wasm2c 慢约 19%–26%，选型不是因为 WAMR 在该基准中最快，而是接受这部分差距，换取统一、可维护的 WASM Runtime 与 AOT 执行模型。
+
+**不得超出证据作结论：**
+- 测试说明是 Guest Scene/Rune application replay，不是 GPU 帧渲染；不能据此宣称端到端 UI 帧率通过。
+- Peak RSS 是整个进程的高水位，不是 WAMR 独占内存；两种方案的资源占用尚不能据此做等价结论。
+- 测试数据记录 iOS 16.2，但当前实验构建脚本声明的 Deployment Target / Mach-O minimum OS 为 iOS 17.0。该份实测记录与待交付 IPA 的构建身份、最低版本尚未形成完整可追溯链，不能直接作为 iOS 16.2 IPA 安装兼容性证明。
+- 三个名称代表三个真实应用工作负载回放；当前 C 测试 Harness 仍通过固定 Guest WASM 执行回放，不等于三款独立生产 App 已迁移成独立 Rust/WASM 应用。
+- 这组实测不证明六端 WAMR AOT 接入、完整宿主权限、资源隔离、GPU 绘制或 App Store 发行合规已经完成。
+
+#### 实施计划与退出门槛
+
+按现有 Cavetto 架构、任务台账和批量交付流程推进；不新增平行任务总表，不在本研究 PR 中直接改产品实现。
+
+| 阶段 | 工作 | 退出标准 |
+|---|---|---|
+| **P0 · 固定基线与证据链** | 固定 WAMR 与 wamrc 版本（以当前实验 WAMR 2.4.6 为初始基线）；保存源码提交、工具链、编译参数、目标 triple、WASM/AOT/Mach-O/IPA SHA256。核对 iOS Deployment Target、Mach-O minos、Info.plist MinimumOSVersion 和实测 IPA 身份。 | 同一构建 SHA 可追溯到源 WASM、AOT、签名包和实机报告；iOS 16.2 安装/执行结论以实际对应产物为准，矛盾未消除前标记未验证。 |
+| **P1 · WAMR 适配层** | 在 L4 建立专用 WAMR adapter（新建 crate 前先核查现有适配器归属及架构策略）；封装 Runtime 生命周期、Module/AOT/XIP 加载、Instance/ExecEnv、函数调用、Trap、异常、销毁与诊断。WAMR C API 和 unsafe 仅留在适配边界。 | L3/Core/App 只依赖 Cavetto 自有契约；能真实创建、调用、取消、销毁 Guest；初始化失败和异常可恢复，不污染其他 App。 |
+| **P2 · 统一 Guest ABI** | 核对并复用现有 Manifest、Execution、Capability Gateway、Scene、Motion、Host Provider 和 WIT 设计；定义稳定版本化 imports/exports、生命周期、事件、批量 Scene、Storage/Network/Files、诊断、时间/随机数和异步任务。WIT 可作为接口描述与绑定生成来源，但不把 Component Model 支持假设为 WAMR 已具备。 | 至少一个真实 Cavetto Guest 通过统一 ABI 调用宿主能力；版本不匹配、缺失导入、非法参数、撤权和旧代次调用均明确失败；热路径批量化并测量边界开销。 |
+| **P3 · AOT 构建与发行** | 将规范 WASM 作为可校验、可重建源产物；CI 使用固定 wamrc 为各原生目标生成 AOT。iOS 生成 XIP 并嵌入签名宿主 Mach-O；其他原生目标按各自加载方式随可信宿主发行。产物 Manifest 记录 Guest ABI、WAMR ABI、目标架构、优化/安全选项与摘要。 | 干净构建可重复生成目标 AOT；拒绝错架构、错版本、摘要不符及未授权产物；iOS 签名后 XIP 段仍完整且可在真机加载运行。动态下发原生机器码不是默认能力，须另行评估平台规则。 |
+| **P4 · 资源、安全与性能** | 实测 Runtime 初始化、Module 加载、Instance 创建、Guest 执行、Host Boundary、Scene Commit、Motion、Rune 绘制。按 App 统计 Linear Memory、栈、ExecEnv、Host 分配、任务及聚合 RSS/Physical Footprint；验证 OOM、越界、trap、死循环、超时取消、线程退出、并发和实例回收。 | 资源预算能够对每个 App 聚合并强制执行；一个 Guest 失败不影响其他 Guest；真实边界检查与终止机制通过负向测试。AOT 不假定可使用 Interpreter 专属的 Instruction Metering；必须验证实际可用的中断/取消机制。 |
+| **P5 · 三款完整 App 与六端产品验收** | 将 Feed Reader、Staging Board、File Manager 的完整业务逻辑迁移至 Rust/WASM，消除这三款目标 App 对 JS 执行业务逻辑的依赖；接入统一 ABI、Capability Gateway、Scene、Motion、Rune、数据持久化和真实平台 I/O。Web 端以浏览器原生 WASM 运行相同 Guest 契约。 | 六端分别检查 Build、Run、真实输入、Scene Commit、Motion、Rune Render、存储/网络、应用重载与恢复；记录 P50/P95/P99、CPU、每 App 内存、进程内存、包体、冷/热启动和长稳。模拟器、Web Preview、CI 交叉编译不能替代物理设备证据。 |
+
+#### 统一验收矩阵
+
+| 维度 | 必须有的证据 |
+|---|---|
+| 执行正确性 | 三款完整 App 的原有功能行为、状态和输出一致；正反例、失败恢复与旧代次失效通过 |
+| 宿主调用 | 真实用户输入 → WAMR Guest → 类型化 Host API → Capability Gateway → Scene 原子提交 |
+| 绘制链路 | Scene → Motion → Rune Host 实际绘制；记录帧时间分布，不用回放耗时代替 GPU 指标 |
+| 隔离与安全 | App 独立实例/内存/任务/权限；越界、OOM、超时、trap、撤权、并行和销毁负向测试 |
+| 资源 | 分离 Runtime、Module、Instance、Linear Memory、ExecEnv、Host 与进程统计；报告冷/热及峰值 |
+| 发行 | 固定 WAMR/wamrc、目标 AOT、完整性摘要；iOS 签名 Mach-O XIP 和最低系统版本真机验收 |
+| 平台 | Windows、Linux、macOS、Android、iOS、Web 逐端记录 Build / Run / Render；未测项保持未验证 |
+| 可维护性 | wasm2c 不再是生产并列路径；不引入第二套 Scene、权限、生命周期、调试或安装控制面 |
+
+本决策只确定 WASM 执行后端，不自动改变 SpiderMonkey 的现行 JS 引擎地位，不改变应用安装信任、平台原生 API 内置且不可独立替换的既有约束，也不改变原产品任务状态。各阶段开工前按根 AGENTS.md 固定目标基线并运行 architecture plan/audit；交付前完成受影响的 Rust、ABI、真实 Host、文档生成和独立复核门禁。研究文件和本 PR 的记录本身不构成产品验收或合入许可。
+
 
 ## 9. 其他关联技术选型
 
