@@ -29,6 +29,7 @@ pub mod control;
 #[cfg(feature = "bundled-desktop")]
 mod bundled;
 pub mod desktop;
+pub mod package_source;
 pub mod framework_events;
 mod js_queue;
 mod reload;
