@@ -50,10 +50,18 @@ mod android_entry {
         log::info!(target:"cavetto-dev-host-android", "{message}");
     }
 
-    /// Dev-control port used by tools/e2e (`adb forward tcp:8787`). Other
-    /// processes on the device, such as MT MCP, may already occupy it.
-    const CONTROL_PORT_START: u16 = 8787;
+    /// Dev-control port; other processes on the device, such as MT MCP, may
+    /// occupy it. The user may override it in Settings.
+    const DEFAULT_CONTROL_PORT: u16 = 8686;
     const CONTROL_PORT_ATTEMPTS: u16 = 10;
+
+    fn configured_control_port(data_dir: &std::path::Path) -> u16 {
+        std::fs::read_to_string(data_dir.join("system/presentation/control-port"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u16>().ok())
+            .filter(|port| *port >= 1024)
+            .unwrap_or(DEFAULT_CONTROL_PORT)
+    }
 
     pub(super) fn start() {
         // The profile may contain private control credentials. Never fall back
@@ -103,7 +111,9 @@ mod android_entry {
         let _control = {
             let mut attached = None;
             let mut last_error = None;
-            for port in (CONTROL_PORT_START..CONTROL_PORT_START + CONTROL_PORT_ATTEMPTS)
+            let preferred_port = configured_control_port(&data_dir);
+            for port in (0..CONTROL_PORT_ATTEMPTS)
+                .map(|offset| preferred_port.saturating_add(offset))
                 .chain(std::iter::once(0))
             {
                 let options = cavetto_dev_host::control::ControlOptions {

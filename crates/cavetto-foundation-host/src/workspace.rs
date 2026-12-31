@@ -217,6 +217,7 @@ pub(super) struct Dashboard {
     pub(super) activity: ActivityWatch,
     prefs: Preferences,
     locale: Locale,
+    control_port: u16,
     prefs_error: bool,
     context: DesktopContext,
     // Primary, explicit navigation only. Bind entries to their live worker
@@ -229,6 +230,22 @@ fn preference_path(core: &Core) -> PathBuf {
     core.spaces()
         .system_root
         .join("presentation/workspace.json")
+}
+
+const DEFAULT_CONTROL_PORT: u16 = 8686;
+
+fn control_port_path(core: &Core) -> PathBuf {
+    core.spaces()
+        .system_root
+        .join("presentation/control-port")
+}
+
+fn read_control_port(core: &Core) -> u16 {
+    std::fs::read_to_string(control_port_path(core))
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|port| *port >= 1024)
+        .unwrap_or(DEFAULT_CONTROL_PORT)
 }
 
 fn read_preferences(core: &Core) -> Result<Preferences, String> {
@@ -253,6 +270,7 @@ impl Dashboard {
             Ok(prefs) => Self {
                 prefs,
                 locale: Locale::environment(),
+                control_port: read_control_port(core),
                 ..Self::default()
             },
             Err(_) => Self {
@@ -273,6 +291,10 @@ impl Dashboard {
 
     pub(super) fn locale(&self) -> Locale {
         self.locale
+    }
+
+    pub(super) fn control_port(&self) -> u16 {
+        self.control_port
     }
 
     pub(super) fn clear_request(&mut self) {
@@ -609,6 +631,23 @@ impl Workspace {
         self.refresh_reader_appearance(runtime)
     }
 
+    pub(super) fn set_control_port(&mut self, port: u16) -> Result<(), String> {
+        if self.dashboard.section != Section::Settings {
+            return Err(DENIED.into());
+        }
+        if port < 1024 {
+            self.status = "Control port must be between 1024 and 65535".into();
+            return Ok(());
+        }
+        if storage::write_private(&control_port_path(&self.core), format!("{port}").as_bytes()).is_err() {
+            self.status = "Control port could not be saved. Check the profile directory.".into();
+            return Ok(());
+        }
+        self.dashboard.control_port = port;
+        self.status = "Control port saved. Restart the app to apply.".into();
+        Ok(())
+    }
+
     pub(super) fn refresh_reader_appearance(
         &mut self,
         runtime: &mut Runtime,
@@ -718,6 +757,7 @@ impl Workspace {
             "latestSave": latest,
             "theme": self.dashboard.theme(),
             "locale": self.dashboard.locale().as_str(),
+            "controlPort": self.dashboard.control_port(),
             "prefsError": self.dashboard.prefs_error,
             "engine": runtime.engine_version(),
         })

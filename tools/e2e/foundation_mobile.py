@@ -323,7 +323,7 @@ class TestDevice:
             attached = False
             active = _android_startup.set(startup)
             try:
-                port = self.execute("forward", "tcp:0", "tcp:8787",
+                port = self.execute("forward", "tcp:0", "tcp:8686",
                                     timeout=startup.remaining()).decode().strip()
                 self.execute("shell", "am", "start", "-S", "-n", PACKAGE + "/.CavettoDevActivity",
                              "--es", "framework", "foundation", "--es", "tls", "0",

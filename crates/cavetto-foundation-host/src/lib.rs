@@ -250,6 +250,9 @@ enum Action {
     Locale {
         locale: workspace::Locale,
     },
+    ControlPort {
+        port: u16,
+    },
     FollowActivityTask {
         id: String,
         revision: u64,
@@ -1640,6 +1643,7 @@ impl Workspace {
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
             (SHELL, Locale { locale }) => self.set_locale(runtime, locale)?,
+            (SHELL, ControlPort { port }) => self.set_control_port(port)?,
             (SHELL, FollowActivityTask { id, revision }) => self.select_activity_row(&id, revision),
             (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
             (SHELL, SwitchSkin { skin }) => {

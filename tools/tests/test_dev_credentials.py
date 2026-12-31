@@ -215,7 +215,7 @@ class AndroidSessionTests(unittest.TestCase):
     def setUp(self):
         self.secret = session_token()
         common = dict(pid=123, session_id="session", runtime_process_instance_id="process",
-                      rpc_endpoint="http://127.0.0.1:8787")
+                      rpc_endpoint="http://127.0.0.1:8686")
         self.ready = dict(common, schema="cavetto-runtime-ready/v1", tls=False)
         self.key = dict(common, schema="cavetto-local-control/v1", token=self.secret)
         self.adb = ["adb", "-s", "emulator-5554"]

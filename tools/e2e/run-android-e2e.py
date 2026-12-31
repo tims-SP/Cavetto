@@ -130,7 +130,7 @@ def run_framework(
 ) -> dict:
     ready_target = "tab-overlays-btn" if framework == "uikit" else "save-settings-btn"
     subprocess.check_call(["adb", "shell", "am", "force-stop", pkg_id])
-    host_port = int(subprocess.check_output(["adb", "forward", "tcp:0", "tcp:8787"]))
+    host_port = int(subprocess.check_output(["adb", "forward", "tcp:0", "tcp:8686"]))
     scheme = "https" if tls else "http"
     endpoint = f"{scheme}://127.0.0.1:{host_port}"
 

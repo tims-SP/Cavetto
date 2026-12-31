@@ -1,5 +1,5 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, untrack } from "solid-js";
 import { Action, applications, Heading, theme } from "./app.tsx";
 import { registerMessages, t } from "./i18n.ts";
 import {
@@ -267,6 +267,7 @@ function MoreSettings(props: SettingsProps) {
 export function Settings(props: SettingsProps) {
   const active = () => props.state.workspace?.theme || "dark";
   const activeLocale = () => props.state.workspace?.locale || "en";
+  const [portDraft, setPortDraft] = createSignal(untrack(() => String(props.state.workspace?.controlPort ?? 8686)));
   return (
     <row width="full" minWidth={0} flexWrap={true} gap={14} align="start" flexShrink={0}>
       <column width={340} minWidth={224} flexGrow={1} flexShrink={1} gap={14}>
@@ -287,6 +288,15 @@ export function Settings(props: SettingsProps) {
             <Action id="locale-zh-CN" primary={activeLocale() === "zh-CN"}
               onClick={() => props.request("locale", { locale: "zh-CN" })}>中文（简体）</Action>
           </row>
+          <label color={theme().muted}>{t("Developer control port")}</label>
+          <row gap={6} flexWrap={true} align="center">
+            <input id="control-port" role="textbox" name={t("Developer control port")}
+              placeholder="8686" value={portDraft()} color={theme().ink} background={theme().group}
+              onInput={(ev: { value?: string; text?: string }) => setPortDraft(ev.value ?? ev.text ?? "")} />
+            <Action id="control-port-apply" compact
+              onClick={() => props.request("control_port", { port: Number(portDraft()) })}>Apply</Action>
+          </row>
+          <label color={theme().muted} fontSize={13}>{t("Takes effect after restart.")}</label>
           <Show when={props.state.workspace?.prefsError}>
             <label id="appearance-error" color={theme().bad}>{t("Cannot save appearance. Check profile access.")}</label>
           </Show>
@@ -405,6 +415,9 @@ registerMessages("zh-CN", {
   "Light theme": "浅色主题",
   "Dark theme": "深色主题",
   "Language": "语言",
+  "Developer control port": "开发者控制端口",
+  "Takes effect after restart.": "重启应用后生效。",
+  "Apply": "应用",
   "English": "English",
   "中文（简体）": "中文（简体）",
   "Cannot save appearance. Check profile access.": "无法保存外观设置。请检查配置文件访问权限。",

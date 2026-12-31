@@ -96,7 +96,7 @@ def android_token(adb, package: str, framework: str, tls: bool, *, timeout=45) -
     """
     if package != "app.cavetto.devhost" or framework not in ("foundation", "solid", "uikit"):
         raise ValueError("Unexpected Android test target")
-    endpoint = ("https" if tls else "http") + "://127.0.0.1:8787"
+    endpoint = ("https" if tls else "http") + "://127.0.0.1:8686"
     deadline = time.monotonic() + timeout
 
     def shell(*args):

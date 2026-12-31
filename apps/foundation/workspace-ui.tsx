@@ -57,6 +57,7 @@ interface Projection {
   platform: string;
   theme: Theme;
   locale?: string;
+  controlPort?: number;
   managerAvailable: boolean;
   managerOpen?: boolean;
   catalogLoading?: boolean;
