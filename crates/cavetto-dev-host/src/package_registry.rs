@@ -88,7 +88,7 @@ fn parse_npm(value: &serde_json::Value) -> Result<Vec<Release>> {
         releases.push(Release {
             tag: tag.clone(),
             name: item.get("name").and_then(serde_json::Value::as_str).unwrap_or(tag).to_string(),
-            assets: vec![ReleaseAsset { name: format!("{}-{}.tgz", tag, tag), url: tarball.to_string() }],
+            assets: vec![ReleaseAsset { name: format!("{tag}.tgz"), url: tarball.to_string() }],
         });
     }
     Ok(releases)
@@ -120,6 +120,49 @@ pub fn download(url: &str) -> Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
+/// Extract the first `.cavetto` and `.pub` entries from an npm-style gzipped tar.
+pub fn extract_tarball_pair(bytes: &[u8]) -> Result<(String, Vec<u8>, String, Vec<u8>)> {
+    use flate2::read::GzDecoder;
+    use std::io::Read;
+
+    let mut tar = Vec::new();
+    GzDecoder::new(bytes)
+        .take(MAX_DOWNLOAD_BYTES as u64 + 1)
+        .read_to_end(&mut tar)
+        .map_err(|e| anyhow::anyhow!("npm tarball: {e}"))?;
+    ensure!(tar.len() <= MAX_DOWNLOAD_BYTES, "npm tarball is too large.");
+    let mut offset = 0usize;
+    let mut package: Option<(String, Vec<u8>)> = None;
+    let mut key: Option<(String, Vec<u8>)> = None;
+    while offset + 512 <= tar.len() {
+        let header = &tar[offset..offset + 512];
+        if header.iter().all(|b| *b == 0) {
+            break;
+        }
+        let raw_name = &header[0..100];
+        let name_end = raw_name.iter().position(|b| *b == 0).unwrap_or(100);
+        let name = String::from_utf8_lossy(&raw_name[..name_end]).into_owned();
+        let size_text = String::from_utf8_lossy(&header[124..136]).into_owned();
+        let size = usize::from_str_radix(size_text.trim_matches(|c: char| c == '\0' || c == ' '), 8)
+            .unwrap_or(0);
+        offset += 512;
+        if offset + size > tar.len() {
+            return Err(anyhow::anyhow!("truncated npm tarball entry"));
+        }
+        let data = &tar[offset..offset + size];
+        let base = name.rsplit('/').next().unwrap_or("");
+        if base.ends_with(".cavetto") && package.is_none() && !base.starts_with('.') {
+            package = Some((base.to_string(), data.to_vec()));
+        } else if base.ends_with(".pub") && key.is_none() && !base.starts_with('.') {
+            key = Some((base.to_string(), data.to_vec()));
+        }
+        offset += (size + 511) / 512 * 512;
+    }
+    let (package_name, package_bytes) = package.ok_or_else(|| anyhow::anyhow!("npm tarball has no .cavetto package."))?;
+    let (key_name, key_bytes) = key.ok_or_else(|| anyhow::anyhow!("npm tarball has no .pub publisher key."))?;
+    Ok((package_name, package_bytes, key_name, key_bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +191,40 @@ mod tests {
         let releases = parse_releases(&npm, body).unwrap();
         assert_eq!(releases[0].tag, "0.1.0");
         assert!(releases[0].assets[0].url.ends_with("app.tgz"));
+    }
+
+    #[test]
+    fn extracts_package_pair_from_npm_tarball() -> Result<()> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        use std::io::Write;
+        fn entry(name: &str, data: &[u8]) -> Vec<u8> {
+            let mut header = [0u8; 512];
+            let n = name.as_bytes();
+            header[..n.len()].copy_from_slice(n);
+            let size = format!("{:011o}\0", data.len());
+            header[124..136].copy_from_slice(size.as_bytes());
+            header[156] = b'0';
+            for b in &mut header[148..156] { *b = b' '; }
+            let sum: u32 = header.iter().map(|b| u32::from(*b)).sum();
+            let check = format!("{:06o}\0 ", sum);
+            header[148..156].copy_from_slice(check.as_bytes());
+            let mut out = header.to_vec();
+            out.extend_from_slice(data);
+            out.resize((512 + data.len() + 511) / 512 * 512, 0);
+            out
+        }
+        let mut raw = entry("package/app.cavetto", b"PKG");
+        raw.extend_from_slice(&entry("package/app.pub", b"KEY"));
+        raw.resize(raw.len() + 1024, 0);
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(&raw).unwrap();
+        let bytes = gz.finish().unwrap();
+        let (pname, pb, kname, kb) = extract_tarball_pair(&bytes)?;
+        assert_eq!(pname, "app.cavetto");
+        assert_eq!(pb, b"PKG");
+        assert_eq!(kname, "app.pub");
+        assert_eq!(kb, b"KEY");
+        Ok(())
     }
 }

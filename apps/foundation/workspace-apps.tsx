@@ -218,6 +218,9 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         <Action id={"apps-uninstall-" + index} compact danger
                           onClick={() => props.request("uninstall_app", {
                             id: app()?.id, delete_data: false })}>Uninstall</Action>
+                        <Action id={"apps-rollback-" + index} compact
+                          onClick={() => props.request("rollback_app", {
+                            id: app()?.id })}>Restore previous version</Action>
                       </row>
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>
@@ -477,6 +480,7 @@ registerMessages("zh-CN", {
   "Disable": "禁用",
   "Enable": "启用",
   "Uninstall": "卸载",
+  "Restore previous version": "恢复上一个版本",
   "Local packages": "本地包",
   "Put a signed .cavetto package and its publisher .pub key with the same name in the app's imports folder.": "将签名的 .cavetto 包和同名发布者 .pub 公钥放入应用的 imports 文件夹。",
   "No packages waiting for import.": "没有等待导入的包。",

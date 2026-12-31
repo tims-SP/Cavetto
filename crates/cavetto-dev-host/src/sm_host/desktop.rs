@@ -397,19 +397,21 @@ impl Desktop {
     ) -> Result<(), String> {
         let root = self.profile.clone().ok_or("package manager unavailable")?;
         let release = self.source_releases.get(index).cloned().ok_or("Release is no longer available.")?;
-        let package = release
-            .assets
-            .iter()
-            .find(|asset| asset.name.ends_with(".cavetto"))
-            .ok_or("This release has no .cavetto package.")?;
-        let key = release
-            .assets
-            .iter()
-            .find(|asset| asset.name.ends_with(".pub"))
-            .ok_or("This release has no publisher .pub key.")?;
-        let package_bytes = package_registry::download(&package.url).map_err(|e| e.to_string())?;
-        let key_bytes = package_registry::download(&key.url).map_err(|e| e.to_string())?;
-        let mut draft = Draft::from_bytes(&package.name, package_bytes, &key.name, key_bytes);
+        let mut draft = if let (Some(package), Some(key)) = (
+            release.assets.iter().find(|asset| asset.name.ends_with(".cavetto")),
+            release.assets.iter().find(|asset| asset.name.ends_with(".pub")),
+        ) {
+            let package_bytes = package_registry::download(&package.url).map_err(|e| e.to_string())?;
+            let key_bytes = package_registry::download(&key.url).map_err(|e| e.to_string())?;
+            Draft::from_bytes(&package.name, package_bytes, &key.name, key_bytes)
+        } else if let Some(tarball) = release.assets.iter().find(|asset| asset.name.ends_with(".tgz")) {
+            let bytes = package_registry::download(&tarball.url).map_err(|e| e.to_string())?;
+            let (package_name, package_bytes, key_name, key_bytes) =
+                package_registry::extract_tarball_pair(&bytes).map_err(|e| e.to_string())?;
+            Draft::from_bytes(&package_name, package_bytes, &key_name, key_bytes)
+        } else {
+            return Err("This release has no importable package and publisher key.".into());
+        };
         draft.verify(&root).map_err(|e| e.to_string())?;
         let name = format!("release:{}", release.tag);
         self.package_draft = Some((name, draft));

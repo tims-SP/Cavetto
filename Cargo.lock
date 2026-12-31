@@ -968,6 +968,7 @@ dependencies = [
  "cavetto-scene-mutation",
  "cavetto-spidermonkey",
  "clap",
+ "flate2",
  "parking_lot",
  "reqwest",
  "serde",
