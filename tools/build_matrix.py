@@ -154,12 +154,14 @@ def android_gradle_plugin_version() -> str:
     """Read the Android Gradle Plugin version from the mobile host project."""
     text = (ANDROID_PROJECT / "build.gradle.kts").read_text(encoding="utf-8")
     match = re.search(r'com\.android\.application"\)\s*version\s*"([^"]+)"', text)
-    return match.group(1) if match else host_toolchain.ANDROID_GRADLE_PLUGIN
+    if not match:
+        raise RuntimeError(f"cannot read the Android Gradle Plugin version from {ANDROID_PROJECT}")
+    return match.group(1)
 
 
 def find_sdk_root() -> Path | None:
     """Locate the Android SDK installation."""
-    for variable in ("ANDROID_SDK_ROOT", "ANDROID_HOME"):
+    for variable in ("ANDROID_SDK_ROOT", "ANDROID_HOME", "CAVETTO_ANDROID_SDK"):
         value = os.environ.get(variable)
         if value and Path(value).is_dir():
             return Path(value)
@@ -321,7 +323,8 @@ def toolchain_report(matrix: dict, host: Host) -> list[tuple[str, bool, str]]:
             (
                 "x86_64 仿真（aapt2）",
                 aapt2 is not None,
-                f"{aapt2 or '未找到 qemu-user'}；安装 qemu-user-static 与 amd64 运行库",
+                f"{aapt2 or '未找到 qemu-user'}；安装 qemu-user-static 与 amd64 运行库，"
+                "或用 CAVETTO_X86_64_SYSROOT / QEMU_LD_PREFIX 指定 x86_64 sysroot",
             )
         )
     return report

@@ -1,5 +1,6 @@
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -120,6 +121,22 @@ class TestHostStrategy(unittest.TestCase):
         self.assertTrue(strategy.runs_sdk_tools)
         self.assertEqual(strategy.fidelity, "exact")
         self.assertIn("Windows on ARM", strategy.notes)
+
+    def test_clang_driver_names_are_recognised(self):
+        for name in ("clang", "clang++", "clang-21", "clang++-18"):
+            self.assertTrue(host_toolchain.is_clang_driver(name), name)
+        for name in ("clang-format", "clang-tidy", "aarch64-linux-android31-clang"):
+            self.assertFalse(host_toolchain.is_clang_driver(name), name)
+
+    def test_qemu_sysroot_honours_the_environment_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib64").mkdir()
+            (root / "lib64" / "ld-linux-x86-64.so.2").write_bytes(b"")
+            with patch.dict(
+                "os.environ", {"CAVETTO_X86_64_SYSROOT": str(root)}, clear=False
+            ), patch.object(host_toolchain, "QEMU_SYSROOT_CANDIDATES", ()):
+                self.assertEqual(host_toolchain.find_qemu_sysroot(), root)
 
 
 class TestAbiMapping(unittest.TestCase):

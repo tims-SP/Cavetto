@@ -367,7 +367,7 @@ Android SDK 与 NDK 只发布 x86_64-host 的构建工具（clang、aapt2、llvm
 | Linux arm64（有 binfmt_misc） | 解释器透明执行 | 与 CI 一致 |
 | Linux arm64（无 binfmt_misc） | 宿主编译器驱动未改动的 NDK sysroot | 编译器版本不同，不与 CI 逐字节一致 |
 
-替代编译器时必须显式记录该偏差：宿主编译器按目标 triple 补齐 sysroot、compiler-rt 运行时库与 16 KiB 页对齐，SDK 安装本身保持不变。AGP 只接受文件名为 `aapt2` 的覆盖路径，且要求该文件可执行，因此在无法原生运行 x86_64 工具的宿主上，用原生启动器转交 qemu-user 执行与 AGP 版本匹配的 aapt2。
+替代编译器时必须显式记录该偏差：宿主编译器按目标 triple 补齐 sysroot、compiler-rt 运行时库与 16 KiB 页对齐，SDK 安装本身保持不变。宿主工具可通过 `CAVETTO_HOST_CLANG`、`CAVETTO_HOST_LLD` 与 `LIBCLANG_PATH` 覆盖；qemu-user 需要的 x86_64 运行库可用 `CAVETTO_X86_64_SYSROOT` 或 `QEMU_LD_PREFIX` 指定。AGP 只接受文件名为 `aapt2` 的覆盖路径，且要求该文件可执行，因此在无法原生运行 x86_64 工具的宿主上，用原生启动器转交 qemu-user 执行与 AGP 版本匹配的 aapt2。
 
 ### 4.3 使用方式
 

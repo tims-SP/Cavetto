@@ -50,6 +50,11 @@ mod android_entry {
         log::info!(target:"cavetto-dev-host-android", "{message}");
     }
 
+    /// Dev-control port used by tools/e2e (`adb forward tcp:8787`). Other
+    /// processes on the device, such as MT MCP, may already occupy it.
+    const CONTROL_PORT_START: u16 = 8787;
+    const CONTROL_PORT_ATTEMPTS: u16 = 10;
+
     pub(super) fn start() {
         // The profile may contain private control credentials. Never fall back
         // to a shared temporary directory if Android cannot supply filesDir.
@@ -96,25 +101,50 @@ mod android_entry {
 
         #[cfg(feature = "control-server")]
         let _control = {
-            let options = cavetto_dev_host::control::ControlOptions {
-                listen: Some("127.0.0.1:8787".into()),
-                tls: use_tls,
-                ..Default::default()
-            };
-            match options.attach(&init, &data_dir) {
-                Ok(server) => {
-                    if let Some(server) = &server {
-                        let mut ready = server.ready.clone();
-                        ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
-                        log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
+            let mut attached = None;
+            let mut last_error = None;
+            for port in (CONTROL_PORT_START..CONTROL_PORT_START + CONTROL_PORT_ATTEMPTS)
+                .chain(std::iter::once(0))
+            {
+                let options = cavetto_dev_host::control::ControlOptions {
+                    listen: Some(format!("127.0.0.1:{port}")),
+                    tls: use_tls,
+                    ..Default::default()
+                };
+                match options.attach(&init, &data_dir) {
+                    Ok(server) => {
+                        if let Some(server) = &server {
+                            let mut ready = server.ready.clone();
+                            ready["ui_backend"] = init.ui_backend.identity().backend_id.into();
+                            log_info(&format!("CAVETTO_DEV_HOST_READY:{ready}"));
+                        }
+                        attached = server;
+                        break;
                     }
-                    server
-                }
-                Err(error) => {
-                    log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
-                    return;
+                    Err(error) if error.contains("in use") => {
+                        log_info(&format!(
+                            "CAVETTO_ANDROID_DEV_WARNING:control port {port} busy: {error}"
+                        ));
+                        last_error = Some(error);
+                    }
+                    Err(error) => {
+                        log_info(&format!("CAVETTO_ANDROID_DEV_ERROR:control: {error}"));
+                        last_error = Some(error);
+                        break;
+                    }
                 }
             }
+            if attached.is_none() {
+                match last_error {
+                    Some(error) => log_info(&format!(
+                        "CAVETTO_ANDROID_DEV_WARNING:control unavailable; continuing without control server: {error}"
+                    )),
+                    None => log_info(
+                        "CAVETTO_ANDROID_DEV_WARNING:control unavailable; continuing without control server",
+                    ),
+                }
+            }
+            attached
         };
         if let Err(error) = init.ui_backend.run_window(
             UiWindowSpec {

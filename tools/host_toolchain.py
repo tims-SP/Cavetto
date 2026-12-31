@@ -27,11 +27,24 @@ from pathlib import Path
 ANDROID_TOOL_HOST_ARCH = "linux-x86_64"
 """Prebuilt host directory shipped inside the Android NDK."""
 
-SDK_TOOL_HOSTS = ("linux", "macos", "windows")
-"""Operating systems that ship the Android SDK and NDK."""
+REPO_ROOT = Path(__file__).resolve().parents[1]
+"""Repository root; cache paths under ``target/`` stay out of version control."""
 
-HOST_CLANG_CANDIDATES = ("clang-18", "clang", "clang-17", "clang-19")
+HOST_CLANG_CANDIDATES = ("clang",)
 """Host compilers tried when the NDK's x86_64 clang cannot run natively."""
+
+X86_64_SYSROOT_ENV = ("CAVETTO_X86_64_SYSROOT", "QEMU_LD_PREFIX")
+"""Environment variables that may point at an x86_64 runtime for qemu-user."""
+
+
+def is_clang_driver(name: str) -> bool:
+    """Report whether the file name is the plain clang driver or clang-<major>."""
+    if name in ("clang", "clang++"):
+        return True
+    for prefix in ("clang-", "clang++-"):
+        if name.startswith(prefix) and name[len(prefix):].isdigit():
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -174,40 +187,87 @@ def strategy_for(host: Host) -> ExecutionStrategy:
     )
 
 
+def _first_executable(candidates) -> Path | None:
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
+    return None
+
+
 def find_host_clang() -> Path | None:
     """Locate a host C/C++ compiler able to target the Android triples."""
+    configured = os.environ.get("CAVETTO_HOST_CLANG")
+    if configured:
+        found = _first_executable([configured])
+        if found:
+            return found
     for name in HOST_CLANG_CANDIDATES:
         found = shutil.which(name)
         if found:
             return Path(found)
+    for path in sorted(Path("/usr/bin").glob("clang-[0-9]*"), reverse=True):
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
     return None
 
 
 def find_host_lld() -> Path | None:
     """Locate a host linker able to link Android objects."""
-    for candidate in ("/usr/lib/llvm-18/bin/ld.lld", "/usr/bin/ld.lld", "/usr/bin/lld"):
-        path = Path(candidate)
-        if path.is_file() and os.access(path, os.X_OK):
-            return path
-    for name in ("ld.lld-18", "ld.lld", "lld-18", "lld"):
+    configured = os.environ.get("CAVETTO_HOST_LLD")
+    if configured:
+        found = _first_executable([configured])
+        if found:
+            return found
+    for name in ("ld.lld", "lld"):
         found = shutil.which(name)
         if found:
             return Path(found)
+    for path in sorted(Path("/usr/lib").glob("llvm-*/bin/ld.lld"), reverse=True):
+        if path.is_file() and os.access(path, os.X_OK):
+            return path
     return None
 
 
 def find_host_libclang() -> Path | None:
     """Locate a host libclang, used by bindgen for the SpiderMonkey bindings."""
-    for candidate in (
-        "/usr/lib/llvm-18/lib",
-        "/usr/lib/llvm-17/lib",
-        "/usr/lib/llvm-19/lib",
-        "/usr/lib/x86_64-linux-gnu",
-    ):
-        path = Path(candidate)
+    configured = os.environ.get("LIBCLANG_PATH")
+    if configured:
+        path = Path(configured)
         if any(path.glob("libclang.so*")):
             return path
+    for root in sorted(Path("/usr/lib").glob("llvm-*"), reverse=True):
+        lib = root / "lib"
+        if any(lib.glob("libclang.so*")):
+            return lib
+    for base in sorted(Path("/usr/lib").glob("*-linux-gnu"), reverse=True):
+        if any(base.glob("libclang.so*")):
+            return base
     return None
+
+
+def ndk_prebuilt_dir(ndk_home: Path) -> Path:
+    """Return the NDK's prebuilt host toolchain directory."""
+    prebuilt = ndk_home / "toolchains" / "llvm" / "prebuilt"
+    preferred = prebuilt / ANDROID_TOOL_HOST_ARCH
+    if preferred.is_dir():
+        return preferred
+    if prebuilt.is_dir():
+        for candidate in sorted(prebuilt.iterdir()):
+            if candidate.is_dir():
+                return candidate
+    raise FileNotFoundError(f"NDK prebuilt toolchain directory is missing: {prebuilt}")
+
+
+def ndk_runtime_root(ndk_home: Path) -> Path:
+    """Return the NDK clang runtime root (lib/clang/<version>/lib/linux)."""
+    clang_root = ndk_prebuilt_dir(ndk_home) / "lib" / "clang"
+    versions = [path for path in sorted(clang_root.iterdir()) if path.is_dir()] if clang_root.is_dir() else []
+    if not versions:
+        raise FileNotFoundError(f"NDK clang runtime directory is missing: {clang_root}")
+    return versions[-1] / "lib" / "linux"
 
 
 @dataclass
@@ -241,8 +301,7 @@ def build_compat_libgcc(ndk_home: Path, triple: str, out_dir: Path) -> Path:
     `libunwind.a` and the compiler-rt builtins instead, so the host compiler
     needs an archive under the expected name.
     """
-    prebuilt = ndk_home / "toolchains" / "llvm" / "prebuilt" / ANDROID_TOOL_HOST_ARCH
-    runtime = prebuilt / "lib" / "clang" / "21" / "lib" / "linux"
+    runtime = ndk_runtime_root(ndk_home)
     arch = "x86_64" if triple.startswith("x86_64") else "aarch64"
     builtins = runtime / f"libclang_rt.builtins-{arch}-android.a"
     unwind = runtime / arch / "libunwind.a"
@@ -297,9 +356,9 @@ def prepare_android_shim(
     if libclang is not None:
         shim.env["LIBCLANG_PATH"] = str(libclang)
 
-    prebuilt = ndk_home / "toolchains" / "llvm" / "prebuilt" / ANDROID_TOOL_HOST_ARCH
+    prebuilt = ndk_prebuilt_dir(ndk_home)
     sysroot = prebuilt / "sysroot"
-    runtime_root = prebuilt / "lib" / "clang" / "21" / "lib" / "linux"
+    runtime_root = ndk_runtime_root(ndk_home)
 
     compat = out_dir / "compat"
     compat.mkdir(parents=True, exist_ok=True)
@@ -317,20 +376,20 @@ def prepare_android_shim(
     toolchains = shadow / "toolchains" / "llvm" / "prebuilt"
     toolchains.mkdir(parents=True)
     for item in (ndk_home / "toolchains" / "llvm" / "prebuilt").iterdir():
-        if item.name == ANDROID_TOOL_HOST_ARCH:
+        if item.name == prebuilt.name:
             continue
         (toolchains / item.name).symlink_to(item)
 
-    host_bin = toolchains / ANDROID_TOOL_HOST_ARCH
+    host_bin = toolchains / prebuilt.name
     host_bin.mkdir(parents=True)
-    for item in (ndk_home / "toolchains" / "llvm" / "prebuilt" / ANDROID_TOOL_HOST_ARCH).iterdir():
+    for item in prebuilt.iterdir():
         if item.name == "bin":
             continue
         (host_bin / item.name).symlink_to(item)
 
     bin_dir = host_bin / "bin"
     bin_dir.mkdir(parents=True)
-    real_bin = ndk_home / "toolchains" / "llvm" / "prebuilt" / ANDROID_TOOL_HOST_ARCH / "bin"
+    real_bin = prebuilt / "bin"
 
     def clang_wrapper(default_target: str) -> Path:
         body = f"""#!/bin/sh
@@ -396,21 +455,18 @@ exec "{clang}" \\
         if name.endswith(".orig") or name == "ndk-host-clang":
             continue
         resolved = item.resolve() if item.is_symlink() else item
-        if resolved.name in ("clang-21", "clang") or name.endswith("-clang"):
+        target = None
+        if is_clang_driver(name) or is_clang_driver(resolved.name):
             target = "aarch64-linux-android31"
-            for prefix in ("aarch64-linux-android", "x86_64-linux-android"):
-                if name.startswith(prefix):
-                    target = name[: -len("-clang")]
+        elif name.endswith("-clang"):
+            target = name[: -len("-clang")]
+        elif name.endswith("-clang++"):
+            target = name[: -len("-clang++")]
+        if target is not None:
             target_path = bin_dir / name
             if target_path.exists() or target_path.is_symlink():
                 target_path.unlink()
             target_path.symlink_to(clang_wrapper(target))
-            continue
-        if name.endswith("-clang++"):
-            target_path = bin_dir / name
-            if target_path.exists() or target_path.is_symlink():
-                target_path.unlink()
-            target_path.symlink_to(clang_wrapper("aarch64-linux-android31"))
             continue
         host_tool = host_tools.get(name)
         if host_tool is None and name.startswith("llvm-"):
@@ -441,27 +497,32 @@ exec "{clang}" \\
     return shim
 
 
-ANDROID_GRADLE_PLUGIN = "8.7.3"
-"""Android Gradle Plugin used by the mobile host project."""
-
 AAPT2_MAVEN_BASE = "https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2"
 """Maven repository that publishes the AAPT2 binaries matching the AGP version."""
 
-QEMU_SYSROOT_CANDIDATES = ("/root/amd64-root", "/usr/amd64", "/usr/x86_64-linux-gnu")
+QEMU_SYSROOT_CANDIDATES = (
+    Path.home() / ".cache" / "cavetto" / "x86_64-sysroot",
+    REPO_ROOT / "target" / "xplat-build" / "amd64-root",
+    Path("/usr/amd64"),
+    Path("/usr/x86_64-linux-gnu"),
+)
 """Directories that may hold the x86_64 runtime used by qemu-user."""
 
 
 def find_qemu_sysroot() -> Path | None:
     """Locate an x86_64 runtime tree usable as qemu-user's interpreter prefix."""
-    env_prefix = os.environ.get("QEMU_LD_PREFIX")
-    if env_prefix and (Path(env_prefix) / "lib64").is_dir():
-        return Path(env_prefix)
-    for candidate in QEMU_SYSROOT_CANDIDATES:
+    configured = [os.environ.get(name) for name in X86_64_SYSROOT_ENV]
+    for candidate in (*configured, *(str(path) for path in QEMU_SYSROOT_CANDIDATES)):
+        if not candidate:
+            continue
         root = Path(candidate)
         if (root / "lib64" / "ld-linux-x86-64.so.2").is_file() or (
             root / "lib" / "x86_64-linux-gnu" / "ld-linux-x86-64.so.2"
         ).is_file():
             return root
+    root = Path("/")
+    if (root / "lib64" / "ld-linux-x86-64.so.2").is_file():
+        return root
     return None
 
 
@@ -510,7 +571,7 @@ def fetch_aapt2(agp_version: str, out_dir: Path) -> Path | None:
 def prepare_aapt2_override(
     host: Host,
     out_dir: Path,
-    agp_version: str = ANDROID_GRADLE_PLUGIN,
+    agp_version: str,
 ) -> tuple[Path | None, list[str]]:
     """Provide an AAPT2 that this host can execute.
 
