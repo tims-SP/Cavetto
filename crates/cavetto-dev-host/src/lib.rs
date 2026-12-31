@@ -29,6 +29,7 @@ pub mod control;
 #[cfg(feature = "bundled-desktop")]
 mod bundled;
 pub mod desktop;
+pub mod package_inbox;
 pub mod package_source;
 pub mod packages;
 pub mod framework_events;
