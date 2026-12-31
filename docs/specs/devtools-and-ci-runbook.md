@@ -335,3 +335,52 @@ python3 tools/e2e/run-linux-isolated.py --packages target/linux-desktop \
 
 - 在 GitHub Actions 手动触发 `ssh-debug.yml`，选最小目标准备模式（支持复用工作区与缓存），通过 `TS_API_KEY` + 临时 SSH 公钥接入；禁止在工作流里放宽任何 G1–G5 门禁或把临时实验文件留进交付制品。
 - 诊断完后必须退回干净无交互 CI 验证才算验收。
+
+## 4. 宿主 × 目标 构建矩阵
+
+### 4.1 目标事实与可构建宿主
+
+目标清单的唯一来源是 [`tools/matrix_spec.json`](../../tools/matrix_spec.json)：目标、rust target、支持状态、打包格式与 CI 参考环境都在其中登记，不在脚本里另抄一份。桌面与 iOS 目标需要同族宿主（Linux、Windows、macOS/iOS 各自在对应 CI runner 上构建）；Android 与 Web 目标由任意受支持宿主交叉构建。
+
+| 目标 | rust target | 支持状态 | 可构建宿主 |
+|---|---|---|---|
+| `linux-x86_64` / `linux-aarch64` | `*-unknown-linux-gnu` | 支持构建与运行 | Linux |
+| `windows-x86_64` | `x86_64-pc-windows-msvc` | 支持构建与运行 | Windows |
+| `windows-arm64` | `aarch64-pc-windows-msvc` | 不支持 | 无（登记原因见矩阵） |
+| `macos-arm64` / `macos-x86_64` | `*-apple-darwin` | 支持构建与运行 | macOS |
+| `ios-arm64-sim` / `ios-x86_64-sim` / `ios-arm64-device` | `*-apple-ios(-sim)` | 支持打包 | macOS |
+| `android-arm64-v8a` / `android-x86_64` | `*-linux-android` | 支持构建与运行 | 任意受支持宿主 |
+| `android-armeabi-v7a` | `armv7-linux-androideabi` | 不支持 | 无（登记原因见矩阵） |
+| `web-wasm32` | `wasm32-unknown-unknown` | 支持构建与运行 | 任意受支持宿主 |
+
+不支持的目标保留矩阵里的登记原因，不用“本机没有工具链”这类本地理由替代。
+
+### 4.2 宿主架构与 Android SDK 工具
+
+Android SDK 与 NDK 只发布 x86_64-host 的构建工具（clang、aapt2、llvm-ar 等），宿主架构决定这些工具怎么执行：
+
+| 宿主 | 执行方式 | 产物保真度 |
+|---|---|---|
+| Linux x86_64 | 原生 | 与 CI 一致 |
+| macOS arm64 | Rosetta 2（系统内建） | 与 CI 一致 |
+| Windows arm64 | 系统内建 x64 仿真 | 与 CI 一致 |
+| Linux arm64（有 binfmt_misc） | 解释器透明执行 | 与 CI 一致 |
+| Linux arm64（无 binfmt_misc） | 宿主编译器驱动未改动的 NDK sysroot | 编译器版本不同，不与 CI 逐字节一致 |
+
+替代编译器时必须显式记录该偏差：宿主编译器按目标 triple 补齐 sysroot、compiler-rt 运行时库与 16 KiB 页对齐，SDK 安装本身保持不变。AGP 只接受文件名为 `aapt2` 的覆盖路径，且要求该文件可执行，因此在无法原生运行 x86_64 工具的宿主上，用原生启动器转交 qemu-user 执行与 AGP 版本匹配的 aapt2。
+
+### 4.3 使用方式
+
+[`tools/build_matrix.py`](../../tools/build_matrix.py) 汇总上面的规则，把矩阵转成当前宿主上的具体结论：
+
+```sh
+python3 tools/build_matrix.py plan          # 每个目标在本机的可构建性与原因
+python3 tools/build_matrix.py toolchain     # 前置条件检查（Rust、NDK、Gradle、cargo-ndk、JDK、Node、Pillow）
+python3 tools/build_matrix.py android --abi arm64-v8a --profile release
+```
+
+`android` 子命令复用 [`tools/e2e/run-android-e2e.py`](../../tools/e2e/run-android-e2e.py) 的 `--build-only` 打包路径，不另建一套打包流程；宿主适配层写入 `target/xplat-build/`，不入仓。脚本需要带 Pillow 的解释器，可用 `CAVETTO_ANDROID_PYTHON` 指定（与 CI 的同名变量一致）。Gradle 项目按 `abiFilters` 打包，只有实际编出的 ABI 会进入 APK。
+
+### 4.4 验证边界
+
+宿主构建只证明打包链路成立：ELF 架构、16 KiB 页对齐与 debug/release 库一致性由 [`tools/e2e/android_elf.py`](../../tools/e2e/android_elf.py) 在打包后校验。六端验收仍按 [§2](#2-六端验收门禁g1g5) 的门禁执行，模拟器、真机、绘制与输入证据不由本地构建替代。

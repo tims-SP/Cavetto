@@ -322,6 +322,11 @@ def main() -> int:
     ap.add_argument("--apk", type=Path, help="Prebuilt Gradle debug APK for adb run-as, with the chosen Rust profile")
     ap.add_argument("--release-apk", type=Path, help="Additional non-debuggable APK for release launch and drawing")
     ap.add_argument("--build-only", action="store_true", help="Only build APK and exit before adb install/E2E")
+    ap.add_argument(
+        "--gradle-property",
+        action="append",
+        help="Extra Gradle project property as KEY=VALUE, repeatable",
+    )
     ap.add_argument("--cli-bin", default=None)
     ap.add_argument("--out-dir", default="results/android-e2e")
     ap.add_argument("--suite-dir", default="results/standard-suite")
@@ -387,7 +392,12 @@ def main() -> int:
             tasks.append(":app:assembleRelease")
             release_apk = outputs / "release/app-release.apk"
         gradle = shutil.which("gradle") or str((android_proj / "gradlew").resolve())
-        subprocess.check_call([gradle, *tasks, "--no-daemon"], cwd=android_proj, env=build_env)
+        gradle_properties = [f"-P{item}" for item in (args.gradle_property or [])]
+        subprocess.check_call(
+            [gradle, *tasks, "--no-daemon", *gradle_properties],
+            cwd=android_proj,
+            env=build_env,
+        )
         apk_path = outputs / "debug/app-debug.apk"
 
     library = native_library(apk_path, args.abi)
