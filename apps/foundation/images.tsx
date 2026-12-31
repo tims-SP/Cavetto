@@ -5,6 +5,7 @@ import { Input } from "../../packages/ui-kit/solid/index.js";
 import { WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { registerMessages, t } from "./i18n.ts";
 
 interface ImageItem {
   id: string;
@@ -35,16 +36,16 @@ interface ImageState {
 }
 
 function tagError(tag: string, tags: readonly string[]) {
-  if (tags.length >= 16) return "Remove a tag before adding another.";
+  if (tags.length >= 16) return t("Remove a tag before adding another.");
   if (!tag) return "";
-  if (tags.includes(tag)) return "This tag is already on the image.";
-  if (/[\p{Cc}\p{Cs}]/u.test(tag)) return "Use text without control characters.";
+  if (tags.includes(tag)) return t("This tag is already on the image.");
+  if (/[\p{Cc}\p{Cs}]/u.test(tag)) return t("Use text without control characters.");
   // The standalone VM does not require a global TextEncoder.
   let bytes = 0;
   for (const character of tag) {
     const code = character.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
-    if (bytes > 32) return "Use at most 32 UTF-8 bytes.";
+    if (bytes > 32) return t("Use at most 32 UTF-8 bytes.");
   }
   return "";
 }
@@ -69,14 +70,14 @@ function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => vo
       <row gap={6} flexWrap={true}>
         <Action id="image-tag" compact disabled={!picked() && props.tags.length >= 16}
           onClick={() => props.toggle("picked")}>
-          {picked() ? "Remove picked tag" : "Tag as picked"}
+          {picked() ? t("Remove picked tag") : t("Tag as picked")}
         </Action>
         <Show when={!editing()}>
           <Action id="image-tags" compact onClick={() => setEditing(true)}>Edit tags</Action>
         </Show>
       </row>
       <Show when={editing()}>
-        <Input id="image-tag-input" name="New image tag" theme={theme().name} placeholder="New tag"
+        <Input id="image-tag-input" name={t("New image tag")} theme={theme().name} placeholder={t("New tag")}
           value={draft()} invalid={!!error()} onInput={value => setDraft(value)} />
         <Show when={error()}>
           <label id="image-tag-error" role="status" color={theme().bad} fontSize={13}>{error()}</label>
@@ -89,7 +90,7 @@ function ImageTags(props: { tags: readonly string[]; toggle: (tag: string) => vo
           {(name, index) => (
             <Action id={"image-tag-remove-" + index()} compact quiet fullWidth
               onClick={() => props.tags.includes(name) && props.toggle(name)}>
-              {"Remove · " + name}
+              {t("Remove · {name}", { name })}
             </Action>
           )}
         </For>
@@ -150,15 +151,17 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
           <Show when={state().cameraAvailable}>
             <Action id="image-camera" compact onClick={() => request("images_capture")}>Take photo</Action>
           </Show>
-          <label id="image-count" color={theme().muted} fontSize={14}>{view() + " · " + images.count()}</label>
+          <label id="image-count" color={theme().muted} fontSize={14}>
+            {t("{view} · {count}", { view: t(view()), count: images.count() })}
+          </label>
           <Show when={view() === "Favorites" || state().items.some(image => matches(image, "Favorites"))}>
             <Action id="image-favorites" compact onClick={() => switchView(view() === "Favorites" ? "Images" : "Favorites")}>
-              {view() === "Favorites" ? "All images" : "Favorites"}
+              {view() === "Favorites" ? t("All images") : t("Favorites")}
             </Action>
           </Show>
           <Show when={view() === "Hidden" || state().items.some(image => image.hidden)}>
             <Action id="image-hidden-library" compact onClick={() => switchView(view() === "Hidden" ? "Images" : "Hidden")}>
-              {view() === "Hidden" ? "Back to library" : "Hidden images"}
+              {view() === "Hidden" ? t("Back to library") : t("Hidden images")}
             </Action>
           </Show>
         </row>
@@ -167,7 +170,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       <panel height={1} width="full" background={theme().line} />
       <Show when={item()} fallback={
         <label id="image-empty" color={theme().muted}>
-          {view() === "Images" ? "No images in this view." : view() === "Favorites" ? "No favorites yet." : "No hidden images."}
+          {view() === "Images" ? t("No images in this view.") : view() === "Favorites" ? t("No favorites yet.") : t("No hidden images.")}
         </label>
       }>
         <row id="image-desk" gap={18} align="start" minWidth={0} flexWrap={true}>
@@ -202,7 +205,7 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             <Heading level={3}>Adjustments</Heading>
             <row flexWrap={true} align="center" gap={6} justify="between">
               <label id="image-brightness" fontSize={14} color={theme().muted}>
-                {"Brightness · " + (item()?.edits.brightness ?? 0)}
+                {t("Brightness · {value}", { value: item()?.edits.brightness ?? 0 })}
               </label>
               <Show when={(item()?.edits.brightness ?? 0) > -90}>
                 <Action id="image-darker" compact onClick={() => edit("brightness_down")}>Darker</Action>
@@ -213,14 +216,14 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
             </row>
             <row flexWrap={true} gap={6}>
               <Action id="image-rotate" onClick={() => edit("rotate")}>Rotate</Action>
-              <Action id="image-mirror" onClick={() => edit("mirror")}>{item()?.edits.mirror ? "Undo mirror" : "Mirror"}</Action>
-              <Action id="image-mono" onClick={() => edit("monochrome")}>{item()?.edits.monochrome ? "Color" : "Mono"}</Action>
-              <Action id="image-square" onClick={() => edit("square")}>{item()?.edits.square ? "Full image" : "Square"}</Action>
+              <Action id="image-mirror" onClick={() => edit("mirror")}>{item()?.edits.mirror ? t("Undo mirror") : t("Mirror")}</Action>
+              <Action id="image-mono" onClick={() => edit("monochrome")}>{item()?.edits.monochrome ? t("Color") : t("Mono")}</Action>
+              <Action id="image-square" onClick={() => edit("square")}>{item()?.edits.square ? t("Full image") : t("Square")}</Action>
             </row>
             <panel height={1} width="full" background={theme().line} />
             <row flexWrap={true} gap={6}>
-              <Action id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? "Unfavorite" : "Favorite"}</Action>
-              <Action id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? "Unhide" : "Hide"}</Action>
+              <Action id="image-favorite" compact onClick={() => edit("favorite")}>{item()?.favorite ? t("Unfavorite") : t("Favorite")}</Action>
+              <Action id="image-hidden" compact onClick={() => edit("hidden")}>{item()?.hidden ? t("Unhide") : t("Hide")}</Action>
             </row>
             <Show when={!removal.pending() && item()?.id} keyed>
               {id => (
@@ -228,12 +231,12 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
                   toggle={tag => item()?.id === id && request("images_tag", { id, tag })} />
               )}
             </Show>
-            <RemoveItem id="image" removal={removal} label="Remove image"
-              warning={"Remove edits and library copy of " + item()?.name + "? The original in Home stays."} />
+            <RemoveItem id="image" removal={removal} label={t("Remove image")}
+              warning={t("Remove edits and library copy of {name}? The original in Home stays.", { name: item()?.name ?? "" })} />
             <Show when={images.count() > 1}>
               <WorkList id="image" items={visible()} selected={item()}
                 title={(entry: ImageItem) => entry.name} keywords={(entry: ImageItem) => entry.tags}
-                placeholder="Filename or tag" onPick={choose} />
+                placeholder={t("Filename or tag")} onPick={choose} />
             </Show>
           </column>
         </row>
@@ -241,4 +244,53 @@ start<ImageState>({ items: [], available: [], selected: null }, (state, request)
       <MediaFeedback id="image" status={state().status} receipt={state().receipt} />
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "Image library": "图片库",
+  "Take photo": "拍照",
+  "Images": "图片",
+  "Hidden": "隐藏",
+  "Favorites": "收藏",
+  "{view} · {count}": "{view} · {count}",
+  "All images": "所有图片",
+  "Back to library": "返回图片库",
+  "Hidden images": "隐藏的图片",
+  "No images in this view.": "此视图中没有图片。",
+  "No favorites yet.": "还没有收藏。",
+  "No hidden images.": "没有隐藏的图片。",
+  "Export PNG": "导出 PNG",
+  "Load preview": "加载预览",
+  "Previous image": "上一张图片",
+  "Next image": "下一张图片",
+  "Adjustments": "调整",
+  "Brightness · {value}": "亮度 · {value}",
+  "Darker": "更暗",
+  "Brighter": "更亮",
+  "Rotate": "旋转",
+  "Mirror": "镜像",
+  "Undo mirror": "撤销镜像",
+  "Color": "彩色",
+  "Mono": "单色",
+  "Square": "方形",
+  "Full image": "完整图片",
+  "Favorite": "收藏",
+  "Unfavorite": "取消收藏",
+  "Hide": "隐藏",
+  "Unhide": "取消隐藏",
+  "Tag as picked": "标记为 picked",
+  "Remove picked tag": "移除 picked 标签",
+  "Edit tags": "编辑标签",
+  "New image tag": "新图片标签",
+  "New tag": "新标签",
+  "Add tag": "添加标签",
+  "Cancel": "取消",
+  "Remove · {name}": "移除 · {name}",
+  "Remove a tag before adding another.": "请先移除一个标签再添加其他标签。",
+  "This tag is already on the image.": "图片上已有此标签。",
+  "Use text without control characters.": "请使用不含控制字符的文本。",
+  "Use at most 32 UTF-8 bytes.": "最多使用 32 个 UTF-8 字节。",
+  "Remove image": "移除图片",
+  "Remove edits and library copy of {name}? The original in Home stays.": "移除 {name} 的编辑和图片库副本？Home 中的原件会保留。",
+  "Filename or tag": "文件名或标签",
 });

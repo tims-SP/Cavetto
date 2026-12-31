@@ -2,9 +2,10 @@
 import { createSignal } from "solid-js";
 import { render, flush as solidFlush } from "../../renderers/solid.js";
 import { resetScene, flush } from "../../shared/scene.js";
+import { registerMessages, setLocale, t } from "./i18n.ts";
 
 type PendingAction = Record<string, unknown> | null;
-type ReceiveMessage = { type: string; value?: unknown; theme?: unknown };
+type ReceiveMessage = { type: string; value?: unknown; theme?: unknown; locale?: unknown };
 type RenderResult = ReturnType<Parameters<typeof render>[0]>;
 
 export type Theme = "dark" | "light";
@@ -70,11 +71,17 @@ export function start<T>(
   globalThis.__cavettoReceive = (message: ReceiveMessage) => {
     if (message.type === "appearance") {
       applyTheme(message.theme);
+      setLocale(message.locale);
       return "null";
     }
     if (message.type === "state") {
-      const next = message.value as { theme?: unknown; workspace?: { theme?: unknown } } | undefined;
+      const next = message.value as {
+        theme?: unknown;
+        locale?: unknown;
+        workspace?: { theme?: unknown; locale?: unknown };
+      } | undefined;
       applyTheme(next?.workspace?.theme ?? next?.theme);
+      setLocale(next?.locale ?? next?.workspace?.locale);
       setState(message.value as Exclude<T, Function>);
       return "null";
     }
@@ -92,10 +99,14 @@ export function start<T>(
 }
 
 export function Heading(props: { id?: string; level?: 1 | 2 | 3; children?: unknown }) {
+  const content = () => {
+    const child = props.children;
+    return typeof child === "string" ? t(child) : child;
+  };
   return (
     <label id={props.id} role="heading" color={theme().ink} fontWeight="bold"
       fontSize={props.level === 3 ? 15 : props.level === 2 ? 18 : 23}>
-      {props.children}
+      {content()}
     </label>
   );
 }
@@ -117,16 +128,20 @@ export function Action(props: {
     : props.danger ? theme().bad : props.primary ? theme().paper : theme().ink;
   const background = () => disabled() ? theme().group
     : props.primary ? theme().ink : props.quiet ? theme().surface : theme().tint;
+  const content = () => {
+    const child = props.children;
+    return typeof child === "string" ? t(child) : child;
+  };
   return (
     <button id={props.id} role="button" theme={theme().name} disabled={disabled()}
       width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
-      name={typeof props.children === "string" ? props.children : undefined}
+      name={typeof props.children === "string" ? t(props.children) : undefined}
       onClick={disabled() ? undefined : props.onClick}
       background={background()} color={foreground()} radius={8} padding={props.rail ? 4 : props.compact ? 6 : 9}
       stateRecipes={disabled() ? undefined : interaction(props.primary)}>
       <label width={props.fullWidth ? "full" : undefined} minWidth={props.fullWidth ? 0 : undefined}
         flexShrink={props.fullWidth ? 1 : undefined} color={foreground()}
-        fontSize={props.rail ? 12 : props.compact ? 13 : 14}>{props.children}</label>
+        fontSize={props.rail ? 12 : props.compact ? 13 : 14}>{content()}</label>
     </button>
   );
 }
@@ -165,10 +180,10 @@ export function DestinationAction(props: DestinationProps) {
   };
   const label = () => {
     switch (operation()) {
-      case "install_bundled": return `Install ${props.label}`;
-      case "enable_bundled": return `Enable ${props.label}`;
-      case "retry_bundled": return `Retry ${props.label}`;
-      default: return props.label;
+      case "install_bundled": return t("Install {label}", { label: t(props.label) });
+      case "enable_bundled": return t("Enable {label}", { label: t(props.label) });
+      case "retry_bundled": return t("Retry {label}", { label: t(props.label) });
+      default: return t(props.label);
     }
   };
   const activate = () => {
@@ -183,3 +198,15 @@ export function DestinationAction(props: DestinationProps) {
     </Action>
   );
 }
+
+registerMessages("zh-CN", {
+  "Reader": "阅读器",
+  "Board": "看板",
+  "Files": "文件",
+  "Images": "图片",
+  "Books": "图书",
+  "Video": "视频",
+  "Install {label}": "安装{label}",
+  "Enable {label}": "启用{label}",
+  "Retry {label}": "重试{label}",
+});

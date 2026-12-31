@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { WorkList } from "./work-list.tsx";
 import { Show, createMemo, createSignal } from "solid-js";
 
@@ -91,7 +92,7 @@ start<BoardState>({ items: [] }, (state, request) => {
         <Heading>Staging board</Heading>
         <Show when={!state().unavailable}>
           <label id="board-count" color={theme().muted} fontSize={14}>
-            {"Articles  ·  " + state().items.length}
+            {t("Articles  ·  {count}", { count: state().items.length })}
           </label>
         </Show>
       </row>
@@ -99,8 +100,8 @@ start<BoardState>({ items: [] }, (state, request) => {
         <column gap={10} minWidth={0} background={theme().group} padding={16} radius={12}>
           <label id="board-unavailable" color={theme().bad}>
             {state().storageDenied
-              ? "Board storage access is unavailable. Saved articles have not been removed."
-              : "Cannot read this collection. Check your saved data and file access, then retry."}
+              ? t("{board} storage access is unavailable. Saved articles have not been removed.", { board: t("Board") })
+              : t("Cannot read this collection. Check your saved data and file access, then retry.")}
           </label>
           <Show when={!state().storageDenied}>
             <row>
@@ -112,7 +113,7 @@ start<BoardState>({ items: [] }, (state, request) => {
         <Show when={item()} fallback={
           <column id="board-empty" minWidth={0} padding={18} radius={12} gap={8} background={theme().group}>
             <Heading level={2}>Keep articles for later</Heading>
-            <label color={theme().muted}>Use Add to board in Reader. You can save a copy to Documents or Archive here.</label>
+            <label color={theme().muted}>{t("Use Add to board in {reader}. You can save a copy to Documents or Archive here.", { reader: t("Reader") })}</label>
           </column>
         }>
           <row width="full" minWidth={0} gap={12} align="start" flexWrap={true}>
@@ -127,13 +128,13 @@ start<BoardState>({ items: [] }, (state, request) => {
                   <Action id="board-next" compact onClick={() => move(1)}>Next</Action>
                   <Show when={hasTitles()}>
                     <Action id="board-titles" compact quiet onClick={() => setTitles(!titles())}>
-                      {titles() ? "Close" : "Titles"}
+                      {titles() ? t("Close") : t("Titles")}
                     </Action>
                   </Show>
                 </row>
                 <Show when={titles() && hasTitles()}>
                   <WorkList id="board" items={state().items} selected={item()}
-                    title={(entry: BoardItem) => entry.title} placeholder="Search collected titles" onPick={choose} />
+                    title={(entry: BoardItem) => entry.title} placeholder={t("Search collected titles")} onPick={choose} />
                 </Show>
               </column>
             </Show>
@@ -143,15 +144,15 @@ start<BoardState>({ items: [] }, (state, request) => {
               </label>
               <row flexWrap={true} gap={8} align="center" justify="between">
                 <Action id="board-read" disabled={item()?.canRead !== true}
-                  onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>Open in Reader</Action>
+                  onClick={() => { const entry = item(); if (entry) readCollected(entry); }}>{t("Open in {reader}", { reader: t("Reader") })}</Action>
                 <Action id="save-as" primary disabled={state().saveBlocked === true} onClick={saveAs}>Save as…</Action>
                 <Action id="board-remove" danger onClick={() => request("remove", { id: item()?.id })}>Remove from board</Action>
               </row>
               <Show when={item()?.canRead !== true}>
                 <label id="read-unavailable" width="full" color={theme().muted}>
                   {item()?.canRead === false && !state().saveBlocked
-                    ? "Reopen the original feed in Reader to read or save this article again."
-                    : "This item cannot be opened in Reader."}
+                    ? t("Reopen the original feed in {reader} to read or save this article again.", { reader: t("Reader") })
+                    : t("This item cannot be opened in {reader}.", { reader: t("Reader") })}
                 </label>
                 <Show when={nextReadable()}>
                   <row flexWrap={true}>
@@ -163,7 +164,7 @@ start<BoardState>({ items: [] }, (state, request) => {
                 </Show>
               </Show>
               <Show when={state().saveBlocked === true}>
-                <label id="save-blocked" width="full" color={theme().warn}>Saving requires both connections. Review Reader to Board and Board to Files in Apps.</label>
+                <label id="save-blocked" width="full" color={theme().warn}>{t("Saving requires both connections. Review {reader} to {board} and {board} to {files} in Apps.", { reader: t("Reader"), board: t("Board"), files: t("Files") })}</label>
               </Show>
               <panel height={1} width="full" background={theme().line} />
               <Show when={previousRequest()}>
@@ -174,12 +175,40 @@ start<BoardState>({ items: [] }, (state, request) => {
                   }}>Return to last save request</Action>
                 </row>
               </Show>
-              <label width="full" color={theme().muted}>Save a text copy to Documents or Archive. The original feed stays unchanged.</label>
-              <label color={theme().muted} fontSize={13}>Removing a reference keeps all saved copies.</label>
+              <label width="full" color={theme().muted}>{t("Save a text copy to Documents or Archive. The original feed stays unchanged.")}</label>
+              <label color={theme().muted} fontSize={13}>{t("Removing a reference keeps all saved copies.")}</label>
             </column>
           </row>
         </Show>
       </Show>
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "Reader": "阅读器",
+  "Board": "看板",
+  "Files": "文件",
+  "Staging board": "暂存看板",
+  "Articles  ·  {count}": "文章 · {count}",
+  "{board} storage access is unavailable. Saved articles have not been removed.": "{board}存储访问不可用。已保存的文章未被移除。",
+  "Cannot read this collection. Check your saved data and file access, then retry.": "无法读取此合集。请检查已保存的数据和文件访问权限，然后重试。",
+  "Retry": "重试",
+  "Keep articles for later": "保存文章供稍后阅读",
+  "Use Add to board in {reader}. You can save a copy to Documents or Archive here.": "在{reader}中使用“添加到看板”。你可以在这里将副本保存到文档或归档。",
+  "Previous": "上一个",
+  "Next": "下一个",
+  "Close": "关闭",
+  "Titles": "标题",
+  "Search collected titles": "搜索已收集的标题",
+  "Open in {reader}": "在{reader}中打开",
+  "Save as…": "另存为…",
+  "Remove from board": "从看板中移除",
+  "Reopen the original feed in {reader} to read or save this article again.": "在{reader}中重新打开原始订阅源，以再次阅读或保存此文章。",
+  "This item cannot be opened in {reader}.": "此项目无法在{reader}中打开。",
+  "Next readable article": "下一篇可读文章",
+  "Saving requires both connections. Review {reader} to {board} and {board} to {files} in Apps.": "保存需要两条连接。请在“应用”中检查{reader}到{board}以及{board}到{files}。",
+  "Return to last save request": "返回上次保存请求",
+  "Save a text copy to Documents or Archive. The original feed stays unchanged.": "将文本副本保存到文档或归档。原始订阅源保持不变。",
+  "Removing a reference keeps all saved copies.": "移除引用会保留所有已保存的副本。",
 });

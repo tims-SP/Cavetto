@@ -2,6 +2,7 @@
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, applications, DestinationAction, Heading, searchKey, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { Box, providerVersion, runtimeIdentity, type Connection, type PaneProps } from "./workspace-ui.tsx";
 
 export interface AppsProps extends PaneProps {
@@ -34,27 +35,26 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
     });
   });
   return (
-    <Box title="Installed apps">
+    <Box title={t("Installed apps")}>
       <Show when={!props.state.workspace?.managerAvailable}>
         <label id="apps-manager-unavailable" color={theme().muted}>
-          Package management is unavailable in this session.
+          {t("Package management is unavailable in this session.")}
         </label>
       </Show>
       <Show when={props.state.workspace?.catalogLoading}>
-        <label id="apps-loading" role="status" color={theme().muted}>Checking installed apps…</label>
+        <label id="apps-loading" role="status" color={theme().muted}>{t("Checking installed apps…")}</label>
       </Show>
       <Show when={props.state.workspace?.catalogIncomplete}>
         <label id="apps-incomplete" role="alert" width="full" color={theme().warn}>
-          Some apps could not be read or verified. Check access to your profile and reopen Apps.
-          Only verified entries are shown.
+          {t("Some apps could not be read or verified. Check access to your profile and reopen Apps. Only verified entries are shown.")}
         </label>
       </Show>
       <Show when={!installed().length && !props.state.workspace?.catalogLoading
         && !props.state.workspace?.catalogIncomplete}>
         <label id="apps-empty" width="full" color={theme().muted}>
-          {props.state.workspace?.managerAvailable
+          {t(props.state.workspace?.managerAvailable
             ? "No additional apps installed."
-            : "Open the Cavetto desktop app to check installed packages."}
+            : "Open the Cavetto desktop app to check installed packages.")}
         </label>
       </Show>
       <Show when={focused()}>
@@ -64,18 +64,18 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
               <Action id="apps-back" compact onClick={() => setDetails(undefined)}>Back to results</Action>
             </row>
             <label id="apps-focus" width="full" color={theme().ink} fontSize={14}>
-              {"Selected · " + selection().id + " · v" + selection().version}
+              {t("Selected · {id} · v{version}", { id: selection().id, version: selection().version })}
             </label>
             <Show when={!matching().length && !props.state.workspace?.catalogLoading}>
               <label id="apps-missing" role="status" color={theme().warn}>
-                This app is no longer in the verified list.
+                {t("This app is no longer in the verified list.")}
               </label>
             </Show>
             <Show when={matching().length && props.state.workspace?.managerAvailable}>
               <label id="apps-manager-help" width="full" color={theme().muted} fontSize={13}>
-                {props.state.workspace?.managerOpen
+                {t(props.state.workspace?.managerOpen
                   ? "Select this ID in the package manager. Return here to check the result."
-                  : "Choose Manage packages and select this ID to change the installation."}
+                  : "Choose Manage packages and select this ID to change the installation.")}
               </label>
             </Show>
           </column>
@@ -83,12 +83,12 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
       </Show>
       <Show when={installed().length}>
         <Show when={!focused()}>
-          <Input id="apps-search" theme={theme().name} name="Find installed apps"
-            placeholder="Find by name, app ID or capability"
+          <Input id="apps-search" theme={theme().name} name={t("Find installed apps")}
+            placeholder={t("Find by name, app ID or capability")}
             value={query()} onInput={value => setQuery(value)} />
         </Show>
         <Show when={!focused() && !matching().length}>
-          <label id="apps-no-match" color={theme().muted}>No matching apps.</label>
+          <label id="apps-no-match" color={theme().muted}>{t("No matching apps.")}</label>
         </Show>
         <For each={matching()}>
           {(index: number) => {
@@ -120,10 +120,10 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                   </Show>
                   <Show when={canLaunch()} fallback={
                     <label id={"apps-status-" + index} role="status" color={app()?.running ? theme().ink : theme().warn}>
-                      {app()?.running ? "Running in this workspace"
+                      {t(app()?.running ? "Running in this workspace"
                         : props.state.workspace?.catalogLoading ? "Checking"
                         : changed() ? "Package changed"
-                        : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified"}
+                        : !app()?.enabled ? "Disabled" : !app()?.publisher ? "Publisher unverified" : "Package unverified")}
                     </label>
                   }>
                     <Action id={"apps-launch-" + index} compact primary onClick={() =>
@@ -140,32 +140,30 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                     </Show>
                     <Heading level={3}>Declared capabilities</Heading>
                     <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
-                      {app()?.capabilities?.join(", ") || (app()?.capabilities ? "None" : "No manifest available.")}
+                      {app()?.capabilities?.join(", ") || t(app()?.capabilities ? "None" : "No manifest available.")}
                     </label>
                     <Show when={app()?.capabilities?.includes("storage.app")}>
                       <label id={"apps-storage-access-" + index} width="full" fontSize={13} color={theme().muted}>
-                        Unless denied, this app can use its private storage on launch, including retained data.
-                        This does not include Home files.
+                        {t("Unless denied, this app can use its private storage on launch, including retained data. This does not include Home files.")}
                       </label>
                     </Show>
                     <Show when={app()?.capabilities?.includes("file.picker")}>
                       <label id={"apps-picker-access-" + index} width="full" fontSize={13} color={theme().muted}>
-                        This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog.
-                        You choose each time. The app receives the text without the file name or path.
+                        {t("This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. You choose each time. The app receives the text without the file name or path.")}
                       </label>
                     </Show>
                     <Show when={app()?.capabilities?.some(cap => cap !== "storage.app" && cap !== "file.picker")}>
                       <label width="full" fontSize={13} color={theme().muted}>
-                        Capabilities that need your permission still require approval.
+                        {t("Capabilities that need your permission still require approval.")}
                       </label>
                     </Show>
-                    <label color={theme().muted} fontSize={13}>Publisher key · SHA-256</label>
+                    <label color={theme().muted} fontSize={13}>{t("Publisher key · SHA-256")}</label>
                     <label id={"apps-publisher-" + index} width="full" color={theme().ink} fontSize={13}>
-                      {app()?.publisher?.match(/.{1,16}/g)?.join(" ") || "No verified publisher on record."}
+                      {app()?.publisher?.match(/.{1,16}/g)?.join(" ") || t("No verified publisher on record.")}
                     </label>
-                    <label color={theme().muted} fontSize={13}>Signed package · SHA-256</label>
+                    <label color={theme().muted} fontSize={13}>{t("Signed package · SHA-256")}</label>
                     <label id={"apps-digest-" + index} width="full" color={theme().ink} fontSize={13}>
-                      {app()?.digest?.match(/.{1,16}/g)?.join(" ") || "No verified package on record."}
+                      {app()?.digest?.match(/.{1,16}/g)?.join(" ") || t("No verified package on record.")}
                     </label>
                   </column>
                 </Show>
@@ -188,10 +186,10 @@ function related(link: Connection, id: BuiltIn["id"]) {
 function Connections(props: PaneProps & { app?: BuiltIn }) {
   const access = () => props.state.workspace?.access;
   return (
-    <Box title={props.app ? props.app.label + " connections" : "App connections"}>
+    <Box title={props.app ? t("{label} connections", { label: t(props.app.label) }) : t("App connections")}>
       <Show when={access()?.unreadable}>
         <label id="provider-access-error" role="alert" color={theme().bad}>
-          Connections are paused. Check profile access before reopening Cavetto.
+          {t("Connections are paused. Check profile access before reopening Cavetto.")}
         </label>
       </Show>
       <For each={access()?.links.filter(link => !props.app || related(link, props.app.id)) ?? []}>
@@ -204,13 +202,17 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
             <column minWidth={0} gap={8}>
               <row gap={8} align="center" flexWrap={true}>
                 <column width={300} minWidth={0} flexGrow={1} flexShrink={1} gap={4}>
-                  <Heading level={3}>{collect ? "Reader to Board" : "Board to Files"}</Heading>
+                  <Heading level={3}>
+                    {collect
+                      ? t("{reader} to {board}", { reader: t("Reader"), board: t("Board") })
+                      : t("{board} to {files}", { board: t("Board"), files: t("Files") })}
+                  </Heading>
                   <label color={theme().muted} fontSize={13}>
                     {link.caller + " → " + link.provider + " · " + link.capability + " v" + link.version}
                   </label>
                 </column>
                 <label id={prefix + "status"} color={theme().ink} fontSize={13}>
-                  {link.allowed ? "Allowed" : "Not allowed"}
+                  {t(link.allowed ? "Allowed" : "Not allowed")}
                 </label>
                 <Show when={access()?.available && !link.confirming}>
                   <Show when={link.allowed} fallback={
@@ -224,11 +226,15 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
                 <column id={prefix + "review"} minWidth={0} padding={12} gap={10} radius={10} background={theme().group}>
                   <label color={theme().ink}>
                     {collect
-                      ? "Allow Board to read the articles you add from Reader, including their titles and text?"
-                      : "Allow Files to receive the selected article from Board after you choose a save location?"}
+                      ? t("Allow {board} to read the articles you add from {reader}, including their titles and text?", {
+                        board: t("Board"), reader: t("Reader"),
+                      })
+                      : t("Allow {files} to receive the selected article from {board} after you choose a save location?", {
+                        files: t("Files"), board: t("Board"),
+                      })}
                   </label>
                   <label color={theme().muted} fontSize={13}>
-                    Access applies to these installed versions. Revoking it does not delete existing files.
+                    {t("Access applies to these installed versions. Revoking it does not delete existing files.")}
                   </label>
                   <row gap={8} flexWrap={true}>
                     <Action id={prefix + "cancel"} onClick={() => props.request("dismiss_provider_access")}>Cancel</Action>
@@ -244,7 +250,7 @@ function Connections(props: PaneProps & { app?: BuiltIn }) {
       </For>
       <Show when={!access()?.available && !access()?.unreadable}>
         <label id="provider-access-readonly" color={theme().muted} fontSize={13}>
-          Changing access requires a trusted desktop session.
+          {t("Changing access requires a trusted desktop session.")}
         </label>
       </Show>
     </Box>
@@ -257,7 +263,7 @@ function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
   return (
     <row flexWrap={true} minWidth={0} width="full" align="start" gap={14} flexShrink={0}>
       <column width={290} minWidth={230} flexGrow={1} flexShrink={1}>
-        <Box title="Built in">
+        <Box title={t("Built in")}>
           <For each={applications}>
             {item => (
               <column gap={8} minWidth={0}>
@@ -277,7 +283,7 @@ function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
                   {app => (
                     <column id={"builtin-details-" + item.id} gap={6} padding={10} radius={10} background={theme().group}>
                       <Heading level={3}>{item.label}</Heading>
-                      <label color={theme().ink}>{app().running ? "Running" : "Stopped"}</label>
+                      <label color={theme().ink}>{t(app().running ? "Running" : "Stopped")}</label>
                       <Show when={runtimeIdentity(app())}>
                         {identity => (
                           <label id={"builtin-identity-" + item.id} color={theme().muted} fontSize={13}>
@@ -288,7 +294,7 @@ function BuiltInApps(props: PaneProps & { review: (app: BuiltIn) => void }) {
                       <For each={props.state.workspace?.access?.links.filter(link => related(link, item.id)) ?? []}>
                         {link => (
                           <label color={theme().muted} fontSize={13}>
-                            {link.capability + " · " + (link.allowed ? "Allowed" : "Not allowed")}
+                            {link.capability + " · " + t(link.allowed ? "Allowed" : "Not allowed")}
                           </label>
                         )}
                       </For>
@@ -366,3 +372,69 @@ export function Apps(props: AppsProps) {
     </Show>
   );
 }
+
+registerMessages("zh-CN", {
+  "Reader": "阅读器",
+  "Board": "看板",
+  "Files": "文件",
+  "Images": "图片",
+  "Books": "图书",
+  "Video": "视频",
+  "Installed apps": "已安装的应用",
+  "Package management is unavailable in this session.": "此会话中无法使用包管理。",
+  "Checking installed apps…": "正在检查已安装的应用…",
+  "Some apps could not be read or verified. Check access to your profile and reopen Apps. Only verified entries are shown.": "部分应用无法读取或验证。请检查配置文件访问权限并重新打开“应用”。仅显示已验证的条目。",
+  "No additional apps installed.": "没有安装其他应用。",
+  "Open the Cavetto desktop app to check installed packages.": "打开 Cavetto 桌面应用以检查已安装的包。",
+  "Back to results": "返回结果",
+  "Selected · {id} · v{version}": "已选择 · {id} · v{version}",
+  "This app is no longer in the verified list.": "此应用已不在已验证列表中。",
+  "Select this ID in the package manager. Return here to check the result.": "在包管理器中选择此 ID。返回此处查看结果。",
+  "Choose Manage packages and select this ID to change the installation.": "选择“管理包”并选择此 ID 以更改安装状态。",
+  "Find installed apps": "查找已安装的应用",
+  "Find by name, app ID or capability": "按名称、应用 ID 或能力查找",
+  "No matching apps.": "没有匹配的应用。",
+  "Review changes": "查看更改",
+  "Close": "关闭",
+  "Details": "详情",
+  "Running in this workspace": "正在此工作区运行",
+  "Checking": "检查中",
+  "Package changed": "包已更改",
+  "Disabled": "已禁用",
+  "Publisher unverified": "发布者未验证",
+  "Package unverified": "包未验证",
+  "Open": "打开",
+  "Focus on this app": "聚焦此应用",
+  "Declared capabilities": "已声明的能力",
+  "None": "无",
+  "No manifest available.": "没有可用的清单。",
+  "Unless denied, this app can use its private storage on launch, including retained data. This does not include Home files.": "除非被拒绝，否则此应用在启动时可以使用其私有存储，包括保留的数据。这不包括 Cavetto Home 文件。",
+  "This app can ask you to select one RSS or Atom file (up to 2 MiB) in the system dialog. You choose each time. The app receives the text without the file name or path.": "此应用可以请求你在系统对话框中选择一个 RSS 或 Atom 文件（最大 2 MiB）。每次都由你选择。应用只接收文本，不包含文件名或路径。",
+  "Capabilities that need your permission still require approval.": "需要你许可的能力仍需要批准。",
+  "Publisher key · SHA-256": "发布者密钥 · SHA-256",
+  "No verified publisher on record.": "没有已验证的发布者记录。",
+  "Signed package · SHA-256": "已签名包 · SHA-256",
+  "No verified package on record.": "没有已验证的包记录。",
+  "{label} connections": "{label}连接",
+  "App connections": "应用连接",
+  "Connections are paused. Check profile access before reopening Cavetto.": "连接已暂停。请在重新打开 Cavetto 前检查配置文件访问权限。",
+  "{reader} to {board}": "{reader}到{board}",
+  "{board} to {files}": "{board}到{files}",
+  "Allowed": "已允许",
+  "Not allowed": "未允许",
+  "Review access": "查看访问权限",
+  "Revoke": "撤销",
+  "Allow {board} to read the articles you add from {reader}, including their titles and text?": "允许{board}读取你从{reader}添加的文章，包括其标题和正文？",
+  "Allow {files} to receive the selected article from {board} after you choose a save location?": "允许{files}在你选择保存位置后接收来自{board}的所选文章？",
+  "Access applies to these installed versions. Revoking it does not delete existing files.": "访问权限适用于这些已安装版本。撤销不会删除现有文件。",
+  "Cancel": "取消",
+  "Allow sharing": "允许共享",
+  "Allow saving": "允许保存",
+  "Changing access requires a trusted desktop session.": "更改访问权限需要受信任的桌面会话。",
+  "Built in": "内置",
+  "Running": "运行中",
+  "Stopped": "已停止",
+  "Review connections": "查看连接",
+  "Back to apps": "返回应用",
+  "Show all apps": "显示所有应用",
+});

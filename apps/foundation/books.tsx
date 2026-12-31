@@ -4,6 +4,7 @@ import { start, Heading, Action, theme } from "./app.tsx";
 import { ReadingSize, WorkList } from "./work-list.tsx";
 import { MediaFeedback, MediaImport, RemoveItem } from "./media-workspace.tsx";
 import { createCursor, createImportCursor, createRemoval } from "./media-selection.ts";
+import { registerMessages, t } from "./i18n.ts";
 
 const MAX_EXCERPTS = 500;
 
@@ -153,7 +154,9 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
     <column id="books" gap={15} width="full" minWidth={0} flexShrink={0}>
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>E-book reader</Heading>
-        <label id="book-count" color={theme().muted} fontSize={14}>{"Books · " + shelf.count()}</label>
+        <label id="book-count" color={theme().muted} fontSize={14}>
+          {t("Books · {count}", { count: shelf.count() })}
+        </label>
       </row>
       <MediaImport id="book" candidates={files} available={!!state().available?.length} onImport={importBook} />
       <panel height={1} width="full" background={theme().line} />
@@ -166,13 +169,15 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               <WorkList id="book" items={state().shelf} selected={book()}
                 title={(entry: BookSummary) => entry.title || entry.name}
                 keywords={(entry: BookSummary) => [entry.author, entry.name].filter(part => part)}
-                placeholder="Title, author or filename" onPick={choose} />
+                placeholder={t("Title, author or filename")} onPick={choose} />
               <row flexWrap={true} gap={6}>
                 <Action id="book-prev" compact onClick={() => move(-1)}>Previous book</Action>
                 <Action id="book-next" compact onClick={() => move(1)}>Next book</Action>
               </row>
             </Show>
-            <label id="book-selection" fontSize={14} color={theme().muted}>{"On shelf · " + book()?.name}</label>
+            <label id="book-selection" fontSize={14} color={theme().muted}>
+              {t("On shelf · {name}", { name: book()?.name ?? "" })}
+            </label>
             <Show when={book()?.id !== state().current?.id}>
               <label fontWeight="semibold" color={theme().ink}>{book()?.title}</label>
               <Show when={book()?.author}>
@@ -180,18 +185,18 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               </Show>
               <Action id="book-select" primary onClick={() => request("books_select", { id: book()?.id })}>Open book</Action>
             </Show>
-            <RemoveItem id="book" removal={removal()} label="Remove from shelf"
-              warning={"Remove " + book()?.name + " and its bookmarks? Saved excerpts and the original in Home stay."} />
+            <RemoveItem id="book" removal={removal()} label={t("Remove from shelf")}
+              warning={t("Remove {name} and its bookmarks? Saved excerpts and the original in Home stay.", { name: book()?.name ?? "" })} />
           </column>
         </Show>
         <column width={390} flexGrow={4} flexShrink={1} minWidth={236} gap={16} padding={6}>
           <Show when={state().current} fallback={
-            <label id="book-empty" color={theme().muted}>Open a book to start reading.</label>
+            <label id="book-empty" color={theme().muted}>{t("Open a book to start reading.")}</label>
           }>
             <row align="center" justify="between" gap={8} flexWrap={true}>
               <ReadingSize id="book" size={size()} onChange={setSize} />
               <Action id="book-bookmark" onClick={toggleBookmark}>
-                {bookmarks().marked ? "Remove bookmark" : "Bookmark"}
+                {bookmarks().marked ? t("Remove bookmark") : t("Bookmark")}
               </Action>
             </row>
             <column gap={6} minWidth={0}>
@@ -200,8 +205,11 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <label id="book-author" color={theme().muted}>{state().current?.author}</label>
               </Show>
               <label id="book-chapter" color={theme().muted} fontSize={14}>
-                {(state().current?.chapter || "Passage") + " · " +
-                  ((state().current?.position ?? 0) + 1) + " / " + (state().current?.passages ?? 0)}
+                {t("{chapter} · {position} / {total}", {
+                  chapter: state().current?.chapter || t("Passage"),
+                  position: (state().current?.position ?? 0) + 1,
+                  total: state().current?.passages ?? 0,
+                })}
               </label>
             </column>
             <label id="book-passage" width="full" fontSize={size()} color={theme().ink}>{state().current?.text || ""}</label>
@@ -213,7 +221,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
                 <Action id="book-page-next" onClick={() => request("books_page", { delta: 1 })}>Next page</Action>
               </Show>
               <Action id="book-excerpt" primary disabled={excerptFull()} onClick={saveExcerpt}>
-                {excerptFull() ? "Excerpt limit reached" : "Save excerpt"}
+                {excerptFull() ? t("Excerpt limit reached") : t("Save excerpt")}
               </Action>
             </row>
             <Show when={bookmarks().previous !== undefined || bookmarks().next !== undefined}>
@@ -229,13 +237,13 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
           </Show>
           <panel height={1} width="full" background={theme().line} />
           <label id="book-excerpts" fontSize={16} fontWeight="semibold" color={theme().ink}>
-            {"Excerpts · " + excerptCount()}
+            {t("Excerpts · {count}", { count: excerptCount() })}
           </label>
           <Show when={excerptCount() > 1}>
             <WorkList id="excerpt" items={excerpts()} selected={notes().item()}
               title={(note) => note.title + " · " + note.passage}
               keywords={(note) => [note.chapter, note.text]}
-              placeholder="Search excerpts" onPick={note => notes().pin(note)} />
+              placeholder={t("Search excerpts")} onPick={note => notes().pin(note)} />
           </Show>
           <Show when={notes().item()}>
             <column minWidth={0} padding={14} gap={9} radius={10} background={theme().group}>
@@ -244,7 +252,7 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
               </label>
               <Show when={notes().item()?.revision && !excerptSource()}>
                 <label id="book-excerpt-missing" fontSize={13} color={theme().muted}>
-                  Source unavailable. You can still export this excerpt.
+                  {t("Source unavailable. You can still export this excerpt.")}
                 </label>
               </Show>
               <label id="book-excerpt-text" width="full" color={theme().ink}>{notes().item()?.text}</label>
@@ -268,4 +276,36 @@ start<BookState>({ shelf: [], available: [], current: null, excerpts: [] }, (sta
       <MediaFeedback id="book" status={state().status} receipt={state().receipt} />
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "E-book reader": "电子书阅读器",
+  "Books · {count}": "图书 · {count}",
+  "Bookshelf": "书架",
+  "Title, author or filename": "书名、作者或文件名",
+  "Previous book": "上一本图书",
+  "Next book": "下一本图书",
+  "On shelf · {name}": "在书架上 · {name}",
+  "Open book": "打开图书",
+  "Remove from shelf": "从书架移除",
+  "Remove {name} and its bookmarks? Saved excerpts and the original in Home stay.": "移除 {name} 及其书签？已保存的摘录和 Home 中的原件会保留。",
+  "Open a book to start reading.": "打开一本图书开始阅读。",
+  "Remove bookmark": "移除书签",
+  "Bookmark": "书签",
+  "Passage": "段落",
+  "{chapter} · {position} / {total}": "{chapter} · {position} / {total}",
+  "Previous page": "上一页",
+  "Next page": "下一页",
+  "Excerpt limit reached": "已达到摘录上限",
+  "Save excerpt": "保存摘录",
+  "Previous bookmark": "上一个书签",
+  "Next bookmark": "下一个书签",
+  "Excerpts · {count}": "摘录 · {count}",
+  "Search excerpts": "搜索摘录",
+  "Source unavailable. You can still export this excerpt.": "来源不可用。你仍然可以导出此摘录。",
+  "Previous excerpt": "上一条摘录",
+  "Next excerpt": "下一条摘录",
+  "Open source book": "打开来源图书",
+  "Go to passage": "前往段落",
+  "Export excerpt": "导出摘录",
 });

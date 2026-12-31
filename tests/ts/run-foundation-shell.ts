@@ -934,4 +934,23 @@ verifyReader();
 verifyBoard();
 verify("shell");
 verify("shell-deck");
+
+function verifyLocale() {
+  const { warnings, update, contains } = provider("shell");
+  const state = { rail: false, skin: "columns", selected: "home" };
+  update({ ...state, locale: "zh-CN" });
+  assert.ok(contains("首页") && contains("应用") && contains("设置"), "zh-CN navigation");
+  assert.ok(contains("就绪"), "zh-CN ready status");
+  update({ ...state, locale: "en" });
+  assert.ok(contains("Home") && contains("Apps") && contains("Settings"), "en navigation");
+  assert.ok(contains("Ready"), "en ready status");
+  update({ ...state, locale: "zh-Hans" });
+  assert.ok(contains("首页"), "zh variant resolves to zh-CN");
+  update({ ...state, locale: "fr" });
+  update({ ...state, locale: "en" });
+  assert.ok(contains("Home"), "unknown locale does not break later switches");
+  assert.deepEqual(warnings, []);
+}
+
+verifyLocale();
 console.log("FOUNDATION_SHELL_NAVIGATION_OK");

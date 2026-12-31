@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002)
 import { createMemo, createSignal, type Accessor } from "solid-js";
+import { registerMessages, t } from "./i18n.ts";
 
 interface Cursor<T> {
   item: Accessor<T | undefined>;
@@ -46,11 +47,15 @@ export function createCursor<T>(
 export function receiptText(receipt?: Record<string, unknown> | null): string {
   const file = typeof receipt?.file === "string" ? receipt.file : "";
   if (receipt?.status === "saved") {
-    const bytes = typeof receipt.bytes === "number" ? " · " + receipt.bytes + " B" : "";
-    return (file ? "Saved to " + file : "Saved") + bytes;
+    const saved = file ? t("Saved to {file}", { file }) : t("Saved");
+    return typeof receipt.bytes === "number"
+      ? t("{saved} · {bytes} B", { saved, bytes: receipt.bytes })
+      : saved;
   }
-  if (receipt?.status === "conflict") return file ? "Existing file · " + file : "No changes made.";
-  if (receipt?.status === "failed") return "Check folder access and available space.";
+  if (receipt?.status === "conflict") {
+    return file ? t("Existing file · {file}", { file }) : t("No changes made.");
+  }
+  if (receipt?.status === "failed") return t("Check folder access and available space.");
   return "";
 }
 
@@ -97,3 +102,12 @@ export function createRemoval(
     },
   };
 }
+
+registerMessages("zh-CN", {
+  "Saved": "已保存",
+  "Saved to {file}": "已保存至 {file}",
+  "{saved} · {bytes} B": "{saved} · {bytes} 字节",
+  "Existing file · {file}": "已有文件 · {file}",
+  "No changes made.": "未作任何更改。",
+  "Check folder access and available space.": "请检查文件夹访问权限和可用空间。",
+});

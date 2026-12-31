@@ -2,6 +2,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
 import { Action, applications, DestinationAction, interaction, start, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { WorkspaceFind } from "./workspace-find.tsx";
 import { RecentSaves, WorkspaceSection } from "./workspace-sections.tsx";
 import { Box, runningSummary, runtimeLabel, sections, type PaneProps, type ShellState } from "./workspace-ui.tsx";
@@ -17,13 +18,13 @@ function Navigation(props: PaneProps) {
       gap={2} flexShrink={0} flexWrap={true}>
       <For each={sections}>
         {item => (
-          <button id={"nav-" + item.id} role="tab" name={item.label} theme={theme().name} selected={current() === item.id}
+          <button id={"nav-" + item.id} role="tab" name={t(item.label)} theme={theme().name} selected={current() === item.id}
             padding={6} minHeight={40} maxWidth={104} flexGrow={1} flexShrink={1} radius={15}
             background={current() === item.id ? theme().tint : theme().paper}
             stateRecipes={interaction()}
             onClick={() => props.request("workspace", { section: item.id })}>
             <label fontSize={13} fontWeight={current() === item.id ? "bold" : "semibold"}
-              color={current() === item.id ? theme().ink : theme().muted}>{item.label}</label>
+              color={current() === item.id ? theme().ink : theme().muted}>{t(item.label)}</label>
           </button>
         )}
       </For>
@@ -63,14 +64,14 @@ function SessionSummary(props: PaneProps) {
       </label>
       <Show when={providers().length}>
         <row align="center" justify="between" flexWrap={true} gap={8}>
-          <label color={theme().muted} fontSize={14}>Built-in apps</label>
+          <label color={theme().muted} fontSize={14}>{t("Built-in apps")}</label>
           <label id="home-running" color={theme().ink} fontSize={14}>{runningSummary(providers())}</label>
         </row>
       </Show>
       <row align="center" justify="between" flexWrap={true} gap={8}>
-        <label color={theme().muted} fontSize={14}>Developer control</label>
+        <label color={theme().muted} fontSize={14}>{t("Developer control")}</label>
         <label id="home-control-state" color={theme().ink} fontSize={14}>
-          {session()?.controlAvailable ? "Available" : "Unavailable"}
+          {session()?.controlAvailable ? t("Available") : t("Unavailable")}
         </label>
       </row>
       <row gap={8} flexWrap={true}>
@@ -140,10 +141,10 @@ function Footer(props: ShellProps & { onInstalledSearch: (term: string) => void 
     <row id="shell-footer" gap={6} align="center" flexWrap={true} flexShrink={0}>
       <column minWidth={0} flex={1} gap={2}>
         <Show when={props.deck}>
-          <label id="skin-badge" fontWeight="bold" fontSize={13} color={theme().ink}>Cavetto Deck</label>
+          <label id="skin-badge" fontWeight="bold" fontSize={13} color={theme().ink}>{t("Cavetto Deck")}</label>
         </Show>
         <label id="shell-status" role="status" fontSize={12} color={theme().muted}>
-          {props.state.status || "Ready"}
+          {props.state.status || t("Ready")}
         </label>
       </column>
       <Show when={props.state.workspace?.section === "home" && props.state.workspace.blockedConnection}>
@@ -206,3 +207,22 @@ export function startWorkspace(deck: boolean) {
     );
   });
 }
+
+registerMessages("zh-CN", {
+  "Current session": "当前会话",
+  "Built-in apps": "内置应用",
+  "Developer control": "开发者控制",
+  "Available": "可用",
+  "Unavailable": "不可用",
+  "View apps": "查看应用",
+  "Inspect runtime": "检查运行时",
+  "Cavetto Deck": "Cavetto 分屏",
+  "Ready": "就绪",
+  "Review saving access": "检查保存权限",
+  "Review sharing access": "检查分享权限",
+  "Standard Shell": "标准外壳",
+  "Top tabs": "顶部标签页",
+  "Sidebar": "侧边栏",
+  "Single pane": "单窗格",
+  "Split deck": "分屏",
+});

@@ -148,9 +148,57 @@ pub(super) enum Theme {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+pub(super) enum Locale {
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "zh-CN")]
+    ZhCn,
+}
+
+impl Default for Locale {
+    fn default() -> Self {
+        Self::environment()
+    }
+}
+
+impl Locale {
+    fn from_tag(tag: &str) -> Option<Self> {
+        let tag = tag.trim().to_lowercase().replace('_', "-");
+        if tag == "zh" || tag.starts_with("zh-") {
+            Some(Self::ZhCn)
+        } else if tag == "en" || tag.starts_with("en-") {
+            Some(Self::En)
+        } else {
+            None
+        }
+    }
+
+    fn environment() -> Self {
+        for name in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+            if let Ok(value) = std::env::var(name) {
+                for tag in value.split(':') {
+                    if let Some(locale) = Self::from_tag(tag) {
+                        return locale;
+                    }
+                }
+            }
+        }
+        Self::En
+    }
+
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::ZhCn => "zh-CN",
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Preferences {
+    #[serde(default)]
     theme: Theme,
 }
 
@@ -168,6 +216,7 @@ pub(super) struct Dashboard {
     pub(super) section: Section,
     pub(super) activity: ActivityWatch,
     prefs: Preferences,
+    locale: Locale,
     prefs_error: bool,
     context: DesktopContext,
     // Primary, explicit navigation only. Bind entries to their live worker
@@ -203,6 +252,7 @@ impl Dashboard {
         match read_preferences(core) {
             Ok(prefs) => Self {
                 prefs,
+                locale: Locale::environment(),
                 ..Self::default()
             },
             Err(_) => Self {
@@ -219,6 +269,10 @@ impl Dashboard {
 
     pub(super) fn theme(&self) -> Theme {
         self.prefs.theme
+    }
+
+    pub(super) fn locale(&self) -> Locale {
+        self.locale
     }
 
     pub(super) fn clear_request(&mut self) {
@@ -543,6 +597,18 @@ impl Workspace {
         self.refresh_reader_appearance(runtime)
     }
 
+    pub(super) fn set_locale(
+        &mut self,
+        runtime: &mut Runtime,
+        locale: Locale,
+    ) -> Result<(), String> {
+        if self.dashboard.section != Section::Settings {
+            return Err(DENIED.into());
+        }
+        self.dashboard.locale = locale;
+        self.refresh_reader_appearance(runtime)
+    }
+
     pub(super) fn refresh_reader_appearance(
         &mut self,
         runtime: &mut Runtime,
@@ -560,6 +626,7 @@ impl Workspace {
         let progress = super::Position::load(&self.core.data_dir(&reader.subject)?, &self.articles, self.feed.session_only());
         let mut state = super::reading::reader_state(&self.articles, progress);
         state["value"]["theme"] = json!(self.dashboard.theme());
+        state["value"]["locale"] = json!(self.dashboard.locale().as_str());
         state["value"]["collectBlocked"] = json!(blocked || self.projections.board_denied);
         state["value"]["boardStorageDenied"] = json!(self.projections.board_denied);
         state["value"]["feed"] = self.feed_state();
@@ -650,6 +717,7 @@ impl Workspace {
             "activityWatch": activity.then_some(&self.dashboard.activity),
             "latestSave": latest,
             "theme": self.dashboard.theme(),
+            "locale": self.dashboard.locale().as_str(),
             "prefsError": self.dashboard.prefs_error,
             "engine": runtime.engine_version(),
         })

@@ -1,12 +1,13 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { Heading, theme, type ShellNavigation, type Theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 
 export const sections = [
-  { id: "home", label: "Home" },
-  { id: "apps", label: "Apps" },
-  { id: "activity", label: "Activity" },
-  { id: "control", label: "Control" },
-  { id: "settings", label: "Settings" },
+  { id: "home", get label() { return t("Home"); } },
+  { id: "apps", get label() { return t("Apps"); } },
+  { id: "activity", get label() { return t("Activity"); } },
+  { id: "control", get label() { return t("Control"); } },
+  { id: "settings", get label() { return t("Settings"); } },
 ] as const;
 
 export type InstalledAccessState = "checking" | "unavailable" | "granted" | "denied" | "revoked"
@@ -55,6 +56,7 @@ interface Projection {
   section: (typeof sections)[number]["id"];
   platform: string;
   theme: Theme;
+  locale?: string;
   managerAvailable: boolean;
   managerOpen?: boolean;
   catalogLoading?: boolean;
@@ -101,12 +103,13 @@ const platforms = new Map([
 
 export function runtimeLabel(session?: ShellState["workspace"]) {
   const platform = session?.platform || "";
-  return [platforms.get(platform) || platform, session?.engine].filter(Boolean).join(" · ");
+  const named = platforms.get(platform);
+  return [named ? t(named) : platform, session?.engine].filter(Boolean).join(" · ");
 }
 
 export function runtimeIdentity(app: Mounted) {
-  if (app.generation) return "Generation " + app.generation;
-  if (app.codeRevision) return "Code revision " + app.codeRevision;
+  if (app.generation) return t("Generation {generation}", { generation: app.generation });
+  if (app.codeRevision) return t("Code revision {revision}", { revision: app.codeRevision });
   return undefined;
 }
 
@@ -118,11 +121,36 @@ export function canOpenApplication(state: ShellState, id: string) {
 export function runningSummary(apps: readonly Mounted[]) {
   const running = apps.filter(app => app.running).length;
   const shown = apps.filter(app => app.visible).length;
-  return running + " running" + (apps.every(app => app.visible !== undefined) ? " · " + shown + " in layout" : "");
+  if (apps.every(app => app.visible !== undefined)) {
+    return t("{running} running · {shown} in layout", { running, shown });
+  }
+  return t("{running} running", { running });
 }
 
 export function providerVersion(app: Mounted | undefined) {
-  if (!app) return "Unavailable";
-  if (app.version) return "Version " + app.version;
-  return app.bundled ? "Bundled" : "Development";
+  if (!app) return t("Unavailable");
+  if (app.version) return t("Version {version}", { version: app.version });
+  return app.bundled ? t("Bundled") : t("Development");
 }
+
+registerMessages("zh-CN", {
+  "Home": "首页",
+  "Apps": "应用",
+  "Activity": "活动",
+  "Control": "控制",
+  "Settings": "设置",
+  "Linux": "Linux",
+  "Windows": "Windows",
+  "macOS": "macOS",
+  "Android": "Android",
+  "iOS": "iOS",
+  "Web": "Web",
+  "Generation {generation}": "代次 {generation}",
+  "Code revision {revision}": "代码修订 {revision}",
+  "{running} running · {shown} in layout": "{running} 个运行中 · {shown} 个在布局中",
+  "{running} running": "{running} 个运行中",
+  "Unavailable": "不可用",
+  "Version {version}": "版本 {version}",
+  "Bundled": "内置",
+  "Development": "开发版本",
+});

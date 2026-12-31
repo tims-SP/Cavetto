@@ -2,6 +2,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Action, searchKey, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 
 interface ListProps<T> {
   id: string;
@@ -25,7 +26,7 @@ export function FilterSummary(props: { id: string; count: number; onClear: () =>
   return (
     <row justify="between" align="center" flexWrap={true} gap={6}>
       <label id={props.id + "-matches"} role="status" value={String(props.count)} color={theme().muted} fontSize={13}>
-        {props.count ? "Matches · " + props.count : "No matches"}
+        {props.count ? t("Matches · {count}", { count: props.count }) : t("No matches")}
       </label>
       <Action id={props.id + "-clear"} quiet compact onClick={props.onClear}>Clear</Action>
     </row>
@@ -149,7 +150,7 @@ export function WorkList<T>(props: ListProps<T>) {
         </virtual_list>
         <row justify="between" gap={6} align="center" flexWrap={true}>
           <Action id={props.id + "-earlier"} compact onClick={() => step(-1)}>Earlier</Action>
-          <label fontSize={13} color={theme().muted}>{rows().length + " titles"}</label>
+          <label fontSize={13} color={theme().muted}>{t("{count} titles", { count: rows().length })}</label>
           <Action id={props.id + "-later"} compact onClick={() => step(1)}>Later</Action>
         </row>
       </>
@@ -157,8 +158,8 @@ export function WorkList<T>(props: ListProps<T>) {
   }
   return (
     <column id={props.id + "-list"} minWidth={0} width="full" gap={7}>
-      <Input id={props.id + "-search"} name={props.placeholder} theme={theme().name}
-        placeholder={props.placeholder} value={query()} onInput={search} />
+      <Input id={props.id + "-search"} name={t(props.placeholder)} theme={theme().name}
+        placeholder={t(props.placeholder)} value={query()} onInput={search} />
       <Show when={query()}>
         <FilterSummary id={props.id} count={matches().length} onClear={() => search("")} />
       </Show>
@@ -191,9 +192,21 @@ export function ReadingSize(props: SizeProps) {
     <row gap={8} align="center" flexWrap={true}>
       <Action id={props.id + "-smaller"} compact quiet disabled={props.size <= 14}
         onClick={() => props.onChange(Math.max(14, props.size - 2))}>Smaller</Action>
-      <label id={props.id + "-size"} color={theme().muted} fontSize={13}>{props.size + " px"}</label>
+      <label id={props.id + "-size"} color={theme().muted} fontSize={13}>{t("{size} px", { size: props.size })}</label>
       <Action id={props.id + "-larger"} compact quiet disabled={props.size >= 28}
         onClick={() => props.onChange(Math.min(28, props.size + 2))}>Larger</Action>
     </row>
   );
 }
+
+registerMessages("zh-CN", {
+  "Matches · {count}": "匹配 · {count}",
+  "No matches": "无匹配",
+  "Clear": "清除",
+  "Earlier": "向前",
+  "Later": "向后",
+  "{count} titles": "{count} 个标题",
+  "Smaller": "减小字号",
+  "Larger": "增大字号",
+  "{size} px": "{size} 像素",
+});

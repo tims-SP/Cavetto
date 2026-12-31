@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md, docs/product/features/FTR-ECO-003-article-save.md
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { createMemo, createSignal, Show } from "solid-js";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { FilterSummary } from "./work-list.tsx";
@@ -47,17 +48,19 @@ interface FileState {
 }
 
 function quantity(value: number, unit: "app" | "file" | "byte") {
-  return value + " " + unit + (value === 1 ? "" : "s");
+  if (unit === "byte") return t(value === 1 ? "{count} byte" : "{count} bytes", { count: value });
+  if (unit === "app") return t(value === 1 ? "{count} app" : "{count} apps", { count: value });
+  return t(value === 1 ? "{count} file" : "{count} files", { count: value });
 }
 
 function detail(result?: SaveReceipt) {
   switch (result?.status) {
-    case "saved": return "Verified · " + quantity(result.bytes ?? 0, "byte");
-    case "recovered": return `Content verified after interruption  ·  ${quantity(result.bytes ?? 0, "byte")}  ·  Original save unconfirmed`;
-    case "conflict": return "This file already exists. Choose a different folder.";
-    case "cancelled": return "Save cancelled";
-    case "failed": return "Could not save the file.";
-    case "unknown": return "Save unconfirmed. Check the destination before retrying.";
+    case "saved": return t("Verified · {size}", { size: quantity(result.bytes ?? 0, "byte") });
+    case "recovered": return t("Content verified after interruption  ·  {size}  ·  Original save unconfirmed", { size: quantity(result.bytes ?? 0, "byte") });
+    case "conflict": return t("This file already exists. Choose a different folder.");
+    case "cancelled": return t("Save cancelled");
+    case "failed": return t("Could not save the file.");
+    case "unknown": return t("Save unconfirmed. Check the destination before retrying.");
     default: return "";
   }
 }
@@ -65,20 +68,22 @@ function detail(result?: SaveReceipt) {
 // The reason can come from the host or a saved record. Never display raw
 // diagnostics. A new attempt starts on Board, with no retained write grant.
 function recovery(result?: SaveReceipt) {
-  if (result?.status === "cancelled") return "To try again, select the article on Board and choose Save as…";
+  if (result?.status === "cancelled") {
+    return t("To try again, select the article on {board} and choose Save as…", { board: t("Board") });
+  }
   if (result?.status !== "failed") return;
   switch (result.reason) {
     case "Destination unavailable":
-      return "The folder is unavailable. On Board, choose Save as… and pick a different folder.";
+      return t("The folder is unavailable. On {board}, choose Save as… and pick a different folder.", { board: t("Board") });
     case "Save access expired or denied":
     case "Board storage access expired":
-      return "Check access in Apps before starting a new save from Board.";
+      return t("Check access in Apps before starting a new save from {board}.", { board: t("Board") });
     case "I/O failure":
     case "Library unavailable":
     case "Files storage unavailable":
-      return "Check storage space and file access. On Board, choose Save as… to try again.";
+      return t("Check storage space and file access. On {board}, choose Save as… to try again.", { board: t("Board") });
     default:
-      return "Check your files first. To try again, select the article on Board and choose Save as…";
+      return t("Check your files first. To try again, select the article on {board} and choose Save as…", { board: t("Board") });
   }
 }
 
@@ -93,17 +98,18 @@ const phases: Record<string, string> = {
 function taskText({ task, receipt }: Pick<FileState, "task" | "receipt">) {
   if (!task) return "";
   if (task.phase === "finished") {
-    if (receipt?.status === "cancelled") return "No file was created.";
-    if (receipt?.status === "saved") return "Export complete";
-    if (receipt?.status === "failed") return "Export failed";
-    return "Save request";
+    if (receipt?.status === "cancelled") return t("No file was created.");
+    if (receipt?.status === "saved") return t("Export complete");
+    if (receipt?.status === "failed") return t("Export failed");
+    return t("Save request");
   }
   const total = quantity(task.totalBytes, "byte");
   // Preparation can finish before publication. Only the receipt verifies a save.
   const prepared = task.preparedBytes;
   const progress = prepared !== undefined && Number.isSafeInteger(prepared) && prepared >= 0
-    && prepared <= task.totalBytes ? `${prepared} / ${total} prepared` : total;
-  return `${phases[task.phase] ?? task.phase}  ·  ${progress}`;
+    && prepared <= task.totalBytes ? t("{prepared} / {total} prepared", { prepared, total }) : total;
+  const phase = phases[task.phase];
+  return t("{phase}  ·  {progress}", { phase: phase ? t(phase) : task.phase, progress });
 }
 
 function storageSummary(storage?: StorageInfo) {
@@ -114,9 +120,9 @@ function storageSummary(storage?: StorageInfo) {
   const homeBytes = storage.cavetto_home?.total_bytes ?? 0;
   const homeCount = storage.cavetto_home?.file_count ?? 0;
   return [
-    "System · " + size(sysBytes),
-    "App storage · " + size(sbxBytes) + " across " + quantity(appCount, "app"),
-    "Cavetto Home · " + size(homeBytes) + " across " + quantity(homeCount, "file"),
+    t("System · {size}", { size: size(sysBytes) }),
+    t("App storage · {size} across {count}", { size: size(sbxBytes), count: quantity(appCount, "app") }),
+    t("Cavetto Home · {size} across {count}", { size: size(homeBytes), count: quantity(homeCount, "file") }),
   ].join("\n");
 }
 
@@ -160,7 +166,7 @@ start<FileState>({ files: [] }, (state, request) => {
     const q = searchKey(value.trim());
     return state().files.filter((file) => file.startsWith(scopePrefix()) && (!q || searchKey(file).includes(q)));
   });
-  const listing = () => state().listError || matches().join("\n") || (active() ? "" : "No saved files yet.");
+  const listing = () => state().listError || matches().join("\n") || (active() ? "" : t("No saved files yet."));
   // A digest may be shared by multiple saves to different destinations.
   const receiptKey = () => JSON.stringify([state().task?.id, receipt()?.status, receipt()?.file, receipt()?.sha256]);
   const receiptPath = createMemo(() => {
@@ -184,16 +190,16 @@ start<FileState>({ files: [] }, (state, request) => {
       <row align="center" justify="between" flexWrap={true} gap={8}>
         <Heading>Files</Heading>
         <Show when={state().backend}>
-          <label id="file-storage" color={theme().muted} fontSize={13}>{"Browser library · " + state().backend}</label>
+          <label id="file-storage" color={theme().muted} fontSize={13}>{t("Browser library · {source}", { source: state().backend ?? "" })}</label>
         </Show>
       </row>
       <Show when={picker()} keyed>
         {current => (
           <column gap={10} background={theme().group} padding={12} radius={10} minWidth={0}>
-            <Heading id="picker-title" level={3}>{"Save “" + current.title + "” in Cavetto Home"}</Heading>
+            <Heading id="picker-title" level={3}>{t("Save “{title}” in Cavetto Home", { title: current.title })}</Heading>
             {/* The host offers only a title. Import and sync support confer no remote save grant. */}
             <label id="save-destination-scope" role="status" width="full" color={theme().muted} fontSize={13}>
-              WebDAV is unavailable for this save.
+              {t("WebDAV is unavailable for this save.")}
             </label>
             <row flexWrap={true} gap={6}>
               <Action id="save-documents" primary onClick={() => { if (state() === current.frame) request("documents"); }}>Documents</Action>
@@ -220,7 +226,7 @@ start<FileState>({ files: [] }, (state, request) => {
             <Show when={hasDetails()}>
               <Action id="file-receipt-toggle" compact quiet
                 onClick={() => setReceiptDetails(expanded() ? undefined : receiptKey())}>
-                {expanded() ? "Hide receipt" : "Show receipt"}
+                {expanded() ? t("Hide receipt") : t("Show receipt")}
               </Action>
             </Show>
           </row>
@@ -232,15 +238,15 @@ start<FileState>({ files: [] }, (state, request) => {
               <label id="file-receipt-path" color={theme().ink}>{receipt()?.file}</label>
               <Show when={receiptPath() && !state().listError}>
                 <Show when={listed()} fallback={
-                  <label role="status" color={theme().warn} fontSize={13}>This path is no longer listed in Home.</label>
+                  <label role="status" color={theme().warn} fontSize={13}>{t("This path is no longer listed in Home.")}</label>
                 }>
                   <row gap={8} flexWrap={true}>
                     <Action id="file-receipt-locate" compact onClick={locate}>Find in Home</Action>
                   </row>
                   <label color={theme().muted} fontSize={13}>
                     {receipt()?.status === "conflict"
-                      ? "The existing file was not verified. Check its contents before using it."
-                      : "Open Books and choose Saved articles & excerpts to import this copy, or find it on your shelf."}
+                      ? t("The existing file was not verified. Check its contents before using it.")
+                      : t("Open {books} and choose Saved articles & excerpts to import this copy, or find it on your shelf.", { books: t("Books") })}
                   </label>
                 </Show>
               </Show>
@@ -276,7 +282,7 @@ start<FileState>({ files: [] }, (state, request) => {
                 <label id="files-import-status" role="status" color={theme().ink}>{state().importStatus}</label>
               </Show>
               <Show when={state().canImportFiles}>
-                <label color={theme().muted} fontSize={13}>Import one image, book or video up to 32 MiB. Originals stay in place.</label>
+                <label color={theme().muted} fontSize={13}>{t("Import one image, book or video up to 32 MiB. Originals stay in place.")}</label>
               </Show>
             </column>
           </Show>
@@ -287,7 +293,7 @@ start<FileState>({ files: [] }, (state, request) => {
               <Action compact id="file-scope-documents" primary={scope() === "Documents"} onClick={() => setScope("Documents")}>Documents</Action>
               <Action compact id="file-scope-archive" primary={scope() === "Archive"} onClick={() => setScope("Archive")}>Archive</Action>
             </row>
-            <Input id="file-search" name="Find files" theme={theme().name} placeholder="Filter by name"
+            <Input id="file-search" name={t("Find files")} theme={theme().name} placeholder={t("Filter by name")}
               value={query()} onInput={value => setFilter(value)} />
             <Show when={active()}>
               <FilterSummary id="file" count={matches().length} onClear={clear} />
@@ -303,7 +309,7 @@ start<FileState>({ files: [] }, (state, request) => {
               {storageSummary(state().storage)}
             </label>
             <label id="storage-sync-status" color={theme().muted} fontSize={13}>
-              {state().storage?.host_directory_sync_supported ? "Host sync: On" : "Host sync: Unsupported"}
+              {state().storage?.host_directory_sync_supported ? t("Host sync: On") : t("Host sync: Unsupported")}
             </label>
             <Action id="storage-cleanup-caches" disabled={!!saving()} quiet
               onClick={() => request("cleanup_caches")}>Clean caches</Action>
@@ -315,4 +321,68 @@ start<FileState>({ files: [] }, (state, request) => {
       </row>
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "Board": "看板",
+  "Books": "图书",
+  "Files": "文件",
+  "{count} byte": "{count} 字节",
+  "{count} bytes": "{count} 字节",
+  "{count} app": "{count} 个应用",
+  "{count} apps": "{count} 个应用",
+  "{count} file": "{count} 个文件",
+  "{count} files": "{count} 个文件",
+  "Verified · {size}": "已验证 · {size}",
+  "Content verified after interruption  ·  {size}  ·  Original save unconfirmed": "中断后内容已验证  ·  {size}  ·  原保存未确认",
+  "This file already exists. Choose a different folder.": "此文件已存在。请选择其他文件夹。",
+  "Save cancelled": "已取消保存",
+  "Could not save the file.": "无法保存该文件。",
+  "Save unconfirmed. Check the destination before retrying.": "保存未确认。请先检查目标位置再重试。",
+  "To try again, select the article on {board} and choose Save as…": "要重试，请在{board}上选择文章并选择“另存为…”",
+  "The folder is unavailable. On {board}, choose Save as… and pick a different folder.": "文件夹不可用。请在{board}上选择“另存为…”，并选择其他文件夹。",
+  "Check access in Apps before starting a new save from {board}.": "从{board}发起新的保存前，请先在“应用”中检查访问权限。",
+  "Check storage space and file access. On {board}, choose Save as… to try again.": "请检查存储空间和文件访问权限。在{board}上选择“另存为…”以重试。",
+  "Check your files first. To try again, select the article on {board} and choose Save as…": "请先检查你的文件。要重试，请在{board}上选择文章并选择“另存为…”",
+  "Waiting for the library": "正在等待资料库",
+  "Preparing file": "正在准备文件",
+  "Cancelling…": "正在取消…",
+  "Writing file": "正在写入文件",
+  "Checking saved file": "正在检查已保存的文件",
+  "No file was created.": "未创建文件。",
+  "Export complete": "导出完成",
+  "Export failed": "导出失败",
+  "Save request": "保存请求",
+  "{prepared} / {total} prepared": "{prepared} / {total} 已准备",
+  "{phase}  ·  {progress}": "{phase}  ·  {progress}",
+  "System · {size}": "系统 · {size}",
+  "App storage · {size} across {count}": "应用存储 · {size}，共 {count}",
+  "Cavetto Home · {size} across {count}": "Cavetto 主目录 · {size}，共 {count}",
+  "Browser library · {source}": "浏览器资料库 · {source}",
+  "Save “{title}” in Cavetto Home": "在 Cavetto 主目录中保存“{title}”",
+  "WebDAV is unavailable for this save.": "此保存不可使用 WebDAV。",
+  "Documents": "文档",
+  "Archive": "归档",
+  "Cancel": "取消",
+  "Cancel save": "取消保存",
+  "Hide receipt": "隐藏回执",
+  "Show receipt": "显示回执",
+  "This path is no longer listed in Home.": "主目录中不再列出此路径。",
+  "Find in Home": "在主目录中查找",
+  "The existing file was not verified. Check its contents before using it.": "未验证现有文件。使用前请检查其内容。",
+  "Open {books} and choose Saved articles & excerpts to import this copy, or find it on your shelf.": "打开{books}并选择“已保存的文章与摘录”以导入此副本，或在书架上找到它。",
+  "Cavetto Home": "Cavetto 主目录",
+  "Cancel selection": "取消选择",
+  "Import a file…": "导入文件…",
+  "Open folder": "打开文件夹",
+  "Import one image, book or video up to 32 MiB. Originals stay in place.": "导入一张图片、一本图书或一个视频，大小不超过 32 MiB。原始文件保留在原处。",
+  "All": "全部",
+  "Imports": "导入",
+  "Find files": "查找文件",
+  "Filter by name": "按名称筛选",
+  "No saved files yet.": "尚无已保存的文件。",
+  "Storage": "存储",
+  "Host sync: On": "宿主同步：开启",
+  "Host sync: Unsupported": "宿主同步：不支持",
+  "Clean caches": "清理缓存",
 });

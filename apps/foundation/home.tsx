@@ -1,6 +1,7 @@
 // Spec: docs/product/features/FTR-ECO-002-foundation-workspace.md (FTR-ECO-002, CTR-APP-ECOSYSTEM-ARCH)
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Action, applications, Heading, interaction, start, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { AppMark, BrandMark } from "./workspace-marks.tsx";
 
 interface Placement {
@@ -112,13 +113,13 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
                   {app => (
                     <button id={"nav-" + app.id} role="button" minWidth={82} flex={1} minHeight={86}
                       padding={9} radius={13} background={theme().group}
-                      name={app.label} description={availability(app.id)} theme={theme().name}
+                      name={t(app.label)} description={t(availability(app.id))} theme={theme().name}
                       stateRecipes={interaction()} onClick={() => open(app.id)}>
                       <column gap={9} minWidth={0} align="center">
                         <AppMark name={app.id} />
-                        <label color={theme().ink} fontSize={15} fontWeight="semibold">{app.label}</label>
+                        <label color={theme().ink} fontSize={15} fontWeight="semibold">{t(app.label)}</label>
                         <Show when={availability(app.id)}>
-                          <label color={theme().warn} fontSize={12}>{availability(app.id)}</label>
+                          <label color={theme().warn} fontSize={12}>{t(availability(app.id))}</label>
                         </Show>
                       </column>
                     </button>
@@ -131,7 +132,7 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
       </Show>
       <Show when={!state().storageDenied && recent().length && !editing()}>
         <row id="home-recent" gap={8} align="center" flexWrap={true}>
-          <label color={theme().muted} fontSize={13}>Recently opened</label>
+          <label color={theme().muted} fontSize={13}>{t("Recently opened")}</label>
           <For each={recent()}>
             {app => (
               <Action id={"home-recent-" + app.id} compact onClick={() => open(app.id)}>{app.label}</Action>
@@ -152,12 +153,16 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
               onClick={() => request("home_add", { provider: "files" })}>Add files</Action>
           </row>
           <Show when={full()}>
-            <label color={theme().warn} fontSize={13}>The canvas holds up to 20 widgets.</label>
+            <label color={theme().warn} fontSize={13}>{t("The canvas holds up to 20 widgets.")}</label>
           </Show>
           <Show when={selected()}>
             <label id="home-placement" color={theme().ink} fontSize={15}>
-              {(position() + 1) + " / " + count() + " · " + selected()?.provider + " · " + selected()?.size
-                + (selected()?.hidden ? " · hidden" : "")}
+              {t("{position} / {count} · {provider} · {size}", {
+                position: position() + 1,
+                count: count(),
+                provider: selected()?.provider ?? "",
+                size: selected()?.size ?? "",
+              }) + (selected()?.hidden ? " · " + t("hidden") : "")}
             </label>
             <row gap={6} flexWrap={true}>
               <Action id="home-prev" compact disabled={count() < 2} onClick={() => move(-1)}>Previous</Action>
@@ -188,12 +193,13 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
         <row align="center" justify="between" flexWrap={true} gap={8}>
           <Heading level={2}>Canvas</Heading>
           <label id="home-count" color={theme().muted} fontSize={13}>
-            {visible().length + " of " + count() + " visible" + (layout() ? " · " + layout() : "")}
+            {t("{visible} of {count} visible", { visible: visible().length, count: count() })
+              + (layout() ? " · " + t(layout()) : "")}
           </label>
         </row>
         <row flexWrap={true} minWidth={0} gap={10}>
           <For each={visible()} fallback={
-            <label color={theme().muted}>Choose Edit canvas to show or add a widget.</label>
+            <label color={theme().muted}>{t("Choose Edit canvas to show or add a widget.")}</label>
           }>
             {(item: Placement) => (
               <column id={"home-widget-" + item.id} gap={8} minWidth={152} flexGrow={1} flexShrink={1}
@@ -201,7 +207,9 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
                 padding={14} radius={12} borderColor={theme().line} borderWidth={1} background={theme().paper}>
                 <Heading level={3}>{target(item)?.label || "Unavailable widget"}</Heading>
                 <Show when={item.size !== "Compact" || !target(item)}>
-                  <label color={theme().muted} fontSize={13}>{target(item)?.hint || "Remove this incompatible widget."}</label>
+                  <label color={theme().muted} fontSize={13}>
+                    {t(target(item)?.hint || "Remove this incompatible widget.")}
+                  </label>
                 </Show>
                 <Show when={primary() && target(item)}>
                   <row>
@@ -218,4 +226,45 @@ start<HomeState>({ placements: [], next_id: 1 }, (state, request) => {
       </Show>
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "Feed reader": "订阅阅读器",
+  "Browse articles and resume reading.": "浏览文章并继续阅读。",
+  "Cavetto Home": "Cavetto 主目录",
+  "Open your library or import a file.": "打开你的资料库或导入文件。",
+  "Not installed": "未安装",
+  "Disabled": "已禁用",
+  "Needs attention": "需要处理",
+  "Sidebar": "侧边栏",
+  "Tabs": "标签页",
+  "Split deck": "分屏",
+  "Cavetto": "Cavetto",
+  "Home": "首页",
+  "Done": "完成",
+  "Edit canvas": "编辑画布",
+  "Recently opened": "最近打开",
+  "Add news": "添加新闻",
+  "Add files": "添加文件",
+  "The canvas holds up to 20 widgets.": "画布最多可容纳 20 个小组件。",
+  "{position} / {count} · {provider} · {size}": "{position} / {count} · {provider} · {size}",
+  "hidden": "已隐藏",
+  "Previous": "上一个",
+  "Next": "下一个",
+  "Earlier": "向前",
+  "Later": "向后",
+  "Resize": "调整大小",
+  "Show": "显示",
+  "Hide": "隐藏",
+  "Duplicate": "复制",
+  "Remove": "移除",
+  "Reset layout": "重置布局",
+  "Cancel": "取消",
+  "Restore default widgets": "恢复默认小组件",
+  "Canvas": "画布",
+  "{visible} of {count} visible": "{count} 个小组件中 {visible} 个可见",
+  "Choose Edit canvas to show or add a widget.": "选择“编辑画布”以显示或添加小组件。",
+  "Unavailable widget": "不可用的小组件",
+  "Remove this incompatible widget.": "移除此不兼容的小组件。",
+  "Open": "打开",
 });

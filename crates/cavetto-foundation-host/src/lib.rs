@@ -247,6 +247,9 @@ enum Action {
     Appearance {
         theme: workspace::Theme,
     },
+    Locale {
+        locale: workspace::Locale,
+    },
     FollowActivityTask {
         id: String,
         revision: u64,
@@ -972,7 +975,13 @@ impl Workspace {
         self.publish(runtime)
     }
 
-    fn update(&self, runtime: &mut Runtime, app: usize, value: Value) -> Result<(), String> {
+    fn update(&self, runtime: &mut Runtime, app: usize, mut value: Value) -> Result<(), String> {
+        if let Some(map) = value.as_object_mut() {
+            map.insert(
+                "locale".into(),
+                json!(self.dashboard.locale().as_str()),
+            );
+        }
         runtime
             .message(
                 self.apps[&app].target,
@@ -1267,6 +1276,7 @@ impl Workspace {
             workspace["findRequest"] = Value::Bool(true);
         }
         let shell_state = json!({
+            "locale": self.dashboard.locale().as_str(),
             "workspace": workspace,
             "unavailable": unavailable,
             "disabled": disabled,
@@ -1284,6 +1294,7 @@ impl Workspace {
                     self.library.suggest(&mut payload);
                 }
                 payload["theme"] = json!(self.dashboard.theme());
+                payload["locale"] = json!(self.dashboard.locale().as_str());
                 if idx == HOME {
                     payload["unavailable"] = json!(unavailable);
                     payload["disabled"] = json!(disabled);
@@ -1628,6 +1639,7 @@ impl Workspace {
             }
             (SHELL, Workspace { section }) => self.open_section(section)?,
             (SHELL, Appearance { theme }) => self.set_appearance(runtime, theme)?,
+            (SHELL, Locale { locale }) => self.set_locale(runtime, locale)?,
             (SHELL, FollowActivityTask { id, revision }) => self.select_activity_row(&id, revision),
             (HOME, OpenWorkspaceApp { app }) => self.open_launcher(&app)?,
             (SHELL, SwitchSkin { skin }) => {

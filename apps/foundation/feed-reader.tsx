@@ -1,5 +1,6 @@
 // Spec: docs/product/features/FTR-ECO-003-article-save.md (FTR-ECO-003)
 import { start, Heading, Action, searchKey, theme } from "./app.tsx";
+import { registerMessages, t } from "./i18n.ts";
 import { FilterSummary, ReadingSize, WorkList } from "./work-list.tsx";
 import { Input } from "../../packages/ui-kit/solid/index.js";
 import { Animated } from "../../packages/ui-kit/solid/motion.jsx";
@@ -27,15 +28,15 @@ function feedFeedback(feed: LocalFeed | undefined) {
   switch (feed?.selectionError) {
     case null:
     case undefined: return feed?.status;
-    case "noPicker": return "No file chooser is available on this system.";
-    case "invalidEncoding": return "Choose a file encoded as UTF-8.";
-    case "invalidContent": return "Choose a valid RSS or Atom feed.";
-    case "denied": return "File access denied. Choose a file outside Cavetto’s private data.";
-    case "unavailable": return "No file selected. The dialog closed or could not finish.";
-    case "invalidFile": return "Choose a nonempty, regular local file without links or hidden names.";
-    case "sizeLimit": return "Choose a feed no larger than 2 MiB.";
-    case "unsupported": return "Choose an RSS or Atom file ending in .rss, .atom or .xml.";
-    default: return "Could not read this file. Your reading list is unchanged.";
+    case "noPicker": return t("No file chooser is available on this system.");
+    case "invalidEncoding": return t("Choose a file encoded as UTF-8.");
+    case "invalidContent": return t("Choose a valid RSS or Atom feed.");
+    case "denied": return t("File access denied. Choose a file outside Cavetto’s private data.");
+    case "unavailable": return t("No file selected. The dialog closed or could not finish.");
+    case "invalidFile": return t("Choose a nonempty, regular local file without links or hidden names.");
+    case "sizeLimit": return t("Choose a feed no larger than 2 MiB.");
+    case "unsupported": return t("Choose an RSS or Atom file ending in .rss, .atom or .xml.");
+    default: return t("Could not read this file. Your reading list is unchanged.");
   }
 }
 
@@ -96,14 +97,14 @@ function PassageSearch(props: ReadingPosition & {
   }
   return (
     <column width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
-      <Input id="passage-search" autoFocus theme={theme().name} name="Search article text"
-        placeholder="Search article text" value={query()} onInput={setQuery} />
+      <Input id="passage-search" autoFocus theme={theme().name} name={t("Search article text")}
+        placeholder={t("Search article text")} value={query()} onInput={setQuery} />
       <Show when={query()}>
         <row flexWrap={true} align="center" gap={8}>
           <FilterSummary id="passage" count={matches().length} onClear={() => setQuery("")} />
           <Show when={current() >= 0}>
             <label id="passage-current" color={theme().muted} fontSize={13}>
-              {"This page · " + (current() + 1) + " / " + matches().length}
+              {t("This page · {page} / {total}", { page: current() + 1, total: matches().length })}
             </label>
           </Show>
           <Show when={canMove()}>
@@ -261,7 +262,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
       <Show when={panel() === "source" && feed()}>
         <column id="reader-feed" width="full" minWidth={0} gap={8} padding={10} radius={12} background={theme().group}>
           <label id="reader-feed-source" width="full" fontWeight="bold" color={theme().ink}>
-            {feed()?.source === "override" ? "Session feed" : feed()?.source === "local" ? "Local feed" : "Welcome feed"}
+            {t(feed()?.source === "override" ? "Session feed" : feed()?.source === "local" ? "Local feed" : "Welcome feed")}
           </label>
           <Show when={feed()?.notice}>
             <label id="reader-feed-notice" width="full" color={theme().muted}>{feed()?.notice}</label>
@@ -273,8 +274,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
           </Show>
           <Show when={feed()?.upgrade === "confirm"}>
             <label id="reader-feed-policy" width="full" color={theme().warn}>
-              Reader will ask you to choose one file at a time. The update keeps your data and turns off sharing with Board.
-              To share again, allow Reader in Apps.
+              {t("{reader} will ask you to choose one file at a time. The update keeps your data and turns off sharing with {board}. To share again, allow {reader} in Apps.", {
+                reader: t("Reader"),
+                board: t("Board"),
+              })}
             </label>
             <row gap={8} flexWrap={true}>
               <Action id="reader-feed-cancel" compact onClick={() => request("cancel_feed_update")}>Cancel</Action>
@@ -296,10 +299,10 @@ start<FeedState>({ articles: [] }, (state, request) => {
       </Show>
       <Show when={article()} fallback={
         <Show when={articles().length > 0} fallback={
-          <label id="reader-empty" color={theme().muted}>The local feed contains no readable articles.</label>
+          <label id="reader-empty" color={theme().muted}>{t("The local feed contains no readable articles.")}</label>
         }>
           <column gap={8}>
-            <label id="article-missing" color={theme().warn}>This article is no longer in the feed.</label>
+            <label id="article-missing" color={theme().warn}>{t("This article is no longer in the feed.")}</label>
             <Action id="article-open-first" onClick={() => select(0, 0)}>Open first article</Action>
           </column>
         </Show>
@@ -328,7 +331,7 @@ start<FeedState>({ articles: [] }, (state, request) => {
               <Show when={panel() === "titles"}>
                 <WorkList id="article" items={articles()} selected={article()}
                   viewport={feed()?.titleAnchor === undefined ? undefined : titles}
-                  title={(entry: Article) => entry.title} placeholder="Search article titles"
+                  title={(entry: Article) => entry.title} placeholder={t("Search article titles")}
                   onPick={(_, target) => select(target, 0)} />
               </Show>
             </column>
@@ -345,18 +348,20 @@ start<FeedState>({ articles: [] }, (state, request) => {
             <Show when={state().collectBlocked === true}>
               <label id="collect-blocked" width="full" color={theme().warn}>
                 {state().boardStorageDenied
-                  ? "Board storage access is unavailable. You can still read articles."
-                  : "Article sharing is off. Review access in Apps."}
+                  ? t("{board} storage access is unavailable. You can still read articles.", { board: t("Board") })
+                  : t("Article sharing is off. Review access in Apps.")}
               </label>
             </Show>
             <row flexWrap={true} align="center" gap={8}>
               <Show when={pages().length > 1}
-                fallback={<label id="article-page" color={theme().muted}>Page 1 / 1</label>}>
+                fallback={<label id="article-page" color={theme().muted}>
+                  {t("Page {page} / {total}", { page: 1, total: 1 })}
+                </label>}>
                 <Action id="article-page-prev" compact disabled={page() === 0}
                   onClick={() => select(index(), page() - 1)}>Back a page</Action>
                 <Action id="article-page" compact disabled={page() + 1 >= pages().length}
                   onClick={() => select(index(), page() + 1)}>
-                  {"Next page · " + (page() + 1) + " / " + pages().length}
+                  {t("Next page · {page} / {total}", { page: page() + 1, total: pages().length })}
                 </Action>
               </Show>
             </row>
@@ -366,4 +371,50 @@ start<FeedState>({ articles: [] }, (state, request) => {
       </Show>
     </column>
   );
+});
+
+registerMessages("zh-CN", {
+  "Reader": "阅读器",
+  "Board": "看板",
+  "Feed reader": "订阅阅读器",
+  "No file chooser is available on this system.": "此系统上没有可用的文件选择器。",
+  "Choose a file encoded as UTF-8.": "请选择采用 UTF-8 编码的文件。",
+  "Choose a valid RSS or Atom feed.": "请选择有效的 RSS 或 Atom 订阅源。",
+  "File access denied. Choose a file outside Cavetto’s private data.": "文件访问被拒绝。请选择 Cavetto 私有数据之外的文件。",
+  "No file selected. The dialog closed or could not finish.": "未选择文件。对话框已关闭或未能完成。",
+  "Choose a nonempty, regular local file without links or hidden names.": "请选择非空、常规的本地文件，且不含链接或隐藏名称。",
+  "Choose a feed no larger than 2 MiB.": "请选择不超过 2 MiB 的订阅源。",
+  "Choose an RSS or Atom file ending in .rss, .atom or .xml.": "请选择以 .rss、.atom 或 .xml 结尾的 RSS 或 Atom 文件。",
+  "Could not read this file. Your reading list is unchanged.": "无法读取此文件。你的阅读列表保持不变。",
+  "Search article text": "搜索文章文本",
+  "This page · {page} / {total}": "本页 · {page} / {total}",
+  "Previous match": "上一个匹配",
+  "Next match": "下一个匹配",
+  "Close search": "关闭搜索",
+  "Find text": "查找文本",
+  "Close": "关闭",
+  "Source": "来源",
+  "Continue reading": "继续阅读",
+  "Session feed": "会话订阅源",
+  "Local feed": "本地订阅源",
+  "Welcome feed": "欢迎订阅源",
+  "Enable local feeds": "启用本地订阅源",
+  "{reader} will ask you to choose one file at a time. The update keeps your data and turns off sharing with {board}. To share again, allow {reader} in Apps.": "{reader}会要求你每次选择一个文件。此次更新会保留你的数据，并关闭与{board}的分享。如需再次分享，请在应用中允许{reader}。",
+  "Cancel": "取消",
+  "Update Reader": "更新阅读器",
+  "Choosing file…": "正在选择文件…",
+  "Open feed": "打开订阅源",
+  "The local feed contains no readable articles.": "本地订阅源中没有可读的文章。",
+  "This article is no longer in the feed.": "这篇文章已不在订阅源中。",
+  "Open first article": "打开第一篇文章",
+  "Previous": "上一个",
+  "Next": "下一个",
+  "Titles": "标题",
+  "Search article titles": "搜索文章标题",
+  "Add to board": "添加到看板",
+  "{board} storage access is unavailable. You can still read articles.": "{board}存储访问不可用。你仍可以阅读文章。",
+  "Article sharing is off. Review access in Apps.": "文章分享已关闭。请在应用中检查访问权限。",
+  "Page {page} / {total}": "第 {page} / {total} 页",
+  "Back a page": "上一页",
+  "Next page · {page} / {total}": "下一页 · {page} / {total}",
 });
