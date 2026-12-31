@@ -278,10 +278,9 @@ struct Selection {
 }
 
 impl Selection {
-    fn new(path: &Path, bytes: Vec<u8>) -> Self {
-        // Only the base name is useful here. Never display the surrounding
-        // private path or directional controls from untrusted file names.
-        let file = path.file_name().unwrap_or_default().to_string_lossy();
+    fn named(file: &str, bytes: Vec<u8>) -> Self {
+        // Never display surrounding private paths or directional controls from
+        // untrusted file names.
         let mut chars = file.chars().map(|c| {
             if c.is_control() || matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
                 '\u{fffd}'
@@ -294,6 +293,11 @@ impl Selection {
             name.push('…');
         }
         Self { name, bytes }
+    }
+
+    fn new(path: &Path, bytes: Vec<u8>) -> Self {
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        Self::named(&file, bytes)
     }
 }
 
@@ -337,6 +341,22 @@ impl Draft {
             },
             review: None,
         })
+    }
+
+    /// Build a draft from bytes fetched by a source adapter or selected by the
+    /// host. The caller must still call `verify` before `commit`.
+    pub fn from_bytes(
+        package_name: &str,
+        package: Vec<u8>,
+        key_name: &str,
+        key: Vec<u8>,
+    ) -> Self {
+        Self {
+            origin: None,
+            package: Some(Selection::named(package_name, package)),
+            key: Some(Selection::named(key_name, key)),
+            review: None,
+        }
     }
 
     #[cfg(feature = "bundled-desktop")]
@@ -549,4 +569,22 @@ fn reset_reintroduced_grants(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_draft_keeps_sanitized_display_names() -> anyhow::Result<()> {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/evidence/rune-linux-2026-12-20/ecosystem-signed/downloads");
+        let package = std::fs::read(fixture.join("Journal 1.cavetto"))?;
+        let key = std::fs::read(fixture.join("publisher.pub"))?;
+        let draft = Draft::from_bytes("Journal 1.cavetto", package, "publisher.pub", key);
+        assert_eq!(draft.package_name(), Some("Journal 1.cavetto"));
+        assert_eq!(draft.key_name(), Some("publisher.pub"));
+        assert!(draft.review().is_none());
+        Ok(())
+    }
 }
