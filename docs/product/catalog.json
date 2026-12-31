@@ -7941,7 +7941,7 @@
         "crates/cavetto-core/src/install/catalog.rs::AppCatalog::scan",
         "crates/cavetto-core/src/install/status.rs::Core::review_installation",
         "crates/cavetto-dev-host/src/bin/cavetto/manager/mod.rs::show",
-        "crates/cavetto-dev-host/src/bin/cavetto/manager/model.rs::Draft",
+        "crates/cavetto-dev-host/src/packages.rs::Draft",
         "crates/cavetto-dev-host/src/sm_host/desktop.rs::Desktop",
         "crates/cavetto-core/src/app.rs::Core::review_app_repair",
         "crates/cavetto-core/src/install/repair.rs::Core::repair_app",
