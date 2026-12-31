@@ -55,6 +55,19 @@ impl InstalledSummary {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageReview {
+    pub name: String,
+    pub id: String,
+    pub label: String,
+    pub version: u64,
+    pub publisher: String,
+    pub capabilities: Vec<String>,
+    pub previous_version: Option<u64>,
+    pub repair: bool,
+}
+
 /// Capabilities and installed applications visible in this workspace.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct DesktopContext {
@@ -72,6 +85,8 @@ pub struct DesktopContext {
     /// Preflight for offering an optional role update. Grants no authority.
     pub file_picker_available: bool,
     pub installed: Vec<InstalledSummary>,
+    pub package_imports: Vec<String>,
+    pub package_review: Option<PackageReview>,
 }
 
 impl DesktopContext {
@@ -108,6 +123,25 @@ impl DesktopContext {
                 }
             }
         }
+        let mut names = BTreeSet::new();
+        for name in &self.package_imports {
+            if name.is_empty() || name.chars().count() > 96
+                || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
+                || !names.insert(name)
+            {
+                return Err("invalid package import name".into());
+            }
+        }
+        if let Some(review) = &self.package_review {
+            if !names.contains(&review.name)
+                || review.publisher.len() != 64
+                || !review.publisher.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err("invalid package review".into());
+            }
+            validate_release(&review.id, review.version).map_err(|e| e.to_string())?;
+            validate_declarations(&review.label, &review.capabilities).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }
@@ -117,6 +151,13 @@ impl DesktopContext {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesktopRequest {
     ManageApps,
+    ReviewPackage {
+        name: String,
+    },
+    ConfirmPackage {
+        name: String,
+    },
+    CancelPackage,
     /// Read one verified declaration. The receiver must recheck the release.
     ReviewInstalledAccess {
         id: String,
@@ -482,6 +523,19 @@ impl Workspace {
             Action::ManageApps {} if context.manager_available && !context.manager_open => {
                 ("apps-manage".into(), DesktopRequest::ManageApps)
             }
+            Action::ReviewPackage { name } => {
+                let index = context.package_imports.iter().position(|item| item == name).ok_or(DENIED)?;
+                (
+                    format!("packages-review-{index}"),
+                    DesktopRequest::ReviewPackage { name: name.clone() },
+                )
+            }
+            Action::ConfirmPackage { name } => {
+                let review = context.package_review.as_ref().filter(|item| &item.name == name).ok_or(DENIED)?;
+                let _ = review;
+                ("packages-confirm".into(), DesktopRequest::ConfirmPackage { name: name.clone() })
+            }
+            Action::CancelPackage => ("packages-cancel".into(), DesktopRequest::CancelPackage),
             Action::ReviewInstalledAccess { id, capability } => {
                 if !self.installed_access_visible()
                     || context.manager_open
@@ -798,6 +852,8 @@ impl Workspace {
             "section": self.dashboard.section,
             "platform": if context.platform.is_empty() { std::env::consts::OS } else { &context.platform },
             "managerAvailable": context.manager_available,
+            "packageImports": context.package_imports,
+            "packageReview": context.package_review,
             "managerOpen": self.apps_visible() && context.manager_open,
             "catalogLoading": self.apps_visible() && context.catalog_loading,
             "catalogIncomplete": self.apps_visible() && context.catalog_incomplete,

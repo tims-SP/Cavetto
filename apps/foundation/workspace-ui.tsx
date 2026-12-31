@@ -58,6 +58,11 @@ interface Projection {
   theme: Theme;
   locale?: string;
   controlPort?: number;
+  packageImports?: readonly string[];
+  packageReview?: {
+    name: string; id: string; label: string; version: number; publisher: string;
+    capabilities: readonly string[]; previousVersion?: number | null; repair?: boolean;
+  } | null;
   managerAvailable: boolean;
   managerOpen?: boolean;
   catalogLoading?: boolean;

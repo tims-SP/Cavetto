@@ -311,12 +311,14 @@ export function WorkspaceSection(props: AppsProps) {
           <row align="center" justify="between" gap={8} flexShrink={0} flexWrap={true}>
             <Heading>{sections.find(s => s.id === section)?.label}</Heading>
             <Show when={section === "apps" && props.state.workspace?.managerAvailable}>
-              <Show when={!props.state.workspace?.managerOpen} fallback={
-                <label id="apps-manager-open" role="status" color={theme().muted}>{t("Manager open in this workspace")}</label>
-              }>
-                <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
-                  Manage packages
-                </Action>
+              <Show when={props.state.workspace?.platform !== "android"}>
+                <Show when={!props.state.workspace?.managerOpen} fallback={
+                  <label id="apps-manager-open" role="status" color={theme().muted}>{t("Manager open in this workspace")}</label>
+                }>
+                  <Action id="apps-manage" compact primary onClick={() => props.request("manage_apps")}>
+                    Manage packages
+                  </Action>
+                </Show>
               </Show>
             </Show>
           </row>

@@ -5,7 +5,9 @@
 mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
-use crate::packages::{Change, Entry};
+use crate::package_inbox;
+use crate::packages::{Change, Draft, Entry};
+use cavetto_foundation::PackageReview;
 use cavetto_core::install::AppCatalog;
 use cavetto_core::storage::UninstallLevel;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
@@ -59,6 +61,7 @@ pub(super) struct Desktop {
     next_scan: Instant,
     children: BTreeMap<Option<String>, Child>,
     next_poll: Instant,
+    package_draft: Option<(String, Draft)>,
 }
 
 impl Desktop {
@@ -66,6 +69,10 @@ impl Desktop {
         let profile = match source {
             #[cfg(feature = "bundled-desktop")]
             Some(BundleSource::Bundled { .. }) if DESKTOP => Some(root.to_path_buf()),
+            Some(BundleSource::Foundation { .. }) => Some(root.to_path_buf()),
+            Some(BundleSource::EmbeddedFramework { framework }) if framework == "foundation" => {
+                Some(root.to_path_buf())
+            }
             _ => None,
         };
         let _ = root;
@@ -88,6 +95,7 @@ impl Desktop {
             next_scan: Instant::now(),
             children: BTreeMap::new(),
             next_poll: Instant::now(),
+            package_draft: None,
         }
     }
 
@@ -185,6 +193,12 @@ impl Desktop {
                     }))
                 })
             }
+            DesktopRequest::ReviewPackage { name } => self.review_package(workspace, rt, &name),
+            DesktopRequest::ConfirmPackage { name } => self.confirm_package(workspace, rt, &name),
+            DesktopRequest::CancelPackage => {
+                self.package_draft = None;
+                self.refresh(workspace, rt, None)
+            }
             DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
         };
@@ -215,6 +229,23 @@ impl Desktop {
             ),
         };
         let manager_open = self.children.contains_key(&None);
+        let package_imports = self.profile.as_ref().map_or_else(Vec::new, |root| {
+            package_inbox::scan(&root.join("imports")).unwrap_or_default()
+        });
+        let package_review = self.package_draft.as_ref().and_then(|(name, draft)| {
+            let review = draft.review()?;
+            let app = review.app();
+            Some(PackageReview {
+                name: name.clone(),
+                id: app.id.clone(),
+                label: app.name.clone(),
+                version: app.version,
+                publisher: app.publisher.clone(),
+                capabilities: app.capabilities.clone(),
+                previous_version: review.previous_version(),
+                repair: review.is_repair(),
+            })
+        });
         let active: BTreeSet<&str> = self.children.keys().flatten().map(String::as_str).collect();
         for row in &mut installed {
             row.running = active.contains(row.id.as_str());
@@ -234,12 +265,16 @@ impl Desktop {
             || self.context.catalog_incomplete != catalog_incomplete
             || self.context.catalog_loading != catalog_loading
             || self.context.manager_open != manager_open
+            || self.context.package_imports != package_imports
+            || self.context.package_review != package_review
         {
             let next = DesktopContext {
                 installed,
                 catalog_incomplete,
                 catalog_loading,
                 manager_open,
+                package_imports,
+                package_review,
                 ..self.context.clone()
             };
             workspace.set_desktop_context(rt, next.clone())?;
@@ -271,6 +306,51 @@ impl Desktop {
         self.children.insert(id, child);
         self.next_poll = Instant::now() + APP_POLL;
         Ok(())
+    }
+
+    fn review_package(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        name: &str,
+    ) -> Result<(), String> {
+        let root = self.profile.clone().ok_or("package manager unavailable")?;
+        let (package, key) = package_inbox::read(&root.join("imports"), name)
+            .map_err(|e| e.to_string())?;
+        let mut draft = Draft::from_bytes(
+            &format!("{name}.cavetto"),
+            package,
+            &format!("{name}.pub"),
+            key,
+        );
+        draft.verify(&root).map_err(|e| e.to_string())?;
+        self.package_draft = Some((name.to_string(), draft));
+        self.refresh(workspace, rt, None)
+    }
+
+    fn confirm_package(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        name: &str,
+    ) -> Result<(), String> {
+        let root = self.profile.clone().ok_or("package manager unavailable")?;
+        let Some((draft_name, mut draft)) = self.package_draft.take() else {
+            return Err("No verified package is waiting for confirmation.".into());
+        };
+        if draft_name != name {
+            self.package_draft = Some((draft_name, draft));
+            return Err("The reviewed package changed. Review it again.".into());
+        }
+        let message = draft.commit(&root).map_err(|e| e.to_string())?;
+        let previous = self.catalog.clone();
+        let catalog = AppCatalog::scan(&root, &previous).map_err(|e| e.to_string())?;
+        let installed = summaries(&catalog);
+        let incomplete = catalog.incomplete();
+        self.catalog = Arc::new(catalog);
+        self.next_scan = Instant::now();
+        self.refresh(workspace, rt, Some((installed, incomplete)))?;
+        workspace.report_desktop_error(rt, message)
     }
 
     fn package_change(

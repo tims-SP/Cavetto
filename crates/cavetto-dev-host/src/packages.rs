@@ -270,6 +270,17 @@ impl Review {
             Self::Repair(repair) => repair.app(),
         }
     }
+
+    pub fn previous_version(&self) -> Option<u64> {
+        match self {
+            Self::Select { previous, .. } => previous.as_ref().and_then(|entry| entry.status().version),
+            Self::Repair(_) => None,
+        }
+    }
+
+    pub fn is_repair(&self) -> bool {
+        matches!(self, Self::Repair(_))
+    }
 }
 
 struct Selection {

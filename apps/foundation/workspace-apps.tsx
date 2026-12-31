@@ -17,6 +17,50 @@ function sameRelease(selected: Installed, current: Installed) {
     && selected.publisher === current.publisher && selected.digest === current.digest;
 }
 
+function LocalPackages(props: PaneProps) {
+  const imports = () => props.state.workspace?.packageImports ?? [];
+  const review = () => props.state.workspace?.packageReview;
+  return (
+    <Show when={props.state.workspace?.managerAvailable}>
+      <Box title={t("Local packages")}>
+        <label color={theme().muted} fontSize={13}>
+          {t("Put a signed .cavetto package and its publisher .pub key with the same name in the app's imports folder.")}
+        </label>
+        <Show when={imports().length} fallback={<label color={theme().muted}>{t("No packages waiting for import.")}</label>}>
+          <For each={imports()}>
+            {(name, index) => (
+              <row justify="between" align="center" flexWrap={true} gap={8}>
+                <label color={theme().ink} fontSize={14}>{name}</label>
+                <Action id={"packages-review-" + index()} compact
+                  onClick={() => props.request("review_package", { name })}>Review</Action>
+              </row>
+            )}
+          </For>
+        </Show>
+        <Show when={review()} keyed>
+          {item => (
+            <column gap={6} minWidth={0} padding={10} radius={10} background={theme().group}>
+              <label color={theme().ink} fontSize={14}>{item.label + " · v" + item.version}</label>
+              <label color={theme().muted} fontSize={13}>{item.id}</label>
+              <label color={theme().muted} fontSize={13}>{t("Publisher key · SHA-256")}: {item.publisher}</label>
+              <label color={theme().muted} fontSize={13}>{t("Capabilities")}: {item.capabilities.join(", ") || t("None")}</label>
+              <Show when={item.previousVersion !== undefined && item.previousVersion !== null}>
+                <label color={theme().muted} fontSize={13}>{t("Updates version {version}", { version: item.previousVersion ?? 0 })}</label>
+              </Show>
+              <row gap={8} flexWrap={true}>
+                <Action id="packages-confirm" compact primary
+                  onClick={() => props.request("confirm_package", { name: item.name })}>Install</Action>
+                <Action id="packages-cancel" compact
+                  onClick={() => props.request("cancel_package")}>Cancel</Action>
+              </row>
+            </column>
+          )}
+        </Show>
+      </Box>
+    </Show>
+  );
+}
+
 function InstalledApps(props: PaneProps & { initialQuery?: string }) {
   const [query, setQuery] = createSignal(untrack(() => props.initialQuery ?? ""));
   // Keep the inspected release while the native manager changes the live catalog.
@@ -352,6 +396,7 @@ function AppList(props: PaneProps) {
         <Show when={props.state.workspace?.access}>
           <Connections state={props.state} request={props.request} />
         </Show>
+        <LocalPackages state={props.state} request={props.request} />
         <BuiltInApps state={props.state} request={props.request} review={item => setSelected(item)} />
       </>
     }>
@@ -406,6 +451,13 @@ registerMessages("zh-CN", {
   "Disable": "禁用",
   "Enable": "启用",
   "Uninstall": "卸载",
+  "Local packages": "本地包",
+  "Put a signed .cavetto package and its publisher .pub key with the same name in the app's imports folder.": "将签名的 .cavetto 包和同名发布者 .pub 公钥放入应用的 imports 文件夹。",
+  "No packages waiting for import.": "没有等待导入的包。",
+  "Capabilities": "能力",
+  "Updates version {version}": "更新版本 {version}",
+  "Review": "审核",
+  "Install": "安装",
   "Find installed apps": "查找已安装的应用",
   "Find by name, app ID or capability": "按名称、应用 ID 或能力查找",
   "No matching apps.": "没有匹配的应用。",
