@@ -57,6 +57,14 @@ impl InstalledSummary {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SourceRelease {
+    pub tag: String,
+    pub name: String,
+    pub assets: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PackageReview {
     pub name: String,
     pub id: String,
@@ -87,6 +95,7 @@ pub struct DesktopContext {
     pub installed: Vec<InstalledSummary>,
     pub package_imports: Vec<String>,
     pub package_review: Option<PackageReview>,
+    pub source_releases: Vec<SourceRelease>,
 }
 
 impl DesktopContext {
@@ -133,7 +142,9 @@ impl DesktopContext {
             }
         }
         if let Some(review) = &self.package_review {
-            if !names.contains(&review.name)
+            if review.name.is_empty()
+                || review.name.chars().count() > 128
+                || review.name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
                 || review.publisher.len() != 64
                 || !review.publisher.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             {
@@ -141,6 +152,19 @@ impl DesktopContext {
             }
             validate_release(&review.id, review.version).map_err(|e| e.to_string())?;
             validate_declarations(&review.label, &review.capabilities).map_err(|e| e.to_string())?;
+        }
+        if self.source_releases.len() > 64 {
+            return Err("too many source releases".into());
+        }
+        for release in &self.source_releases {
+            if release.tag.len() > 256 || release.name.len() > 256
+                || release.tag.chars().any(char::is_control)
+                || release.name.chars().any(char::is_control)
+                || release.assets.len() > 32
+                || release.assets.iter().any(|name| name.is_empty() || name.len() > 256 || name.chars().any(char::is_control))
+            {
+                return Err("invalid source release".into());
+            }
         }
         Ok(())
     }
@@ -158,6 +182,12 @@ pub enum DesktopRequest {
         name: String,
     },
     CancelPackage,
+    LoadSource {
+        input: String,
+    },
+    FetchRelease {
+        release: usize,
+    },
     /// Read one verified declaration. The receiver must recheck the release.
     ReviewInstalledAccess {
         id: String,
@@ -536,6 +566,18 @@ impl Workspace {
                 ("packages-confirm".into(), DesktopRequest::ConfirmPackage { name: name.clone() })
             }
             Action::CancelPackage => ("packages-cancel".into(), DesktopRequest::CancelPackage),
+            Action::LoadSource { input } => {
+                if input.trim().is_empty() || input.len() > 512 || input.chars().any(char::is_control) {
+                    return Err(DENIED.into());
+                }
+                ("packages-source-browse".into(), DesktopRequest::LoadSource { input: input.clone() })
+            }
+            Action::FetchRelease { release } => {
+                if *release >= context.source_releases.len() {
+                    return Err(DENIED.into());
+                }
+                (format!("packages-release-{release}"), DesktopRequest::FetchRelease { release: *release })
+            }
             Action::ReviewInstalledAccess { id, capability } => {
                 if !self.installed_access_visible()
                     || context.manager_open
@@ -854,6 +896,7 @@ impl Workspace {
             "managerAvailable": context.manager_available,
             "packageImports": context.package_imports,
             "packageReview": context.package_review,
+            "sourceReleases": context.source_releases,
             "managerOpen": self.apps_visible() && context.manager_open,
             "catalogLoading": self.apps_visible() && context.catalog_loading,
             "catalogIncomplete": self.apps_visible() && context.catalog_incomplete,

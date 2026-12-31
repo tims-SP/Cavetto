@@ -44,7 +44,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use storage::{Article, Folder, Receipt};
-pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary, PackageReview};
+pub use workspace::{DesktopContext, DesktopRequest, InstalledAccess, InstalledSummary, PackageReview, SourceRelease};
 
 const SHELL: usize = 0;
 const READER: usize = 1;
@@ -292,6 +292,12 @@ enum Action {
         name: String,
     },
     CancelPackage,
+    LoadSource {
+        input: String,
+    },
+    FetchRelease {
+        release: usize,
+    },
     InstallBundled {
         app: String,
     },

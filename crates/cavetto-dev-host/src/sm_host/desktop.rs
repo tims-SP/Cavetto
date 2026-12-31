@@ -6,8 +6,10 @@ mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
 use crate::package_inbox;
+use crate::package_registry::{self, Release};
+use crate::package_source::PackageSource;
 use crate::packages::{Change, Draft, Entry};
-use cavetto_foundation::PackageReview;
+use cavetto_foundation::{PackageReview, SourceRelease};
 use cavetto_core::install::AppCatalog;
 use cavetto_core::storage::UninstallLevel;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
@@ -62,6 +64,7 @@ pub(super) struct Desktop {
     children: BTreeMap<Option<String>, Child>,
     next_poll: Instant,
     package_draft: Option<(String, Draft)>,
+    source_releases: Vec<Release>,
 }
 
 impl Desktop {
@@ -96,6 +99,7 @@ impl Desktop {
             children: BTreeMap::new(),
             next_poll: Instant::now(),
             package_draft: None,
+            source_releases: Vec::new(),
         }
     }
 
@@ -199,6 +203,8 @@ impl Desktop {
                 self.package_draft = None;
                 self.refresh(workspace, rt, None)
             }
+            DesktopRequest::LoadSource { input } => self.load_source(workspace, rt, &input),
+            DesktopRequest::FetchRelease { release } => self.fetch_release(workspace, rt, release),
             DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
         };
@@ -232,6 +238,15 @@ impl Desktop {
         let package_imports = self.profile.as_ref().map_or_else(Vec::new, |root| {
             package_inbox::scan(&root.join("imports")).unwrap_or_default()
         });
+        let source_releases = self
+            .source_releases
+            .iter()
+            .map(|release| SourceRelease {
+                tag: release.tag.clone(),
+                name: release.name.clone(),
+                assets: release.assets.iter().map(|asset| asset.name.clone()).collect(),
+            })
+            .collect::<Vec<_>>();
         let package_review = self.package_draft.as_ref().and_then(|(name, draft)| {
             let review = draft.review()?;
             let app = review.app();
@@ -267,6 +282,7 @@ impl Desktop {
             || self.context.manager_open != manager_open
             || self.context.package_imports != package_imports
             || self.context.package_review != package_review
+            || self.context.source_releases != source_releases
         {
             let next = DesktopContext {
                 installed,
@@ -275,6 +291,7 @@ impl Desktop {
                 manager_open,
                 package_imports,
                 package_review,
+                source_releases,
                 ..self.context.clone()
             };
             workspace.set_desktop_context(rt, next.clone())?;
@@ -351,6 +368,48 @@ impl Desktop {
         self.next_scan = Instant::now();
         self.refresh(workspace, rt, Some((installed, incomplete)))?;
         workspace.report_desktop_error(rt, message)
+    }
+
+    fn load_source(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        input: &str,
+    ) -> Result<(), String> {
+        let source = PackageSource::parse(input).map_err(|e| e.to_string())?;
+        let releases = package_registry::list_releases(&source).map_err(|e| e.to_string())?;
+        let count = releases.len();
+        self.source_releases = releases;
+        self.package_draft = None;
+        self.refresh(workspace, rt, None)?;
+        workspace.report_desktop_error(rt, &format!("Loaded {count} releases."))
+    }
+
+    fn fetch_release(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        index: usize,
+    ) -> Result<(), String> {
+        let root = self.profile.clone().ok_or("package manager unavailable")?;
+        let release = self.source_releases.get(index).cloned().ok_or("Release is no longer available.")?;
+        let package = release
+            .assets
+            .iter()
+            .find(|asset| asset.name.ends_with(".cavetto"))
+            .ok_or("This release has no .cavetto package.")?;
+        let key = release
+            .assets
+            .iter()
+            .find(|asset| asset.name.ends_with(".pub"))
+            .ok_or("This release has no publisher .pub key.")?;
+        let package_bytes = package_registry::download(&package.url).map_err(|e| e.to_string())?;
+        let key_bytes = package_registry::download(&key.url).map_err(|e| e.to_string())?;
+        let mut draft = Draft::from_bytes(&package.name, package_bytes, &key.name, key_bytes);
+        draft.verify(&root).map_err(|e| e.to_string())?;
+        let name = format!("release:{}", release.tag);
+        self.package_draft = Some((name, draft));
+        self.refresh(workspace, rt, None)
     }
 
     fn package_change(

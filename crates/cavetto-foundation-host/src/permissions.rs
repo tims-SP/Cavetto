@@ -1630,6 +1630,7 @@ fn workspace_requests_require_the_exact_live_shell_button_and_verified_catalog(
         installed: selected,
         package_imports: Vec::new(),
         package_review: None,
+        source_releases: Vec::new(),
     };
     assert!(!app.apps_visible());
     app.report_desktop_error(&mut runtime, "Could not open this app.")?;

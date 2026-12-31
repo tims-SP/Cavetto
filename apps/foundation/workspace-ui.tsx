@@ -63,6 +63,9 @@ interface Projection {
     name: string; id: string; label: string; version: number; publisher: string;
     capabilities: readonly string[]; previousVersion?: number | null; repair?: boolean;
   } | null;
+  sourceReleases?: readonly {
+    tag: string; name: string; assets: readonly string[];
+  }[];
   managerAvailable: boolean;
   managerOpen?: boolean;
   catalogLoading?: boolean;

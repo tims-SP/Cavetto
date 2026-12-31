@@ -20,6 +20,8 @@ function sameRelease(selected: Installed, current: Installed) {
 function LocalPackages(props: PaneProps) {
   const imports = () => props.state.workspace?.packageImports ?? [];
   const review = () => props.state.workspace?.packageReview;
+  const releases = () => props.state.workspace?.sourceReleases ?? [];
+  const [sourceInput, setSourceInput] = createSignal(untrack(() => ""));
   return (
     <Show when={props.state.workspace?.managerAvailable}>
       <Box title={t("Local packages")}>
@@ -33,6 +35,30 @@ function LocalPackages(props: PaneProps) {
                 <label color={theme().ink} fontSize={14}>{name}</label>
                 <Action id={"packages-review-" + index()} compact
                   onClick={() => props.request("review_package", { name })}>Review</Action>
+              </row>
+            )}
+          </For>
+        </Show>
+        <label color={theme().muted} fontSize={13}>{t("External source: GitHub/Gitee repository URL or npm package name")}</label>
+        <row gap={8} flexWrap={true} align="center">
+          <input id="packages-source" role="textbox" name={t("External source")}
+            placeholder="https://github.com/owner/repo" value={sourceInput()}
+            color={theme().ink} background={theme().group}
+            onInput={(ev: { value?: string; text?: string }) => setSourceInput(ev.value ?? ev.text ?? "")} />
+          <Action id="packages-source-browse" compact onClick={() =>
+            props.request("load_source", { input: sourceInput() })}>Browse</Action>
+        </row>
+        <Show when={releases().length}>
+          <label color={theme().muted} fontSize={13}>{t("Releases")}</label>
+          <For each={releases()}>
+            {(item, index) => (
+              <row justify="between" align="center" flexWrap={true} gap={8}>
+                <column minWidth={0} flexGrow={1}>
+                  <label color={theme().ink} fontSize={14}>{item.name || item.tag}</label>
+                  <label color={theme().muted} fontSize={12}>{item.tag + " · " + item.assets.join(", ")}</label>
+                </column>
+                <Action id={"packages-release-" + index()} compact
+                  onClick={() => props.request("fetch_release", { release: index() })}>Get</Action>
               </row>
             )}
           </For>
@@ -458,6 +484,11 @@ registerMessages("zh-CN", {
   "Updates version {version}": "更新版本 {version}",
   "Review": "审核",
   "Install": "安装",
+  "External source: GitHub/Gitee repository URL or npm package name": "外部来源：GitHub/Gitee 仓库 URL 或 npm 包名",
+  "External source": "外部来源",
+  "Browse": "浏览",
+  "Releases": "发布版本",
+  "Get": "获取",
   "Find installed apps": "查找已安装的应用",
   "Find by name, app ID or capability": "按名称、应用 ID 或能力查找",
   "No matching apps.": "没有匹配的应用。",
