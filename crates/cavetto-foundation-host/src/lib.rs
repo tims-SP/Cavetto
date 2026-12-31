@@ -273,6 +273,18 @@ enum Action {
     LaunchInstalled {
         id: String,
     },
+    SetAppEnabled {
+        id: String,
+        enabled: bool,
+    },
+    RollbackApp {
+        id: String,
+    },
+    UninstallApp {
+        id: String,
+        #[serde(default)]
+        delete_data: bool,
+    },
     InstallBundled {
         app: String,
     },

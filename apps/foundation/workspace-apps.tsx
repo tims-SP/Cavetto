@@ -138,6 +138,18 @@ function InstalledApps(props: PaneProps & { initialQuery?: string }) {
                         <Action id={"apps-focus-" + index} compact onClick={() => inspect(true)}>Focus on this app</Action>
                       </row>
                     </Show>
+                    <Show when={props.state.workspace?.managerAvailable && app()?.publisher && app()?.digest}>
+                      <row gap={8} flexWrap={true}>
+                        <Action id={"apps-enabled-" + index} compact
+                          onClick={() => props.request("set_app_enabled", {
+                            id: app()?.id, enabled: !app()?.enabled })}>
+                          {app()?.enabled ? "Disable" : "Enable"}
+                        </Action>
+                        <Action id={"apps-uninstall-" + index} compact danger
+                          onClick={() => props.request("uninstall_app", {
+                            id: app()?.id, delete_data: false })}>Uninstall</Action>
+                      </row>
+                    </Show>
                     <Heading level={3}>Declared capabilities</Heading>
                     <label id={"apps-capabilities-" + index} fontSize={13} color={theme().ink}>
                       {app()?.capabilities?.join(", ") || t(app()?.capabilities ? "None" : "No manifest available.")}
@@ -391,6 +403,9 @@ registerMessages("zh-CN", {
   "This app is no longer in the verified list.": "此应用已不在已验证列表中。",
   "Select this ID in the package manager. Return here to check the result.": "在包管理器中选择此 ID。返回此处查看结果。",
   "Choose Manage packages and select this ID to change the installation.": "选择“管理包”并选择此 ID 以更改安装状态。",
+  "Disable": "禁用",
+  "Enable": "启用",
+  "Uninstall": "卸载",
   "Find installed apps": "查找已安装的应用",
   "Find by name, app ID or capability": "按名称、应用 ID 或能力查找",
   "No matching apps.": "没有匹配的应用。",

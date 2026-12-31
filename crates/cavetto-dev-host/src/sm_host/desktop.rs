@@ -5,7 +5,9 @@
 mod access;
 use super::{BundleSource, Runtime, Workspace};
 use access::Selection;
+use crate::packages::{Change, Entry};
 use cavetto_core::install::AppCatalog;
+use cavetto_core::storage::UninstallLevel;
 use cavetto_foundation::{DesktopContext, DesktopRequest, InstalledSummary};
 use cavetto_scene_mutation::contract::HostEvent;
 use std::{
@@ -160,6 +162,29 @@ impl Desktop {
             DesktopRequest::Launch { id } => self
                 .launch(Some(id))
                 .and_then(|()| self.refresh(workspace, rt, None)),
+            DesktopRequest::SetAppEnabled { id, enabled } => {
+                self.package_change(workspace, rt, &id, |entry| {
+                    if entry.status.enabled == enabled {
+                        return Err(anyhow::anyhow!("The application is already in that state."));
+                    }
+                    Ok(Change::Availability)
+                })
+            }
+            DesktopRequest::RollbackApp { id } => self.package_change(workspace, rt, &id, |entry| {
+                if entry.status.previous.is_none() {
+                    return Err(anyhow::anyhow!("No previous version is available for rollback."));
+                }
+                Ok(Change::Rollback)
+            }),
+            DesktopRequest::UninstallApp { id, delete_data } => {
+                self.package_change(workspace, rt, &id, |_| {
+                    Ok(Change::Remove(if delete_data {
+                        UninstallLevel::DeleteAppData
+                    } else {
+                        UninstallLevel::RetainAppData
+                    }))
+                })
+            }
             DesktopRequest::Reader(request) => workspace.apply_feed_request(rt, request),
             DesktopRequest::ProviderAccess(request) => workspace.apply_provider_access(rt, request),
         };
@@ -246,6 +271,32 @@ impl Desktop {
         self.children.insert(id, child);
         self.next_poll = Instant::now() + APP_POLL;
         Ok(())
+    }
+
+    fn package_change(
+        &mut self,
+        workspace: &mut Workspace,
+        rt: &mut Runtime,
+        id: &str,
+        change: impl FnOnce(&Entry) -> anyhow::Result<Change>,
+    ) -> Result<(), String> {
+        let root = self.profile.as_ref().ok_or("package manager unavailable")?;
+        let (entries, _) = Entry::list(root).map_err(|e| e.to_string())?;
+        let entry = entries
+            .into_iter()
+            .find(|entry| entry.status.id == id && entry.status.installed)
+            .ok_or("installed application not found")?;
+        let change = change(&entry).map_err(|e| e.to_string())?;
+        let pending = entry.request(root, change).map_err(|e| e.to_string())?;
+        let message = entry.apply(root, pending).map_err(|e| e.to_string())?;
+        let previous = self.catalog.clone();
+        let catalog = AppCatalog::scan(root, &previous).map_err(|e| e.to_string())?;
+        let installed = summaries(&catalog);
+        let incomplete = catalog.incomplete();
+        self.catalog = Arc::new(catalog);
+        self.next_scan = Instant::now();
+        self.refresh(workspace, rt, Some((installed, incomplete)))?;
+        workspace.report_desktop_error(rt, message)
     }
 
     // Return the time until the next pending job. A workspace with no open

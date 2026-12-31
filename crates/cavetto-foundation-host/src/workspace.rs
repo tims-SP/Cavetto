@@ -125,6 +125,17 @@ pub enum DesktopRequest {
     Launch {
         id: String,
     },
+    SetAppEnabled {
+        id: String,
+        enabled: bool,
+    },
+    RollbackApp {
+        id: String,
+    },
+    UninstallApp {
+        id: String,
+        delete_data: bool,
+    },
     ProviderAccess(super::ProviderAccessRequest),
     Reader(super::FeedRequest),
 }
@@ -512,6 +523,50 @@ impl Workspace {
                 (
                     format!("apps-launch-{index}"),
                     DesktopRequest::Launch { id: id.clone() },
+                )
+            }
+            Action::SetAppEnabled { id, enabled } => {
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|entry| {
+                        &entry.id == id
+                            && entry.enabled != *enabled
+                            && !entry.running
+                            && !context.catalog_loading
+                    })
+                    .ok_or(DENIED)?;
+                (
+                    format!("apps-enabled-{index}"),
+                    DesktopRequest::SetAppEnabled {
+                        id: id.clone(),
+                        enabled: *enabled,
+                    },
+                )
+            }
+            Action::RollbackApp { id } => {
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|entry| &entry.id == id && !entry.running && !context.catalog_loading)
+                    .ok_or(DENIED)?;
+                (
+                    format!("apps-rollback-{index}"),
+                    DesktopRequest::RollbackApp { id: id.clone() },
+                )
+            }
+            Action::UninstallApp { id, delete_data } => {
+                let index = context
+                    .installed
+                    .iter()
+                    .position(|entry| &entry.id == id && !entry.running && !context.catalog_loading)
+                    .ok_or(DENIED)?;
+                (
+                    format!("apps-uninstall-{index}"),
+                    DesktopRequest::UninstallApp {
+                        id: id.clone(),
+                        delete_data: *delete_data,
+                    },
                 )
             }
             Action::ManageApps {} => return Err(DENIED.into()),
