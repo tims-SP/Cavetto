@@ -1,12 +1,12 @@
 //! Spec: docs/specs/runtime-and-core.md, docs/specs/rune-backend.md.
 //! Native installation authority. A separate window and process isolate the
 //! confirmation buttons from application JS, RPC and developer hot reload.
-mod model;
 mod registry;
 #[cfg(test)]
 mod tests;
 mod view;
 
+use cavetto_dev_host::packages as model;
 use super::DESKTOP_ID;
 use anyhow::{bail, ensure, Context, Result};
 use cavetto_capability_gateway::{FileDialog, FileDialogResult, InstallationFile};

@@ -30,6 +30,7 @@ pub mod control;
 mod bundled;
 pub mod desktop;
 pub mod package_source;
+pub mod packages;
 pub mod framework_events;
 mod js_queue;
 mod reload;

@@ -13,7 +13,7 @@ use std::path::Path;
 
 /// Only these signed SDK requests have trusted settings controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Permission {
+pub enum Permission {
     Storage,
     Feed,
     Notifications,
@@ -21,7 +21,7 @@ pub(super) enum Permission {
 }
 
 impl Permission {
-    pub(super) fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Storage => "storage.app",
             Self::Feed => "file.picker",
@@ -30,13 +30,13 @@ impl Permission {
         }
     }
 
-    pub(super) fn declared(self, app: &AppInfo) -> bool {
+    pub fn declared(self, app: &AppInfo) -> bool {
         app.capabilities.iter().any(|id| id == self.id())
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Entry {
+pub struct Entry {
     pub status: InstallStatus,
     pub info: Option<AppInfo>,
 }
@@ -90,7 +90,7 @@ impl Entry {
     }
 
     /// Only offer controls for a confirmed app that requested them.
-    pub(super) fn can_manage(&self, permission: Permission) -> bool {
+    pub fn can_manage(&self, permission: Permission) -> bool {
         (!matches!(
             permission,
             Permission::Notifications | Permission::Clipboard
@@ -107,7 +107,7 @@ impl Entry {
     ///
     /// # Errors
     /// Rejects stale selections, busy apps and unreadable permission state.
-    pub(super) fn review_access(&self, root: &Path, permission: Permission) -> Result<Pending> {
+    pub fn review_access(&self, root: &Path, permission: Permission) -> Result<Pending> {
         let mut core = Core::open_apps(root)?;
         ensure!(
             self.can_manage(permission),
@@ -208,7 +208,7 @@ impl Entry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Change {
+pub enum Change {
     Access(Permission, AccessChange),
     Availability,
     Rollback,
@@ -244,7 +244,7 @@ impl Change {
     }
 }
 
-pub(super) struct Pending {
+pub struct Pending {
     pub change: Change,
     reviewed: PendingReview,
 }
@@ -254,7 +254,7 @@ enum PendingReview {
     Access(Box<AppAccessReview>),
 }
 
-pub(super) enum Review {
+pub enum Review {
     Select {
         app: AppInfo,
         previous: Option<InstallReview>,
@@ -298,7 +298,7 @@ impl Selection {
 }
 
 #[derive(Default)]
-pub(super) struct Draft {
+pub struct Draft {
     origin: Option<std::net::SocketAddr>,
     package: Option<Selection>,
     key: Option<Selection>,
@@ -310,7 +310,7 @@ pub(super) struct Draft {
 ///
 /// # Errors
 /// Rejects publisher changes, revoked versions and ordinary downgrades.
-pub(super) fn check_release(status: &InstallStatus, publisher: &str, version: u64) -> Result<()> {
+pub fn check_release(status: &InstallStatus, publisher: &str, version: u64) -> Result<()> {
     ensure!(
         status.publisher == publisher,
         "Publisher does not match the installation record."
@@ -339,6 +339,7 @@ impl Draft {
         })
     }
 
+    #[cfg(feature = "bundled-desktop")]
     pub fn from_download(
         root: &Path,
         download: cavetto_registry_client::Download,
